@@ -120,6 +120,41 @@ class ProductModelMysqlIntegrationTest(unittest.TestCase):
         return {row['color']: row['id'] for row in self.db.query(
             'SELECT id, color FROM product_sku WHERE spu_id=%s', (product['spu_id'],))}
 
+    def test_multi_material_roundtrip_projection_and_replacement_reset(self):
+        asset = self.upload()
+        config = self.model_config(asset, {'new_red': '#112233'}, default='new_red')
+        config.pop('material_index')
+        config.update(version=2, material_indices=[0, 1])
+        product = self.create(asset, model_config=config)
+        saved = self.stored_config(product)
+        self.assertEqual(saved['material_indices'], [0, 1])
+        self.assertNotIn('material_index', saved)
+        detail = self.client.get(f"/api/product/{product['id']}").get_json()['data']
+        self.assertEqual(detail['model_config'], saved)
+        invalid = dict(saved, material_indices=[0, 999])
+        self.assertEqual(self.edit(product, title='Must roll back', model_config=invalid).status_code, 400)
+        self.assertEqual(self.stored_config(product), saved)
+        self.assertEqual(self.client.get(f"/api/product/{product['id']}").get_json()['data']['title'], detail['title'])
+        with self.db.cursor() as cursor:
+            cursor.execute('UPDATE product_sku SET is_listed=1 WHERE spu_id=%s', (product['spu_id'],))
+        mini = self.client.get(f"/api/mini/goods/detail?id={product['id']}").get_json()['data']['goods']
+        self.assertEqual(mini['model_config']['material_indices'], [0, 1])
+        self.assertEqual(self.edit(product).status_code, 200)
+        self.assertEqual(self.stored_config(product), saved)
+        cleared = dict(saved, material_indices=[])
+        self.assertEqual(self.edit(product, model_config=cleared).status_code, 200)
+        self.assertEqual(self.stored_config(product)['material_indices'], [])
+        self.assertEqual(self.stored_config(product)['sku_colors'], saved['sku_colors'])
+        self.assertEqual(self.edit(product, model_config=saved).status_code, 200)
+        replacement = self.upload()
+        self.assertEqual(self.edit(product, model_asset_id=replacement['id']).status_code, 200)
+        reset = self.stored_config(product)
+        self.assertEqual(reset['material_indices'], [])
+        self.assertIsInstance(reset['material_indices'], list)
+        self.assertIsNone(reset['camera_direction'])
+        self.assertEqual(reset['sku_colors'], saved['sku_colors'])
+        self.assertNotIn('material_index', reset)
+
     def test_config_new_key_mapping_replace_without_config_reset_and_null(self):
         asset = self.upload()
         product = self.create(asset, model_config=self.model_config(asset,

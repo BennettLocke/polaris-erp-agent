@@ -50,6 +50,24 @@ test('material runtime UUIDs cannot be persisted as GLB material indices', () =>
   assert.equal(controller.apply(0, '#123456'), false);
   assert.equal(material.color.getHexString(), 'ffffff');
 });
+
+test('multiple selected GLB materials recolor together and deselection restores only removed targets', () => {
+  const { createModelColorController } = helpers();
+  const materials = ['#aaaaaa', '#bbbbbb', '#cccccc'].map(color => new THREE.MeshPhysicalMaterial({ color, roughness: .7 }));
+  const original = materials.map(material => material.color.clone());
+  const root = new THREE.Group();
+  materials.forEach(material => root.add(new THREE.Mesh(new THREE.BoxGeometry(), material)));
+  const controller = createModelColorController(root, new Map(materials.map((material, i) => [material, {materials:i}])));
+  assert.equal(controller.apply([0, 2], '#123456'), true);
+  assert.equal(materials[0].color.getHexString(), '123456');
+  assert.equal(materials[2].color.getHexString(), '123456');
+  assert.ok(materials[1].color.equals(original[1]));
+  controller.apply([2], '#654321');
+  assert.ok(materials[0].color.equals(original[0]));
+  assert.equal(materials[2].color.getHexString(), '654321');
+  controller.apply([], '#654321');
+  materials.forEach((material, i) => assert.ok(material.color.equals(original[i])));
+});
 test('actual GLTFLoader line and point material conversions retain the original GLB color scope', async () => {
   const { createModelColorController } = helpers();
   const loaderPath = path.join(path.dirname(require.resolve('three')), '../examples/jsm/loaders/GLTFLoader.js');

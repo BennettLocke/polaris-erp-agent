@@ -605,14 +605,12 @@ export type ProductSavePayload = {
 };
 
 export type ProductModelConfig = {
-  version: 1;
   asset_id: number;
-  material_index: number | null;
   sku_colors: Record<string, string>;
   default_sku_key: string | null;
   camera_direction: [number, number, number] | null;
   default_pose: "open";
-};
+} & ({ version: 1; material_index: number | null } | { version: 2; material_indices: number[] });
 
 export type ProductModelAsset = {
   id: number;

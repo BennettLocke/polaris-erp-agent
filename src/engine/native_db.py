@@ -2873,8 +2873,11 @@ class NativeDBClient:
             VALUES (%s, %s, %s, %s)
             ON DUPLICATE KEY UPDATE
                 model_config=IF(model_asset_id=VALUES(model_asset_id), model_config,
-                    JSON_SET(model_config, '$.asset_id', VALUES(model_asset_id),
-                        '$.material_index', NULL, '$.camera_direction', NULL, '$.default_pose', 'open')),
+                    IF(JSON_EXTRACT(model_config, '$.version')=2,
+                        JSON_SET(model_config, '$.asset_id', VALUES(model_asset_id),
+                            '$.material_indices', JSON_ARRAY(), '$.camera_direction', NULL, '$.default_pose', 'open'),
+                        JSON_SET(model_config, '$.asset_id', VALUES(model_asset_id),
+                            '$.material_index', NULL, '$.camera_direction', NULL, '$.default_pose', 'open'))),
                 model_asset_id=VALUES(model_asset_id), updated_at=VALUES(updated_at)
             """,
             (spu_id, asset_id, now, now),

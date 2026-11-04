@@ -4,12 +4,14 @@ import { Box, Eye, Loader2, Pipette, Trash2, Upload, X } from "lucide-react";
 import { api } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel, FieldSet, FieldLegend } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ProductModelAsset, ProductModelConfig } from "@/types";
 import "./product-model-editor.css";
+import { productModelMaterialIndices, withProductModelMaterials } from "./product-model-material-selection";
 
 const ProductModelPreview = lazy(() => import("./product-model-preview"));
 const MAX_MODEL_BYTES = 50 * 1024 * 1024;
@@ -31,9 +33,9 @@ export function reconcileProductModelConfig(config: ProductModelConfig | null, c
 
 export function replaceProductModelConfig(config: ProductModelConfig | null, assetId: number): ProductModelConfig {
   return {
-    version: 1,
+    version: 2,
     asset_id: assetId,
-    material_index: null,
+    material_indices: [],
     sku_colors: { ...config?.sku_colors },
     default_sku_key: config?.default_sku_key ?? null,
     camera_direction: null,
@@ -51,7 +53,7 @@ export function updateProductModelColor(config: ProductModelConfig, key: string,
 export function isProductModelConfigValid(config: ProductModelConfig | null) {
   if (!config) return true;
   const values = Object.values(config.sku_colors);
-  return values.every(isProductModelHex) && (!values.length || config.material_index !== null);
+  return values.every(isProductModelHex) && (config.version === 2 || !values.length || productModelMaterialIndices(config).length > 0);
 }
 
 function ModelSkuColor({ name, value, disabled, onChange }: { name: string; value: string; disabled: boolean; onChange: (value: string) => void }) {
@@ -135,6 +137,7 @@ export function ProductModelEditor({ model, config, colors, disabled, onChange, 
 
   const busy = disabled || uploading;
   const draft = model ? config ?? replaceProductModelConfig(null, model.id) : null;
+  const selectedMaterials = productModelMaterialIndices(draft);
   const configuredColors = colors.filter(({ key }) => isProductModelHex(draft?.sku_colors[key] || ""));
   const defaultKey = configuredColors.some(({ key }) => key === draft?.default_sku_key) ? draft!.default_sku_key! : configuredColors[0]?.key;
   return (
@@ -165,16 +168,24 @@ export function ProductModelEditor({ model, config, colors, disabled, onChange, 
       )}
       {model && draft ? (
         <FieldGroup className="product-model-config">
-          <Field>
-            <FieldLabel htmlFor={materialId}>换色材质</FieldLabel>
-            <Select value={draft.material_index === null ? "unset" : String(draft.material_index)} disabled={busy} onValueChange={(value) => onConfigChange({ ...draft, material_index: value === "unset" ? null : Number(value) })}>
-              <SelectTrigger id={materialId}><SelectValue placeholder="选择材质" /></SelectTrigger>
-              <SelectContent><SelectGroup>
-                <SelectItem value="unset">未选择</SelectItem>
-                {model.materials.map((material) => <SelectItem key={material.index} value={String(material.index)}>{material.name.trim() || "未命名材质"} · #{material.index}</SelectItem>)}
-              </SelectGroup></SelectContent>
-            </Select>
-          </Field>
+          <FieldSet className="product-model-materials" disabled={busy}>
+            <FieldLegend>换色材质</FieldLegend>
+            <div className="product-model-material-toolbar">
+              <span role="status">已选 {selectedMaterials.length} 个</span>
+              <div>
+                <Button type="button" variant="ghost" size="sm" disabled={busy || !model.materials.length || selectedMaterials.length === model.materials.length} onClick={() => onConfigChange(withProductModelMaterials(draft, model.materials.map(material => material.index)))}>全选</Button>
+                <Button type="button" variant="ghost" size="sm" disabled={busy || !selectedMaterials.length} onClick={() => onConfigChange(withProductModelMaterials(draft, []))}>清空</Button>
+              </div>
+            </div>
+            <div className="product-model-material-list">
+              {model.materials.map((material) => <Field key={material.index} orientation="horizontal" className="product-model-material-row" data-selected={selectedMaterials.includes(material.index)}>
+                <Checkbox id={`${materialId}-${material.index}`} checked={selectedMaterials.includes(material.index)} disabled={busy}
+                  onCheckedChange={(checked) => onConfigChange(withProductModelMaterials(draft, checked === true ? [...selectedMaterials, material.index] : selectedMaterials.filter(index => index !== material.index)))} />
+                <FieldLabel htmlFor={`${materialId}-${material.index}`}><span>{material.name.trim() || "未命名材质"}</span><span className="product-model-material-index">#{material.index}</span></FieldLabel>
+              </Field>)}
+            </div>
+            {!model.materials.length ? <span className="product-model-material-empty">此模型没有可选材质</span> : null}
+          </FieldSet>
           {colors.map(({ key, name }) => <ModelSkuColor key={key} name={name} value={draft.sku_colors[key] ?? ""} disabled={busy} onChange={(value) => onConfigChange(updateProductModelColor(draft, key, value, colors))} />)}
           <Field>
             <FieldLabel htmlFor={defaultId}>默认颜色</FieldLabel>
@@ -183,7 +194,7 @@ export function ProductModelEditor({ model, config, colors, disabled, onChange, 
               <SelectContent><SelectGroup>{configuredColors.map(({ key, name }) => <SelectItem key={key} value={key}>{name}</SelectItem>)}</SelectGroup></SelectContent>
             </Select>
           </Field>
-          {Object.keys(draft.sku_colors).length > 0 && draft.material_index === null ? <div className="form-error" role="alert">请选择换色材质</div> : null}
+          {draft.version === 1 && Object.keys(draft.sku_colors).length > 0 && !selectedMaterials.length ? <div className="form-error" role="alert">请选择至少一个换色材质</div> : null}
         </FieldGroup>
       ) : null}
       {uploading ? (

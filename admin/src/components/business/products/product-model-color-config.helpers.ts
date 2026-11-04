@@ -17,12 +17,13 @@ export function createModelColorController(root: Object3D, associations: Map<obj
     }
   });
   return {
-    apply(index: number | null, hex?: string) {
+    apply(index: number | readonly number[] | null, hex?: string) {
       entries.forEach(({ material, original }) => material.color.copy(original));
       if (index === null || !hex || !/^#[\da-f]{6}$/i.test(hex)) return false;
+      const selected = new Set(typeof index === "number" ? [index] : index);
       let matched = false;
       entries.forEach((entry) => {
-        if (entry.index !== index) return;
+        if (!selected.has(entry.index)) return;
         entry.material.color.set(hex);
         matched = true;
       });

@@ -95,7 +95,8 @@ class ModelCursor:
             if state["bindings"].get(spu) != asset and state["configs"].get(spu):
                 import json
                 config = json.loads(state["configs"][spu])
-                config.update(asset_id=asset, material_index=None, camera_direction=None, default_pose="open")
+                config.update(asset_id=asset, camera_direction=None, default_pose="open")
+                config["material_indices" if config["version"] == 2 else "material_index"] = [] if config["version"] == 2 else None
                 state["configs"][spu] = json.dumps(config)
             state["bindings"][spu] = asset
         elif sql.startswith("DELETE FROM product_model_binding"):

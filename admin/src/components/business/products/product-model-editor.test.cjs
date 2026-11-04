@@ -28,14 +28,16 @@ function functions(file, names, context = {}) {
 }
 
 const editorFunctions = ['isProductModelHex', 'reconcileProductModelConfig', 'replaceProductModelConfig', 'updateProductModelColor', 'isProductModelConfigValid'];
-const editor = () => functions('product-model-editor.tsx', editorFunctions);
+const selection = () => functions('product-model-material-selection.ts', ['productModelMaterialIndices', 'withProductModelMaterials']);
+const editor = () => functions('product-model-editor.tsx', editorFunctions, selection());
 const config = (patch = {}) => ({ version: 1, asset_id: 9, material_index: 3, sku_colors: { '10': '#AABBCC', new_1: '#123456' }, default_sku_key: '10', camera_direction: [1, 0, 0], default_pose: 'open', ...patch });
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 test('model replacement retains SKU colors but resets asset-specific calibration and target', () => {
   const original = config();
   const next = editor().replaceProductModelConfig(original, 22);
-  assert.deepEqual(plain(next), { ...original, asset_id: 22, material_index: null, camera_direction: null });
+  const { material_index, ...common } = original;
+  assert.deepEqual(plain(next), { ...common, version: 2, asset_id: 22, material_indices: [], camera_direction: null });
   assert.notEqual(next.sku_colors, original.sku_colors);
   assert.deepEqual(plain(editor().replaceProductModelConfig(null, 22).sku_colors), {});
 });
@@ -87,7 +89,7 @@ test('finishing an upload preserves the latest SKU draft rather than the upload-
   });
   await upload({ name: 'replacement.glb', size: 1024 });
   assert.deepEqual(plain(emitted.sku_colors), { '10': '#12' });
-  assert.equal(emitted.material_index, null);
+  assert.deepEqual(plain(emitted.material_indices), []);
 });
 
 test('HEX validation accepts only complete six-digit colors, with no color guessing', () => {
@@ -147,10 +149,10 @@ test('save rejects incomplete HEX before calling the product API', async () => {
 });
 
 function renderEditor(props) {
-  const context = { require, MAX_MODEL_BYTES: 50 * 1024 * 1024, useEffect() {}, useState: (value) => [value, () => {}], useRef: (value) => ({ current: value }) };
+  const context = { require, ...selection(), MAX_MODEL_BYTES: 50 * 1024 * 1024, useEffect() {}, useState: (value) => [value, () => {}], useRef: (value) => ({ current: value }) };
   let id = 0;
   context.useId = () => `field-${id++}`;
-  for (const name of ['Box', 'Eye', 'Loader2', 'Pipette', 'Trash2', 'Upload', 'X', 'Badge', 'Button', 'Empty', 'EmptyContent', 'EmptyHeader', 'EmptyTitle', 'Field', 'FieldGroup', 'FieldLabel', 'Input', 'Select', 'SelectContent', 'SelectGroup', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Suspense', 'ProductModelPreview']) context[name] = name;
+  for (const name of ['Checkbox', 'FieldSet', 'FieldLegend', 'Box', 'Eye', 'Loader2', 'Pipette', 'Trash2', 'Upload', 'X', 'Badge', 'Button', 'Empty', 'EmptyContent', 'EmptyHeader', 'EmptyTitle', 'Field', 'FieldGroup', 'FieldLabel', 'Input', 'Select', 'SelectContent', 'SelectGroup', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Suspense', 'ProductModelPreview']) context[name] = name;
   const loaded = functions('product-model-editor.tsx', [...editorFunctions, 'ModelSkuColor', 'ProductModelEditor'], context);
   const tree = loaded.ProductModelEditor(props);
   const nodes = [];
@@ -172,21 +174,47 @@ test('editor controls keep original material indices and expose associated selec
     onChange() {}, onUploaded() {}, onBusyChange() {}, onConfigChange() {},
   });
   const labels = nodes.filter((node) => node.type === 'FieldLabel');
-  for (const name of ['换色材质', '默认颜色']) {
+  for (const name of ['默认颜色']) {
     const label = labels.find((node) => node.props.children === name);
     assert.ok(label?.props.htmlFor);
     assert.ok(nodes.some((node) => node.type === 'SelectTrigger' && node.props.id === label.props.htmlFor));
   }
   const options = nodes.filter((node) => node.type === 'SelectItem');
   for (const index of [4, 7, 12]) {
-    const option = options.find((node) => node.props.value === String(index));
+    const option = nodes.find((node) => node.type === 'Checkbox' && node.props.id.endsWith(`-${index}`));
     assert.ok(option);
-    assert.ok(JSON.stringify(option.props.children).includes(String(index)));
+    assert.ok(labels.some(label => label.props.htmlFor === option.props.id));
   }
   assert.equal(options.filter((node) => node.props.value === 'new_2').length, 0);
   assert.equal(nodes.find((node) => node.props?.['aria-label'] === '红色 HEX 色值').props.value, '#AABBCC');
   assert.ok(nodes.find((node) => node.type === 'Button' && node.props['aria-label'] === '红色模型颜色'));
   assert.equal(nodes.find((node) => node.props?.['aria-label'] === 'Unset HEX 色值').props.value, '');
+});
+
+test('multi-select stages selection, restores legacy targets and permits clearing without deleting colors', () => {
+  let emitted;
+  const original = config({material_index:4});
+  const props = {model:{id:9,file_name:'box.glb',byte_size:1024,animation_count:0,materials:[{index:4,name:'Body'},{index:7,name:'Body'}]},
+    config:original,colors:[],disabled:false,onConfigChange:value=>{emitted=value;},onChange(){},onUploaded(){},onBusyChange(){}};
+  let nodes = renderEditor(props);
+  assert.equal(nodes.find(node=>node.type==='Checkbox' && node.props.id.endsWith('-4')).props.checked,true);
+  nodes.find(node=>node.type==='Checkbox' && node.props.id.endsWith('-7')).props.onCheckedChange(true);
+  assert.deepEqual(plain(emitted.material_indices),[4,7]);
+  assert.equal(emitted.version,2);
+  assert.equal(Object.hasOwn(emitted,'material_index'),false);
+  assert.deepEqual(plain(emitted.camera_direction),original.camera_direction);
+  nodes = renderEditor({...props,config:emitted});
+  nodes.find(node=>node.type==='Checkbox' && node.props.id.endsWith('-4')).props.onCheckedChange(false);
+  assert.deepEqual(plain(emitted.material_indices),[7]);
+  nodes = renderEditor({...props,config:emitted});
+  nodes.find(node=>node.type==='Button' && node.props.children==='全选').props.onClick();
+  assert.deepEqual(plain(emitted.material_indices),[4,7]);
+  nodes = renderEditor({...props,config:emitted});
+  nodes.find(node=>node.type==='Button' && node.props.children==='清空').props.onClick();
+  assert.deepEqual(plain(emitted.material_indices),[]);
+  assert.equal(editor().isProductModelConfigValid(emitted),true);
+  assert.deepEqual(plain(emitted.sku_colors),original.sku_colors);
+  assert.equal(original.material_index,4);
 });
 
 test('typing incomplete HEX emits the partial draft and unbinding clears config', () => {

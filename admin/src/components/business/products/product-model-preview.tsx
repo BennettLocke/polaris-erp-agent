@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import type { BoxAnimationState } from "./product-model-preview.helpers";
 import type { ProductModelConfig } from "@/types";
 import "./product-model-preview.css";
+import { productModelMaterialIndices } from "./product-model-material-selection";
 
 export interface ProductModelPreviewProps {
   open: boolean;
@@ -34,7 +35,7 @@ export function ProductModelPreview({ open, onOpenChange, model, config, colors,
 
 export default ProductModelPreview;
 
-type ViewerCommands = { reset: () => void; toggle: () => void; seek: (openness: number) => void; color: (index: number | null, hex?: string) => void; direction: () => [number, number, number] };
+type ViewerCommands = { reset: () => void; toggle: () => void; seek: (openness: number) => void; color: (indices: number[], hex?: string) => void; direction: () => [number, number, number] };
 
 function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<ProductModelPreviewProps, "open" | "onOpenChange" | "model"> & { model: NonNullable<ProductModelPreviewProps["model"]> }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -51,7 +52,8 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
   const selectedSku = configuredColors.some((color) => color.key === activeSku) ? activeSku : configuredColors.some((color) => color.key === config?.default_sku_key) ? config!.default_sku_key : configuredColors[0]?.key ?? null;
   const selectedHex = selectedSku ? config?.sku_colors[selectedSku] : undefined;
   const directionKey = config?.camera_direction?.join(",") || "";
-  useEffect(() => { commands.current?.color(config?.material_index ?? null, selectedHex); }, [config?.material_index, selectedHex, phase]);
+  const materialKey = productModelMaterialIndices(config).join(",");
+  useEffect(() => { commands.current?.color(productModelMaterialIndices(configRef.current), selectedHex); }, [materialKey, selectedHex, phase]);
   useEffect(() => { commands.current?.reset(); }, [directionKey]);
 
   useEffect(() => {
@@ -247,7 +249,7 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
       };
       const initialConfig = configRef.current;
       const initialKey = initialConfig?.default_sku_key || Object.keys(initialConfig?.sku_colors || {})[0];
-      modelColors.apply(initialConfig?.material_index ?? null, initialConfig?.sku_colors[initialKey!]);
+      modelColors.apply(productModelMaterialIndices(initialConfig), initialConfig?.sku_colors[initialKey!]);
 
       function onKeyDown(event: KeyboardEvent) {
         if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -299,7 +301,7 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
   function calibrate(direction: [number, number, number] | null) {
     if (!onConfigChange) return;
     if (!config && !model.id) return;
-    const base = config || { version: 1 as const, asset_id: model.id!, material_index: null, sku_colors: {}, default_sku_key: null, camera_direction: null, default_pose: "open" as const };
+    const base = config || { version: 2 as const, asset_id: model.id!, material_indices: [], sku_colors: {}, default_sku_key: null, camera_direction: null, default_pose: "open" as const };
     onConfigChange({ ...base, camera_direction: direction });
   }
 
@@ -314,7 +316,7 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
             <Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}><RefreshCw data-icon="inline-start" />重试</Button>
           </div> : null}
         </div>
-        {configuredColors.length > 0 && config?.material_index !== null ? <div className="product-model-preview-colors" role="group" aria-label="模型颜色">
+        {configuredColors.length > 0 && productModelMaterialIndices(config).length > 0 ? <div className="product-model-preview-colors" role="group" aria-label="模型颜色">
           {configuredColors.map((color) => <button key={color.key} type="button" disabled={phase !== "ready"} aria-pressed={selectedSku === color.key}
             onClick={() => setActiveSku(color.key)} title={`${color.name} ${config!.sku_colors[color.key]}`}>
             <span style={{ backgroundColor: config!.sku_colors[color.key] }} aria-hidden="true" />{color.name}

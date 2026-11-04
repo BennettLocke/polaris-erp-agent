@@ -15,7 +15,7 @@
 - `DELETE /api/product/models/:id/pending` claims an uploader's never-bound asset for cleanup. A committed deletion tombstone prevents concurrent binding. Cleanup retries remain allowed if the OSS delete failed.
 - Upload and pending cleanup require the existing product-maintenance (`设置`) and image-upload (`图片上传`) permissions. OSS keys and URLs are generated on the server; no arbitrary URL can be submitted as a binding.
 
-### Binding Color Config Version 1
+### Binding Color Config Versions 1 and 2
 
 `product_model_binding.model_config` is nullable JSON. It belongs to the binding,
 not the asset, and contains exactly this wire shape:
@@ -31,6 +31,20 @@ model_config: {
   default_pose: 'open'
 } | null
 ```
+
+Version 1 remains readable and accepted. New material selections use version 2:
+the same fields, but `version: 2` and `material_indices: number[]` replace
+`version: 1` and `material_index`. The array contains unique original GLB material
+indices, not runtime IDs. No database migration or historical rewrite is needed.
+
+The editor exposes square checkboxes, full-row selection, selected count,
+select-all and clear. All selected materials share the current SKU HEX.
+Deselection restores original colors without changing maps, physical properties,
+animation or camera state. Empty selections can be saved while retaining SKU
+HEX values; this disables recoloring until materials are selected again.
+Selection edits are staged until saving the product; cancel preserves the saved
+configuration. Replacing a model clears all selected indices and the calibrated
+view while retaining SKU colors; unbinding still clears the whole config.
 
 - Submit config with the normal product save payload. `sku_colors` keys and a
   non-null `default_sku_key` reference that payload's `base` keys, such as `"123"`
