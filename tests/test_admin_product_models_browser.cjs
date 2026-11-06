@@ -122,6 +122,7 @@ async function readyPreview(page) {
 
     await editor(page);
     await page.getByRole('button', { name: '解除绑定', exact: true }).click();
+    await page.getByRole('button', { name: '确认解除', exact: true }).click();
     await page.getByRole('button', { name: '取消', exact: true }).click();
     let detail = await (await context.request.get(`${url}/api/product/${product.id}`)).json();
     assert.equal(detail.data.model.id, asset.id, 'cancelled unbind does not affect the saved model');

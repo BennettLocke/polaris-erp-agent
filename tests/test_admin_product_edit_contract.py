@@ -40,8 +40,8 @@ class AdminProductEditContractTest(unittest.TestCase):
         self.assertIn("async function afterProductSaved(context?: ProductSaveContext)", page_source)
         self.assertIn("if (context?.created && context.title)", page_source)
         self.assertIn("setKeyword(context.title);", page_source)
-        self.assertIn('setListedState("");', page_source)
-        self.assertIn('await loadProducts(1, context.title, "", "", "", "", "");', page_source)
+        self.assertIn('setListedState("unlisted");', page_source)
+        self.assertIn('await loadProducts(1, context.title, "", "", "unlisted", "", "");', page_source)
 
     def test_react_product_editor_uses_product_service_contract(self):
         api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")

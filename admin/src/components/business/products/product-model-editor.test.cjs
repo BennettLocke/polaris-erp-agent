@@ -152,7 +152,7 @@ function renderEditor(props) {
   const context = { require, ...selection(), MAX_MODEL_BYTES: 50 * 1024 * 1024, useEffect() {}, useState: (value) => [value, () => {}], useRef: (value) => ({ current: value }) };
   let id = 0;
   context.useId = () => `field-${id++}`;
-  for (const name of ['Checkbox', 'FieldSet', 'FieldLegend', 'Box', 'Eye', 'Loader2', 'Pipette', 'Trash2', 'Upload', 'X', 'Badge', 'Button', 'Empty', 'EmptyContent', 'EmptyHeader', 'EmptyTitle', 'Field', 'FieldGroup', 'FieldLabel', 'Input', 'Select', 'SelectContent', 'SelectGroup', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Suspense', 'ProductModelPreview']) context[name] = name;
+  for (const name of ['AlertDialog','AlertDialogContent','AlertDialogHeader','AlertDialogTitle','AlertDialogDescription','AlertDialogFooter','AlertDialogCancel','AlertDialogAction','Skeleton', 'Checkbox', 'FieldSet', 'FieldLegend', 'Box', 'Eye', 'Loader2', 'Pipette', 'Trash2', 'Upload', 'X', 'Badge', 'Button', 'Empty', 'EmptyContent', 'EmptyHeader', 'EmptyTitle', 'Field', 'FieldGroup', 'FieldLabel', 'Input', 'Select', 'SelectContent', 'SelectGroup', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Suspense', 'ProductModelPreview']) context[name] = name;
   const loaded = functions('product-model-editor.tsx', [...editorFunctions, 'ModelSkuColor', 'ProductModelEditor'], context);
   const tree = loaded.ProductModelEditor(props);
   const nodes = [];
@@ -229,8 +229,16 @@ test('typing incomplete HEX emits the partial draft and unbinding clears config'
   assert.equal(editor().isProductModelConfigValid(draft), false);
   const unbind = nodes.find((node) => node.type === 'Button' && JSON.stringify(node.props.children).includes('解除绑定'));
   unbind.props.onClick();
+  assert.equal(model, undefined, 'clicking unlink must first ask for confirmation');
+  nodes.find(node=>node.type==='AlertDialogAction').props.onClick();
   assert.equal(model, null);
   assert.equal(draft, null);
+});
+
+test('unloaded model metadata shows skeletons rather than claiming no model is bound', () => {
+  const nodes = renderEditor({model:null,config:null,colors:[],loading:true,disabled:true,onChange(){},onConfigChange(){},onUploaded(){},onBusyChange(){}});
+  assert.ok(nodes.some(node=>node.props?.['aria-label']==='正在加载模型资料'));
+  assert.equal(nodes.some(node=>node.type==='EmptyTitle'),false);
 });
 
 test('applying a different product resets config draft, dirty flag and temporary SKU identities', () => {

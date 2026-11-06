@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS product_model_asset (
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL,
     deleted_at DATETIME NULL,
+    storage_deleted_at DATETIME NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uk_product_model_asset_oss_key (oss_key),
     KEY idx_product_model_asset_owner (uploaded_by, deleted_at),

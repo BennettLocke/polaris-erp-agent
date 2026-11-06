@@ -84,7 +84,12 @@ class ProductService(BusinessService):
 
     def save(self, payload: dict, *, operator_user_id: Any = None) -> dict:
         if "model_asset_id" in payload or "model_config" in payload:
-            return self.db.save_product(payload, operator_user_id=operator_user_id)
+            result = self.db.save_product(payload, operator_user_id=operator_user_id)
+            cleanup = (result.get("data") or {}).get("model_cleanup")
+            if result.get("code") == 0 and cleanup and cleanup.get("asset_ids"):
+                from .product_model_cleanup import cleanup_product_model_assets
+                result["data"]["model_cleanup"] = cleanup_product_model_assets(self.db, cleanup["asset_ids"])
+            return result
         return self.db.save_product(payload)
 
     def record_model_asset(self, metadata: dict, *, operator_user_id: Any) -> dict:

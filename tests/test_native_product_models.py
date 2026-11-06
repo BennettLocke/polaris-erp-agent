@@ -5,7 +5,9 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+import pymysql
 
 from src.engine.exceptions import DBError
 from src.engine.native_db import NativeDBClient
@@ -60,11 +62,16 @@ class ModelCursor:
             columns = sql.split("(", 1)[1].split(")", 1)[0].replace(" ", "").split(",")
             asset_id = max(state["assets"], default=0) + 1
             row = dict(zip(columns, params))
-            row.update(id=asset_id, origin_spu_id=None, deleted_at=None)
+            row.update(id=asset_id, origin_spu_id=None, deleted_at=None, storage_deleted_at=None)
             state["assets"][asset_id] = row
             self.lastrowid = asset_id
         elif "FROM product_model_asset" in sql:
-            if "JOIN product_model_binding" in sql:
+            if "origin_spu_id=%s AND deleted_at IS NULL" in sql:
+                self.rows = [copy.deepcopy(row) for _, row in sorted(state["assets"].items())
+                             if (row["origin_spu_id"] == params[0] and row["deleted_at"] is None)
+                             or row["id"] == params[1]]
+                return len(self.rows)
+            elif "JOIN product_model_binding" in sql:
                 asset_id = state["bindings"].get(params[0])
             else:
                 asset_id = params[0]
@@ -83,9 +90,16 @@ class ModelCursor:
         elif sql.startswith("UPDATE product_model_binding SET model_config="):
             state["configs"][params[-1]] = params[0]
         elif sql.startswith("UPDATE product_model_asset"):
-            row = state["assets"][params[-1]]
+            row = state["assets"].get(params[-1])
+            if not row or ("SET storage_deleted_at=" in sql and
+                           (row["deleted_at"] is None or row["storage_deleted_at"] is not None
+                            or row["origin_spu_id"] is None or row["id"] in state["bindings"].values())):
+                self.rowcount = 0
+                return 0
             if "SET origin_spu_id=" in sql:
                 row["origin_spu_id"], row["updated_at"] = params[:2]
+            elif "SET storage_deleted_at=" in sql:
+                row["storage_deleted_at"], row["updated_at"] = params[:2]
             else:
                 row["deleted_at"], row["updated_at"] = params[:2]
         elif sql.startswith("INSERT INTO product_model_binding"):
@@ -100,12 +114,13 @@ class ModelCursor:
                 state["configs"][spu] = json.dumps(config)
             state["bindings"][spu] = asset
         elif sql.startswith("DELETE FROM product_model_binding"):
+            self.rowcount = sum(spu_id in state["bindings"] for spu_id in params)
             for spu_id in params:
                 state["bindings"].pop(spu_id, None)
                 state["configs"].pop(spu_id, None)
         elif sql.startswith("SELECT id FROM product_spu"):
             self.rows = [{"id": spu_id} for spu_id in sorted(params)
-                         if spu_id in state["spus"] and spu_id not in state["deleted_spus"]]
+                         if spu_id in state["spus"] and ("deleted_at IS NULL" not in sql or spu_id not in state["deleted_spus"])]
         elif sql.startswith("SELECT id FROM product_sku WHERE spu_id IN"):
             self.rows = [{"id": sku} for sku, spu in state["skus"].items() if spu in params]
         elif sql.startswith("SELECT id FROM product_sku WHERE spu_id="):
@@ -131,6 +146,8 @@ class ModelCursor:
                 state["skus"][self.lastrowid] = params[0]
         else:
             raise AssertionError(f"unexpected SQL: {sql}")
+        if sql.startswith("SELECT"):
+            self.rowcount = len(self.rows)
         return self.rowcount
 
     def fetchone(self):
@@ -183,7 +200,14 @@ class LockingModelCursor(ModelCursor):
             for spu_id in sorted(params):
                 self.connection.acquire(("spu", spu_id))
         elif "FROM product_model_asset" in normalized and "FOR UPDATE" in normalized:
-            self.connection.acquire(("asset", params[0]))
+            if "origin_spu_id=%s AND deleted_at IS NULL" in normalized:
+                rows = self.connection.state["assets"].values()
+                for asset_id in sorted(row["id"] for row in rows
+                                       if (row["origin_spu_id"] == params[0] and row["deleted_at"] is None)
+                                       or row["id"] == params[1]):
+                    self.connection.acquire(("asset", asset_id))
+            else:
+                self.connection.acquire(("asset", params[0]))
         return super().execute(sql, params)
 
 
@@ -261,6 +285,113 @@ class NativeProductModelsTest(unittest.TestCase):
         self.assertIn("FROM product_model_asset", locks[1])
         self.assertFalse(any("FROM product_model_binding" in sql for sql in locks))
 
+    def test_binding_asset_locks_are_sorted_primary_point_reads_only(self):
+        incoming, old = self.record(), self.record()
+        self.save(old["id"])
+        self.connection.statements.clear()
+        self.save(incoming["id"])
+        locks = [(sql, params) for sql, params in self.connection.statements
+                 if "FROM product_model_asset" in sql and "FOR UPDATE" in sql]
+        self.assertEqual([params for _, params in locks], [(incoming["id"],), (old["id"],)])
+        for sql, _ in locks:
+            self.assertIn("WHERE id=%s FOR UPDATE", sql)
+
+    def test_first_binding_uses_plain_insert_not_upsert(self):
+        asset = self.record()
+        self.save(asset["id"])
+        insert = next(sql for sql, _ in self.connection.statements
+                      if sql.startswith("INSERT INTO product_model_binding"))
+        self.assertNotIn("ON DUPLICATE KEY", insert)
+
+    def test_stale_missing_binding_unbind_rolls_back_and_retries_whole_save(self):
+        asset = self.record()
+        self.save(asset["id"])
+        original = ModelCursor.execute
+        stale_reads = []
+
+        def stale_once(cursor, sql, params=()):
+            result = original(cursor, sql, params)
+            if ("SELECT model_asset_id FROM product_model_binding WHERE spu_id=%s" == " ".join(sql.split())
+                    and not stale_reads):
+                stale_reads.append(True)
+                cursor.rows = []
+            return result
+
+        with patch.object(ModelCursor, "execute", stale_once):
+            result = self.save(None)
+        self.assertEqual(self.connection.rollbacks, 1)
+        self.assertEqual(result["data"]["model_cleanup"]["asset_ids"], [asset["id"]])
+        self.assertIsNotNone(self.connection.state["assets"][asset["id"]]["deleted_at"])
+
+    def test_binding_snapshot_retries_are_bounded(self):
+        asset = self.record()
+        self.save(asset["id"])
+        before = copy.deepcopy(self.connection.state)
+        original = ModelCursor.execute
+
+        def always_stale(cursor, sql, params=()):
+            result = original(cursor, sql, params)
+            if "SELECT model_asset_id FROM product_model_binding WHERE spu_id=%s" == " ".join(sql.split()):
+                cursor.rows = []
+            return result
+
+        with patch.object(ModelCursor, "execute", always_stale):
+            with self.assertRaises(ValueError):
+                self.save(None)
+        self.assertEqual(self.connection.rollbacks, 3)
+        self.assertEqual(self.connection.state, before)
+
+    def test_first_binding_duplicate_retries_after_rolling_back_origin_claim(self):
+        asset = self.record()
+        original = ModelCursor.execute
+        inserts = []
+
+        def conflict_once(cursor, sql, params=()):
+            if sql.strip().startswith("INSERT INTO product_model_binding"):
+                inserts.append(True)
+                if len(inserts) == 1:
+                    raise pymysql.IntegrityError(1062, "simulated concurrent first binding")
+            return original(cursor, sql, params)
+
+        with patch.object(ModelCursor, "execute", conflict_once):
+            self.save(asset["id"])
+        self.assertEqual(len(inserts), 2)
+        self.assertEqual(self.connection.rollbacks, 1)
+        self.assertEqual(self.connection.state["bindings"], {10: asset["id"]})
+
+    def test_commit_failure_is_not_retried_and_never_runs_storage_cleanup(self):
+        from src.services.business.products import ProductService
+        asset = self.record()
+        self.save(asset["id"])
+        before = copy.deepcopy(self.connection.state)
+        with patch.object(self.connection, "commit", side_effect=RuntimeError("commit failed")) as commit, \
+             patch("src.services.business.product_models.cleanup_model_object") as cleanup:
+            with self.assertRaisesRegex(RuntimeError, "commit failed"):
+                ProductService(self.client).save({"id": 20, "title": "Failed", "model_asset_id": None}, operator_user_id=7)
+        commit.assert_called_once()
+        cleanup.assert_not_called()
+        self.assertEqual(self.connection.rollbacks, 1)
+        self.assertEqual(self.connection.state, before)
+
+    def test_binding_insert_other_integrity_errors_are_not_retried(self):
+        asset = self.record()
+        before = copy.deepcopy(self.connection.state)
+        original = ModelCursor.execute
+        attempts = []
+
+        def invalid_insert(cursor, sql, params=()):
+            if sql.strip().startswith("INSERT INTO product_model_binding"):
+                attempts.append(True)
+                raise pymysql.IntegrityError(1452, "simulated foreign key failure")
+            return original(cursor, sql, params)
+
+        with patch.object(ModelCursor, "execute", invalid_insert):
+            with self.assertRaises(pymysql.IntegrityError):
+                self.save(asset["id"])
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(self.connection.rollbacks, 1)
+        self.assertEqual(self.connection.state, before)
+
     def test_deleted_spu_cannot_be_bound_even_if_sku_resolution_is_stale(self):
         asset = self.record()
         self.connection.state["deleted_spus"].add(10)
@@ -334,25 +465,31 @@ class NativeProductModelsTest(unittest.TestCase):
         self.assertEqual(self.connection.state["assets"][second["id"]]["origin_spu_id"], 10)
         self.assertEqual((first_conn.rollbacks, second_conn.rollbacks), (0, 0))
 
-    def test_same_spu_editor_can_rebind_but_origin_is_never_rewritten(self):
+    def test_same_spu_editor_can_keep_binding_but_cannot_rebind_tombstone(self):
         asset = self.record()
         self.save(asset["id"])
         origin_writes = sum("SET origin_spu_id=" in sql for sql, _ in self.connection.statements)
         self.save(asset["id"], actor=99)
         self.save(None, actor=99)
-        self.save(asset["id"], actor=99)
-        self.assertEqual(self.connection.state["bindings"], {10: asset["id"]})
+        with self.assertRaisesRegex(ValueError, "已删除"):
+            self.save(asset["id"], actor=99)
+        self.assertEqual(self.connection.state["bindings"], {})
         self.assertEqual(sum("SET origin_spu_id=" in sql for sql, _ in self.connection.statements), origin_writes)
 
-    def test_omitted_keeps_binding_and_null_unbind_retains_origin(self):
+    def test_omitted_keeps_binding_and_null_unbind_tombstones_old_asset(self):
         asset = self.record()
         self.save(asset["id"])
         self.client.save_product({"id": 20, "title": "Legacy"})
         self.assertEqual(self.connection.state["bindings"], {10: asset["id"]})
-        self.save(None)
+        result = self.save(None)
         self.assertEqual(self.connection.state["bindings"], {})
         self.assertIsNone(self.client.product_model_for_spu(10))
-        self.assertEqual(self.client.product_model_asset(asset["id"])["origin_spu_id"], 10)
+        self.assertIsNone(self.client.product_model_asset(asset["id"]))
+        old = self.connection.state["assets"][asset["id"]]
+        self.assertEqual(old["origin_spu_id"], 10)
+        self.assertIsNotNone(old["deleted_at"])
+        self.assertIsNone(old["storage_deleted_at"])
+        self.assertEqual(result["data"]["model_cleanup"], {"status": "pending", "asset_ids": [asset["id"]]})
 
     def test_cross_spu_is_rejected_even_after_unbinding_and_rolls_back_product(self):
         asset = self.record()
@@ -404,14 +541,69 @@ class NativeProductModelsTest(unittest.TestCase):
         self.assertEqual(self.connection.state, before)
         self.assertEqual(self.connection.rollbacks, 1)
 
-    def test_replacing_model_keeps_old_asset_origin(self):
+    def test_replacing_model_tombstones_only_old_bound_asset(self):
         first = self.record()
         self.save(first["id"])
         self.metadata["oss_key"] = "product-models/second.glb"
         second = self.record()
-        self.save(second["id"])
+        history = self.record()
+        self.connection.state["assets"][history["id"]]["origin_spu_id"] = 10
+        result = self.save(second["id"])
         self.assertEqual(self.connection.state["bindings"], {10: second["id"]})
-        self.assertEqual(self.client.product_model_asset(first["id"])["origin_spu_id"], 10)
+        self.assertIsNone(self.client.product_model_asset(first["id"]))
+        self.assertEqual(self.connection.state["assets"][first["id"]]["origin_spu_id"], 10)
+        self.assertIsNone(self.connection.state["assets"][history["id"]]["deleted_at"])
+        self.assertEqual(result["data"]["model_cleanup"]["asset_ids"], [first["id"]])
+
+    def test_failed_unbind_rolls_back_old_tombstone_and_binding(self):
+        asset = self.record()
+        self.save(asset["id"])
+        before = copy.deepcopy(self.connection.state)
+        self.connection.fail_sku_write = True
+        with self.assertRaisesRegex(RuntimeError, "SKU write"):
+            self.save(None)
+        self.assertEqual(self.connection.state, before)
+
+    def test_unchanged_binding_and_empty_unbind_have_no_cleanup(self):
+        asset = self.record()
+        self.save(asset["id"])
+        self.assertEqual(self.save(asset["id"])["data"]["model_cleanup"],
+                         {"status": "not_required", "asset_ids": []})
+        self.save(None)
+        self.assertEqual(self.save(None)["data"]["model_cleanup"],
+                         {"status": "not_required", "asset_ids": []})
+
+    def test_service_cleanup_runs_after_commit_and_failure_is_not_save_failure(self):
+        from src.services.business.products import ProductService
+        asset = self.record()
+        self.connection.state["assets"][asset["id"]]["oss_key"] = "product_models/20261104/" + "a" * 32 + ".glb"
+        self.save(asset["id"])
+        commits = self.connection.commits
+
+        def unavailable(_path):
+            self.assertGreater(self.connection.commits, commits)
+            self.assertEqual(self.connection.state["bindings"], {})
+            self.assertIsNotNone(self.connection.state["assets"][asset["id"]]["deleted_at"])
+            raise OSError("network unavailable")
+
+        with patch("src.services.business.product_models.cleanup_model_object", side_effect=unavailable) as cleanup:
+            result = ProductService(self.client).save({"id": 20, "title": "Saved", "model_asset_id": None}, operator_user_id=7)
+        self.assertEqual(result["code"], 0)
+        self.assertEqual(result["data"]["model_cleanup"]["status"], "pending")
+        self.assertTrue(result["data"]["model_cleanup"]["warning"])
+        cleanup.assert_called_once()
+
+    def test_service_cleanup_success_marks_storage_once_without_images(self):
+        from src.services.business.products import ProductService
+        asset = self.record()
+        path = "product_models/20261104/" + "a" * 32 + ".glb"
+        self.connection.state["assets"][asset["id"]]["oss_key"] = path
+        self.save(asset["id"])
+        with patch("src.services.business.product_models.cleanup_model_object", return_value=True) as cleanup:
+            result = ProductService(self.client).save({"id": 20, "title": "Saved", "model_asset_id": None}, operator_user_id=7)
+        self.assertEqual(result["data"]["model_cleanup"], {"status": "deleted", "asset_ids": [asset["id"]]})
+        cleanup.assert_called_once_with(path)
+        self.assertIsNotNone(self.connection.state["assets"][asset["id"]]["storage_deleted_at"])
 
     def test_failed_replacement_preserves_old_binding_and_new_asset_staging(self):
         first = self.record()
@@ -504,7 +696,7 @@ class NativeProductModelsTest(unittest.TestCase):
         self.save(None)
         with self.assertRaises(ValueError):
             self.client.delete_pending_product_model_asset(asset["id"], 7)
-        self.assertIsNone(self.client.product_model_asset(asset["id"])["deleted_at"])
+        self.assertIsNotNone(self.connection.state["assets"][asset["id"]]["deleted_at"])
 
     def test_product_info_has_model_but_search_has_no_model_queries(self):
         row = {"id": 20, "spu_id": 10}

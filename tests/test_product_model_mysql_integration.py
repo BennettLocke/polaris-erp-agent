@@ -7,6 +7,7 @@ import threading
 import unittest
 import uuid
 from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import pymysql
@@ -18,6 +19,7 @@ from src.services.business.products import ProductService
 from src.channels import http_api
 from tests.test_product_models import document, glb
 from scripts.migrate_product_model_config import migrate
+from scripts.migrate_product_model_cleanup import migrate as migrate_cleanup
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,6 +49,7 @@ class ProductModelMysqlIntegrationTest(unittest.TestCase):
                 for sql in split_sql((ROOT / 'database/schema' / filename).read_text(encoding='utf-8')):
                     cursor.execute(sql)
             migrate(cursor)
+            migrate_cleanup(cursor)
             cursor.execute("INSERT IGNORE INTO product_unit (id,name,code,unit_type,created_at,updated_at) VALUES (1,'套','set','sale',NOW(),NOW())")
             cursor.execute("INSERT IGNORE INTO product_category (id,name,product_type,created_at,updated_at) VALUES (1,'测试礼盒','gift_box',NOW(),NOW())")
 
@@ -290,12 +293,268 @@ class ProductModelMysqlIntegrationTest(unittest.TestCase):
         second = self.upload()
         self.assertEqual(self.edit(product, model_asset_id=second['id']).status_code, 200)
         self.assertEqual(self.db.product_model_for_spu(product['spu_id'])['id'], second['id'])
-        self.assertIsNotNone(self.db.product_model_asset(first['id']))
+        self.assertIsNone(self.db.product_model_asset(first['id']))
         self.assertEqual(self.edit(product, model_asset_id=None).status_code, 200)
         other = self.create()
         response = self.edit(other, title='must roll back', model_asset_id=first['id'])
         self.assertEqual(response.status_code, 400)
         self.assertEqual(self.db.query('SELECT title FROM product_spu WHERE id=%s', (other['spu_id'],))[0]['title'], '模型集成测试')
+
+    def test_unbind_cleanup_failure_is_saved_and_durable_retry_marks_success(self):
+        from src.services.business.product_model_cleanup import retry_product_model_cleanup
+        asset = self.upload()
+        product = self.create(asset)
+        self.cleanup.return_value = False
+        response = self.edit(product, title='Saved despite OSS failure', model_asset_id=None)
+        self.assertEqual(response.status_code, 200, response.get_json())
+        result = response.get_json()['data']['model_cleanup']
+        self.assertEqual(result['status'], 'pending')
+        self.assertEqual(result['pending_asset_ids'], [asset['id']])
+        row = self.db.query('SELECT * FROM product_model_asset WHERE id=%s', (asset['id'],))[0]
+        self.assertIsNotNone(row['deleted_at'])
+        self.assertIsNone(row['storage_deleted_at'])
+        self.assertEqual(self.db.query('SELECT title FROM product_spu WHERE id=%s', (product['spu_id'],))[0]['title'], 'Saved despite OSS failure')
+        self.assertIsNone(self.db.product_model_for_spu(product['spu_id']))
+        self.assertEqual(self.edit(product, model_asset_id=asset['id']).status_code, 400)
+        self.cleanup.return_value = True
+        result = retry_product_model_cleanup(self.db)
+        self.assertEqual(result['status'], 'deleted')
+        self.assertIn(asset['id'], result['asset_ids'])
+        row = self.db.query('SELECT * FROM product_model_asset WHERE id=%s', (asset['id'],))[0]
+        self.assertIsNotNone(row['storage_deleted_at'])
+        self.cleanup.reset_mock()
+        self.assertEqual(retry_product_model_cleanup(self.db)['status'], 'not_required')
+        self.cleanup.assert_not_called()
+
+    def test_failed_unbind_and_replacement_never_delete_storage_or_tombstone(self):
+        first = self.upload()
+        product = self.create(first)
+        replacement = self.upload()
+        for incoming in (None, replacement['id']):
+            before_asset = self.db.query('SELECT * FROM product_model_asset WHERE id=%s', (first['id'],))
+            before_binding = self.db.query('SELECT * FROM product_model_binding WHERE spu_id=%s', (product['spu_id'],))
+            self.cleanup.reset_mock()
+            with patch.object(self.db, '_replace_product_media', side_effect=RuntimeError('late failure')):
+                response = self.edit(product, title='must roll back', model_asset_id=incoming)
+            self.assertEqual(response.status_code, 500, response.get_json())
+            self.assertEqual(self.db.query('SELECT * FROM product_model_asset WHERE id=%s', (first['id'],)), before_asset)
+            self.assertEqual(self.db.query('SELECT * FROM product_model_binding WHERE spu_id=%s', (product['spu_id'],)), before_binding)
+            self.cleanup.assert_not_called()
+
+    def test_retry_does_not_sweep_history_live_bound_or_neverbound_tombstones(self):
+        from src.services.business.product_model_cleanup import retry_product_model_cleanup
+        current = self.upload()
+        product = self.create(current)
+        history = self.upload()
+        staged = self.upload()
+        cancelled = self.upload()
+        with self.db.cursor() as cursor:
+            cursor.execute('UPDATE product_model_asset SET origin_spu_id=%s WHERE id=%s', (product['spu_id'], history['id']))
+        self.client.delete(f"/api/product/models/{cancelled['id']}/pending")
+        before = self.db.query('SELECT * FROM product_model_asset WHERE id IN (%s,%s,%s,%s) ORDER BY id',
+                               (current['id'], history['id'], staged['id'], cancelled['id']))
+        self.cleanup.reset_mock()
+        result = retry_product_model_cleanup(self.db)
+        self.assertEqual(result['status'], 'not_required')
+        self.cleanup.assert_not_called()
+        self.assertEqual(self.db.query('SELECT * FROM product_model_asset WHERE id IN (%s,%s,%s,%s) ORDER BY id',
+                        (current['id'], history['id'], staged['id'], cancelled['id'])), before)
+
+    def test_cleanup_migration_rerun_preserves_assets_and_bindings(self):
+        asset = self.upload()
+        product = self.create(asset)
+        before_asset = self.db.query('SELECT * FROM product_model_asset WHERE id=%s', (asset['id'],))
+        before_binding = self.db.query('SELECT * FROM product_model_binding WHERE spu_id=%s', (product['spu_id'],))
+        with self.db.cursor() as cursor:
+            self.assertFalse(migrate_cleanup(cursor))
+            self.assertFalse(migrate_cleanup(cursor))
+        self.assertEqual(self.db.query('SELECT * FROM product_model_asset WHERE id=%s', (asset['id'],)), before_asset)
+        self.assertEqual(self.db.query('SELECT * FROM product_model_binding WHERE spu_id=%s', (product['spu_id'],)), before_binding)
+
+    def test_stale_repeatable_read_unbind_tombstones_current_not_old_binding(self):
+        first, replacement = self.upload(), self.upload()
+        product = self.create(first)
+        stale_db = model_test_database()
+        self.addCleanup(stale_db._get_connection().close)
+        with stale_db.cursor() as cursor:
+            cursor.execute('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+        original_resolve = stale_db.resolve_sku_id
+        committed = []
+
+        def interleave(product_id, cursor=None):
+            resolved = original_resolve(product_id, cursor=cursor)
+            if not committed:
+                cursor.execute('SELECT model_asset_id FROM product_model_binding WHERE spu_id=%s', (product['spu_id'],))
+                self.assertEqual(cursor.fetchone()['model_asset_id'], first['id'])
+                response = self.edit(product, model_asset_id=replacement['id'])
+                self.assertEqual(response.status_code, 200, response.get_json())
+                committed.append(True)
+                cursor.execute('SELECT model_asset_id FROM product_model_binding WHERE spu_id=%s', (product['spu_id'],))
+                self.assertEqual(cursor.fetchone()['model_asset_id'], first['id'])
+            return resolved
+
+        with patch.object(stale_db, 'resolve_sku_id', side_effect=interleave):
+            result = ProductService(stale_db).save({'id': product['id'], 'title': 'Unbound current model', 'model_asset_id': None}, operator_user_id=9007)
+        self.assertEqual(result['data']['model_cleanup'], {'status': 'deleted', 'asset_ids': [replacement['id']]})
+        self.assertIsNone(self.db.product_model_for_spu(product['spu_id']))
+        for asset in (first, replacement):
+            row = self.db.query('SELECT * FROM product_model_asset WHERE id=%s', (asset['id'],))[0]
+            self.assertIsNotNone(row['deleted_at'])
+            self.assertIsNotNone(row['storage_deleted_at'])
+
+    def test_stale_missing_binding_retries_first_bind_and_unbind_with_fresh_snapshot(self):
+        for operation in ('first_bind', 'unbind'):
+            with self.subTest(operation=operation):
+                first, replacement = self.upload(), self.upload()
+                product = self.create()
+                stale_db = model_test_database()
+                self.addCleanup(stale_db._get_connection().close)
+                with stale_db.cursor() as cursor:
+                    cursor.execute('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+                original_resolve = stale_db.resolve_sku_id
+                committed = []
+
+                def interleave(product_id, cursor=None):
+                    resolved = original_resolve(product_id, cursor=cursor)
+                    if not committed:
+                        cursor.execute('SELECT model_asset_id FROM product_model_binding WHERE spu_id=%s', (product['spu_id'],))
+                        self.assertIsNone(cursor.fetchone())
+                        response = self.edit(product, model_asset_id=first['id'])
+                        self.assertEqual(response.status_code, 200, response.get_json())
+                        committed.append(True)
+                        cursor.execute('SELECT model_asset_id FROM product_model_binding WHERE spu_id=%s', (product['spu_id'],))
+                        self.assertIsNone(cursor.fetchone(), 'the first attempt must still have the missing-binding RR snapshot')
+                    return resolved
+
+                self.cleanup.reset_mock()
+                with patch.object(stale_db, 'resolve_sku_id', side_effect=interleave), \
+                     patch.object(stale_db, '_save_product_model_binding', wraps=stale_db._save_product_model_binding) as binding:
+                    result = ProductService(stale_db).save({'id': product['id'], 'title': 'Fresh snapshot save',
+                        'base': {str(sku): {'spec': f'Color {i}'} for i, sku in enumerate(product['sku_ids'])},
+                        'model_asset_id': replacement['id'] if operation == 'first_bind' else None}, operator_user_id=9007)
+                self.assertEqual(binding.call_count, 2)
+                self.assertEqual(result['data']['model_cleanup'], {'status': 'deleted', 'asset_ids': [first['id']]})
+                self.cleanup.assert_called_once_with(first['oss_key'])
+                current = self.db.product_model_for_spu(product['spu_id'])
+                self.assertEqual(current['id'] if current else None, replacement['id'] if operation == 'first_bind' else None)
+                row = self.db.query('SELECT deleted_at,storage_deleted_at FROM product_model_asset WHERE id=%s', (first['id'],))[0]
+                self.assertIsNotNone(row['deleted_at'])
+                self.assertIsNotNone(row['storage_deleted_at'])
+
+    def test_concurrent_replacements_tombstone_each_detached_model_not_current(self):
+        first, second, third = self.upload(), self.upload(), self.upload()
+        product = self.create(first)
+        result_one, result_two = self.concurrent_model_saves(product, second['id'], third['id'])
+        self.assertEqual(result_one['data']['model_cleanup'], {'status': 'deleted', 'asset_ids': [first['id']]})
+        self.assertEqual(result_two['data']['model_cleanup'], {'status': 'deleted', 'asset_ids': [second['id']]})
+        self.assertEqual(self.db.product_model_for_spu(product['spu_id'])['id'], third['id'])
+        for asset in (first, second):
+            row = self.db.query('SELECT * FROM product_model_asset WHERE id=%s', (asset['id'],))[0]
+            self.assertIsNotNone(row['deleted_at'])
+            self.assertIsNotNone(row['storage_deleted_at'])
+        self.assertIsNone(self.db.product_model_asset(third['id'])['deleted_at'])
+
+    def test_concurrent_stale_rebind_cannot_resurrect_unbound_tombstone(self):
+        asset = self.upload()
+        product = self.create(asset)
+        result_one, result_two = self.concurrent_model_saves(product, None, asset['id'])
+        self.assertEqual(result_one['data']['model_cleanup']['status'], 'deleted')
+        self.assertIsInstance(result_two, ValueError)
+        self.assertIsNone(self.db.product_model_for_spu(product['spu_id']))
+        self.assertIsNone(self.db.product_model_asset(asset['id']))
+
+    def concurrent_model_saves(self, product, first_asset_id, second_asset_id):
+        first_detached = threading.Event()
+        release_first = threading.Event()
+        second_resolving = threading.Event()
+
+        def save(asset_id, first):
+            db = model_test_database()
+            try:
+                def hold_first(*_args, **_kwargs):
+                    first_detached.set()
+                    if not release_first.wait(5):
+                        raise AssertionError('test did not release first save')
+
+                original_resolve = db.resolve_sku_id
+
+                def observe_second(*args, **kwargs):
+                    value = original_resolve(*args, **kwargs)
+                    second_resolving.set()
+                    return value
+
+                with patch.object(db, '_replace_product_media', side_effect=hold_first if first else None), \
+                     patch.object(db, 'resolve_sku_id', side_effect=original_resolve if first else observe_second):
+                    try:
+                        return ProductService(db).save({'id': product['id'], 'title': 'Concurrent save',
+                            'base': {str(sku): {'spec': f'Color {index}'} for index, sku in enumerate(product['sku_ids'])},
+                            'model_asset_id': asset_id}, operator_user_id=9007)
+                    except ValueError as error:
+                        return error
+            finally:
+                db._get_connection().close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            one = pool.submit(save, first_asset_id, True)
+            try:
+                self.assertTrue(first_detached.wait(5))
+                two = pool.submit(save, second_asset_id, False)
+                self.assertTrue(second_resolving.wait(5))
+                self.assertFalse(two.done())
+            finally:
+                release_first.set()
+            return one.result(10), two.result(10)
+
+    def test_model_save_does_not_lock_unrelated_assets_uploads_or_first_bindings(self):
+        for operation in ('first_bind', 'replace', 'unbind'):
+            with self.subTest(operation=operation):
+                old, incoming, unrelated, independent = [self.upload() for _ in range(4)]
+                product = self.create(None if operation == 'first_bind' else old)
+                other_product = self.create()
+                held, release = threading.Event(), threading.Event()
+
+                def save_held():
+                    db = model_test_database()
+                    try:
+                        def hold(*_args, **_kwargs):
+                            held.set()
+                            if not release.wait(10):
+                                raise AssertionError('test did not release held save')
+                        with patch.object(db, '_replace_product_media', side_effect=hold):
+                            return db.save_product({'id': product['id'], 'title': 'Held model save',
+                                'base': {str(sku): {'spec': f'Color {i}'} for i, sku in enumerate(product['sku_ids'])},
+                                'model_asset_id': None if operation == 'unbind' else incoming['id']},
+                                operator_user_id=9007)
+                    finally:
+                        db._get_connection().close()
+
+                def unrelated_work():
+                    db = model_test_database()
+                    try:
+                        with db.cursor() as cursor:
+                            cursor.execute('SET SESSION innodb_lock_wait_timeout=1')
+                        with db.transaction() as cursor:
+                            cursor.execute('SELECT id FROM product_model_asset WHERE id=%s FOR UPDATE', (unrelated['id'],))
+                            self.assertEqual(cursor.fetchone()['id'], unrelated['id'])
+                        metadata = {**unrelated, 'oss_key': f'product_models/20261106/{uuid.uuid4().hex}.glb'}
+                        registered = db.record_product_model_asset(metadata, 9007)
+                        self.asset_ids.append(registered['id'])
+                        return db.save_product({'id': other_product['id'], 'title': 'Independent first binding',
+                            'base': {str(sku): {'spec': f'Color {i}'} for i, sku in enumerate(other_product['sku_ids'])},
+                            'model_asset_id': independent['id']}, operator_user_id=9007)
+                    finally:
+                        db._get_connection().close()
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    first = pool.submit(save_held)
+                    try:
+                        self.assertTrue(held.wait(5))
+                        second = pool.submit(unrelated_work)
+                        self.assertEqual(second.result(5)['code'], 0)
+                        self.assertFalse(first.done(), 'unrelated work must finish before the held save commits')
+                    finally:
+                        release.set()
+                    self.assertEqual(first.result(5)['code'], 0)
 
     def test_cancellation_cleanup_retry_and_late_save_failure_are_atomic(self):
         asset = self.upload()

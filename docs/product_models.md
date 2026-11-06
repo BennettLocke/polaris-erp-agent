@@ -4,6 +4,15 @@
 
 商品编辑的「3D 模型」页签维护整款商品的一个模型。该 SPU 的颜色 SKU 共用绑定，不建立跨商品模型库。上传不修改材质或颜色；绑定及颜色配置在保存商品时提交，取消编辑保留旧绑定和配置。颜色仅用于预览，不改写原始 GLB。
 
+解除绑定或更换模型在保存商品成功后删除旧 GLB 的 OSS 文件；事务失败或取消编辑不删除文件。
+删除请求先把已解除的资产标记为不可再绑定，再在事务提交后清理 OSS。
+清理失败不回滚已保存商品，保存结果返回 `model_cleanup.status=pending` 并显示明确提示。
+部署时启用重试定时器，仅处理明确标记删除且未绑定的模型，不清理历史未绑定资产。
+
+商品编辑只请求一次整款编辑资料。编辑按钮悬停/聚焦预取，重复打开复用短期缓存，
+保存成功清理当前编辑缓存。模型资料加载中显示骨架，不显示虚假的未绑定状态；
+未打开模型预览时不下载 GLB。
+
 文件为贴图内嵌的 GLB 2.0，最多 50 MiB。动画起点表示开盒，终点表示合盒；多段部件动画按同一时间轴联动。无动画的模型只提供视角操作。模型及 Three.js 预览按需加载。
 
 ## Database and API
@@ -14,6 +23,19 @@
 - Product detail and edit options return `model` and a separate top-level `model_config`. `POST /api/product/save` accepts optional `model_asset_id`: omitted preserves, `null` unbinds, positive integer binds. The product, binding, and config writes share one transaction.
 - `DELETE /api/product/models/:id/pending` claims an uploader's never-bound asset for cleanup. A committed deletion tombstone prevents concurrent binding. Cleanup retries remain allowed if the OSS delete failed.
 - Upload and pending cleanup require the existing product-maintenance (`设置`) and image-upload (`图片上传`) permissions. OSS keys and URLs are generated on the server; no arbitrary URL can be submitted as a binding.
+
+### Model Deletion Upgrade
+
+Before activating this update, run `python scripts/migrate_product_model_cleanup.py`.
+This idempotent MySQL 5.7-compatible migration adds only nullable
+`product_model_asset.storage_deleted_at`; existing product/model rows are not rewritten.
+Install `scripts/systemd/sjagent-product-model-cleanup.service` and `.timer` under
+`/etc/systemd/system/`, then enable the timer. It retries failed committed deletions
+every five minutes via `scripts/cleanup_product_models.py --limit 100`.
+Successful OSS deletion is acknowledged in `storage_deleted_at`.
+Only the allowlisted `product_models/YYYYMMDD/<random-id>.glb` object is removed;
+images, SKU colors, prices and stock are not cleanup targets. Existing unbound
+historical models are not retroactively deleted by this upgrade.
 
 ### Binding Color Config Versions 1 and 2
 

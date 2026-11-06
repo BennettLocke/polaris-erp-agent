@@ -1,0 +1,51 @@
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const {chromium}=require(process.env.SJAGENT_PLAYWRIGHT_PATH||'playwright');
+const url=process.env.SJAGENT_MODEL_TEST_URL||'http://127.0.0.1:5179';
+
+(async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH});
+  try {
+    const context=await browser.newContext({viewport:{width:1440,height:1000}});
+    assert.equal((await(await context.request.post(url+'/api/web-auth/login',{data:{username:'model_demo',password:'ModelPreview123!'}})).json()).code,0);
+    let options=0,details=0,models=0,release;
+    const gate=new Promise(resolve=>{release=resolve;});
+    await context.route('**/api/product/options?id=*',async route=>{options++;await gate;await route.continue();});
+    const page=await context.newPage();
+    page.on('request',request=>{if(/\/api\/product\/\d+$/.test(request.url()))details++;if(/\.glb(?:\?|$)/.test(request.url()))models++;});
+    await page.goto(url+'/admin/products');
+    const edit=page.locator('.product-spu-card').filter({hasText:'【模型测试】三小盒'}).first().getByRole('button',{name:'编辑',exact:true});
+    await edit.hover();
+    await page.waitForTimeout(150);
+    await edit.click();
+    await page.getByRole('tab',{name:'3D 模型',exact:true}).click();
+    await page.getByRole('status',{name:'正在加载模型资料',exact:true}).waitFor();
+    assert.equal(options,1,'hover and open deduplicate');
+    assert.equal(details,0,'editor avoids duplicate detail endpoint');
+    assert.equal(await page.getByText('未绑定模型',{exact:true}).count(),0);
+    const loaded=page.waitForResponse(response=>response.url().includes('/api/product/options?id='));
+    release();
+    const original=await(await loaded).json();
+    await page.locator('.product-model-file').waitFor();
+    assert.equal(models,0,'metadata view does not download GLB');
+    await page.getByRole('button',{name:'解除绑定',exact:true}).click();
+    await page.getByRole('alertdialog').waitFor();
+    await page.getByRole('button',{name:'保留模型',exact:true}).click();
+    assert.equal(await page.locator('.product-model-file').count(),1,'cancel confirmation retains draft model');
+    await page.getByRole('button',{name:'解除绑定',exact:true}).click();
+    await page.getByRole('button',{name:'确认解除',exact:true}).click();
+    await page.getByText('未绑定模型',{exact:true}).waitFor();
+    await page.screenshot({path:path.join(__dirname,'../.tmp/model-loading-desktop.png')});
+    await page.getByRole('button',{name:'取消',exact:true}).click();
+    await edit.click();
+    await page.getByRole('tab',{name:'3D 模型',exact:true}).click();
+    await page.locator('.product-model-file').waitFor();
+    const check=await(await context.request.get(url+'/api/product/'+original.data.data.id)).json();
+    assert.equal(check.data.model.id,original.data.data.model.id,'cancel editing never deletes the saved model');
+    assert.equal(options,1,'reopen reads the fresh cached options');
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:path.join(__dirname,'../.tmp/model-loading-mobile.png')});
+    await page.getByRole('button',{name:'取消',exact:true}).click();
+    console.log(JSON.stringify({options,details,models,skeleton:true,cachedReopen:true}));
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -26,9 +26,9 @@ function effect(id, queries, events) {
     product: { id, title: `product${id}` }, availableCategories: [],
     setError: (value) => events.push(['error', id, value]), setCropError: ignored, setPendingSquareCrop: ignored,
     setDetailPreviewIndex: ignored, setCategories: ignored, setManufacturers: ignored, setUnits: ignored, setStatuses: ignored, setMediaAssets: ignored,
-    setLoading: (value) => events.push(['loading', id, value]), applyProduct: (value) => events.push(['product', value.id]),
+    setLoading: (value) => events.push(['loading', id, value]), applyProduct: (value) => events.push(['product', value.id, value.model?.id]),
     queryKeys: { products: { detail: (id) => ['detail', id], options: (id) => ['options', id] } },
-    queryClient: { fetchQuery: ({ queryKey }) => queries[queryKey[0]].promise },
+    queryClient: { getQueryData: () => queries.cached, fetchQuery: ({ queryKey }) => { events.push(['query',queryKey[0]]); return queries[queryKey[0]].promise; } },
     productDataFromOptions: (options) => options.data || {}, productUnitOptions: (value) => value, productStatusOptions: (value) => value,
   });
   return exports.effect();
@@ -49,6 +49,23 @@ test('cancel A, open B: late A detail cannot replace B or finalize its loading',
   b.detail.resolve({ id: 2 }); b.options.resolve({});
   await flush();
   assert.equal(events.filter((event) => event[0] === 'product').at(-1)[1], 2);
+});
+
+test('editor uses one grouped options request, not a duplicate product detail request', async () => {
+  const events=[], queries={detail:pending(),options:pending()};
+  effect(3,queries,events);
+  assert.deepEqual(events.filter(event=>event[0]==='query').map(event=>event[1]),['options']);
+  queries.options.resolve({data:{id:3}});
+  await flush();
+  assert.equal(events.at(-1)[0],'loading');
+  assert.equal(events.at(-1)[2],false);
+});
+
+test('cached editor options render immediately while the query is checked', () => {
+  const events=[], queries={detail:pending(),options:pending(),cached:{data:{id:4,model:{id:7}}}};
+  const cancel=effect(4,queries,events);
+  assert.ok(events.some(event=>event[0]==='product'&&event[1]===4&&event[2]===7));
+  cancel();
 });
 
 test('stale rejected queries cannot display errors in the new editor', async () => {

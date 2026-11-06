@@ -31,6 +31,12 @@ from src.utils import get_logger
 logger = get_logger("sjagent.native_db")
 
 _UNSET = object()
+
+
+class _ProductModelBindingSnapshotChanged(Exception):
+    """Restart the product transaction rather than use an older RR binding."""
+
+
 PUBLIC_IMAGE_HOST = "https://img.513sjbz.com"
 LEGACY_OSS_IMAGE_HOSTS = (
     "https://513sjbz.oss-cn-beijing.aliyuncs.com",
@@ -1974,7 +1980,7 @@ class NativeDBClient:
         data: dict[str, Any] = {
             "product_category": categories,
             "unit_list": units,
-            "media_assets": self.product_media_assets(include_pending=True, limit=60),
+            "media_assets": [] if product_id else self.product_media_assets(include_pending=True, limit=60),
             "product_status_list": [
                 {"value": 0, "name": "正常"},
                 {"value": 1, "name": "停用"},
@@ -1987,7 +1993,6 @@ class NativeDBClient:
             product = self.product_info(product_id)
             if product:
                 current_supplier_id = product.get("default_supplier_id")
-                items, _ = self.product_list(keyword="", page=1, page_size=1, group=True)
                 spu_id = product.get("spu_id")
                 grouped = None
                 if spu_id:
@@ -2012,6 +2017,7 @@ class NativeDBClient:
                     if variants:
                         grouped["product_category_ids"] = variants[0].get("product_category_ids", [])
                 data["data"] = grouped or product
+                data["media_assets"] = (grouped or product).get("media_assets", [])
         data["manufacturer_list"] = self.product_manufacturers(
             active_only=True,
             include_ids=[current_supplier_id] if current_supplier_id else None,
@@ -2693,7 +2699,7 @@ class NativeDBClient:
         asset = dict(row)
         materials = _json_loads(asset.pop("materials_json", None), [])
         asset["materials"] = materials if isinstance(materials, list) else []
-        for field in ("created_at", "updated_at", "deleted_at"):
+        for field in ("created_at", "updated_at", "deleted_at", "storage_deleted_at"):
             if asset.get(field) is not None:
                 asset[field] = str(asset[field])
         return asset
@@ -2805,6 +2811,53 @@ class NativeDBClient:
         )
         return project_config(config, [str(row["id"]) for row in skus])
 
+    def product_model_cleanup_target(self, asset_id: int) -> dict | None:
+        """Recheck a committed tombstone; never authorize cleanup of live/history assets."""
+        asset_id = self._product_model_positive_id(asset_id, "model_asset_id")
+        with self.transaction() as cursor:
+            cursor.execute("SELECT * FROM product_model_asset WHERE id=%s", (asset_id,))
+            initial = cursor.fetchone()
+            if not initial or initial.get("origin_spu_id") is None:
+                return None
+            origin = int(initial["origin_spu_id"])
+            cursor.execute("SELECT id FROM product_spu WHERE id=%s FOR UPDATE", (origin,))
+            if not cursor.fetchone():
+                return None
+            cursor.execute("SELECT * FROM product_model_asset WHERE id=%s FOR UPDATE", (asset_id,))
+            asset = cursor.fetchone()
+            if not asset or asset.get("origin_spu_id") != origin or asset.get("deleted_at") is None:
+                return None
+            cursor.execute("SELECT spu_id FROM product_model_binding WHERE model_asset_id=%s FOR UPDATE", (asset_id,))
+            if cursor.fetchone():
+                return None
+            return self._product_model_asset_dict(asset)
+
+    def mark_product_model_storage_deleted(self, asset_id: int) -> bool:
+        asset_id = self._product_model_positive_id(asset_id, "model_asset_id")
+        now = _now()
+        with self.transaction() as cursor:
+            cursor.execute("""
+                UPDATE product_model_asset SET storage_deleted_at=%s, updated_at=%s
+                WHERE id=%s AND deleted_at IS NOT NULL AND storage_deleted_at IS NULL
+                  AND origin_spu_id IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM product_model_binding b WHERE b.model_asset_id=product_model_asset.id)
+            """, (now, now, asset_id))
+            marked = cursor.rowcount > 0
+        return marked
+
+    def product_model_cleanup_candidates(self, limit: int = 100) -> list[int]:
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("Cleanup limit must be between 1 and 1000")
+        rows = self.query("""
+            SELECT a.id FROM product_model_asset a
+            WHERE a.deleted_at IS NOT NULL AND a.storage_deleted_at IS NULL
+              AND a.origin_spu_id IS NOT NULL
+              AND a.oss_key REGEXP '^product_models/[0-9]{8}/[0-9a-f]{32}[.]glb$'
+              AND NOT EXISTS (SELECT 1 FROM product_model_binding b WHERE b.model_asset_id=a.id)
+            ORDER BY a.id LIMIT %s
+        """, (limit,))
+        return [int(row["id"]) for row in rows]
+
     def _save_product_model_config(self, cursor, spu_id: int, payload: dict,
                                    sku_keys: dict[str, str], binding: dict | None) -> None:
         requested = "model_config" in payload
@@ -2835,16 +2888,33 @@ class NativeDBClient:
             cursor.execute("UPDATE product_model_binding SET model_config=%s, updated_at=%s WHERE spu_id=%s",
                            (_json_dumps(config) if config is not None else None, _now(), spu_id))
 
-    def _save_product_model_binding(self, cursor, spu_id: int, asset_id: int | None, operator_user_id: Any) -> None:
+    def _save_product_model_binding(self, cursor, spu_id: int, asset_id: int | None, operator_user_id: Any) -> list[int]:
         # Serialize replacements and deletion on the SPU before taking an asset lock.
         cursor.execute("SELECT id FROM product_spu WHERE id=%s AND deleted_at IS NULL FOR UPDATE", (spu_id,))
         if not cursor.fetchone():
             raise ValueError("商品不存在或已删除")
+        # Discover IDs without a range lock; verify the RR snapshot after taking
+        # only existing asset PRIMARY point locks, in deterministic ID order.
+        cursor.execute("SELECT model_asset_id FROM product_model_binding WHERE spu_id=%s", (spu_id,))
+        snapshot = cursor.fetchone()
+        old_id = int(snapshot["model_asset_id"]) if snapshot else None
+        assets = {}
+        for lock_id in sorted({value for value in (old_id, asset_id) if value is not None}):
+            cursor.execute("SELECT * FROM product_model_asset WHERE id=%s FOR UPDATE", (lock_id,))
+            asset = cursor.fetchone()
+            if asset:
+                assets[lock_id] = asset
+        if old_id is not None:
+            cursor.execute("SELECT model_asset_id FROM product_model_binding WHERE spu_id=%s FOR UPDATE", (spu_id,))
+            current = cursor.fetchone()
+            if not current or int(current["model_asset_id"]) != old_id:
+                raise _ProductModelBindingSnapshotChanged()
         if asset_id is None:
             cursor.execute("DELETE FROM product_model_binding WHERE spu_id=%s", (spu_id,))
-            return
-        cursor.execute("SELECT * FROM product_model_asset WHERE id=%s FOR UPDATE", (asset_id,))
-        asset = cursor.fetchone()
+            if old_id is None and cursor.rowcount:
+                raise _ProductModelBindingSnapshotChanged()
+            return self._tombstone_detached_product_model(cursor, spu_id, old_id, assets)
+        asset = assets.get(asset_id)
         if not asset or asset.get("deleted_at") is not None:
             raise ValueError("模型资产不存在或已删除")
         origin_spu_id = asset.get("origin_spu_id")
@@ -2867,10 +2937,12 @@ class NativeDBClient:
                 "UPDATE product_model_asset SET origin_spu_id=%s, updated_at=%s WHERE id=%s",
                 (spu_id, now, asset_id),
             )
-        cursor.execute(
-            """
+        binding_sql = """
             INSERT INTO product_model_binding (spu_id, model_asset_id, created_at, updated_at)
             VALUES (%s, %s, %s, %s)
+        """
+        if old_id is not None:
+            binding_sql += """
             ON DUPLICATE KEY UPDATE
                 model_config=IF(model_asset_id=VALUES(model_asset_id), model_config,
                     IF(JSON_EXTRACT(model_config, '$.version')=2,
@@ -2879,11 +2951,45 @@ class NativeDBClient:
                         JSON_SET(model_config, '$.asset_id', VALUES(model_asset_id),
                             '$.material_index', NULL, '$.camera_direction', NULL, '$.default_pose', 'open'))),
                 model_asset_id=VALUES(model_asset_id), updated_at=VALUES(updated_at)
-            """,
-            (spu_id, asset_id, now, now),
-        )
+            """
+        try:
+            cursor.execute(binding_sql, (spu_id, asset_id, now, now))
+        except pymysql.IntegrityError as exc:
+            # A snapshot that saw no binding must not silently overwrite a
+            # binding committed before we acquired the SPU lock.
+            if old_id is None and exc.args[0] == 1062:
+                raise _ProductModelBindingSnapshotChanged() from exc
+            raise
+        if old_id == asset_id:
+            return []
+        return self._tombstone_detached_product_model(cursor, spu_id, old_id, assets)
+
+    def _tombstone_detached_product_model(self, cursor, spu_id: int, asset_id: int | None,
+                                          locked_assets: dict[int, dict]) -> list[int]:
+        if asset_id is None:
+            return []
+        asset = locked_assets.get(asset_id)
+        if not asset or asset.get("origin_spu_id") != spu_id or asset.get("deleted_at") is not None:
+            raise ValueError("Detached model asset ownership is inconsistent")
+        cursor.execute("SELECT spu_id FROM product_model_binding WHERE model_asset_id=%s", (asset_id,))
+        if cursor.fetchone():
+            raise ValueError("Bound model assets cannot be deleted")
+        now = _now()
+        cursor.execute("UPDATE product_model_asset SET deleted_at=%s, updated_at=%s WHERE id=%s",
+                       (now, now, asset_id))
+        return [asset_id]
 
     def save_product(self, payload: dict, *, operator_user_id: Any = None) -> dict:
+        for attempt in range(3):
+            try:
+                return self._save_product_once(payload, operator_user_id=operator_user_id)
+            except _ProductModelBindingSnapshotChanged:
+                # _save_product_once's transaction has rolled back, including
+                # ownership claims and tombstones. The next attempt gets a new RR view.
+                if attempt == 2:
+                    raise ValueError("商品模型绑定已并发变更，请重试保存") from None
+
+    def _save_product_once(self, payload: dict, *, operator_user_id: Any = None) -> dict:
         model_requested = "model_asset_id" in payload
         model_asset_id = payload.get("model_asset_id")
         if model_requested and model_asset_id is not None:
@@ -2922,6 +3028,7 @@ class NativeDBClient:
 
         self._ensure_number_sequence_tables()
         product_id = payload.get("id") or payload.get("product_id")
+        model_cleanup_ids: list[int] = []
         with self.transaction() as cursor:
             now = _now()
             if default_supplier_id:
@@ -2977,7 +3084,7 @@ class NativeDBClient:
                 )
 
             if model_requested:
-                self._save_product_model_binding(cursor, int(spu_id), model_asset_id, operator_user_id)
+                model_cleanup_ids = self._save_product_model_binding(cursor, int(spu_id), model_asset_id, operator_user_id)
 
             # Take binding locks after the SPU write and before any SKU write.
             # An explicit binding upsert already locked its current row; an
@@ -3135,7 +3242,11 @@ class NativeDBClient:
                 (_json_dumps(colors), now, spu_id),
             )
             self._save_product_model_config(cursor, int(spu_id), payload, sku_keys, model_binding)
-        return {"code": 0, "data": {"id": saved_ids[0] if saved_ids else product_id, "sku_ids": saved_ids, "spu_id": spu_id}}
+        data = {"id": saved_ids[0] if saved_ids else product_id, "sku_ids": saved_ids, "spu_id": spu_id}
+        if model_requested:
+            data["model_cleanup"] = {"status": "pending" if model_cleanup_ids else "not_required",
+                                     "asset_ids": model_cleanup_ids}
+        return {"code": 0, "data": data}
 
     def update_purchase_policy_by_series(self, series: list[str] | str, purchase_policy: str) -> dict:
         names = [str(item or "").strip() for item in (series if isinstance(series, list) else [series])]

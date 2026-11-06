@@ -5,6 +5,8 @@ import { api } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Skeleton } from "@/components/ui/skeleton";
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel, FieldSet, FieldLegend } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -78,6 +80,7 @@ function ModelSkuColor({ name, value, disabled, onChange }: { name: string; valu
 }
 
 type Props = {
+  loading?: boolean;
   model: ProductModelAsset | null;
   config: ProductModelConfig | null;
   colors: Array<{ key: string; name: string }>;
@@ -88,7 +91,7 @@ type Props = {
   onBusyChange: (busy: boolean) => void;
 };
 
-export function ProductModelEditor({ model, config, colors, disabled, onChange, onConfigChange, onUploaded, onBusyChange }: Props) {
+export function ProductModelEditor({ model, config, colors, loading = false, disabled, onChange, onConfigChange, onUploaded, onBusyChange }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadLock = useRef(false);
   const active = useRef(true);
@@ -96,6 +99,7 @@ export function ProductModelEditor({ model, config, colors, disabled, onChange, 
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
   const latestDraft = useRef({ config, colors });
   latestDraft.current = { config, colors };
   const materialId = useId();
@@ -157,9 +161,11 @@ export function ProductModelEditor({ model, config, colors, disabled, onChange, 
           <div className="product-model-actions">
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setPreviewOpen(true)}><Eye data-icon="inline-start" />预览</Button>
             <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => inputRef.current?.click()}><Upload data-icon="inline-start" />更换</Button>
-            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setError(""); setPreviewOpen(false); onChange(null); onConfigChange(null); }}><Trash2 data-icon="inline-start" />解除绑定</Button>
+            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setRemoveOpen(true)}><Trash2 data-icon="inline-start" />解除绑定</Button>
           </div>
         </div>
+      ) : loading ? (
+        <div className="product-model-loading" role="status" aria-label="正在加载模型资料"><Skeleton className="product-model-loading-icon" /><div><Skeleton /><Skeleton /></div></div>
       ) : (
         <Empty>
           <EmptyHeader><Box aria-hidden="true" /><EmptyTitle>未绑定模型</EmptyTitle></EmptyHeader>
@@ -204,6 +210,12 @@ export function ProductModelEditor({ model, config, colors, disabled, onChange, 
         </div>
       ) : null}
       {error ? <div className="form-error" role="alert">{error}</div> : null}
+      <AlertDialog open={removeOpen} onOpenChange={setRemoveOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader><AlertDialogTitle>解除并删除模型？</AlertDialogTitle><AlertDialogDescription>保存商品后将删除模型文件，商品图片和其他资料不受影响。取消编辑不会删除模型。</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>保留模型</AlertDialogCancel><AlertDialogAction disabled={busy} onClick={() => { setError(""); setPreviewOpen(false); setRemoveOpen(false); onChange(null); onConfigChange(null); }}>确认解除</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {previewOpen && model ? <Suspense fallback={<div role="status">正在加载预览…</div>}><ProductModelPreview open={previewOpen} onOpenChange={setPreviewOpen} model={model} config={draft} colors={colors} onConfigChange={onConfigChange} /></Suspense> : null}
     </section>
   );

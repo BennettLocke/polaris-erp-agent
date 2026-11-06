@@ -532,7 +532,7 @@ export const api = {
   productOptions: (id?: number, options?: ApiRequestOptions) =>
     request<ProductOptions>(`/api/product/options${id ? `?id=${id}` : ""}`, withRequestOptions(undefined, options)),
   saveProduct: (payload: ProductSavePayload) =>
-    request<{ id?: number; sku_ids?: number[]; spu_id?: number }>("/api/product/save", {
+    request<{ id?: number; sku_ids?: number[]; spu_id?: number; model_cleanup?: { status: string; warning?: string } }>("/api/product/save", {
       method: "POST",
       body: JSON.stringify(payload)
     }),

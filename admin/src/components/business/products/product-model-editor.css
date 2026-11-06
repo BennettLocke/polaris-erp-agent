@@ -1,5 +1,9 @@
 .product-model-tab[data-state="inactive"] { display: none; }
 .product-model-editor { display: grid; gap: 14px; min-width: 0; padding: 8px 0; }
+.product-model-loading { display: flex; align-items: center; gap: 14px; min-height: 92px; }
+.product-model-loading-icon { flex: 0 0 32px; height: 32px; }
+.product-model-loading > div:last-child { display: grid; gap: 10px; width: min(280px, 75%); }
+.product-model-loading > div:last-child > div { height: 16px; }
 .product-model-file { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; min-width: 0; padding: 16px 0; border-bottom: 1px solid var(--sj-border); }
 .product-model-file > svg { flex: 0 0 32px; width: 32px; height: 32px; color: var(--sj-muted); }
 .product-model-meta { display: grid; gap: 8px; flex: 1 1 220px; min-width: 0; }

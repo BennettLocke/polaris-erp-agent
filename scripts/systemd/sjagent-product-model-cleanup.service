@@ -1,0 +1,11 @@
+[Unit]
+Description=Retry explicitly deleted sjagent product GLB cleanup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/sjagent
+ExecStart=/opt/sjagent/.venv/bin/python /opt/sjagent/scripts/cleanup_product_models.py --limit 100
+TimeoutStartSec=10min
+UMask=0077

@@ -92,6 +92,7 @@ import type {
   ProductMediaAsset,
   ProductModelAsset,
   ProductModelConfig,
+  ProductOptions,
   ProductSavePayload,
   ProductStatusOption,
   TaobaoDetailExportStep,
@@ -417,6 +418,7 @@ type ProductSaveContext = {
     id?: number;
     sku_ids?: number[];
     spu_id?: number;
+    model_cleanup?: { status: string; warning?: string };
   };
 };
 
@@ -1353,40 +1355,34 @@ function ProductEditorDialog({
     setPendingSquareCrop(null);
     setDetailPreviewIndex(null);
     if (availableCategories.length) setCategories(availableCategories);
-    applyProduct(product);
     const id = Number(product.id || product.product_id || 0);
+    function applyOptions(options: ProductOptions) {
+      if (!current) return;
+      const optionProduct = productDataFromOptions(options);
+      const nextCategories = options.product_category?.length ? options.product_category : availableCategories;
+      const nextUnits = productUnitOptions(options.unit_list || []);
+      setCategories(nextCategories);
+      setManufacturers(options.manufacturer_list || []);
+      setUnits(nextUnits);
+      setStatuses(productStatusOptions(options.product_status_list || []));
+      const merged = { ...product, ...optionProduct };
+      applyProduct(merged, nextUnits);
+      setMediaAssets(Array.isArray(merged.media_assets) ? merged.media_assets : options.media_assets || []);
+    }
+    const cached = queryClient.getQueryData<ProductOptions>(queryKeys.products.options(id || undefined));
+    if (cached) applyOptions(cached);
+    else applyProduct(product);
     setLoading(true);
-    Promise.all([
-      id
-        ? queryClient.fetchQuery({
-          queryKey: queryKeys.products.detail(id),
-          queryFn: ({ signal }) => api.productDetail(id, { signal }),
-          staleTime: 30_000
-        }).catch(() => null)
-        : Promise.resolve(null),
-      queryClient.fetchQuery({
-        queryKey: queryKeys.products.options(id || undefined),
-        queryFn: ({ signal }) => api.productOptions(id || undefined, { signal }),
-        staleTime: 5 * 60_000
-      })
-    ])
-      .then(([detail, options]) => {
-        if (!current) return;
-        const optionProduct = productDataFromOptions(options);
-        const nextCategories = options.product_category?.length ? options.product_category : availableCategories;
-        const nextUnits = productUnitOptions(options.unit_list || []);
-        setCategories(nextCategories);
-        setManufacturers(options.manufacturer_list || []);
-        setUnits(nextUnits);
-        setStatuses(productStatusOptions(options.product_status_list || []));
-        const merged = { ...product, ...(detail || {}), ...optionProduct };
-        applyProduct(merged, nextUnits);
-        setMediaAssets(Array.isArray(merged.media_assets) ? merged.media_assets : options.media_assets || []);
-      })
+    queryClient.fetchQuery({
+      queryKey: queryKeys.products.options(id || undefined),
+      queryFn: ({ signal }) => api.productOptions(id || undefined, { signal }),
+      staleTime: 30_000
+    })
+      .then(applyOptions)
       .catch((err) => { if (current) setError(err instanceof Error ? err.message : "商品详情加载失败"); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [product, availableCategories, queryClient]);
+  }, [product, queryClient]);
 
   useEffect(() => {
     if (forcedNonStock && stockItem) setStockItem(false);
@@ -1536,6 +1532,7 @@ function ProductEditorDialog({
     try {
       const saved = await api.saveProduct(buildPayload());
       void releaseStagedModels(model?.id);
+      queryClient.removeQueries({ queryKey: queryKeys.products.options(productId || undefined), exact: true });
       queryClient.invalidateQueries({ queryKey: queryKeys.products.root });
       onSaved({ created: isCreate, title: title.trim(), result: saved });
       onClose();
@@ -1864,6 +1861,7 @@ function ProductEditorDialog({
               <TabsContent value="model" forceMount className="product-editor-tab-panel product-model-tab">
                 <ProductModelEditor
                   model={model}
+                  loading={loading && !!productId}
                   config={modelConfig}
                   colors={productModelColorChoices(specs)}
                   disabled={loading || saving}
@@ -2120,6 +2118,7 @@ type ProductCardProps = {
   product: ProductItem;
   actionBusy: boolean;
   onEdit: (product: ProductItem) => void;
+  onPrepareEdit?: (product: ProductItem) => void;
   onToggleShelves: (product: ProductItem, state: number) => void;
   onExportTaobaoDetail: (product: ProductItem) => void;
   onDelete: (product: ProductItem) => void;
@@ -2371,7 +2370,7 @@ function expiredTaobaoTask(task: TaobaoExportTask): TaobaoExportTask {
   };
 }
 
-function ProductCard({ product, actionBusy, onEdit, onToggleShelves, onExportTaobaoDetail, onDelete }: ProductCardProps) {
+function ProductCard({ product, actionBusy, onEdit, onPrepareEdit, onToggleShelves, onExportTaobaoDetail, onDelete }: ProductCardProps) {
   const image = productImageUrl(product);
   const colors = productColorNames(product);
   const isListed = Number(product.system_goods_is_shelves ?? product.is_listed ?? 0) === 1;
@@ -2417,7 +2416,7 @@ function ProductCard({ product, actionBusy, onEdit, onToggleShelves, onExportTao
       </CardContent>
       <CardFooter className="product-spu-actions">
         <div className="product-spu-actions--primary">
-          <Button type="button" variant="outline" size="sm" onClick={() => onEdit(product)} disabled={actionBusy}>
+          <Button type="button" variant="outline" size="sm" onMouseEnter={() => onPrepareEdit?.(product)} onFocus={() => onPrepareEdit?.(product)} onPointerDown={() => onPrepareEdit?.(product)} onClick={() => onEdit(product)} disabled={actionBusy}>
             <Pencil data-icon="inline-start" />
             编辑
           </Button>
@@ -2796,6 +2795,7 @@ function ProductCardGrid({
   actionProductId,
   gridRef,
   onEdit,
+  onPrepareEdit,
   onReset,
   onToggleShelves,
   onExportTaobaoDetail,
@@ -2806,6 +2806,7 @@ function ProductCardGrid({
   actionProductId: number;
   gridRef?: (node: HTMLDivElement | null) => void;
   onEdit: (product: ProductItem) => void;
+  onPrepareEdit?: (product: ProductItem) => void;
   onReset: () => void;
   onToggleShelves: (product: ProductItem, state: number) => void;
   onExportTaobaoDetail: (product: ProductItem) => void;
@@ -2821,6 +2822,7 @@ function ProductCardGrid({
           product={product}
           actionBusy={actionProductId === productActionId(product)}
           onEdit={onEdit}
+          onPrepareEdit={onPrepareEdit}
           onToggleShelves={onToggleShelves}
           onExportTaobaoDetail={onExportTaobaoDetail}
           onDelete={onDelete}
@@ -2932,7 +2934,9 @@ export function ProductsPage() {
 
   async function afterProductSaved(context?: ProductSaveContext) {
     queryClient.invalidateQueries({ queryKey: queryKeys.products.root });
-    setNotice("商品已保存");
+    setNotice(context?.result.model_cleanup?.status === "pending"
+      ? "商品已保存；原模型文件清理暂未完成，后台会自动重试"
+      : context?.result.model_cleanup?.status === "deleted" ? "商品已保存，原模型文件已删除" : "商品已保存");
     if (context?.created && context.title) {
       setKeyword(context.title);
       setCategoryId("");
@@ -3209,6 +3213,14 @@ export function ProductsPage() {
         actionProductId={actionProductId}
         gridRef={gridRef}
         onReset={resetFilters}
+        onPrepareEdit={(product) => {
+          const id = Number(product.id || product.product_id || 0);
+          if (id) void queryClient.prefetchQuery({
+            queryKey: queryKeys.products.options(id),
+            queryFn: ({ signal }) => api.productOptions(id, { signal }),
+            staleTime: 30_000
+          });
+        }}
         onEdit={(product) => {
           setNotice("");
           setEditingProduct(product);
