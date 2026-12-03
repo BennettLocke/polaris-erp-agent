@@ -148,7 +148,6 @@ class BagImportStore(BusinessService):
                     item_id = uuid.uuid4().hex
                     full_filename = str(source["filename"]).replace("\\", "/").rsplit("/", 1)[-1]
                     filename = full_filename[:255]
-                    raw_title = self.workflow._title_from_filename(filename)
                     classification_title = Path(full_filename).stem
                     title = filename_title(full_filename)
                     category = self.workflow._classify_category(classification_title, defaults["bag_type"]) or self.workflow._default_category(defaults["bag_type"])
@@ -183,7 +182,7 @@ class BagImportStore(BusinessService):
                     data = {**defaults, "filename": filename, "title": title, "raw_title": classification_title,
                             **category, "rotation": 0, "crop": None, "quad_points": None,
                             "source_path": relative, "editor_pending": not bool(source.get("error")),
-                            "target_product": target, "existing_code": bool(self.workflow._extract_sj_code(raw_title)),
+                            "target_product": target, "existing_code": bool(self.workflow._extract_sj_code(classification_title)),
                             "target_fingerprint": product_fingerprint(cursor, target["id"]) if target else None}
                     cursor.execute("""INSERT INTO bag_import_item
                         (id,batch_id,owner_id,item_index,code,reserved_code,status,revision,data_json,error,created_at,updated_at,expires_at)

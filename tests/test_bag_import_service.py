@@ -195,11 +195,14 @@ class BagImportServiceTest(unittest.TestCase):
         Image.new("RGB", (20, 50), "red").save(path)
         batch = self.service.create_batch(self.owner, uuid.uuid4().hex,
             {"bag_type": "岩茶", "price": 18, "is_listed": True},
-            [{"path": path, "filename": "x" * 111 + "-SJ1234567.png"}])
+            [{"path": path, "filename": "x" * 121 + "-SJ1234567.png"}])
         item = batch["items"][0]
         self.assertEqual(item["status"], "failed")
         self.assertIsNone(item["target_product"])
         self.assertNotEqual(item["code"], "SJ123456")
+        self.service.process_one()
+        with self.assertRaisesRegex(ValueError, "SJ编号"):
+            self.service.queue_generation(self.owner, item["id"], item["revision"])
 
     def test_valid_image_with_failed_sj_match_still_gets_private_editor_proxy(self):
         path = Path(self.folder.name) / "input.png"
