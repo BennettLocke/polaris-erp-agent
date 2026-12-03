@@ -24,6 +24,7 @@ class ModelConnection:
         self.rollbacks = 0
         self.autocommit_value = True
         self.fail_sku_write = False
+        self.named_locks = {}
 
     def get_autocommit(self):
         return self.autocommit_value
@@ -58,7 +59,21 @@ class ModelCursor:
         state = self.connection.state
         self.rows = []
         self.rowcount = 1
-        if sql.startswith("INSERT INTO product_model_asset"):
+        if "GET_LOCK(" in sql:
+            name = params[0]
+            self.connection.named_locks[name] = self.connection.named_locks.get(name, 0) + 1
+            self.rows = [{"acquired": 1}]
+        elif "RELEASE_LOCK(" in sql:
+            name = params[0]
+            self.connection.named_locks[name] -= 1
+            self.rows = [{"released": 1}]
+        elif "IS_USED_LOCK(" in sql:
+            self.rows = [{"owned": int(self.connection.named_locks.get(params[0], 0) > 0)}]
+        elif "INFORMATION_SCHEMA.TABLES" in sql.upper():
+            self.rows = []
+        elif sql.startswith("SELECT id FROM product_sku WHERE sku_no="):
+            self.rows = [{"id": sku} for sku in state["skus"] if f"SJ{sku:04d}" == params[0]]
+        elif sql.startswith("INSERT INTO product_model_asset"):
             columns = sql.split("(", 1)[1].split(")", 1)[0].replace(" ", "").split(",")
             asset_id = max(state["assets"], default=0) + 1
             row = dict(zip(columns, params))

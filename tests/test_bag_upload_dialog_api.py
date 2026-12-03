@@ -142,23 +142,50 @@ class ProductListingTransactionTest(unittest.TestCase):
     def setUp(self):
         self.db = object.__new__(NativeDBClient)
         self.events = []
+        self.lock_events = []
+        self.lock_depth = 0
         self.cursor = MagicMock()
         self.cursor.lastrowid = 88
         self.cursor.fetchone.return_value = {"spu_id": 50, "sku_no": "SJ9999"}
         self.cursor.execute.side_effect = lambda sql, args=None: self.events.append((sql, args))
+
+        lock_cursor = MagicMock()
+        lock_cursor.fetchone.return_value = {"acquired": 1}
+
+        def lock_execute(sql, args):
+            self.assertEqual(args[0], "sjagent_product_sku_numbers")
+            if "GET_LOCK" in sql:
+                self.lock_depth += 1
+                self.lock_events.append("GET_LOCK")
+            elif "RELEASE_LOCK" in sql:
+                self.lock_depth -= 1
+                self.lock_events.append("RELEASE_LOCK")
+            else:
+                self.fail(f"Unexpected lock SQL: {sql}")
+
+        lock_cursor.execute.side_effect = lock_execute
+
+        @contextmanager
+        def cursor():
+            yield lock_cursor
 
         @contextmanager
         def transaction():
             self.events.append(("BEGIN", None))
             try:
                 yield self.cursor
+                self.assertEqual(self.lock_depth, 1)
+                self.lock_events.append("COMMIT")
                 self.events.append(("COMMIT", None))
             except Exception:
+                self.assertEqual(self.lock_depth, 1)
+                self.lock_events.append("ROLLBACK")
                 self.events.append(("ROLLBACK", None))
                 raise
 
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
+        self.stack.enter_context(patch.object(self.db, "cursor", cursor))
         self.stack.enter_context(patch.object(self.db, "transaction", transaction))
         self.stack.enter_context(patch.object(self.db, "_ensure_number_sequence_tables"))
         self.stack.enter_context(patch.object(self.db, "_sku_no_available", return_value=True))
@@ -178,6 +205,7 @@ class ProductListingTransactionTest(unittest.TestCase):
             for listed in [False, True]:
                 with self.subTest(existing=existing, listed=listed):
                     self.events.clear()
+                    self.lock_events.clear()
                     result = self.db.save_product(self.payload(existing, is_listed=listed))
                     self.assertEqual(result["code"], 0)
                     listing_writes = [(sql, args) for sql, args in self.events if "UPDATE product_sku" in sql and "is_listed" in sql]
@@ -188,6 +216,8 @@ class ProductListingTransactionTest(unittest.TestCase):
                     self.assertTrue(any(19.80 in args for sql, args in self.events if args and "retail_price" in sql))
                     self.assertEqual(self.events[0][0], "BEGIN")
                     self.assertEqual(self.events[-1][0], "COMMIT")
+                    self.assertEqual(self.lock_events, ["GET_LOCK", "COMMIT", "RELEASE_LOCK"])
+                    self.assertEqual(self.lock_depth, 0)
 
     def test_old_callers_without_listing_option_do_not_change_it(self):
         self.assertEqual(self.db.save_product(self.payload(existing=True))["code"], 0)
@@ -209,6 +239,8 @@ class ProductListingTransactionTest(unittest.TestCase):
             self.db.save_product(self.payload(is_listed=True))
         self.assertEqual(self.events[-1][0], "ROLLBACK")
         self.assertNotIn(("COMMIT", None), self.events)
+        self.assertEqual(self.lock_events, ["GET_LOCK", "ROLLBACK", "RELEASE_LOCK"])
+        self.assertEqual(self.lock_depth, 0)
 
     def test_upload_lookup_can_include_inactive_without_changing_default_or_public_search(self):
         db = object.__new__(NativeDBClient)

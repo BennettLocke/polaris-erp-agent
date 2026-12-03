@@ -1,5 +1,46 @@
 export type BagType = "岩茶" | "红茶" | "宽版";
 
+export type BagImportCrop = { x: number; y: number; width: number; height: number };
+export type BagImportDefaults = { bag_type: BagType; price: number; is_listed: boolean };
+export type BagImportItem = {
+  id: string;
+  batch_id: string;
+  index: number;
+  filename: string;
+  title: string;
+  code: string;
+  bag_type: BagType;
+  category_id: number;
+  category_name: string;
+  price: number;
+  is_listed: boolean;
+  revision: number;
+  generated_revision: number | null;
+  status: "queued" | "preparing" | "generating" | "ready" | "failed" | "committing" | "committed" | "removed" | "expired";
+  error: string;
+  target_product: { id: number; title: string } | null;
+  product_id?: number;
+  spu_id?: number;
+  source_url: string;
+  standard_url?: string;
+  main_url?: string;
+  detail_url?: string;
+  rotation: 0 | 90 | 180 | 270;
+  crop: BagImportCrop | null;
+  expires_at: string;
+  preview_stale: boolean;
+};
+export type BagImportBatch = {
+  id: string;
+  created_at: string;
+  expires_at: string;
+  items: BagImportItem[];
+  defaults: BagImportDefaults;
+};
+export type BagImportPatch = { revision: number } & Partial<Pick<BagImportItem,
+  "title" | "bag_type" | "category_id" | "price" | "is_listed" | "rotation" | "crop"
+>>;
+
 export type BagUploadOptions = {
   bag_type: BagType;
   price: string;

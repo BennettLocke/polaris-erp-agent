@@ -1,0 +1,268 @@
+"""Guarded real-SQL tests: never use caller environment for integration writes."""
+import os
+import tempfile
+import threading
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+
+import pymysql
+from PIL import Image
+from pymysql.cursors import DictCursor
+
+from src.engine.native_db import NativeDBClient
+
+
+def disposable_db():
+    db = object.__new__(NativeDBClient)
+    db._local = threading.local()
+    db.db_config = dict(host="127.0.0.1", port=13319, name="sjagent_model_test", user="root", password="", charset="utf8mb4")
+    with db.cursor() as cursor:
+        cursor.execute("SELECT DATABASE() AS name")
+        assert cursor.fetchone()["name"] == "sjagent_model_test"
+    return db
+
+
+@unittest.skipUnless(os.getenv("SJAGENT_RUN_MODEL_MYSQL_TESTS") == "1", "requires guarded loopback database")
+class BagImportServiceTest(unittest.TestCase):
+    def setUp(self):
+        from scripts.migrate_bag_import import migrate
+        from src.services.business.bag_import import BagImportService
+        self.db = disposable_db()
+        with self.db.cursor() as cursor:
+            migrate(cursor)
+            for cid, name in ((9, "公版泡袋"), (19, "品种茶泡袋"), (7, "肉桂泡袋"), (6, "水仙泡袋"), (12, "红茶泡袋"), (21, "宽版泡袋")):
+                cursor.execute("INSERT IGNORE INTO product_category (id,name,product_type,created_at,updated_at) VALUES (%s,%s,'bubble_bag',NOW(),NOW())", (cid, name))
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.service = BagImportService(db=self.db, root=Path(self.folder.name))
+        authorization = patch.object(self.service, "authorize_task")
+        authorization.start()
+        self.addCleanup(authorization.stop)
+        self.owner = 98000000 + int(uuid.uuid4().hex[:6], 16)
+        self.addCleanup(self.cleanup)
+
+    def cleanup(self):
+        with self.db.cursor() as cursor:
+            cursor.execute("SELECT data_json FROM bag_import_item WHERE owner_id=%s", (self.owner,))
+            import json
+            for row in cursor.fetchall():
+                data = json.loads(row["data_json"])
+                if data.get("spu_id"):
+                    cursor.execute("DELETE FROM product_media WHERE spu_id=%s", (data["spu_id"],))
+                    cursor.execute("DELETE FROM product_sku WHERE spu_id=%s", (data["spu_id"],))
+                    cursor.execute("DELETE FROM product_spu WHERE id=%s", (data["spu_id"],))
+            cursor.execute("DELETE FROM bag_import_item WHERE owner_id=%s", (self.owner,))
+            cursor.execute("DELETE FROM bag_import_batch WHERE owner_id=%s", (self.owner,))
+
+    def create(self, count=2, request_id=None):
+        files = []
+        for index in range(count):
+            path = Path(self.folder.name) / f"incoming-{uuid.uuid4().hex}.png"
+            Image.new("RGBA", (100, 300), (200, 120, 20, 255)).save(path)
+            files.append({"filename": f"奇兰品种{index}.png", "path": path})
+        return self.service.create_batch(self.owner, request_id or uuid.uuid4().hex,
+            {"bag_type": "岩茶", "price": "18", "is_listed": True}, files)
+
+    def render(self, **kwargs):
+        root = Path(self.folder.name) / uuid.uuid4().hex
+        root.mkdir()
+        result = {"generated_dir": str(root)}
+        for kind in ("standard", "main", "detail"):
+            path = root / f"{kind}.png"
+            Image.new("RGB", (100, 300), "red").save(path)
+            result[kind + "_path"] = str(path)
+        return result
+
+    def test_create_drafts_does_not_write_products_and_replay_is_idempotent(self):
+        before = self.db.query("SELECT COUNT(*) AS n FROM product_spu")[0]["n"]
+        request_id = uuid.uuid4().hex
+        batch = self.create(request_id=request_id)
+        again = self.create(request_id=request_id)
+        self.assertEqual(batch["id"], again["id"])
+        self.assertEqual(len(batch["items"]), 2)
+        self.assertNotEqual(batch["items"][0]["code"], batch["items"][1]["code"])
+        self.assertEqual(self.db.query("SELECT COUNT(*) AS n FROM product_spu")[0]["n"], before)
+        self.assertEqual(batch["items"][0]["category_id"], 19)
+        self.assertNotIn("品种", batch["items"][0]["title"])
+
+    def test_ownership_revision_and_non_render_metadata(self):
+        batch = self.create(1)
+        item = batch["items"][0]
+        with self.assertRaises(LookupError):
+            self.service.get_batch(self.owner + 1, batch["id"])
+        with self.assertRaises(ValueError):
+            self.service.update_item(self.owner, item["id"], 999, {"title": "bad"})
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.assertTrue(self.service.process_one())
+        ready = self.service.get_batch(self.owner, batch["id"])["items"][0]
+        updated = self.service.update_item(self.owner, ready["id"], ready["revision"], {"price": "20"})
+        self.assertFalse(updated["preview_stale"])
+        stale = self.service.update_item(self.owner, updated["id"], updated["revision"], {"title": "新标题"})
+        self.assertTrue(stale["preview_stale"])
+        with self.assertRaises(ValueError):
+            self.service.request_commit(self.owner, batch["id"], [{"id": stale["id"], "revision": stale["revision"]}], False)
+
+    def test_selected_commit_is_atomic_and_repeated_requests_do_not_duplicate(self):
+        batch = self.create(2)
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+            self.service.process_one()
+        item = self.service.get_batch(self.owner, batch["id"])["items"][0]
+        selected = [{"id": item["id"], "revision": item["revision"]}]
+        self.service.request_commit(self.owner, batch["id"], selected, False)
+        with patch.object(self.service, "upload_asset", side_effect=lambda path, key: {"url": "https://example.invalid/" + key, "path": key}):
+            self.assertTrue(self.service.process_one())
+        done = self.service.get_batch(self.owner, batch["id"])
+        self.assertEqual(done["items"][0]["status"], "committed")
+        self.assertEqual(done["items"][1]["status"], "ready")
+        self.service.request_commit(self.owner, batch["id"], selected, False)
+        self.assertEqual(self.service.get_batch(self.owner, batch["id"])["items"][0]["product_id"], done["items"][0]["product_id"])
+
+    def test_expired_item_cannot_be_committed_and_poll_does_not_renew_ttl(self):
+        batch = self.create(1)
+        item = batch["items"][0]
+        with self.db.cursor() as cursor:
+            cursor.execute("UPDATE bag_import_item SET expires_at=DATE_SUB(NOW(),INTERVAL 1 SECOND) WHERE id=%s", (item["id"],))
+        self.assertEqual(self.service.get_batch(self.owner, batch["id"])["items"][0]["status"], "expired")
+        with self.assertRaises(ValueError):
+            self.service.request_commit(self.owner, batch["id"], [{"id": item["id"], "revision": 1}], False)
+        self.service.cleanup_expired()
+        self.assertIsNone(self.db.query("SELECT reserved_code FROM bag_import_item WHERE id=%s", (item["id"],))[0]["reserved_code"])
+
+    def ready_batch(self, count=1):
+        batch = self.create(count)
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            for _ in range(count):
+                self.service.process_one()
+        return self.service.get_batch(self.owner, batch["id"])
+
+    def commit_first(self, batch):
+        item = batch["items"][0]
+        self.service.request_commit(self.owner, batch["id"], [{"id": item["id"], "revision": item["revision"]}], False)
+        with patch.object(self.service, "upload_asset", side_effect=lambda path, key: {"url": "https://example.invalid/" + key, "path": key}):
+            self.service.process_one()
+        return self.service.get_batch(self.owner, batch["id"])["items"][0]
+
+    def test_second_invalid_source_rolls_back_whole_draft_batch(self):
+        path = Path(self.folder.name) / "valid.png"
+        Image.new("RGB", (20, 50), "red").save(path)
+        with self.assertRaises(FileNotFoundError):
+            self.service.create_batch(self.owner, uuid.uuid4().hex,
+                {"bag_type": "岩茶", "price": 18, "is_listed": True},
+                [{"path": path, "filename": "第一张.png"}, {"path": path.parent / "missing.png", "filename": "第二张.png"}])
+        self.assertEqual(self.service.list_batches(self.owner), {"batches": []})
+
+    def test_snapshot_failure_after_commit_preserves_sources_for_retry(self):
+        with patch.object(self.service, "get_batch", side_effect=RuntimeError("temporary read failure")):
+            with self.assertRaises(RuntimeError):
+                self.create(1)
+        recovered = self.service.list_batches(self.owner)["batches"][0]
+        item = recovered["items"][0]
+        self.assertTrue(self.service.asset_path(self.owner, item["id"], "source").is_file())
+
+    def test_code_is_validated_before_display_name_truncation(self):
+        path = Path(self.folder.name) / "input.png"
+        Image.new("RGB", (20, 50), "red").save(path)
+        batch = self.service.create_batch(self.owner, uuid.uuid4().hex,
+            {"bag_type": "岩茶", "price": 18, "is_listed": True},
+            [{"path": path, "filename": "x" * 111 + "-SJ1234567.png"}])
+        item = batch["items"][0]
+        self.assertEqual(item["status"], "failed")
+        self.assertIsNone(item["target_product"])
+        self.assertNotEqual(item["code"], "SJ123456")
+
+    def test_generation_changes_asset_urls_without_changing_draft_revision(self):
+        batch = self.ready_batch()
+        item = batch["items"][0]
+        self.service.queue_generation(self.owner, item["id"], item["revision"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        regenerated = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(regenerated["revision"], item["revision"])
+        self.assertNotEqual(regenerated["main_url"], item["main_url"])
+
+    def test_save_failure_rolls_back_product_and_keeps_task_retryable(self):
+        batch = self.ready_batch()
+        before = self.db.query("SELECT COUNT(*) AS n FROM product_spu")[0]["n"]
+        original = self.service._persist
+
+        def fail_after_product(cursor, row, data, **kwargs):
+            if kwargs["status"] == "committed":
+                raise ValueError("模拟任务结果保存失败")
+            return original(cursor, row, data, **kwargs)
+
+        with patch.object(self.service, "_persist", side_effect=fail_after_product), patch.object(self.service, "cleanup_objects", return_value=True):
+            result = self.commit_first(batch)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.db.query("SELECT COUNT(*) AS n FROM product_spu")[0]["n"], before)
+        self.assertFalse(result.get("product_id"))
+
+    def test_old_render_result_cannot_replace_edited_task(self):
+        batch = self.create(1)
+        item = batch["items"][0]
+
+        def delayed_render(**kwargs):
+            self.service.update_item(self.owner, item["id"], 1, {"title": "纠正后的标题"})
+            return self.render(**kwargs)
+
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=delayed_render):
+            self.service.process_one()
+        result = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(result["title"], "纠正后的标题")
+        self.assertTrue(result["preview_stale"])
+        self.assertFalse(result["main_url"])
+
+    def test_interrupted_generation_is_recovered_by_new_worker(self):
+        batch = self.create(1)
+        item = batch["items"][0]
+        with self.db.cursor() as cursor:
+            cursor.execute("UPDATE bag_import_item SET status='generating',worker_token='old-process',lease_until=DATE_ADD(NOW(),INTERVAL 15 MINUTE) WHERE id=%s", (item["id"],))
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.assertTrue(self.service.process_one())
+        self.assertEqual(self.service.get_item(self.owner, item["id"])["status"], "ready")
+
+    def test_existing_product_requires_confirmation_and_blocks_concurrent_changes(self):
+        old = self.commit_first(self.ready_batch())
+        path = Path(self.folder.name) / "update.png"
+        Image.new("RGB", (100, 300), "red").save(path)
+        batch = self.service.create_batch(self.owner, uuid.uuid4().hex,
+            {"bag_type": "岩茶", "price": "22", "is_listed": False},
+            [{"path": path, "filename": old["code"] + "-奇兰.png"}])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        item = self.service.get_batch(self.owner, batch["id"])["items"][0]
+        selected = [{"id": item["id"], "revision": item["revision"]}]
+        with self.assertRaisesRegex(ValueError, "确认更新"):
+            self.service.request_commit(self.owner, batch["id"], selected, False)
+        with self.db.cursor() as cursor:
+            cursor.execute("UPDATE product_sku SET retail_price=99 WHERE id=%s", (old["product_id"],))
+        self.service.request_commit(self.owner, batch["id"], selected, True)
+        with patch.object(self.service, "upload_asset", side_effect=lambda path, key: {"url": "https://example.invalid/" + key, "path": key}), patch.object(self.service, "cleanup_objects", return_value=True):
+            self.service.process_one()
+        result = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("被修改", result["error"])
+        self.assertEqual(float(self.db.query("SELECT retail_price FROM product_sku WHERE id=%s", (old["product_id"],))[0]["retail_price"]), 99)
+
+        refreshed = self.service.create_batch(self.owner, uuid.uuid4().hex,
+            {"bag_type": "岩茶", "price": "22", "is_listed": False},
+            [{"path": path, "filename": old["code"] + "-奇兰.png"}])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        refreshed = self.service.get_batch(self.owner, refreshed["id"])
+        current = refreshed["items"][0]
+        self.service.request_commit(self.owner, refreshed["id"], [{"id": current["id"], "revision": current["revision"]}], True)
+        with patch.object(self.service, "upload_asset", side_effect=lambda path, key: {"url": "https://example.invalid/" + key, "path": key}):
+            self.service.process_one()
+        saved = self.service.get_item(self.owner, current["id"])
+        self.assertEqual(saved["status"], "committed", saved)
+        self.assertEqual(saved["product_id"], old["product_id"])
+        product = self.db.query("SELECT retail_price,is_listed FROM product_sku WHERE id=%s", (old["product_id"],))[0]
+        self.assertEqual(float(product["retail_price"]), 22)
+        self.assertEqual(product["is_listed"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

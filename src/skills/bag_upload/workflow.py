@@ -1,7 +1,7 @@
-"""泡袋新品上传流程。
+"""Shared bag templates, classification and product payloads plus legacy imports.
 
-当前只实现前置测试阶段：收集模板、商品名、图片，并按商品库的 SJ 自动编号规则生成预览，
-不真正创建/上传商品。
+The product-page draft importer calls the generation and payload helpers without
+publishing files or saving products until the user explicitly confirms.
 """
 from __future__ import annotations
 
@@ -89,6 +89,12 @@ def parse_bag_upload_options(bag_type, price, is_listed) -> dict:
 
 class BagUploadWorkflow(BaseWorkflow):
     """上传泡袋新品的分步流程。"""
+
+    def __init__(self, product_service=None):
+        self._product_service = product_service
+
+    def _products(self):
+        return self._product_service or get_product_service()
 
     def execute(self, user_input: str, params: dict = None) -> dict:
         params = params or {}
@@ -553,7 +559,7 @@ class BagUploadWorkflow(BaseWorkflow):
         if not code:
             return None
         try:
-            rows = get_product_service().search(code, limit=20, active_only=False)
+            rows = self._products().search(code, limit=20, active_only=False)
             for row in rows:
                 row_code = self._extract_sj_code(row.get("sku_no") or row.get("coding") or "")
                 title_code = self._extract_sj_code(row.get("title") or row.get("name") or row.get("product_name") or "")
@@ -607,6 +613,7 @@ class BagUploadWorkflow(BaseWorkflow):
         detail_url: str,
         price: float = BAG_DEFAULT_PRICE,
         is_listed: bool | None = None,
+        _payload_only: bool = False,
     ) -> dict:
         unit_id = self._bag_unit_id()
         payload = {
@@ -643,7 +650,7 @@ class BagUploadWorkflow(BaseWorkflow):
         }
         if is_listed is not None:
             payload["is_listed"] = is_listed
-        return get_product_service().save(payload)
+        return payload if _payload_only else self._products().save(payload)
 
     def _update_existing_product_images(
         self,
@@ -655,6 +662,7 @@ class BagUploadWorkflow(BaseWorkflow):
         price: float = BAG_DEFAULT_PRICE,
         product_detail: dict | None = None,
         is_listed: bool | None = None,
+        _payload_only: bool = False,
     ) -> dict:
         product_id = int(existing_product.get("id") or existing_product.get("product_id") or 0)
         if not product_id:
@@ -683,14 +691,14 @@ class BagUploadWorkflow(BaseWorkflow):
             payload["simple_desc"] = simple_desc
         if is_listed is not None:
             payload["is_listed"] = is_listed
-        return get_product_service().save(payload)
+        return payload if _payload_only else self._products().save(payload)
 
     def _bag_unit_id(self) -> int:
         cached = getattr(self, "_cached_bag_unit_id", None)
         if cached:
             return int(cached)
         try:
-            data = get_product_service().options().get("data") or {}
+            data = self._products().options().get("data") or {}
             units = data.get("unit_list") or data.get("units") or []
             for unit in units:
                 if str(unit.get("name") or "").strip() == BAG_UNIT_NAME:
@@ -703,7 +711,7 @@ class BagUploadWorkflow(BaseWorkflow):
 
     def _load_product_for_edit(self, product_id: int) -> dict:
         try:
-            service = get_product_service()
+            service = self._products()
             data = service.options(product_id).get("data") or service.info(product_id)
             if isinstance(data, dict):
                 return data
@@ -808,7 +816,7 @@ class BagUploadWorkflow(BaseWorkflow):
         except Exception as e:
             logger.warning(f"{label} 删除失败: {path}, error={e}")
 
-    def _generate_preview_assets(self, image_path: str, code: str, title: str, bag_type: str = "岩茶") -> dict:
+    def _generate_preview_assets(self, image_path: str, code: str, title: str, bag_type: str = "岩茶", *, already_prepared: bool = False, publish_preview: bool = True) -> dict:
         source = Path(str(image_path).strip().strip('"'))
         if not source.exists():
             raise FileNotFoundError(f"找不到图片：{source}")
@@ -825,68 +833,56 @@ class BagUploadWorkflow(BaseWorkflow):
         web_detail = WEB_IMAGE_DIR / f"{code}_{web_token}_detail.png"
         try:
             output_dir.mkdir(parents=True, exist_ok=True)
-            WEB_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+            if publish_preview:
+                WEB_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
             bag_meta = BAG_TYPES.get(bag_type, BAG_TYPES["岩茶"])
 
             prepared = output_dir / "_prepared" / f"{code}-standard.png"
             debug_dir = output_dir / "debug"
-            self._run_command(
-                [
-                    sys.executable,
-                    str(BAG_PREPARE_SCRIPT),
-                    str(source),
-                    str(prepared),
-                    "--debug-dir",
-                    str(debug_dir),
-                    "--target-width",
-                    str(bag_meta["target_width"]),
-                    "--target-height",
-                    str(bag_meta["target_height"]),
-                ],
-                cwd=BAG_TEMPLATE_DIR,
-                timeout=120,
-            )
+            if already_prepared:
+                prepared.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, prepared)
+            else:
+                self._prepare_preview_source(source, prepared, debug_dir, bag_meta)
 
             self._run_command(
                 [
                     sys.executable,
                     str(BAG_GENERATE_SCRIPT),
-                    "--input",
-                    str(prepared),
-                    "--output",
-                    str(output_dir),
-                    "--start",
-                    code,
-                    "--title",
-                    title or "九龙窠肉桂",
-                    "--template",
-                    bag_meta["render_template"],
-                ],
-                cwd=BAG_TEMPLATE_DIR,
-                timeout=180,
+                    "--input", str(prepared), "--output", str(output_dir),
+                    "--start", code, "--title", title or "泡袋新品",
+                    "--template", bag_meta["render_template"],
+                ], cwd=BAG_TEMPLATE_DIR, timeout=180,
             )
 
             main_path, detail_path = self._find_generated_images(output_dir)
-            shutil.copy2(prepared, web_standard)
-            shutil.copy2(main_path, web_main)
-            shutil.copy2(detail_path, web_detail)
+            if publish_preview:
+                shutil.copy2(prepared, web_standard)
+                shutil.copy2(main_path, web_main)
+                shutil.copy2(detail_path, web_detail)
         except Exception:
             for path in (web_standard, web_main, web_detail, output_dir):
                 self._delete_path(path, "泡袋失败临时文件")
             raise
 
         return {
-            "generated_dir": str(output_dir),
-            "standard_path": str(prepared),
-            "main_path": str(main_path),
-            "detail_path": str(detail_path),
-            "web_standard_path": str(web_standard),
-            "web_main_path": str(web_main),
-            "web_detail_path": str(web_detail),
-            "standard_url": f"/api/images/file/{web_standard.name}",
-            "main_url": f"/api/images/file/{web_main.name}",
-            "detail_url": f"/api/images/file/{web_detail.name}",
+            "generated_dir": str(output_dir), "standard_path": str(prepared),
+            "main_path": str(main_path), "detail_path": str(detail_path),
+            "web_standard_path": str(web_standard) if publish_preview else None,
+            "web_main_path": str(web_main) if publish_preview else None,
+            "web_detail_path": str(web_detail) if publish_preview else None,
+            "standard_url": f"/api/images/file/{web_standard.name}" if publish_preview else None,
+            "main_url": f"/api/images/file/{web_main.name}" if publish_preview else None,
+            "detail_url": f"/api/images/file/{web_detail.name}" if publish_preview else None,
         }
+
+    def _prepare_preview_source(self, source, prepared, debug_dir, bag_meta):
+        self._run_command(
+            [sys.executable, str(BAG_PREPARE_SCRIPT), str(source), str(prepared),
+             "--debug-dir", str(debug_dir), "--target-width", str(bag_meta["target_width"]),
+             "--target-height", str(bag_meta["target_height"])],
+            cwd=BAG_TEMPLATE_DIR, timeout=120,
+        )
 
     def _run_command(self, cmd: list[str], cwd: Path, timeout: int) -> None:
         logger.info(f"执行泡袋脚本: {' '.join(cmd)}")
@@ -992,7 +988,7 @@ class BagUploadWorkflow(BaseWorkflow):
 
     def _next_sj_code(self, start_number: int = 1001) -> str:
         try:
-            return get_product_service().next_sku_no(
+            return self._products().next_sku_no(
                 start_number=max(int(start_number or 1001), 1001),
                 compact_from_start=True,
             )

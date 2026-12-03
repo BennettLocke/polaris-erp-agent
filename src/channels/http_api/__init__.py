@@ -128,6 +128,8 @@ class WorkbenchUploadRequest(Request):
         # Flask 3.0 has no per-request limit setter. Leave other routes unchanged.
         if self.path == "/api/product/models/upload":
             return MAX_MODEL_UPLOAD_BYTES + 1024 * 1024
+        if self.path.startswith("/api/product/bag-import/"):
+            return MAX_BAG_ARCHIVE_UPLOAD_BYTES + 1024 * 1024
         if self.path in {"/api/images/upload", "/api/product/bag-upload", "/api/images/upload-batch"}:
             if self.path == "/api/images/upload-batch":
                 return MAX_IMAGE_BATCH_UPLOAD_BYTES + 1024 * 1024
@@ -152,7 +154,7 @@ def _upload_too_large(error):
         message = f"本批图片过大，最多 {MAX_IMAGE_BATCH_UPLOAD_BYTES / (1024 * 1024):g}MB；单张图片最多 {image_mb:g}MB。"
     elif request.path == "/api/product/models/upload":
         message = f"模型文件过大，最多允许 {MAX_MODEL_UPLOAD_BYTES / (1024 * 1024):g}MB。"
-    elif request.path in {"/api/images/upload", "/api/product/bag-upload"}:
+    elif request.path in {"/api/images/upload", "/api/product/bag-upload"} or request.path.startswith("/api/product/bag-import/"):
         archive_mb = MAX_BAG_ARCHIVE_UPLOAD_BYTES / (1024 * 1024)
         message = f"上传文件过大：ZIP 压缩包最多 {archive_mb:g}MB，单张图片最多 {image_mb:g}MB。请拆分压缩包后重试。"
     else:
@@ -5336,6 +5338,8 @@ def product_upload_api():
 
 from .product_models import register_product_model_routes
 register_product_model_routes(app)
+from .bag_import import register_bag_import_routes
+register_bag_import_routes(app)
 
 
 @app.route("/api/product/crop-square", methods=["POST"])

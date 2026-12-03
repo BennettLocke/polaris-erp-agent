@@ -1,0 +1,60 @@
+import type { BagImportDefaults, BagImportItem, BagImportCrop, BagType } from "@/types";
+import { formatBagFileSize } from "../workbench/bag-upload-dialog.helpers";
+export { formatBagFileSize, isValidBagPrice } from "../workbench/bag-upload-dialog.helpers";
+export type BagImportUploadLimits = { image_bytes: number; archive_bytes: number };
+
+export const BAG_IMPORT_POLL_MS = 2000;
+export const BAG_TYPES: BagType[] = ["岩茶", "红茶", "宽版"];
+export const BAG_STATUS: Record<BagImportItem["status"], string> = {
+  queued: "排队中", preparing: "准备中", generating: "生成中", ready: "待确认",
+  failed: "失败", committing: "提交中", committed: "已入库", removed: "已移除", expired: "已过期"
+};
+export function bagDefaults(bag_type: BagType): BagImportDefaults {
+  return { bag_type, price: bag_type === "红茶" ? 10 : 18, is_listed: true };
+}
+export function bagTimestamp(value: string) {
+  return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value}Z`);
+}
+export function canSelectBagItem(item: BagImportItem, now = Date.now()) {
+  return item.status === "ready" && !item.preview_stale && item.generated_revision === item.revision
+    && bagTimestamp(item.expires_at) > now;
+}
+export function selectedBagItems(items: BagImportItem[], selected: Record<string, number>) {
+  return items.filter((item) => selected[item.id] === item.revision && canSelectBagItem(item));
+}
+export function pruneBagSelection(items: BagImportItem[], selected: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(selectedBagItems(items, selected).map((item) => [item.id, item.revision]));
+}
+export function hasActiveBagItems(items: BagImportItem[], now = Date.now()) {
+  return items.some((item) => ["queued", "preparing", "generating", "committing"].includes(item.status)
+    && bagTimestamp(item.expires_at) > now);
+}
+export function bagUploadError(files: Pick<File, "name">[]) {
+  if (!files.length) return "请选择 PNG 图片或一个 ZIP 压缩包";
+  if (files.length === 1 && /\.zip$/i.test(files[0].name)) return "";
+  return files.every((file) => /\.png$/i.test(file.name)) ? "" : "仅支持多张 PNG 或单个 ZIP，不能混合上传";
+}
+export function bagImportFileError(files: Pick<File, "name" | "size">[], limits: BagImportUploadLimits | null) {
+  const namesError = bagUploadError(files);
+  if (namesError) return namesError;
+  if (!limits || !(limits.image_bytes > 0) || !(limits.archive_bytes > 0)) return "尚未获取上传大小限制";
+  if (files.length > 100) return "一次最多上传 100 张 PNG";
+  for (const file of files) {
+    if (!Number.isFinite(file.size) || file.size <= 0) return `${file.name} 不能为空`;
+    const limit = /\.zip$/i.test(file.name) ? limits.archive_bytes : limits.image_bytes;
+    if (file.size > limit) return `${file.name}（${formatBagFileSize(file.size)}）超过 ${formatBagFileSize(limit)} 限制`;
+  }
+  if (files.reduce((total, file) => total + file.size, 0) > limits.archive_bytes) return `本批文件总大小超过 ${formatBagFileSize(limits.archive_bytes)}`;
+  return "";
+}
+type Point = { x: number; y: number };
+export function normalizedBagCrop(start: Point, end: Point, rect: { left: number; top: number; width: number; height: number }): BagImportCrop | null {
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const clamp = (n: number) => Math.min(1, Math.max(0, n));
+  const x1 = clamp((start.x - rect.left) / rect.width);
+  const y1 = clamp((start.y - rect.top) / rect.height);
+  const x2 = clamp((end.x - rect.left) / rect.width);
+  const y2 = clamp((end.y - rect.top) / rect.height);
+  const width = Math.abs(x2 - x1), height = Math.abs(y2 - y1);
+  return width < .005 || height < .005 ? null : { x: Math.min(x1, x2), y: Math.min(y1, y2), width, height };
+}

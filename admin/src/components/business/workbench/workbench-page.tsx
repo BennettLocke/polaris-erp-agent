@@ -50,14 +50,12 @@ import type {
   AgentMessageHistoryItem,
   AgentSessionSnapshot,
   AnalyticsHotProduct,
-  BagUploadResult,
   DashboardSummary,
   InventoryCardsResult,
   InventoryLookupResult,
   WorkbenchInventoryCard,
   WorkbenchInventoryLookupRow
 } from "@/types";
-import { BagUploadDialog } from "./bag-upload-dialog";
 import { ImageWorkflowCorrectionEditor, imageCorrectionMessage } from "./image-workflow-correction-editor";
 
 type ChatRole = "user" | "assistant";
@@ -151,7 +149,7 @@ const DASHBOARD_SUMMARY_REFRESH_MS = 8000;
 const WORKBENCH_UPLOAD_ARCHIVE_EXTENSIONS = [".zip"];
 const WORKBENCH_UPLOAD_ACCEPT = ["image/*", ...WORKBENCH_UPLOAD_ARCHIVE_EXTENSIONS, "application/zip", "application/x-zip-compressed"].join(",");
 
-const COMMANDS = ["开单", "查库存", "进货", "调货", "盘点", "工作流", "上传泡袋"];
+const COMMANDS = ["开单", "查库存", "进货", "调货", "盘点", "工作流"];
 
 const WELCOME_MESSAGE: ChatMessage = {
   id: "welcome",
@@ -964,8 +962,6 @@ export function WorkbenchPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const correctionRequestRef = useRef(false);
-  const [bagUploadOpen, setBagUploadOpen] = useState(false);
-  const bagUploadTriggerRef = useRef<HTMLElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const sendLockRef = useRef(false);
@@ -1329,19 +1325,7 @@ export function WorkbenchPage() {
     setFiles((current) => current.filter((_, itemIndex) => itemIndex !== index));
   }
 
-  function completeBagUpload(result: BagUploadResult, filename: string) {
-    const summary = result.summary || `共 ${result.total} 个，成功 ${result.success.length} 个，失败 ${result.failures.length} 个`;
-    const message = `泡袋上传：${filename}\n${summary}`;
-    appendMessage("assistant", message, undefined, "bag-upload");
-    pushBusinessHistory(message);
-  }
-
   function insertCommand(command: string) {
-    if (command === "上传泡袋" || command === "泡袋上传") {
-      bagUploadTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setBagUploadOpen(true);
-      return;
-    }
     setInput((current) => {
       const clean = current.trim();
       const prefixPattern = /^(开单|查库存|进货|调货|盘点|工作流)\b/;
@@ -1402,9 +1386,9 @@ export function WorkbenchPage() {
           onNewSession={createNewSession}
         />
       </div>
-      <WorkbenchResultDialog result={bagUploadOpen ? null : resultDialog} onOpenChange={(open) => !open && setResultDialog(null)} />
+      <WorkbenchResultDialog result={resultDialog} onOpenChange={(open) => !open && setResultDialog(null)} />
       <AgentConfirmDialog
-        open={confirmOpen && !bagUploadOpen}
+        open={confirmOpen}
         session={sessionSnapshot}
         confirming={confirming || isSending}
         error={error}
@@ -1412,13 +1396,6 @@ export function WorkbenchPage() {
         onConfirm={(state) => void confirmPending(state)}
         onCancel={() => void cancelPending()}
       />
-      {bagUploadOpen ? (
-        <BagUploadDialog
-          onClose={() => setBagUploadOpen(false)}
-          onComplete={completeBagUpload}
-          returnFocus={bagUploadTriggerRef.current}
-        />
-      ) : null}
     </section>
   );
 }

@@ -15,26 +15,37 @@ class AdminBagUploadDialogContractTest(unittest.TestCase):
         self.assertTrue(path.exists(), f"Missing bag upload implementation: {name}")
         return path.read_text(encoding="utf-8")
 
-    def test_shortcut_opens_dialog_without_chat_or_pending_changes(self):
+    def test_bag_import_entry_is_on_products_not_workbench(self):
         source = self.source("workbench-page.tsx")
         command = source.split("function insertCommand(", 1)[1].split("function handleKeyDown(", 1)[0]
-        self.assertIn('command === "上传泡袋"', command)
-        self.assertIn('command === "泡袋上传"', command)
-        self.assertIn("setBagUploadOpen(true)", command)
+        self.assertNotIn('command === "上传泡袋"', command)
+        self.assertNotIn('command === "泡袋上传"', command)
+        self.assertNotIn("BagUploadDialog", source)
+        self.assertNotIn("setBagUploadOpen", source)
+        shortcuts = source.split("const COMMANDS =", 1)[1].split(";", 1)[0]
+        self.assertNotIn("上传泡袋", shortcuts)
         self.assertNotIn("sendMessage", command)
         self.assertNotIn("setSessionSnapshot", command)
         self.assertNotIn("setFiles", command)
-        self.assertIn("<BagUploadDialog", source)
+        products = (ROOT / "admin/src/components/business/products/products-page.tsx").read_text(encoding="utf-8")
+        self.assertIn("添加泡袋", products)
+        self.assertIn("泡袋任务", products)
+        self.assertIn("<BagImportDialog", products)
 
-    def test_completion_uses_local_message_cache_without_refreshing_pending(self):
+    def test_task_completion_refreshes_products_without_chat_dependency(self):
         source = self.source("workbench-page.tsx")
-        self.assertIn("function completeBagUpload(", source)
-        complete = source.split("function completeBagUpload(", 1)[1].split("function insertCommand(", 1)[0]
-        self.assertIn('appendMessage("assistant"', complete)
-        self.assertIn('"bag-upload"', complete)
-        self.assertIn("pushBusinessHistory", complete)
-        for forbidden in ["sendMessage", "agentChat", "agentHistory", "setSessionSnapshot", "updateSessionPending", "createNewSession", "setFiles", "setInput"]:
-            self.assertNotIn(forbidden, complete)
+        self.assertNotIn("function completeBagUpload(", source)
+        products_dir = ROOT / "admin/src/components/business/products"
+        products = (products_dir / "products-page.tsx").read_text(encoding="utf-8")
+        complete = products.split("<BagImportDialog", 1)[1].split("/> : null}", 1)[0]
+        self.assertIn("onCommitted", complete)
+        self.assertIn("queryKeys.products.root", complete)
+        self.assertIn("loadProducts()", complete)
+        tasks = (products_dir / "bag-import-tasks.ts").read_text(encoding="utf-8")
+        dialog = (products_dir / "bag-import-dialog.tsx").read_text(encoding="utf-8")
+        for forbidden in ["agentChat", "agentHistory", "updateSessionPending", "session_id"]:
+            self.assertNotIn(forbidden, tasks + dialog)
+        # Preserve historical upload summaries without mounting the retired uploader.
         self.assertIn("saveJson(messageStorageKey(sessionId)", source)
         self.assertIn('current.filter((message) => message.source === "bag-upload")', source)
 

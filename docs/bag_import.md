@@ -1,0 +1,87 @@
+# Product Bag Import
+
+The product page owns **Add Bags** and **Bag Tasks**. The workbench no longer
+starts a bag conversation. The legacy `POST /api/product/bag-upload` remains
+available for compatible callers and still imports immediately.
+
+## Workflow
+
+Choose the rock-tea, black-tea or wide template and batch price/listing defaults.
+Upload multiple PNG files or one ZIP (never mixed). Each PNG becomes a separate
+task. Generation is serial across all batches. Inspect original, prepared, main
+and detail images; edit product fields or crop/rotate/replace the original.
+Select reviewed tasks and explicitly confirm publication.
+
+No products or OSS objects are created during preview. Publication uploads two
+images, then writes product data and task completion in one database transaction.
+Repeating a confirmed request returns the same task/product rather than creating
+another product. Existing SJ targets require an additional confirmation and an
+unchanged-product fingerprint. A failed product read never supplies defaults for
+an update. Actual SKU conflicts are errors, never silent renumbering.
+
+Drafts belong to the authenticated native account. Sources and generated files
+are under `data/generated/bag_import`, served only through ownership-checked
+routes, not through the public upload directory. Reads do not extend retention;
+editing and explicit queue/publication actions renew it for 24 hours. Expiry
+releases draft number reservations and removes temporary files; published product
+images are protected. Failed OSS attempts use narrowly scoped deterministic keys
+and are cleaned without deleting pre-existing product media.
+
+## Deployment
+
+Back up the database and preserve production-only working changes first. Run:
+
+```sh
+.venv/bin/python scripts/migrate_bag_import.py
+cd scripts/bag_template && npm ci --ignore-scripts && cd ../..
+.venv/bin/python scripts/check_admin_dist.py
+```
+
+The migration adds only `bag_import_batch` and `bag_import_item`; existing
+products, prices, stock and orders are not rewritten. It can be run repeatedly.
+The already included `scripts/nginx/bag-upload.conf` grants the new prefix a
+101MB request envelope; validate Nginx before reloading it.
+
+Install `scripts/systemd/sjagent-bag-import.service` into `/etc/systemd/system`,
+then reload systemd, enable/start the worker and restart the API. The API process
+does not execute rendering. The separate worker polls durable task rows and
+recovers unfinished rendering/previously confirmed publication after restart.
+A MySQL advisory lock prevents concurrent renderers; a separate shared SKU lock
+is held through number reservation and product transaction completion.
+
+The renderer needs Python/Pillow/OpenCV, Node/resvg and CJK fonts, matching the
+existing bag templates. Existing image/ZIP limits, feature flag and product/image
+maintenance permissions still apply. Browser uploads read the configured limits;
+the application checks both bytes and decoded image dimensions.
+
+## API
+
+All responses use the existing `{code,data,msg}` envelope and require a web
+session, product maintenance and image-upload permissions, and the bag feature.
+
+- `GET/POST /api/product/bag-import/batches`: list own retained batches / create
+  using multipart `files` (repeated PNGs) or `archive`, `request_id`, `bag_type`,
+  `price`, `is_listed`.
+- `GET /batches/:id`: batch and ordered task snapshots.
+- `PATCH/DELETE /items/:id`: revision-checked draft edits / removal.
+- `POST /items/:id/source`: replacement PNG and revision.
+- `POST /items/:id/generate`: explicitly regenerate a revision.
+- `POST /batches/:id/commit`: `{items:[{id,revision}],confirm_updates}`. Returns
+  queued publication state, not a fabricated success result.
+- `GET /items/:id/files/:kind`: own source/standard/main/detail with private cache
+  headers. Asset URLs identify the actual generation, independently of draft revision.
+
+Except for the first route, paths above share `/api/product/bag-import`.
+Crop rectangles use normalized coordinates in the original after clockwise
+90-degree rotation. Manual crops bypass automatic contour detection. Price,
+category and listing edits preserve generated previews; name, template and image
+changes require regeneration. Original files are never overwritten.
+
+## Verification
+
+Run `tests/test_bag_import_*.py`, legacy bag/category/limit regressions and frontend
+bag helper/browser checks, then the admin production build and resource checker.
+Opt-in SQL tests use only `127.0.0.1:13319/sjagent_model_test`; renderer tests use
+the bundled sample and temporary output. Never direct those integration tests at
+production. Verify real OSS upload/cleanup against a disposable database, and
+verify deployed drafts without publishing test products into the live catalog.

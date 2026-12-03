@@ -85,6 +85,7 @@ import { cn } from "@/lib/utils";
 import { queryKeys } from "@/lib/admin-query";
 import { isProductModelConfigValid, ProductModelEditor, reconcileProductModelConfig } from "./product-model-editor";
 import { queueStagedModelUploads, releaseStagedModelUploads } from "./product-model-staging";
+import { BagImportDialog } from "./bag-import-dialog";
 import type {
   ProductCategory,
   ProductItem,
@@ -1963,7 +1964,9 @@ function ProductToolbar({
   onKeywordChange,
   onSearch,
   onReset,
-  onCreate
+  onCreate,
+  onAddBag,
+  onBagTasks
 }: {
   keyword: string;
   page: number;
@@ -1975,6 +1978,8 @@ function ProductToolbar({
   onSearch: () => void;
   onReset: () => void;
   onCreate: () => void;
+  onAddBag: () => void;
+  onBagTasks: () => void;
 }) {
   return (
     <div className="products-toolbar">
@@ -2002,6 +2007,8 @@ function ProductToolbar({
           <Plus data-icon="inline-start" />
           新增商品
         </Button>
+        <Button type="button" variant="outline" onClick={onAddBag}><ImagePlus data-icon="inline-start" />添加泡袋</Button>
+        <Button type="button" variant="outline" onClick={onBagTasks}><RefreshCw data-icon="inline-start" />泡袋任务</Button>
       </form>
     </div>
   );
@@ -2868,6 +2875,7 @@ function ProductPager({
 
 export function ProductsPage() {
   const queryClient = useQueryClient();
+  const [bagImportMode, setBagImportMode] = useState<"new" | "tasks" | null>(null);
   const [keyword, setKeyword] = useState("");
   const [productType, setProductType] = useState("");
   const [categoryId, setCategoryId] = useState<string | number>("");
@@ -3163,6 +3171,8 @@ export function ProductsPage() {
         onKeywordChange={setKeyword}
         onSearch={() => void loadProducts(1, keyword, categoryId, productType, listedState, stockMode, quality)}
         onReset={resetFilters}
+        onAddBag={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.products.root }); void loadProducts(); setBagImportMode("new"); }}
+        onBagTasks={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.products.root }); void loadProducts(); setBagImportMode("tasks"); }}
         onCreate={() => {
           setNotice("");
           setEditingProduct(createProductDraft(categories, productType, categoryId));
@@ -3251,6 +3261,14 @@ export function ProductsPage() {
         onClose={() => setEditingProduct(null)}
         onSaved={afterProductSaved}
       />
+      {bagImportMode ? <BagImportDialog mode={bagImportMode} categories={categories} onClose={() => {
+        setBagImportMode(null);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.products.root });
+        void loadProducts();
+      }} onCommitted={() => {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.products.root });
+        void loadProducts();
+      }} /> : null}
       <TaobaoExportDialog
         product={taobaoExportProduct}
         busy={!!taobaoExportProduct && actionProductId === productActionId(taobaoExportProduct)}

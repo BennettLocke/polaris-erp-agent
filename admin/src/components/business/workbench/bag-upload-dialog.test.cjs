@@ -33,43 +33,32 @@ function componentFunction(filename, component, name, globals) {
   return exports.extracted;
 }
 
-test("both bag shortcuts preserve pending and composer state without sending chat", () => {
+test("workbench commands no longer open a bag uploader or mutate pending state", () => {
   const pending = { pending_action: "confirm_sales", state: { customer: "existing", qty: 2 } };
   const originalPending = JSON.stringify(pending);
   let input = "existing draft";
-  let opens = 0;
-  class HTMLElement {}
-  const trigger = new HTMLElement();
   const forbidden = () => assert.fail("Bag upload must not touch server or pending state");
   const insert = componentFunction("workbench-page.tsx", "WorkbenchPage", "insertCommand", {
-    HTMLElement, document: { activeElement: trigger }, bagUploadTriggerRef: { current: null },
-    setBagUploadOpen: (open) => { assert.equal(open, true); opens += 1; },
+    setBagUploadOpen: forbidden,
     setInput: (update) => { input = update(input); },
     sessionSnapshot: pending, setSessionSnapshot: forbidden, setFiles: forbidden,
     sendMessage: forbidden, api: { agentChat: forbidden, updateSessionPending: forbidden }
   });
-  insert("上传泡袋");
-  insert("泡袋上传");
-  assert.equal(opens, 2);
-  assert.equal(input, "existing draft");
   assert.equal(JSON.stringify(pending), originalPending);
   insert("开单");
   assert.equal(input, "开单 existing draft");
-  assert.equal(opens, 2);
+  const source=fs.readFileSync(path.join(__dirname,"workbench-page.tsx"),"utf8");
+  assert.doesNotMatch(source,/BagUploadDialog|setBagUploadOpen/);
+  assert.doesNotMatch(source.split('const COMMANDS =')[1].split(';')[0],/上传泡袋/);
 });
 
-test("completion appends only a local summary and leaves pending untouched", () => {
-  const messages = [];
-  const history = [];
-  const forbidden = () => assert.fail("Completion must not refresh or mutate the session");
-  const complete = componentFunction("workbench-page.tsx", "WorkbenchPage", "completeBagUpload", {
-    appendMessage: (...args) => messages.push(args), pushBusinessHistory: (...args) => history.push(args),
-    sendMessage: forbidden, setSessionSnapshot: forbidden, setInput: forbidden, setFiles: forbidden,
-    api: { agentChat: forbidden, agentHistory: forbidden, updateSessionPending: forbidden }
-  });
-  complete({ summary: "one success", total: 1, success: [{}], failures: [] }, "design.zip");
-  assert.deepEqual(messages, [["assistant", "泡袋上传：design.zip\none success", undefined, "bag-upload"]]);
-  assert.deepEqual(history, [["泡袋上传：design.zip\none success"]]);
+test("product task completion refreshes product data without injecting chat summaries", () => {
+  const source=fs.readFileSync(path.join(__dirname,"../products/products-page.tsx"),"utf8");
+  const integration=source.split('<BagImportDialog')[1].split('/> : null}')[0];
+  assert.match(integration,/onCommitted/);
+  assert.match(integration,/queryKeys\.products\.root/);
+  assert.match(integration,/loadProducts\(\)/);
+  assert.doesNotMatch(integration,/agentChat|appendMessage|session_id/);
 });
 
 test("each bag type resets the edited price to its own default", () => {

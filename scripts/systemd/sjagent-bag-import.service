@@ -1,0 +1,17 @@
+[Unit]
+Description=Polaris product bag preview and publication queue
+After=network.target mysqld.service sjagent.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/sjagent
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/sjagent/.venv/bin/python /opt/sjagent/scripts/bag_import_worker.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=330
+KillMode=control-group
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

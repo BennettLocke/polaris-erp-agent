@@ -16,7 +16,7 @@ import threading
 import time
 import contextvars
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import datetime, timedelta
 from decimal import Decimal, DecimalException
 from typing import Any, Iterable, Optional
@@ -569,6 +569,22 @@ class NativeDBClient:
         finally:
             cursor.close()
             conn.autocommit(old_autocommit)
+
+    @contextmanager
+    def product_sku_number_lock(self, cursor, *, timeout: int = 30):
+        """Hold outside transaction() so allocation stays serialized through commit.
+
+        MySQL counts repeated GET_LOCK calls on the same connection; each nested
+        context releases only its own acquisition. Use a cursor on this session.
+        """
+        name = "sjagent_product_sku_numbers"
+        cursor.execute("SELECT GET_LOCK(%s, %s) AS acquired", (name, timeout))
+        if (cursor.fetchone() or {}).get("acquired") != 1:
+            raise ValueError("Could not acquire product SKU number allocation lock")
+        try:
+            yield
+        finally:
+            cursor.execute("SELECT RELEASE_LOCK(%s) AS released", (name,))
 
     def query(self, sql: str, params: tuple | list | None = None) -> list[dict]:
         try:
@@ -2071,9 +2087,10 @@ class NativeDBClient:
         clean_width = max(1, min(int(pad_width or 4), 10))
         return f"{clean_prefix}{max(int(number or 1), 1):0{clean_width}d}"
 
-    def _sku_sequence_row(self, cursor, *, lock: bool = False) -> dict:
-        self._ensure_number_sequence_tables()
-        self._ensure_system_settings_tables()
+    def _sku_sequence_row(self, cursor, *, lock: bool = False, ensure_tables: bool = True) -> dict:
+        if ensure_tables:
+            self._ensure_number_sequence_tables()
+            self._ensure_system_settings_tables()
         sql = """
             SELECT sequence_key, prefix, start_number, next_number, pad_width, skipped_numbers, note, updated_by_user_id, updated_at
             FROM number_sequence_setting
@@ -2136,13 +2153,14 @@ class NativeDBClient:
         number = max(int(start_number or 1), 1)
         while True:
             code = self._sequence_code(clean_prefix, number, pad_width)
-            if number not in skipped and code.upper() not in used:
+            if number not in skipped and code.upper() not in used and self._sku_no_available(cursor, code):
                 return code
             number += 1
 
-    def _next_sku_no(self, cursor, *, start_number: int = 1, compact_from_start: bool = False) -> str:
+    def _next_sku_no(self, cursor, *, start_number: int = 1, compact_from_start: bool = False,
+                     ensure_tables: bool = True) -> str:
         if compact_from_start:
-            row = self._sku_sequence_row(cursor)
+            row = self._sku_sequence_row(cursor, ensure_tables=ensure_tables)
             prefix = row.get("prefix") or "SJ"
             pad_width = int(row.get("pad_width") or 4)
             configured_start = max(int(row.get("start_number") or 1), int(row.get("next_number") or 1))
@@ -2165,14 +2183,46 @@ class NativeDBClient:
         row = cursor.fetchone() or {}
         match = re.search(r"SJ(\d+)", str(row.get("sku_no") or ""))
         next_no = int(match.group(1)) + 1 if match else 1
+        while not self._sku_no_available(cursor, f"SJ{next_no:04d}"):
+            next_no += 1
         return f"SJ{next_no:04d}"
 
-    def _sku_no_available(self, cursor, sku_no: str, current_id: int | None = None) -> bool:
+    def _bag_import_reservations_available(self, cursor) -> bool:
+        connection = cursor.connection
+        if getattr(connection, "_sjagent_bag_import_reservations_ready", False):
+            return True
+        cursor.execute(
+            "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bag_import_item' LIMIT 1"
+        )
+        if not cursor.fetchone():
+            return False
+        # Do not cache absence: a running process must recognize a later migration.
+        connection._sjagent_bag_import_reservations_ready = True
+        return True
+
+    def _sku_no_available(self, cursor, sku_no: str, current_id: int | None = None,
+                          *, bag_import_task_id: str | None = None) -> bool:
         if not sku_no:
             return False
         cursor.execute("SELECT id FROM product_sku WHERE sku_no=%s LIMIT 1", (sku_no,))
         row = cursor.fetchone()
-        return not row or (current_id is not None and int(row.get("id") or 0) == int(current_id))
+        if row and (current_id is None or int(row.get("id") or 0) != int(current_id)):
+            return False
+        if not self._bag_import_reservations_available(cursor):
+            return True
+        sql = (
+            "SELECT id FROM bag_import_item WHERE reserved_code=%s "
+            "AND expires_at>NOW() AND status NOT IN ('removed', 'committed', 'expired', 'deleted')"
+        )
+        params = [sku_no]
+        if bag_import_task_id is not None:
+            sql += " AND id<>%s"
+            params.append(bag_import_task_id)
+        # A legacy SKU fallback may acquire the number lock after its first RR
+        # read. Check current reservations rather than that earlier snapshot.
+        cursor.execute(sql + " LIMIT 1 LOCK IN SHARE MODE", params)
+        return cursor.fetchone() is None
 
     def _put_product_media(
         self,
@@ -2989,7 +3039,19 @@ class NativeDBClient:
                 if attempt == 2:
                     raise ValueError("商品模型绑定已并发变更，请重试保存") from None
 
-    def _save_product_once(self, payload: dict, *, operator_user_id: Any = None) -> dict:
+    def save_product_in_cursor(self, payload: dict, cursor, *, operator_user_id: Any = None,
+                               bag_import_task_id: str | None = None) -> dict:
+        """Internal save; caller owns schema readiness, number lock and transaction.
+
+        On a nonzero result the caller must raise to roll back. Snapshot-change
+        exceptions likewise require retrying the whole outer transaction, never
+        just this save in its existing repeatable-read snapshot.
+        """
+        return self._save_product_once(payload, operator_user_id=operator_user_id,
+                                       transaction_cursor=cursor, bag_import_task_id=bag_import_task_id)
+
+    def _save_product_once(self, payload: dict, *, operator_user_id: Any = None,
+                           transaction_cursor=None, bag_import_task_id: str | None = None) -> dict:
         model_requested = "model_asset_id" in payload
         model_asset_id = payload.get("model_asset_id")
         if model_requested and model_asset_id is not None:
@@ -3026,10 +3088,43 @@ class NativeDBClient:
         if not isinstance(base, dict):
             return {"code": 400, "msg": "规格数据格式不正确"}
 
-        self._ensure_number_sequence_tables()
+        if transaction_cursor is None:
+            self._ensure_number_sequence_tables()
         product_id = payload.get("id") or payload.get("product_id")
+        needs_number_lock = not product_id or not base or any(
+            isinstance(spec, dict) and (
+                not str(key).isdigit() or spec.get("coding") or (
+                    isinstance(spec.get("unit"), dict) and any(
+                        isinstance(unit, dict) and unit.get("coding")
+                        for unit in spec["unit"].values()
+                    )
+                )
+            ) for key, spec in base.items()
+        )
         model_cleanup_ids: list[int] = []
-        with self.transaction() as cursor:
+        with ExitStack() as stack:
+            # Register lock cleanup before transaction cleanup, even when a
+            # legacy numeric spec key only proves to be new after resolution.
+            number_stack = stack.enter_context(ExitStack())
+            number_lock_ready = False
+
+            def ensure_number_lock():
+                nonlocal number_lock_ready
+                if number_lock_ready:
+                    return
+                if transaction_cursor is None:
+                    lock_cursor = number_stack.enter_context(self.cursor())
+                    number_stack.enter_context(self.product_sku_number_lock(lock_cursor))
+                else:
+                    transaction_cursor.execute("SELECT IS_USED_LOCK(%s)=CONNECTION_ID() AS owned",
+                                               ("sjagent_product_sku_numbers",))
+                    if (transaction_cursor.fetchone() or {}).get("owned") != 1:
+                        raise ValueError("Caller must hold the product SKU number allocation lock through commit")
+                number_lock_ready = True
+
+            if needs_number_lock:
+                ensure_number_lock()
+            cursor = stack.enter_context(self.transaction() if transaction_cursor is None else nullcontext(transaction_cursor))
             now = _now()
             if default_supplier_id:
                 cursor.execute(
@@ -3117,19 +3212,30 @@ class NativeDBClient:
                 bag_type = str(spec_payload.get("bag_type") or default_bag_type or "").strip()
                 unit_id = int(unit_payload.get("unit_id") or spec_payload.get("unit_id") or 1)
                 requested_sku_no = str(spec_payload.get("coding") or unit_payload.get("coding") or "").strip()
-                if requested_sku_no and requested_sku_no.startswith("SJ") and self._sku_no_available(cursor, requested_sku_no, existing_id):
+                if not existing_id or not existing.get("sku_no") or (requested_sku_no and requested_sku_no != existing.get("sku_no")):
+                    ensure_number_lock()
+                if bag_import_task_id is not None:
+                    if not requested_sku_no:
+                        return {"code": 400, "msg": "Bag import requires an explicit reserved SKU code"}
+                    if not self._sku_no_available(cursor, requested_sku_no, existing_id,
+                                                  bag_import_task_id=bag_import_task_id):
+                        return {"code": 409, "msg": "Reserved SKU code is already used or reserved by another task"}
+                    sku_no = requested_sku_no
+                elif requested_sku_no and requested_sku_no.startswith("SJ") and self._sku_no_available(cursor, requested_sku_no, existing_id):
                     sku_no = requested_sku_no
                 elif existing_id:
                     sku_no = existing.get("sku_no") or self._next_sku_no(
                         cursor,
                         start_number=1001,
                         compact_from_start=True,
+                        ensure_tables=False,
                     )
                 else:
                     sku_no = self._next_sku_no(
                         cursor,
                         start_number=1001,
                         compact_from_start=True,
+                        ensure_tables=False,
                     )
                 price = unit_payload.get("price") or spec_payload.get("price") or 0
                 cost_price = unit_payload.get("cost_price") or spec_payload.get("cost_price") or 0

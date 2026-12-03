@@ -89,6 +89,16 @@ class SkillEngine:
         session = SessionManager(session_id)
         history = session.get_history()
 
+        if self._is_bag_upload_request(user_input) or (session.has_pending() and session.get_pending_intent() == "bag_upload"):
+            if session.has_pending() and session.get_pending_intent() == "bag_upload":
+                session.clear_pending()
+            reply = ("泡袋上传已移到商品页，请点击“添加泡袋”。可多选本地PNG或导入ZIP，"
+                     "逐款预览和修改后，再勾选确认入库。")
+            if not feature_enabled("bag_upload"):
+                reply = disabled_feature_reply("bag_upload")
+            session.save_turn(user_input, reply)
+            return reply
+
         admin_reply = self._handle_admin_query(user_input)
         if admin_reply:
             session.save_turn(user_input, admin_reply)
@@ -200,6 +210,10 @@ class SkillEngine:
             llm_extracted = classify_and_extract(user_input, history)
             extracted = self._choose_extraction(llm_extracted, fast_extracted)
         intent = extracted.pop("intent", "chat")
+        if intent == "bag_upload" and feature_enabled("bag_upload"):
+            reply = "请到商品页点击“添加泡袋”，预览并检查后勾选入库。"
+            session.save_turn(user_input, reply)
+            return reply
         if intent == "bag_upload" and not feature_enabled("bag_upload"):
             reply = disabled_feature_reply("bag_upload")
             session.save_turn(user_input, reply)
