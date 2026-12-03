@@ -11,8 +11,9 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { BagImportBatch, BagImportItem, BagImportPatch, BagType, ProductCategory } from "@/types";
-import { BAG_STATUS, BAG_TYPES, bagImportFileError, bagTimestamp, isValidBagPrice, type BagImportUploadLimits } from "./bag-import-helpers";
+import { BAG_STATUS, BAG_TYPES, bagEditorSource, bagImportFileError, bagTimestamp, isValidBagPrice, type BagImportUploadLimits } from "./bag-import-helpers";
 import { BagImportCropViewer } from "./bag-import-crop";
+import { BagImportLocation } from "./bag-import-location";
 
 export function BagImportIconButton({ label, children, ...props }: ComponentProps<typeof Button> & { label: string; children: ReactNode }) {
   return <Tooltip><TooltipTrigger asChild><Button size="icon-sm" variant="outline" aria-label={label} {...props}>{children}</Button></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>;
@@ -26,10 +27,10 @@ export function BagImportTemplateSelect({ value, disabled, onChange, label = "�
   </Select>;
 }
 type Mutate = <T extends BagImportItem | BagImportBatch>(operation: () => Promise<T>) => Promise<T | null>;
-type Draft = Pick<BagImportItem, "revision" | "title" | "bag_type" | "category_id" | "is_listed" | "rotation" | "crop"> & { price: string };
+type Draft = Pick<BagImportItem, "revision" | "title" | "bag_type" | "category_id" | "is_listed" | "rotation" | "crop"> & { price: string; quad_points: NonNullable<BagImportItem["quad_points"]> | null };
 function draftFrom(item: BagImportItem): Draft {
   return { revision: item.revision, title: item.title, bag_type: item.bag_type, category_id: item.category_id,
-    is_listed: item.is_listed, rotation: item.rotation, crop: item.crop, price: String(item.price) };
+    is_listed: item.is_listed, rotation: item.rotation, crop: item.crop, quad_points: item.quad_points || null, price: String(item.price) };
 }
 export function BagImportEditor({ item, categories, busy, mutate, onDirty, onError, uploadLimits }: {
   item: BagImportItem; categories: ProductCategory[]; busy: boolean; mutate: Mutate;
@@ -39,18 +40,24 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
   const [draft, setDraft] = useState(() => draftFrom(item));
   const [dirty, setDirty] = useState(false);
   const [view, setView] = useState("source");
-  const [cropping, setCropping] = useState(false);
+  const [locating, setLocating] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
   const replacement = useRef<HTMLInputElement>(null);
   const expired = bagTimestamp(item.expires_at) <= Date.now() || item.status === "expired";
   const readOnly = expired || ["committed", "committing", "removed"].includes(item.status);
   const disabled = busy || readOnly;
-  const generating = ["queued", "preparing", "generating"].includes(item.status);
+  const generating = ["queued", "preparing", "generating"].includes(item.status) || item.editor_pending;
   const stale = item.preview_stale || item.generated_revision !== item.revision || dirty;
   const valid = draft.title.trim().length > 0 && isValidBagPrice(draft.price);
   useEffect(() => {
     if (!dirty) setDraft(draftFrom(item));
   }, [item, dirty]);
+  useEffect(() => {
+    if (locating !== null && item.revision !== locating) {
+      setLocating(null);
+      onError("任务已在其他页面更新，请重新打开定位");
+    }
+  }, [locating, item.revision, onError]);
   function change(patch: Partial<Draft>) {
     setDraft((current) => ({ ...current, ...patch }));
     setDirty(true);
@@ -59,18 +66,21 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
   async function save() {
     if (!valid || disabled || !dirty) return;
     const payload: BagImportPatch = { revision: draft.revision };
-    for (const key of ["title", "bag_type", "category_id", "is_listed", "rotation", "crop"] as const) {
-      if (JSON.stringify(draft[key]) !== JSON.stringify(item[key])) Object.assign(payload, { [key]: draft[key] });
+    for (const key of ["title", "bag_type", "category_id", "is_listed", "rotation", "crop", "quad_points"] as const) {
+      if (JSON.stringify(draft[key]) !== JSON.stringify(item[key] ?? null)) Object.assign(payload, { [key]: draft[key] });
     }
+    if (payload.quad_points) payload.crop = null;
+    if (payload.crop) payload.quad_points = null;
     if (Number(draft.price) !== item.price) payload.price = Number(draft.price);
     const result = await mutate(() => api.patchBagImportItem(item.id, payload));
     if (result) { setDraft(draftFrom(result)); setDirty(false); onDirty(false); }
   }
-  const sources: Record<string, string | undefined> = { source: item.source_url, standard: item.standard_url, main: item.main_url, detail: item.detail_url };
+  const source = bagEditorSource(item);
+  const sources: Record<string, string | null | undefined> = { source, standard: item.standard_url, main: item.main_url, detail: item.detail_url };
   const labels: Record<string, string> = { source: "原稿", standard: "标准图", main: "主图", detail: "详情图" };
   const visibleUrl = sources[view];
-  const preview = (large = false) => view === "source" ? <BagImportCropViewer source={item.source_url} rotation={draft.rotation} crop={draft.crop}
-    selecting={!large && cropping && !disabled} onCrop={(crop) => change({ crop })} /> : visibleUrl ?
+  const preview = () => view === "source" ? source ? <BagImportCropViewer source={source} rotation={draft.rotation} crop={draft.crop}
+    quad_points={draft.quad_points} /> : <div className="bag-import-preview-empty" role={item.editor_error ? "alert" : "status"}>{item.editor_error || (item.status === "failed" && !item.editor_pending ? "原稿无法预览，请替换图片或重试预览" : "编辑预览准备中")}</div> : visibleUrl ?
       <img className="bag-import-generated-image" src={visibleUrl} alt={labels[view]} /> : <div className="bag-import-preview-empty">暂无{labels[view]}</div>;
   const bagCategories = categories.filter((category) => category.id && category.is_enabled !== 0 &&
     (["bag", "bubble_bag"].includes(category.product_type || "") || category.name.includes("泡袋") || category.id === draft.category_id));
@@ -86,11 +96,11 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     </div>
     <div className="bag-import-preview">{preview()}</div>
     {view === "source" ? <div className="bag-import-image-tools">
-      <BagImportIconButton label="顺时针旋转 90 度" disabled={disabled} onClick={() => change({ rotation: ((draft.rotation + 90) % 360) as BagImportItem["rotation"], crop: null })}><RotateCw /></BagImportIconButton>
-      <BagImportIconButton label="矩形裁剪" disabled={disabled} aria-pressed={cropping} onClick={() => setCropping((current) => !current)}><Crop /></BagImportIconButton>
-      <BagImportIconButton label="还原原稿" disabled={disabled || (draft.rotation === 0 && !draft.crop)} onClick={() => { change({ rotation: 0, crop: null }); setCropping(false); }}><RotateCcw /></BagImportIconButton>
+      <BagImportIconButton label="顺时针旋转 90 度" disabled={disabled} onClick={() => change({ rotation: ((draft.rotation + 90) % 360) as BagImportItem["rotation"], crop: null, quad_points: null })}><RotateCw /></BagImportIconButton>
+      <BagImportIconButton label="编辑定位" disabled={disabled || !source} onClick={() => setLocating(draft.revision)}><Crop /></BagImportIconButton>
+      <BagImportIconButton label="还原原稿" disabled={disabled || (draft.rotation === 0 && !draft.crop && !draft.quad_points)} onClick={() => change({ rotation: 0, crop: null, quad_points: null })}><RotateCcw /></BagImportIconButton>
       <BagImportIconButton label="替换原稿" disabled={disabled || dirty || !uploadLimits} onClick={() => replacement.current?.click()}><ImagePlus /></BagImportIconButton>
-      <span className="bag-import-meta">{draft.rotation}°{draft.crop ? " · 已裁剪" : ""}</span>
+      <span className="bag-import-meta">{draft.rotation}°{draft.crop ? " · 已裁剪" : draft.quad_points ? " · 已定位" : ""}</span>
       <input ref={replacement} type="file" accept=".png,image/png" hidden disabled={disabled || dirty} onChange={async (event) => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
@@ -99,7 +109,7 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
         const uploadError = bagImportFileError([file], uploadLimits);
         if (uploadError) { onError(uploadError); return; }
         const result = await mutate(() => api.replaceBagImportSource(item.id, file, item.revision));
-        if (result) { setDraft(draftFrom(result)); setView("source"); setCropping(false); }
+        if (result) { setDraft(draftFrom(result)); setView("source"); }
       }} />
     </div> : null}
     <FieldGroup className="bag-import-item-fields">
@@ -115,10 +125,14 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     </FieldGroup>
     <div className="bag-import-editor-actions">
       <Button variant="outline" disabled={disabled || !dirty || !valid} onClick={() => void save()}><Save data-icon="inline-start" />保存修改</Button>
-      <Button disabled={disabled || dirty || generating} onClick={() => void mutate(() => api.generateBagImportItem(item.id, item.revision))}><Sparkles data-icon="inline-start" />{item.status === "failed" ? "重试生成" : "重新生成"}</Button>
+      <Button disabled={disabled || dirty || generating} onClick={() => void mutate(() => api.generateBagImportItem(item.id, item.revision))}><Sparkles data-icon="inline-start" />{item.status === "failed" ? (!source ? "重试预览" : "重试生成") : "重新生成"}</Button>
     </div>
     <Dialog open={expanded} onOpenChange={setExpanded}><DialogContent className="bag-import-image-dialog" aria-describedby={undefined}>
-      <DialogHeader><DialogTitle>{labels[view]} · {item.title}</DialogTitle></DialogHeader><div className="bag-import-expanded-preview">{preview(true)}</div>
+      <DialogHeader><DialogTitle>{labels[view]} · {item.title}</DialogTitle></DialogHeader><div className="bag-import-expanded-preview">{preview()}</div>
     </DialogContent></Dialog>
+    {locating !== null && source ? <BagImportLocation source={source} rotation={draft.rotation} geometry={{ crop: draft.crop, quad_points: draft.quad_points }} onClose={() => setLocating(null)} onApply={(geometry) => {
+      if (item.revision === locating) change(geometry);
+      else onError("任务已在其他页面更新，请重新打开定位");
+    }} /> : null}
   </article>;
 }

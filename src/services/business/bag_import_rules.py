@@ -3,14 +3,44 @@ from __future__ import annotations
 
 import math
 import re
+import warnings
+import uuid
 from pathlib import Path
 
 from PIL import Image, ImageOps
+from src.services.bag_import_limits import MAX_BAG_IMPORT_IMAGE_BYTES, MAX_BAG_IMPORT_IMAGE_PIXELS
 
 from src.skills.bag_upload.workflow import BagUploadWorkflow, parse_bag_upload_options
 
-EDITABLE = {"title", "bag_type", "category_id", "price", "is_listed", "rotation", "crop"}
-RENDER_FIELDS = {"title", "bag_type", "rotation", "crop"}
+EDITABLE = {"title", "bag_type", "category_id", "price", "is_listed", "rotation", "crop", "quad_points"}
+RENDER_FIELDS = {"title", "bag_type", "rotation", "crop", "quad_points"}
+MAX_WORKING_EDGE = 6000
+MAX_WORKING_PIXELS = 16_000_000
+
+
+def filename_title(filename):
+    stem = re.sub(r"^\d+[\s._-]+", "", Path(str(filename)).stem.strip())
+    # SJ lookup and classification use the untouched filename, never this title.
+    cleaned = BagUploadWorkflow()._display_title_from_filename(stem)
+    if not re.search(r"\d\s*[xX×*]\s*\d+(?:\.\d+)?\s*$", cleaned):
+        cleaned = re.sub(r"[\s._-]*(?:[（(]\s*\d+\s*[)）]|\d+)\s*$", "", cleaned).rstrip(" ._-")
+    return cleaned[:120] or "泡袋新品"
+
+
+def validate_quad(points):
+    if not isinstance(points, list) or len(points) != 4:
+        raise ValueError("请依次定位左上、右上、右下、左下四个角")
+    for point in points:
+        if not isinstance(point, dict) or set(point) != {"x", "y"}:
+            raise ValueError("定位点格式错误")
+        if any(type(value) not in (float, int) or not math.isfinite(value) or not 0 <= value <= 1 for value in point.values()):
+            raise ValueError("定位点超出图片或坐标无效")
+    for index in range(4):
+        a, b, c = points[index], points[(index + 1) % 4], points[(index + 2) % 4]
+        cross = (b["x"] - a["x"]) * (c["y"] - b["y"]) - (b["y"] - a["y"]) * (c["x"] - b["x"])
+        if cross <= 0.000001:
+            raise ValueError("四角不能交叉、重叠或反向，请按左上、右上、右下、左下重新定位")
+    return points
 
 
 def existing_code(filename):
@@ -27,6 +57,18 @@ def edit_item(item: dict, changes: dict) -> tuple[dict, bool]:
     if not isinstance(changes, dict) or set(changes) - EDITABLE:
         raise ValueError("包含不可编辑的泡袋字段")
     result = {**item, **changes}
+    if changes.get("quad_points") is not None and changes.get("crop") is not None:
+        raise ValueError("矩形裁切和四点定位只能使用一种")
+    if changes.get("quad_points") is not None:
+        validate_quad(changes["quad_points"])
+        result["crop"] = None
+    elif changes.get("crop") is not None:
+        result["quad_points"] = None
+    if "rotation" in changes and changes["rotation"] != item.get("rotation", 0):
+        if "quad_points" not in changes:
+            result["quad_points"] = None
+        if "crop" not in changes:
+            result["crop"] = None
     options = parse_bag_upload_options(result.get("bag_type"), result.get("price", 18),
                                        result.get("is_listed", True))
     if "is_listed" in changes and type(changes["is_listed"]) is not bool:
@@ -66,11 +108,49 @@ def safe_file(root: Path, relative: str) -> Path:
     return path
 
 
-def transform_source(source: Path, target_path: Path, *, rotation=0, crop=None, target=None):
-    with Image.open(source) as image:
-        image = ImageOps.exif_transpose(image).convert("RGBA")
+def bounded_image(source):
+    # Only this bag decoder accepts the larger image budget. Global Pillow bomb
+    # settings remain intact for every other upload and concurrent request.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+        try:
+            with Image.open(source) as original:
+                if original.width * original.height > MAX_BAG_IMPORT_IMAGE_PIXELS:
+                    raise ValueError("泡袋图片像素过大，单张最多1亿像素")
+                if original.getexif().get(274, 1) not in (None, 1):
+                    original = ImageOps.exif_transpose(original)
+                scale = min(1, MAX_WORKING_EDGE / max(original.size), math.sqrt(MAX_WORKING_PIXELS / (original.width * original.height)))
+                size = (max(1, int(original.width * scale)), max(1, int(original.height * scale)))
+                original.thumbnail(size, Image.Resampling.LANCZOS, reducing_gap=3.0)
+                return original.convert("RGBA")
+        except Image.DecompressionBombError:
+            raise ValueError("泡袋图片像素过大，单张最多1亿像素") from None
+
+
+def create_editor_preview(source, output):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_name(f".{output.stem}-{uuid.uuid4().hex}.tmp")
+    try:
+        with bounded_image(source) as image:
+            image.save(temporary, "PNG")
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def transform_source(source: Path, target_path: Path, *, rotation=0, crop=None, quad_points=None, target=None):
+    if quad_points is not None:
+        validate_quad(quad_points)
+        if crop is not None or not target:
+            raise ValueError("四点定位必须指定模板尺寸，不能同时矩形裁切")
+    with bounded_image(source) as image:
         if rotation:
             image = image.rotate(-rotation, expand=True)
+        if quad_points:
+            import numpy as np
+            from scripts.bag_template.prepare_bag_image_v2 import warp_to_target
+            rect = np.array([[point["x"] * (image.width - 1), point["y"] * (image.height - 1)] for point in quad_points], dtype=np.float32)
+            image = Image.fromarray(warp_to_target(np.asarray(image), rect, target_w=target[0], target_h=target[1], ordered=True))
         if crop:
             width, height = image.size
             box = (round(crop["x"] * width), round(crop["y"] * height),
@@ -79,18 +159,23 @@ def transform_source(source: Path, target_path: Path, *, rotation=0, crop=None, 
             if box[2] <= box[0] or box[3] <= box[1]:
                 raise ValueError("裁切区域过小")
             image = image.crop(box)
-        if target:
+        if target and not quad_points:
             image = image.resize(target, Image.Resampling.LANCZOS)
         target_path.parent.mkdir(parents=True, exist_ok=True)
         image.save(target_path, "PNG")
 
 
-def validate_source(path: Path, *, max_bytes=25 * 1024 * 1024, max_pixels=24_000_000):
+def validate_source(path: Path, *, max_bytes=MAX_BAG_IMPORT_IMAGE_BYTES, max_pixels=MAX_BAG_IMPORT_IMAGE_PIXELS):
     if path.stat().st_size > max_bytes:
         raise ValueError(f"单张PNG不能超过{max_bytes / 1024 / 1024:g}MB")
-    with Image.open(path) as image:
-        if image.format != "PNG" or image.width <= 0 or image.height <= 0:
-            raise ValueError("请选择有效PNG图片")
-        if image.width * image.height > max_pixels:
-            raise ValueError(f"图片像素过大，最多{max_pixels}像素")
-        image.verify()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+        try:
+            with Image.open(path) as image:
+                if image.format != "PNG" or image.width <= 0 or image.height <= 0:
+                    raise ValueError("请选择有效PNG图片")
+                if image.width * image.height > max_pixels:
+                    raise ValueError(f"泡袋图片像素过大，单张最多{max_pixels:,}像素")
+                image.verify()
+        except Image.DecompressionBombError:
+            raise ValueError(f"泡袋图片像素过大，单张最多{max_pixels:,}像素") from None

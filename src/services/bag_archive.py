@@ -10,7 +10,7 @@ MAX_BAG_MEMBER_BYTES = 64 * 1024 * 1024
 MAX_BAG_UNPACKED_BYTES = 512 * 1024 * 1024
 
 
-def validate_bag_archive(archive: ZipFile) -> None:
+def validate_bag_archive(archive: ZipFile, *, max_member_bytes=MAX_BAG_MEMBER_BYTES) -> None:
     entries = archive.infolist()
     if len(entries) > MAX_BAG_ARCHIVE_ENTRIES:
         raise ValueError("压缩包内文件和目录过多，最多允许 1000 项，请拆分后上传")
@@ -23,5 +23,5 @@ def validate_bag_archive(archive: ZipFile) -> None:
     for entry in pngs:
         if entry.flag_bits & 1:
             raise ValueError("不支持加密压缩包，请取消密码后重新上传")
-        if entry.file_size > MAX_BAG_MEMBER_BYTES:
-            raise ValueError("压缩包内单张 PNG 不能超过 64MB，请缩小图片后上传")
+        if entry.file_size > max_member_bytes:
+            raise ValueError(f"压缩包内单张 PNG 不能超过 {max_member_bytes / (1024 * 1024):g}MB，请缩小图片后上传")

@@ -1,6 +1,8 @@
 export type BagType = "岩茶" | "红茶" | "宽版";
 
 export type BagImportCrop = { x: number; y: number; width: number; height: number };
+export type BagImportPoint = { x: number; y: number };
+export type BagImportLimits = { image_bytes: number; archive_bytes: number; batch_bytes: number; image_pixels: number; max_files: number };
 export type BagImportDefaults = { bag_type: BagType; price: number; is_listed: boolean };
 export type BagImportItem = {
   id: string;
@@ -22,11 +24,15 @@ export type BagImportItem = {
   product_id?: number;
   spu_id?: number;
   source_url: string;
+  editor_url?: string | null;
+  editor_pending?: boolean;
+  editor_error?: string;
   standard_url?: string;
   main_url?: string;
   detail_url?: string;
   rotation: 0 | 90 | 180 | 270;
   crop: BagImportCrop | null;
+  quad_points?: BagImportPoint[] | null;
   expires_at: string;
   preview_stale: boolean;
 };
@@ -38,7 +44,7 @@ export type BagImportBatch = {
   defaults: BagImportDefaults;
 };
 export type BagImportPatch = { revision: number } & Partial<Pick<BagImportItem,
-  "title" | "bag_type" | "category_id" | "price" | "is_listed" | "rotation" | "crop"
+  "title" | "bag_type" | "category_id" | "price" | "is_listed" | "rotation" | "crop" | "quad_points"
 >>;
 
 export type BagUploadOptions = {

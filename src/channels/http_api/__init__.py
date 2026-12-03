@@ -19,6 +19,11 @@ from urllib.parse import quote, urlparse, urljoin
 from flask import Flask, Request, request, jsonify, Response, send_from_directory, session, redirect
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
+from src.services.bag_import_limits import (
+    BAG_IMPORT_MULTIPART_ENVELOPE_BYTES,
+    MAX_BAG_IMPORT_BATCH_BYTES,
+    MAX_BAG_IMPORT_IMAGE_BYTES,
+)
 from src.core.agent import Agent
 from src.core.session import session_operation_lock
 from src.engine.exceptions import DBError
@@ -129,7 +134,7 @@ class WorkbenchUploadRequest(Request):
         if self.path == "/api/product/models/upload":
             return MAX_MODEL_UPLOAD_BYTES + 1024 * 1024
         if self.path.startswith("/api/product/bag-import/"):
-            return MAX_BAG_ARCHIVE_UPLOAD_BYTES + 1024 * 1024
+            return MAX_BAG_IMPORT_BATCH_BYTES + BAG_IMPORT_MULTIPART_ENVELOPE_BYTES
         if self.path in {"/api/images/upload", "/api/product/bag-upload", "/api/images/upload-batch"}:
             if self.path == "/api/images/upload-batch":
                 return MAX_IMAGE_BATCH_UPLOAD_BYTES + 1024 * 1024
@@ -154,7 +159,13 @@ def _upload_too_large(error):
         message = f"本批图片过大，最多 {MAX_IMAGE_BATCH_UPLOAD_BYTES / (1024 * 1024):g}MB；单张图片最多 {image_mb:g}MB。"
     elif request.path == "/api/product/models/upload":
         message = f"模型文件过大，最多允许 {MAX_MODEL_UPLOAD_BYTES / (1024 * 1024):g}MB。"
-    elif request.path in {"/api/images/upload", "/api/product/bag-upload"} or request.path.startswith("/api/product/bag-import/"):
+    elif request.path.startswith("/api/product/bag-import/"):
+        if error.description != RequestEntityTooLarge.description:
+            message = error.description
+        else:
+            message = (f"本批上传内容过大，文件合计最多 {MAX_BAG_IMPORT_BATCH_BYTES / (1024 * 1024):g}MB；"
+                       f"单张PNG最多 {MAX_BAG_IMPORT_IMAGE_BYTES / (1024 * 1024):g}MB。")
+    elif request.path in {"/api/images/upload", "/api/product/bag-upload"}:
         archive_mb = MAX_BAG_ARCHIVE_UPLOAD_BYTES / (1024 * 1024)
         message = f"上传文件过大：ZIP 压缩包最多 {archive_mb:g}MB，单张图片最多 {image_mb:g}MB。请拆分压缩包后重试。"
     else:

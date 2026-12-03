@@ -13,7 +13,7 @@ from pathlib import Path
 from src.skills.bag_upload.workflow import BAG_TYPES, BagUploadWorkflow, parse_bag_upload_options
 from .base import BusinessService
 from .products import ProductService
-from .bag_import_rules import edit_item, existing_code, safe_file, validate_source
+from .bag_import_rules import create_editor_preview, edit_item, existing_code, filename_title, safe_file, validate_source
 
 ROOT = Path(__file__).resolve().parents[3] / "data/generated/bag_import"
 LIVE_WORK = {"queued", "preparing", "generating", "committing"}
@@ -75,17 +75,26 @@ class BagImportStore(BusinessService):
         data = json.loads(row["data_json"])
         expired = row["expires_at"] <= datetime.now() and row["status"] not in {"committed", "removed", "committing"}
         result = {key: data.get(key) for key in ("filename", "title", "bag_type", "category_id", "category_name",
-            "price", "is_listed", "rotation", "crop", "target_product", "product_id", "spu_id")}
+            "price", "is_listed", "rotation", "crop", "quad_points", "target_product", "product_id", "spu_id")}
         result.update(id=row["id"], batch_id=row["batch_id"], index=row["item_index"], code=row["code"],
             revision=row["revision"], generated_revision=row["generated_revision"],
             status="expired" if expired else row["status"], error=row["error"] or "",
             expires_at=wire_time(row["expires_at"]),
+            editor_pending=bool(data.get("editor_pending")), editor_error=data.get("editor_error") or "",
             preview_stale=row["revision"] != row["generated_revision"])
         for kind in ("source", "standard", "main", "detail"):
             asset = data.get(kind + "_path")
             asset_tag = hashlib.sha256(str(asset).encode()).hexdigest()[:20]
             result[kind + "_url"] = (f"/api/product/bag-import/items/{row['id']}/files/{kind}?asset={asset_tag}"
                 if data.get(kind + "_path") and not expired and row["status"] not in {"expired", "removed"} else None)
+        editor_path = data.get("editor_path")
+        if not editor_path and "editor_pending" not in data:
+            # Older tasks were admitted under the smaller, 24MP cap.
+            result["editor_url"] = result["source_url"]
+        else:
+            asset_tag = hashlib.sha256(str(editor_path).encode()).hexdigest()[:20]
+            result["editor_url"] = (f"/api/product/bag-import/items/{row['id']}/files/editor?asset={asset_tag}"
+                if editor_path and not expired and row["status"] not in {"expired", "removed"} else None)
         return result
 
     def list_batches(self, owner):
@@ -141,7 +150,7 @@ class BagImportStore(BusinessService):
                     filename = full_filename[:255]
                     raw_title = self.workflow._title_from_filename(filename)
                     classification_title = Path(full_filename).stem
-                    title = self.workflow._display_title_from_filename(raw_title)
+                    title = filename_title(full_filename)
                     category = self.workflow._classify_category(classification_title, defaults["bag_type"]) or self.workflow._default_category(defaults["bag_type"])
                     reserved = None
                     target = None
@@ -172,7 +181,8 @@ class BagImportStore(BusinessService):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(source["path"], dest)
                     data = {**defaults, "filename": filename, "title": title, "raw_title": classification_title,
-                            **category, "rotation": 0, "crop": None, "source_path": relative,
+                            **category, "rotation": 0, "crop": None, "quad_points": None,
+                            "source_path": relative, "editor_pending": not bool(source.get("error")),
                             "target_product": target, "existing_code": bool(self.workflow._extract_sj_code(raw_title)),
                             "target_fingerprint": product_fingerprint(cursor, target["id"]) if target else None}
                     cursor.execute("""INSERT INTO bag_import_item
@@ -221,6 +231,7 @@ class BagImportStore(BusinessService):
     def replace_source(self, owner, item_id, revision, source):
         validate_source(source)
         relative = None
+        editor_relative = None
         try:
             with self.db.transaction() as cursor:
                 row = self._row(cursor, owner, item_id, lock=True)
@@ -228,12 +239,25 @@ class BagImportStore(BusinessService):
                 data = json.loads(row["data_json"])
                 relative = f"{row['batch_id']}/{item_id}/source-{uuid.uuid4().hex}.png"
                 shutil.copy2(source, safe_file(self.root, relative))
-                data.update(source_path=relative, rotation=0, crop=None)
+                editor_relative = relative[:-4] + "-editor.png"
+                create_editor_preview(safe_file(self.root, relative), safe_file(self.root, editor_relative))
+                data.update(source_path=relative, rotation=0, crop=None, quad_points=None,
+                            editor_path=editor_relative, editor_pending=False, editor_error="")
                 self._persist(cursor, row, data, status="ready" if row["generated_revision"] else "failed", revision=revision + 1,
                               generated_revision=row["generated_revision"], error="原图已替换，请重新生成")
         except Exception:
-            if relative:
-                safe_file(self.root, relative).unlink(missing_ok=True)
+            # Never remove potentially committed sources after an ambiguous COMMIT.
+            persisted = True
+            try:
+                with self.db.cursor() as cursor:
+                    latest = self._row(cursor, owner, item_id)
+                    persisted = json.loads(latest["data_json"]).get("source_path") == relative
+            except Exception:
+                pass
+            if not persisted:
+                for value in (relative, editor_relative):
+                    if value:
+                        safe_file(self.root, value).unlink(missing_ok=True)
             raise
         return self.get_item(owner, item_id)
 
@@ -242,6 +266,11 @@ class BagImportStore(BusinessService):
             row = self._row(cursor, owner, item_id, lock=True)
             self._editable(row, revision)
             data = json.loads(row["data_json"])
+            if row["status"] == "failed" and not data.get("editor_path"):
+                if not data.get("editor_pending"):
+                    data.update(editor_pending=True, editor_error="")
+                    self._persist(cursor, row, data, status="failed", generated_revision=row["generated_revision"], error=row["error"] or "")
+                return self.get_item(owner, item_id)
             if data.get("existing_code") and not data.get("target_product"):
                 raise ValueError("原文件的SJ编号没有对应泡袋商品，请重新添加正确文件")
             if row["status"] in {"queued", "preparing", "generating"}:
@@ -287,7 +316,7 @@ class BagImportStore(BusinessService):
         return self.get_batch(owner, batch_id)
 
     def asset_path(self, owner, item_id, kind):
-        if kind not in {"source", "standard", "main", "detail"}:
+        if kind not in {"source", "editor", "standard", "main", "detail"}:
             raise LookupError("图片不存在")
         with self.db.cursor() as cursor:
             row = self._row(cursor, owner, item_id)

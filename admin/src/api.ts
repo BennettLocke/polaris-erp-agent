@@ -10,6 +10,7 @@ import type {
   BagUploadOptions,
   BagUploadResult,
   BagImportBatch,
+  BagImportLimits,
   BagImportDefaults,
   BagImportItem,
   BagImportPatch,
@@ -276,6 +277,8 @@ function listParams(options: InventoryListQuery = {}) {
 }
 
 export const api = {
+  bagImportLimits: (options?: ApiRequestOptions) =>
+    request<BagImportLimits>("/api/product/bag-import/limits", withRequestOptions(undefined, options)),
   bagImportBatches: (options?: ApiRequestOptions) =>
     request<{ batches: BagImportBatch[] }>("/api/product/bag-import/batches", withRequestOptions(undefined, options)),
   bagImportBatch: (id: string, options?: ApiRequestOptions) =>

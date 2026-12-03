@@ -11,7 +11,7 @@ from pathlib import Path
 
 from src.utils import get_logger
 from src.skills.bag_upload.workflow import BAG_TYPES
-from .bag_import_rules import safe_file, transform_source
+from .bag_import_rules import create_editor_preview, safe_file, transform_source, validate_source, MAX_WORKING_PIXELS
 from .bag_import_store import BagImportStore, dumps, number_lock, product_fingerprint
 
 logger = get_logger("sjagent.bag_import")
@@ -71,18 +71,24 @@ class BagImportService(BagImportStore):
                 cursor.execute("""SELECT * FROM bag_import_item
                     WHERE (status IN ('queued','preparing','generating') AND expires_at>NOW())
                        OR status='committing'
+                       OR (status='failed' AND expires_at>NOW()
+                           AND JSON_UNQUOTE(JSON_EXTRACT(data_json,'$.editor_pending'))='true')
                     ORDER BY created_at,item_index LIMIT 1 FOR UPDATE""")
                 row = cursor.fetchone()
                 if not row:
                     return False
                 token = uuid.uuid4().hex
-                status = "committing" if row["status"] == "committing" else "preparing"
+                status = row["status"] if row["status"] in {"committing", "failed"} else "preparing"
                 cursor.execute("UPDATE bag_import_item SET status=%s,worker_token=%s,lease_until=DATE_ADD(NOW(),INTERVAL 15 MINUTE) WHERE id=%s", (status, token, row["id"]))
                 row.update(status=status, worker_token=token)
             try:
                 self.authorize_task(row["owner_id"])
                 if status == "committing":
                     self._commit(row)
+                elif status == "failed":
+                    self._prepare_editor(row)
+                    with self.db.cursor() as cursor:
+                        cursor.execute("UPDATE bag_import_item SET worker_token=NULL,lease_until=NULL WHERE id=%s AND worker_token=%s", (row["id"], token))
                 else:
                     self._render(row)
             except Exception as error:
@@ -91,8 +97,13 @@ class BagImportService(BagImportStore):
                 with self.db.transaction() as cursor:
                     latest = self._row(cursor, row["owner_id"], row["id"], lock=True)
                     if latest["worker_token"] == token and latest["status"] != "committed":
-                        self._persist(cursor, latest, json.loads(latest["data_json"]), status="failed",
-                                      generated_revision=latest["generated_revision"], error=message[:1000], touch=False)
+                        failed_data = json.loads(latest["data_json"])
+                        if status == "failed":
+                            failed_data["editor_pending"] = False
+                            failed_data["editor_error"] = message[:1000]
+                        self._persist(cursor, latest, failed_data, status="failed",
+                                      generated_revision=latest["generated_revision"],
+                                      error=(latest["error"] or "") if status == "failed" else message[:1000], touch=False)
                 if status == "committing":
                     try:
                         self.cleanup_objects(row["id"], row["revision"])
@@ -103,17 +114,36 @@ class BagImportService(BagImportStore):
             with self.db.cursor() as cursor:
                 cursor.execute("SELECT RELEASE_LOCK('sjagent_bag_import_worker')")
 
+    def _prepare_editor(self, row):
+        data = json.loads(row["data_json"])
+        source = safe_file(self.root, data["source_path"])
+        editor_relative = data["source_path"][:-4] + "-editor.png"
+        editor = safe_file(self.root, editor_relative)
+        try:
+            validate_source(editor, max_pixels=MAX_WORKING_PIXELS)
+        except Exception:
+            create_editor_preview(source, editor)
+        with self.db.transaction() as cursor:
+            latest = self._row(cursor, row["owner_id"], row["id"], lock=True)
+            latest_data = json.loads(latest["data_json"])
+            if latest_data.get("source_path") == data["source_path"] and latest["status"] not in {"expired", "removed"}:
+                latest_data.update(editor_path=editor_relative, editor_pending=False, editor_error="")
+                cursor.execute("UPDATE bag_import_item SET data_json=%s WHERE id=%s", (dumps(latest_data), row["id"]))
+        return editor
+
     def _render(self, row):
         data = json.loads(row["data_json"])
         token = row["worker_token"]
         relative_dir = f"{row['batch_id']}/{row['id']}/render-{row['revision']}-{token}"
         folder = safe_file(self.root, relative_dir)
         folder.mkdir(parents=True, exist_ok=True)
-        source = safe_file(self.root, data["source_path"])
+        editor = self._prepare_editor(row)
         transformed = folder / "input.png"
         template = BAG_TYPES[data["bag_type"]]
-        transform_source(source, transformed, rotation=data.get("rotation", 0), crop=data.get("crop"),
-                         target=(template["target_width"], template["target_height"]) if data.get("crop") else None)
+        manual = bool(data.get("crop") or data.get("quad_points"))
+        transform_source(editor, transformed, rotation=data.get("rotation", 0), crop=data.get("crop"),
+                         quad_points=data.get("quad_points"),
+                         target=(template["target_width"], template["target_height"]) if manual else None)
         with self.db.cursor() as cursor:
             cursor.execute("UPDATE bag_import_item SET status='generating' WHERE id=%s AND worker_token=%s AND revision=%s", (row["id"], token, row["revision"]))
             if not cursor.rowcount:
@@ -123,7 +153,7 @@ class BagImportService(BagImportStore):
         keep = False
         try:
             assets = self.workflow._generate_preview_assets(image_path=str(transformed), code=row["code"],
-                title=data["title"], bag_type=data["bag_type"], already_prepared=bool(data.get("crop")), publish_preview=False)
+                title=data["title"], bag_type=data["bag_type"], already_prepared=manual, publish_preview=False)
             generated = {}
             for kind in ("standard", "main", "detail"):
                 relative = f"{relative_dir}/{kind}.png"

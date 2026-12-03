@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BagImportDefaults, BagImportItem, ProductCategory } from "@/types";
-import { BAG_STATUS, bagDefaults, bagImportFileError, bagTimestamp, canSelectBagItem, formatBagFileSize, hasActiveBagItems, isValidBagPrice, pruneBagSelection, selectedBagItems } from "./bag-import-helpers";
+import { BAG_STATUS, bagDefaults, bagEditorSource, bagImportFileError, bagTimestamp, canSelectBagItem, formatBagFileSize, hasActiveBagItems, isValidBagPrice, pruneBagSelection, selectedBagItems } from "./bag-import-helpers";
 import { BagImportEditor, BagImportIconButton, BagImportTemplateSelect } from "./bag-import-editor";
 import { useBagImportTasks } from "./bag-import-tasks";
 import "./bag-import-styles.css";
@@ -26,7 +26,7 @@ export function BagImportDialog({ mode: initialMode, categories, onClose, onComm
   mode: "new" | "tasks"; categories: ProductCategory[]; onClose: () => void; onCommitted: () => void;
 }) {
   const tasks = useBagImportTasks(onCommitted);
-  const limits = useQuery({ queryKey: ["bag-import", "upload-limits"], queryFn: () => api.agentUploadLimits(), staleTime: 300_000, retry: false });
+  const limits = useQuery({ queryKey: ["bag-import", "upload-limits"], queryFn: () => api.bagImportLimits(), staleTime: 300_000, retry: false });
   const [mode, setMode] = useState(initialMode);
   const [defaults, setDefaults] = useState<BagImportDefaults>(() => bagDefaults("岩茶"));
   const [price, setPrice] = useState("18");
@@ -118,7 +118,7 @@ export function BagImportDialog({ mode: initialMode, categories, onClose, onComm
         <Tabs value={mode} onValueChange={(value) => setMode(value as "new" | "tasks")}><TabsList><TabsTrigger value="new"><Plus />添加泡袋</TabsTrigger><TabsTrigger value="tasks"><FolderClock />泡袋任务{tasks.batches.length ? ` (${tasks.batches.length})` : ""}</TabsTrigger></TabsList></Tabs>
         <BagImportIconButton label="刷新泡袋任务" disabled={tasks.loading || tasks.busy} onClick={() => void tasks.refresh()}><RefreshCw /></BagImportIconButton>
       </div>
-      {tasks.error || limits.error ? <p className="form-error" role="alert">{tasks.error || (limits.error instanceof Error ? limits.error.message : "上传限制读取失败")}</p> : null}
+      {tasks.error || limits.error ? <p className="form-error" role="alert">{tasks.error || "上传限制读取失败，上传已禁用"}</p> : null}
       {mode === "new" ? <div className="bag-import-upload">
         <FieldGroup className="bag-import-defaults">
           <Field><FieldLabel>批次模板</FieldLabel><BagImportTemplateSelect value={defaults.bag_type} disabled={tasks.busy} label="批次模板" onChange={(bag_type) => {
@@ -132,7 +132,8 @@ export function BagImportDialog({ mode: initialMode, categories, onClose, onComm
         </FieldGroup>
         <div className="bag-import-file-drop" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); setUploadFiles(Array.from(event.dataTransfer.files)); }}>
           <input ref={fileInput} type="file" multiple accept=".png,.zip,image/png,application/zip" hidden disabled={tasks.busy} onChange={(event) => { setUploadFiles(Array.from(event.currentTarget.files || [])); event.currentTarget.value = ""; }} />
-          <Button variant="outline" disabled={tasks.busy} onClick={() => fileInput.current?.click()}><Upload data-icon="inline-start" />选择 PNG / ZIP</Button>
+          <Button variant="outline" disabled={tasks.busy || !limits.data} onClick={() => fileInput.current?.click()}><Upload data-icon="inline-start" />选择 PNG / ZIP</Button>
+          {limits.data ? <span className="bag-import-meta">PNG ≤ {formatBagFileSize(limits.data.image_bytes)} · ZIP / 整批 ≤ {formatBagFileSize(limits.data.batch_bytes)} · 单张 ≤ {limits.data.image_pixels / 10000} 万像素</span> : null}
           <span className="bag-import-file-summary">{files.length ? files.map((file) => `${file.name}（${formatBagFileSize(file.size)}）`).join("、") : "多张 PNG 或一个 ZIP"}</span>
           {limits.isPending ? <span className="bag-import-meta" role="status">正在获取上传限制</span> : null}
           {limits.error ? <BagImportIconButton label="重新获取上传限制" disabled={limits.isFetching} onClick={() => void limits.refetch()}><RefreshCw /></BagImportIconButton> : null}
@@ -158,7 +159,7 @@ export function BagImportDialog({ mode: initialMode, categories, onClose, onComm
               <button type="button" className="bag-import-task-button" onClick={() => {
                 if (candidate.id !== item?.id) navigate(() => setItemId(candidate.id));
               }}>
-                {candidate.main_url || candidate.source_url ? <img className="bag-import-task-thumbnail" src={candidate.main_url || candidate.source_url} width={40} height={56} loading="lazy" alt="" /> : null}
+                {candidate.main_url || bagEditorSource(candidate) ? <img className="bag-import-task-thumbnail" src={candidate.main_url || bagEditorSource(candidate)!} width={40} height={56} loading="lazy" alt="" /> : null}
                 <span className="bag-import-task-copy"><strong>{candidate.index}. {candidate.title || candidate.filename}</strong><span>{candidate.filename}</span>
                   <span>{candidate.bag_type} · {bagTimestamp(candidate.expires_at) <= Date.now() ? "已过期" : BAG_STATUS[candidate.status]}{candidate.preview_stale ? " · 预览过期" : ""}{candidate.target_product ? " · 更新已有商品" : ""}</span>
                   {candidate.error ? <span className="bag-import-task-error">{candidate.error}</span> : null}

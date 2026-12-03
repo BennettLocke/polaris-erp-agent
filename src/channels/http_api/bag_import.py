@@ -1,5 +1,6 @@
 """Product-page bag drafts: authenticated files, no chat state dependencies."""
 from functools import wraps
+import io
 from pathlib import Path
 import tempfile
 import uuid
@@ -10,6 +11,13 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from src.services.business.bag_import import get_bag_import_service
 from src.services.business.bag_import_rules import validate_source
+from src.services.bag_import_limits import (
+    MAX_BAG_IMPORT_ARCHIVE_BYTES,
+    MAX_BAG_IMPORT_BATCH_BYTES,
+    MAX_BAG_IMPORT_FILES,
+    MAX_BAG_IMPORT_IMAGE_BYTES,
+    MAX_BAG_IMPORT_IMAGE_PIXELS,
+)
 from src.skills.bag_upload.workflow import BagUploadWorkflow, parse_bag_upload_options
 
 
@@ -48,7 +56,24 @@ def register_bag_import_routes(app):
             raise ValueError("请求数据格式错误")
         return value
 
-    def save_upload(file, folder, *, limit):
+    def size_error(label, limit):
+        return RequestEntityTooLarge(description=f"{label}最多允许 {limit / (1024 * 1024):g}MB。")
+
+    def check_upload_sizes(files, *, limit, label):
+        # Multipart parser streams are seekable; check actual files, not their headers.
+        total = 0
+        selected = {id(file) for file in files}
+        for _, file in request.files.items(multi=True):
+            file.stream.seek(0, io.SEEK_END)
+            size = file.stream.tell()
+            file.stream.seek(0)
+            if id(file) in selected and size > limit:
+                raise size_error(label, limit)
+            total += size
+        if total > MAX_BAG_IMPORT_BATCH_BYTES:
+            raise size_error("本批上传文件合计", MAX_BAG_IMPORT_BATCH_BYTES)
+
+    def save_upload(file, folder, *, limit, label):
         name = str(file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
         dest = folder / (uuid.uuid4().hex + Path(name).suffix.lower())
         size = 0
@@ -56,9 +81,20 @@ def register_bag_import_routes(app):
             while chunk := file.stream.read(256 * 1024):
                 size += len(chunk)
                 if size > limit:
-                    raise RequestEntityTooLarge()
+                    raise size_error(label, limit)
                 target.write(chunk)
         return {"filename": name, "path": dest}
+
+    @app.route("/api/product/bag-import/limits", methods=["GET"])
+    @guarded
+    def bag_import_limits(actor, service):
+        return {
+            "image_bytes": MAX_BAG_IMPORT_IMAGE_BYTES,
+            "archive_bytes": MAX_BAG_IMPORT_ARCHIVE_BYTES,
+            "batch_bytes": MAX_BAG_IMPORT_BATCH_BYTES,
+            "image_pixels": MAX_BAG_IMPORT_IMAGE_PIXELS,
+            "max_files": MAX_BAG_IMPORT_FILES,
+        }
 
     @app.route("/api/product/bag-import/batches", methods=["GET", "POST"])
     @guarded
@@ -70,26 +106,29 @@ def register_bag_import_routes(app):
         archive = request.files.get("archive")
         if (archive is not None and files) or (archive is None and not files):
             raise ValueError("请选择多张PNG或一个ZIP，不支持混合提交")
+        if archive is not None:
+            if not archive.filename or not archive.filename.lower().endswith(".zip"):
+                raise ValueError("请选择ZIP压缩包")
+            check_upload_sizes([archive], limit=MAX_BAG_IMPORT_ARCHIVE_BYTES, label="ZIP压缩包")
+        else:
+            if len(files) > MAX_BAG_IMPORT_FILES or any(not file.filename or not file.filename.lower().endswith(".png") for file in files):
+                raise ValueError(f"每批最多选择{MAX_BAG_IMPORT_FILES}张PNG图片")
+            check_upload_sizes(files, limit=MAX_BAG_IMPORT_IMAGE_BYTES, label="单张PNG")
         service.root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="intake-", dir=service.root) as tmp:
             folder = Path(tmp)
             if archive is not None:
-                if not archive.filename or not archive.filename.lower().endswith(".zip"):
-                    raise ValueError("请选择ZIP压缩包")
-                saved = save_upload(archive, folder, limit=http_api.MAX_BAG_ARCHIVE_UPLOAD_BYTES)
+                saved = save_upload(archive, folder, limit=MAX_BAG_IMPORT_ARCHIVE_BYTES, label="ZIP压缩包")
                 (folder / "extracted").mkdir()
-                sources = BagUploadWorkflow()._collect_batch_images(saved["path"], folder / "extracted")
-                source_limit = 64 * 1024 * 1024
+                sources = BagUploadWorkflow()._collect_batch_images(
+                    saved["path"], folder / "extracted", max_member_bytes=MAX_BAG_IMPORT_IMAGE_BYTES)
             else:
-                if len(files) > 100 or any(not file.filename or not file.filename.lower().endswith(".png") for file in files):
-                    raise ValueError("每批最多选择100张PNG图片")
-                sources = [save_upload(file, folder, limit=http_api.MAX_IMAGE_UPLOAD_BYTES) for file in files]
-                source_limit = http_api.MAX_IMAGE_UPLOAD_BYTES
+                sources = [save_upload(file, folder, limit=MAX_BAG_IMPORT_IMAGE_BYTES, label="单张PNG") for file in files]
             if not sources:
                 raise ValueError("没有找到PNG图片")
             for source in sources:
                 try:
-                    validate_source(source["path"], max_bytes=source_limit, max_pixels=http_api.MAX_IMAGE_PIXELS)
+                    validate_source(source["path"], max_bytes=MAX_BAG_IMPORT_IMAGE_BYTES, max_pixels=MAX_BAG_IMPORT_IMAGE_PIXELS)
                 except Exception as error:
                     source["error"] = str(error) if isinstance(error, ValueError) else "PNG损坏或无法读取，请替换原图"
             return service.create_batch(actor, request.form.get("request_id"), options, sources)
@@ -118,10 +157,11 @@ def register_bag_import_routes(app):
             revision = int(request.form.get("revision", ""))
         except ValueError:
             raise ValueError("缺少有效任务版本") from None
+        check_upload_sizes([file], limit=MAX_BAG_IMPORT_IMAGE_BYTES, label="单张PNG")
         service.root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="intake-", dir=service.root) as tmp:
-            saved = save_upload(file, Path(tmp), limit=http_api.MAX_IMAGE_UPLOAD_BYTES)
-            validate_source(saved["path"], max_bytes=http_api.MAX_IMAGE_UPLOAD_BYTES, max_pixels=http_api.MAX_IMAGE_PIXELS)
+            saved = save_upload(file, Path(tmp), limit=MAX_BAG_IMPORT_IMAGE_BYTES, label="单张PNG")
+            validate_source(saved["path"], max_bytes=MAX_BAG_IMPORT_IMAGE_BYTES, max_pixels=MAX_BAG_IMPORT_IMAGE_PIXELS)
             return service.replace_source(actor, item_id, revision, saved["path"])
 
     @app.route("/api/product/bag-import/items/<item_id>/generate", methods=["POST"])

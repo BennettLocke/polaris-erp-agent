@@ -53,13 +53,52 @@ test('upload accepts multiple PNG or one ZIP and rejects mixed, empty or other f
 test('upload limits reject oversize PNG/ZIP, total archive budget and more than 100 PNGs', () => {
   const { bagImportFileError } = helpers();
   assert.equal(typeof bagImportFileError,'function');
-  const limits={image_bytes:20,archive_bytes:100};
+  const limits={image_bytes:20,archive_bytes:100,batch_bytes:100,image_pixels:100000000,max_files:100};
   assert.equal(bagImportFileError([{name:'a.png',size:20}],limits),'');
   assert.equal(bagImportFileError([{name:'a.zip',size:100}],limits),'');
   for(const files of [[{name:'a.png',size:21}],[{name:'a.zip',size:101}],Array.from({length:6},(_,i)=>({name:`${i}.png`,size:20})),Array.from({length:101},(_,i)=>({name:`${i}.png`,size:1})),[{name:'a.png',size:0}]]) {
     assert.ok(bagImportFileError(files,limits));
   }
   assert.ok(bagImportFileError([{name:'a.png',size:1}],null));
+});
+
+test('bag-specific limits honor independent batch and file caps and fail closed', () => {
+  const { bagImportFileError } = helpers();
+  const limits={image_bytes:100,archive_bytes:500,batch_bytes:120,image_pixels:100000000,max_files:2};
+  assert.ok(bagImportFileError([{name:'a.png',size:70},{name:'b.png',size:70}],limits));
+  assert.ok(bagImportFileError(Array.from({length:3},(_,i)=>({name:`${i}.png`,size:1})),limits));
+  assert.ok(bagImportFileError([{name:'a.png',size:1}],{image_bytes:100,archive_bytes:500}));
+});
+
+test('source preview prefers bounded editor URL and never falls back when explicitly preparing', () => {
+  const { bagEditorSource } = helpers();
+  assert.equal(typeof bagEditorSource,'function');
+  assert.equal(bagEditorSource({source_url:'original'}),'original');
+  assert.equal(bagEditorSource({source_url:'original',editor_url:'preview'}),'preview');
+  assert.equal(bagEditorSource({source_url:'original',editor_url:null}),null);
+});
+
+test('normalized points invert the transformed rotated image bounds and clamp dragging', () => {
+  const { normalizedBagPoint } = helpers();
+  assert.equal(typeof normalizedBagPoint,'function');
+  const rect={left:-130,top:45,width:1800,height:900};
+  assert.equal(JSON.stringify(normalizedBagPoint({x:320,y:720},rect)),JSON.stringify({x:.25,y:.75}));
+  assert.equal(JSON.stringify(normalizedBagPoint({x:-300,y:2000},rect)),JSON.stringify({x:0,y:1}));
+  assert.equal(normalizedBagPoint({x:1,y:2},{...rect,width:0}),null);
+});
+
+test('geometry allows cleared or complete bounded clockwise quads, never partial or conflicting shapes', () => {
+  const { validBagGeometry } = helpers();
+  assert.equal(typeof validBagGeometry,'function');
+  const quad=[{x:.1,y:.2},{x:.8,y:.1},{x:.9,y:.9},{x:.2,y:.8}];
+  assert.equal(validBagGeometry(null,null),true);
+  assert.equal(validBagGeometry(null,[]),true);
+  assert.equal(validBagGeometry(null,quad),true);
+  for(let count=1;count<4;count++) assert.equal(validBagGeometry(null,quad.slice(0,count)),false);
+  assert.equal(validBagGeometry({x:0,y:0,width:1,height:1},quad),false);
+  assert.equal(validBagGeometry(null,[quad[0],quad[2],quad[1],quad[3]]),false);
+  assert.equal(validBagGeometry(null,[{x:NaN,y:0},...quad.slice(1)]),false);
+  assert.equal(validBagGeometry(null,[{x:-.1,y:0},...quad.slice(1)]),false);
 });
 test('crop rectangle clamps both directions to normalized rotated-image bounds', () => {
   const { normalizedBagCrop } = helpers();
@@ -72,6 +111,8 @@ test('polling is active only for unexpired queue and commit states', () => {
   for (const status of ['queued','preparing','generating','committing']) assert.equal(hasActiveBagItems([item({status})]), true);
   for (const status of ['ready','failed','committed','removed','expired']) assert.equal(hasActiveBagItems([item({status})]), false);
   assert.equal(hasActiveBagItems([item({status:'queued',expires_at:'2000-01-01'})]), false);
+  assert.equal(hasActiveBagItems([item({status:'failed',editor_pending:true})]),true);
+  assert.equal(hasActiveBagItems([item({status:'failed',editor_pending:false})]),false);
 });
 test('timezone-less server ISO timestamps are interpreted as UTC, explicit offsets preserved', () => {
   const { bagTimestamp } = helpers();
@@ -101,6 +142,15 @@ function apiHarness() {
   });
   return {api,requests};
 }
+
+test('bag import limits use the dedicated API without changing general upload limits', async () => {
+  const {api,requests}=apiHarness();
+  assert.equal(typeof api.bagImportLimits,'function');
+  await api.bagImportLimits();
+  assert.equal(requests[0].url,'/api/product/bag-import/limits');
+  await api.agentUploadLimits();
+  assert.equal(requests[1].url,'/api/images/upload-limits');
+});
 test('bag import API uses fixed multipart names, credentials and request UUID without chat', async () => {
   const {api,requests} = apiHarness();
   assert.equal(typeof api.createBagImportBatch, 'function');

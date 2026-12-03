@@ -44,11 +44,26 @@
 .bag-import-warning { margin: 0; border-left: 3px solid var(--sj-ring); padding: 6px 10px; color: var(--sj-foreground); background: var(--sj-surface-subtle); font-size: 12px; overflow-wrap: anywhere; }
 .bag-import-preview { min-height: 180px; height: 310px; flex: 0 0 310px; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--sj-border); border-radius: 6px; background: var(--sj-surface-subtle); }
 .bag-import-generated-image { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
-.bag-import-source-viewport { width: 100%; height: 100%; min-height: 0; display: grid; place-items: center; overflow: hidden; }
-.bag-import-crop-frame { position: relative; flex: none; overflow: hidden; user-select: none; }
+.bag-import-location-viewer { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.bag-import-source-viewport { position: relative; width: 100%; min-height: 0; flex: 1; overflow: hidden; touch-action: none; }
+.bag-import-crop-frame { position: absolute; transform: translate(-50%, -50%); user-select: none; }
 .bag-import-crop-frame[data-selecting="true"] { cursor: crosshair; touch-action: none; }
 .bag-import-crop-frame img { position: absolute; left: 50%; top: 50%; max-width: none; pointer-events: none; object-fit: fill; }
 .bag-import-crop-rectangle { position: absolute; border: 2px solid var(--sj-foreground); background: #ffffff30; box-shadow: 0 0 0 2000px #00000035; pointer-events: none; }
+.bag-import-quad-outline { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.bag-import-quad-outline polygon { fill: #ffffff20; stroke: #0891b2; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.bag-import-quad-handle { position: absolute; transform: translate(-50%, -50%); width: 26px; height: 26px; min-height: 26px; padding: 0; border-radius: 50%; border: 2px solid #fff; background: #0e7490; color: #fff; font: 600 12px sans-serif; display: grid; place-items: center; cursor: move; touch-action: none; box-shadow: 0 0 0 1px #0e7490; }
+.bag-import-quad-handle:disabled { opacity: 1; cursor: default; }
+.bag-import-quad-handle:focus-visible { outline: 3px solid var(--sj-ring); outline-offset: 3px; }
+.bag-import-location-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; padding-bottom: 10px; }
+.bag-import-location-tools output { width: 44px; text-align: center; font-size: 12px; color: var(--sj-muted); }
+.bag-import-location-tools [aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--sj-ring); }
+.bag-import-source-viewport[data-hand="true"], .bag-import-source-viewport[data-hand="true"] .bag-import-crop-frame { cursor: grab; }
+.bag-import-source-viewport[data-hand="true"]:active { cursor: grabbing; }
+.bag-import-location-body { min-height: 160px; flex: 1; overflow: hidden; }
+.bag-import-location-body .bag-import-source-viewport { border: 1px solid var(--sj-border); border-radius: 4px; background: var(--sj-surface-subtle); }
+.bag-import-location-dialog .form-error { margin: 0; }
+.bag-import-expanded-preview > .bag-import-location-viewer { min-height: 0; }
 .bag-import-preview-empty { color: var(--sj-muted); font-size: 13px; }
 .bag-import-item-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .bag-import-item-fields > :first-child { grid-column: 1 / -1; }

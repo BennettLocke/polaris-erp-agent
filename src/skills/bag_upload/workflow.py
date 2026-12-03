@@ -20,7 +20,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from src.services.business import get_product_service
-from src.services.bag_archive import validate_bag_archive
+from src.services.bag_archive import MAX_BAG_MEMBER_BYTES, validate_bag_archive
 from src.skills.base import BaseWorkflow
 from src.utils import get_logger
 
@@ -463,9 +463,9 @@ class BagUploadWorkflow(BaseWorkflow):
                 lines.append(f"...还有 {len(failures) - 20} 个失败项")
         return "\n".join(lines)
 
-    def _collect_batch_images(self, source: Path, source_dir: Path) -> list[dict]:
+    def _collect_batch_images(self, source: Path, source_dir: Path, *, max_member_bytes=MAX_BAG_MEMBER_BYTES) -> list[dict]:
         if source.suffix.lower() == ".zip" or self._is_zip_file(source):
-            return self._extract_zip_images(source, source_dir)
+            return self._extract_zip_images(source, source_dir, max_member_bytes=max_member_bytes)
         if source.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
             title = self._title_from_filename(source.name)
             copied = source_dir / f"001_{self._safe_filename(source.name)}"
@@ -480,10 +480,10 @@ class BagUploadWorkflow(BaseWorkflow):
         except OSError:
             return False
 
-    def _extract_zip_images(self, source: Path, source_dir: Path) -> list[dict]:
+    def _extract_zip_images(self, source: Path, source_dir: Path, *, max_member_bytes=MAX_BAG_MEMBER_BYTES) -> list[dict]:
         images = []
         with zipfile.ZipFile(source) as zf:
-            validate_bag_archive(zf)
+            validate_bag_archive(zf, max_member_bytes=max_member_bytes)
             infos = [
                 info for info in zf.infolist()
                 if not info.is_dir() and Path(self._zip_member_name(info)).suffix.lower() == ".png"

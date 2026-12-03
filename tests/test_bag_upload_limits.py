@@ -102,6 +102,39 @@ class BagUploadLimitTests(unittest.TestCase):
 
 
 class BagArchiveSafetyTests(unittest.TestCase):
+    def test_bag_member_override_accepts_64_to_100_mib_without_changing_default(self):
+        from src.services.bag_archive import validate_bag_archive
+        archive = MagicMock()
+        info = zipfile.ZipInfo('large.png')
+        info.file_size = 100 * 1024**2
+        archive.infolist.return_value = [info]
+        validate_bag_archive(archive, max_member_bytes=100 * 1024**2)
+        with self.assertRaisesRegex(ValueError, '64'):
+            validate_bag_archive(archive)
+        info.file_size += 1
+        with self.assertRaisesRegex(ValueError, '100'):
+            validate_bag_archive(archive, max_member_bytes=100 * 1024**2)
+
+    def test_member_override_propagates_through_collection_and_extraction(self):
+        workflow = BagUploadWorkflow()
+        with patch.object(workflow, '_extract_zip_images', return_value=[]) as extract:
+            workflow._collect_batch_images(Path('batch.zip'), Path('out'), max_member_bytes=100 * 1024**2)
+        extract.assert_called_once_with(Path('batch.zip'), Path('out'), max_member_bytes=100 * 1024**2)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'empty.zip'
+            with zipfile.ZipFile(source, 'w'):
+                pass
+            with patch('src.skills.bag_upload.workflow.validate_bag_archive') as validate:
+                workflow._extract_zip_images(source, Path(tmp), max_member_bytes=100 * 1024**2)
+            self.assertEqual(validate.call_args.kwargs, {'max_member_bytes': 100 * 1024**2})
+
+    def test_nginx_only_bag_import_prefix_gets_501_mib(self):
+        config = (Path(__file__).resolve().parents[1] / 'scripts/nginx/bag-upload.conf').read_text()
+        blocks = config.split('location ')
+        for block in blocks[1:]:
+            expected = '501m' if block.startswith('^~ /api/product/bag-import/') else '101m'
+            self.assertIn(f'client_max_body_size {expected};', block)
+
     def extract(self, names, content=b'png'):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -104,6 +104,34 @@ class BagImportServiceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service.request_commit(self.owner, batch["id"], [{"id": stale["id"], "revision": stale["revision"]}], False)
 
+    def test_quad_is_durable_manual_render_and_replacement_clears_coordinates(self):
+        item = self.ready_batch()["items"][0]
+        self.assertEqual(item["title"], "奇兰")
+        self.assertIn("/files/editor?", item["editor_url"])
+        quad = [{"x": .1, "y": .1}, {"x": .9, "y": .2}, {"x": .8, "y": .9}, {"x": .2, "y": .8}]
+        updated = self.service.update_item(self.owner, item["id"], item["revision"], {"quad_points": quad})
+        self.assertEqual(self.service.get_item(self.owner, item["id"])["quad_points"], quad)
+        self.assertTrue(updated["preview_stale"])
+        with self.assertRaises(ValueError):
+            self.service.request_commit(self.owner, item["batch_id"], [{"id": item["id"], "revision": updated["revision"]}], False)
+        self.service.queue_generation(self.owner, item["id"], updated["revision"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render) as renderer:
+            self.service.process_one()
+            self.assertTrue(renderer.call_args.kwargs["already_prepared"])
+        ready = self.service.get_item(self.owner, item["id"])
+        self.assertFalse(ready["preview_stale"])
+        rotated = self.service.update_item(self.owner, item["id"], ready["revision"], {"rotation": 90})
+        self.assertIsNone(rotated["quad_points"])
+        path = Path(self.folder.name) / "replacement.png"
+        Image.new("RGB", (200, 300), "blue").save(path)
+        replaced = self.service.replace_source(self.owner, item["id"], rotated["revision"], path)
+        self.assertIsNone(replaced["crop"])
+        self.assertIsNone(replaced["quad_points"])
+        self.assertEqual(replaced["rotation"], 0)
+        self.assertNotEqual(replaced["editor_url"], item["editor_url"])
+        with Image.open(self.service.asset_path(self.owner, item["id"], "editor")) as proxy:
+            self.assertEqual(proxy.size, (200, 300))
+
     def test_selected_commit_is_atomic_and_repeated_requests_do_not_duplicate(self):
         batch = self.create(2)
         with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
@@ -173,6 +201,49 @@ class BagImportServiceTest(unittest.TestCase):
         self.assertIsNone(item["target_product"])
         self.assertNotEqual(item["code"], "SJ123456")
 
+    def test_valid_image_with_failed_sj_match_still_gets_private_editor_proxy(self):
+        path = Path(self.folder.name) / "input.png"
+        Image.new("RGB", (30, 90), "red").save(path)
+        batch = self.service.create_batch(self.owner, uuid.uuid4().hex,
+            {"bag_type": "岩茶", "price": 18, "is_listed": True},
+            [{"path": path, "filename": "SJ1234567-大红袍1.png"}])
+        item = batch["items"][0]
+        self.assertEqual(item["status"], "failed")
+        self.assertIsNone(item["editor_url"])
+        with patch.object(self.service.workflow, "_generate_preview_assets") as generate:
+            self.assertTrue(self.service.process_one())
+            generate.assert_not_called()
+        result = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["error"], item["error"])
+        self.assertTrue(self.service.asset_path(self.owner, item["id"], "editor").is_file())
+        self.assertIn("/files/editor?", result["editor_url"])
+        self.assertFalse(self.service.process_one(), "proxy-only work must not loop or publish")
+
+    def test_failed_proxy_can_be_explicitly_retried_without_business_generation(self):
+        path = Path(self.folder.name) / "input.png"
+        Image.new("RGB", (30, 90), "red").save(path)
+        batch = self.service.create_batch(self.owner, uuid.uuid4().hex,
+            {"bag_type": "岩茶", "price": 18, "is_listed": True},
+            [{"path": path, "filename": "SJ1234567-大红袍1.png"}])
+        item = batch["items"][0]
+        with patch("src.services.business.bag_import.create_editor_preview", side_effect=OSError("temporary disk issue")):
+            self.service.process_one()
+        failed = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(failed["error"], item["error"])
+        self.assertTrue(failed["editor_error"])
+        self.assertFalse(failed["editor_pending"])
+        retried = self.service.queue_generation(self.owner, item["id"], item["revision"])
+        self.assertTrue(retried["editor_pending"])
+        with patch.object(self.service.workflow, "_generate_preview_assets") as generate:
+            self.service.process_one()
+            generate.assert_not_called()
+        result = self.service.get_item(self.owner, item["id"])
+        self.assertFalse(result["editor_pending"])
+        self.assertFalse(result["editor_error"])
+        self.assertIn("/files/editor?", result["editor_url"])
+        self.assertEqual(result["status"], "failed")
+
     def test_generation_changes_asset_urls_without_changing_draft_revision(self):
         batch = self.ready_batch()
         item = batch["items"][0]
@@ -182,6 +253,18 @@ class BagImportServiceTest(unittest.TestCase):
         regenerated = self.service.get_item(self.owner, item["id"])
         self.assertEqual(regenerated["revision"], item["revision"])
         self.assertNotEqual(regenerated["main_url"], item["main_url"])
+
+    def test_corrupted_cached_proxy_is_rebuilt_before_regeneration(self):
+        batch = self.ready_batch()
+        item = batch["items"][0]
+        proxy = self.service.asset_path(self.owner, item["id"], "editor")
+        proxy.write_bytes(b"truncated png")
+        self.service.queue_generation(self.owner, item["id"], item["revision"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        self.assertEqual(self.service.get_item(self.owner, item["id"])["status"], "ready")
+        with Image.open(proxy) as image:
+            self.assertEqual(image.size, (100, 300))
 
     def test_save_failure_rolls_back_product_and_keeps_task_retryable(self):
         batch = self.ready_batch()

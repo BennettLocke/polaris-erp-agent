@@ -40,7 +40,7 @@ cd scripts/bag_template && npm ci --ignore-scripts && cd ../..
 The migration adds only `bag_import_batch` and `bag_import_item`; existing
 products, prices, stock and orders are not rewritten. It can be run repeatedly.
 The already included `scripts/nginx/bag-upload.conf` grants the new prefix a
-101MB request envelope; validate Nginx before reloading it.
+501MiB request envelope for this prefix; validate Nginx before reloading it.
 
 Install `scripts/systemd/sjagent-bag-import.service` into `/etc/systemd/system`,
 then reload systemd, enable/start the worker and restart the API. The API process
@@ -50,9 +50,12 @@ A MySQL advisory lock prevents concurrent renderers; a separate shared SKU lock
 is held through number reservation and product transaction completion.
 
 The renderer needs Python/Pillow/OpenCV, Node/resvg and CJK fonts, matching the
-existing bag templates. Existing image/ZIP limits, feature flag and product/image
-maintenance permissions still apply. Browser uploads read the configured limits;
-the application checks both bytes and decoded image dimensions.
+existing bag templates. The feature flag and product/image maintenance permissions
+still apply. Bag imports alone allow PNGs up to 100MiB, batches/ZIPs up to 500MiB,
+and 100 million pixels per source. ZIPs retain the 100-PNG/512MiB unpacked budget.
+Other image/model/chat limits are unchanged. Original bytes are preserved; private
+editor proxies and processing images are bounded to 6000px and 16 million pixels.
+The browser reads the dedicated limits endpoint; the server rechecks all budgets.
 
 ## API
 
@@ -62,20 +65,31 @@ session, product maintenance and image-upload permissions, and the bag feature.
 - `GET/POST /api/product/bag-import/batches`: list own retained batches / create
   using multipart `files` (repeated PNGs) or `archive`, `request_id`, `bag_type`,
   `price`, `is_listed`.
+- `GET /api/product/bag-import/limits`: PNG, ZIP, batch, pixel and file-count limits.
 - `GET /batches/:id`: batch and ordered task snapshots.
 - `PATCH/DELETE /items/:id`: revision-checked draft edits / removal.
 - `POST /items/:id/source`: replacement PNG and revision.
 - `POST /items/:id/generate`: explicitly regenerate a revision.
 - `POST /batches/:id/commit`: `{items:[{id,revision}],confirm_updates}`. Returns
   queued publication state, not a fabricated success result.
-- `GET /items/:id/files/:kind`: own source/standard/main/detail with private cache
+- `GET /items/:id/files/:kind`: own source/editor/standard/main/detail with private cache
   headers. Asset URLs identify the actual generation, independently of draft revision.
 
-Except for the first route, paths above share `/api/product/bag-import`.
+Relative paths above share `/api/product/bag-import`.
 Crop rectangles use normalized coordinates in the original after clockwise
-90-degree rotation. Manual crops bypass automatic contour detection. Price,
+90-degree rotation. `quad_points` contains four normalized `{x,y}` points in
+top-left, top-right, bottom-right, bottom-left order, mutually exclusive with a
+rectangle. Manual quadrilaterals use perspective rectification and bypass automatic
+contour detection. Invalid/crossed/degenerate points are rejected. Zoom/pan are
+editor-only and do not alter saved coordinates. Rotation/replacement clears prior
+geometry. Price,
 category and listing edits preserve generated previews; name, template and image
 changes require regeneration. Original files are never overwritten.
+
+Filename classification and SJ matching use the unmodified filename. Automatic
+new titles remove variety markers and trailing duplicate counters, preserving
+dimensions/internal numbers; manually edited titles keep their digits. Existing
+SJ updates preserve their stored product name unless explicitly edited.
 
 ## Verification
 

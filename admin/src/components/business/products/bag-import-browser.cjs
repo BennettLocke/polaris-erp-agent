@@ -37,7 +37,7 @@ test('bag import browser workflow, polling safety and responsive layouts', {time
     if (method!=='GET' && failNextWrite) {failNextWrite=false;return route.fulfill({json:{code:1,msg:'Generation retry refused'}});}
     if(url.pathname==='/api/web-auth/me') return json(route,{user:{id:1,username:'test',display_name:'Test',role:'admin',role_text:'admin',is_admin:1,is_active:1,permissions:[]}});
     if(url.pathname==='/api/product/categories') return json(route,{list:[{id:1,name:'岩茶泡袋',product_type:'bag'},{id:2,name:'红茶泡袋',product_type:'bag'}],total:2});
-    if(url.pathname==='/api/images/upload-limits') return json(route,{image_bytes:20*1048576,archive_bytes:100*1048576});
+    if(url.pathname==='/api/product/bag-import/limits') return json(route,{image_bytes:100*1048576,archive_bytes:500*1048576,batch_bytes:500*1048576,image_pixels:100000000,max_files:100});
     if(url.pathname==='/api/product/list') return json(route,{list:[],total:0});
     if(url.pathname==='/api/product/bag-import/batches' && method==='GET') {
       listReads++; concurrent++; maxConcurrent=Math.max(maxConcurrent,concurrent);
@@ -118,14 +118,17 @@ test('bag import browser workflow, polling safety and responsive layouts', {time
     await check1.check();
     await dialog.getByRole('button',{name:'顺时针旋转 90 度',exact:true}).click();
     assert.equal(await check1.isChecked(),false,'unsaved visual edit clears selection');
-    await dialog.getByRole('button',{name:'矩形裁剪',exact:true}).click();
-    const frame=await dialog.locator('.bag-import-crop-frame').boundingBox();
+    await dialog.getByRole('button',{name:'编辑定位',exact:true}).click();
+    const editing=page.getByRole('dialog',{name:'原稿定位',exact:true});
+    await editing.locator('.bag-import-crop-frame img').evaluate(async img=>{if(!img.complete)await new Promise(r=>img.onload=r)});
+    const frame=await editing.locator('.bag-import-crop-frame').boundingBox();
     await page.mouse.move(frame.x+frame.width*.1,frame.y+frame.height*.2);
     await page.mouse.down();
     await page.mouse.move(frame.x+frame.width*.8,frame.y+frame.height*.9,{steps:8});
     await page.mouse.up();
-    await dialog.locator('.bag-import-crop-rectangle').waitFor();
+    await editing.locator('.bag-import-crop-rectangle').waitFor();
     await page.screenshot({path:path.join(output,'bag-import-crop-1280.png'),fullPage:true});
+    await editing.getByRole('button',{name:'应用定位',exact:true}).click();
     await dialog.getByRole('button',{name:'保存修改',exact:true}).click();
     await page.waitForTimeout(300);
     const patch=JSON.parse(writes.find(write=>write.method==='PATCH').body);

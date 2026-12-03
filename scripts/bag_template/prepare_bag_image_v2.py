@@ -176,8 +176,8 @@ def linefit_rect(mask, contour):
     )
 
 
-def warp_to_target(image, rect, target_w=DEFAULT_TARGET_W, target_h=DEFAULT_TARGET_H):
-    rect = order_points(rect)
+def warp_to_target(image, rect, target_w=DEFAULT_TARGET_W, target_h=DEFAULT_TARGET_H, *, ordered=False):
+    rect = np.asarray(rect, dtype=np.float32) if ordered else order_points(rect)
     dst = np.array(
         [[0, 0], [target_w - 1, 0], [target_w - 1, target_h - 1], [0, target_h - 1]],
         dtype=np.float32,
