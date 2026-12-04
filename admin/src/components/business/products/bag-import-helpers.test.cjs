@@ -20,6 +20,22 @@ const item = (extra = {}) => ({ id:'one', revision:3, generated_revision:3, stat
 const automaticQuad = [{x:.1,y:.2},{x:.8,y:.1},{x:.9,y:.9},{x:.2,y:.8}];
 const plain = value => JSON.parse(JSON.stringify(value));
 
+test('physical dimensions keep legacy template defaults, explicit mode and strict numeric drafts', () => {
+  const {bagDefaultDimensions,bagDimensionsDraft,parseBagDimensions}=helpers();
+  assert.deepEqual(plain(bagDefaultDimensions('岩茶')),{width:55,height:150});
+  assert.deepEqual(plain(bagDefaultDimensions('红茶')),{width:52,height:110});
+  assert.deepEqual(plain(bagDefaultDimensions('宽版')),{width:55,height:150});
+  assert.deepEqual(plain(bagDimensionsDraft({bag_type:'岩茶'})),{width:'55',height:'150',custom:false});
+  assert.deepEqual(plain(bagDimensionsDraft({bag_type:'红茶',dimensions_mm:{width:65.5,height:160},dimensions_custom:true})),{width:'65.5',height:'160',custom:true});
+  assert.deepEqual(plain(parseBagDimensions('65.5','160')),{width:65.5,height:160});
+  assert.deepEqual(plain(parseBagDimensions('10.05','100.5')),{width:10.05,height:100.5});
+  assert.deepEqual(plain(parseBagDimensions('23.13','231.3')),{width:23.13,height:231.3});
+  assert.deepEqual(plain(parseBagDimensions('60.06','30.03')),{width:60.06,height:30.03});
+  for(const [w,h] of [['','150'],['NaN','150'],['Infinity','150'],['0','150'],['-55','150'],['55.555','150'],['301','150'],['55','501'],['300','30'],['10','500']]) {
+    assert.equal(parseBagDimensions(w,h),null,`${w} x ${h}`);
+  }
+});
+
 test('bag focus centers the actual quad bounding box with room for every handle', () => {
   const { bagFocusTransform } = helpers();
   assert.equal(typeof bagFocusTransform, 'function');

@@ -17,12 +17,15 @@ async function setup(extra={}, options={}) {
   const page = await context.newPage(), writes=[], errors=[], assets=[];
   page.on('pageerror',error=>errors.push(error.message));
   const expires_at=new Date(Date.now()+86400000).toISOString();
-  const item={id:'inline',batch_id:'batch',index:1,filename:'inline.png',title:'Inline bag',code:'SJ513',bag_type:'岩茶',category_id:1,category_name:'岩茶泡袋',price:18,is_listed:true,revision:1,generated_revision:1,status:'ready',error:'',target_product:null,source_url:'/fixtures/raw',editor_url:'/fixtures/editor',standard_url:'/fixtures/standard',main_url:'/fixtures/main',detail_url:'/fixtures/detail',rotation:0,crop:null,quad_points:null,auto_quad_points:auto,expires_at,preview_stale:false,...extra};
+  const item={id:'inline',batch_id:'batch',index:1,filename:'inline.png',title:'Inline bag',code:'SJ513',bag_type:'岩茶',category_id:1,category_name:'岩茶泡袋',price:18,is_listed:true,revision:1,generated_revision:1,status:'ready',error:'',target_product:null,source_url:'/fixtures/raw',editor_url:'/fixtures/editor',standard_url:'/fixtures/standard',main_url:'/fixtures/main',detail_url:'/fixtures/detail',rotation:0,crop:null,quad_points:null,auto_quad_points:auto,expires_at,preview_stale:false,dimensions_mm:{width:55,height:150},dimensions_custom:false,...extra};
   const other={...item,id:'other',index:2,filename:'other.png',title:'Other bag',editor_url:'/fixtures/other'};
   const batch={id:'batch',created_at:new Date().toISOString(),expires_at,defaults:{bag_type:'岩茶',price:18,is_listed:true},items:[item,other]};
   const batches=[batch];
   let failPatch=false,failGenerate=false;
-  await context.route('**/fixtures/**',r=>{assets.push(new URL(r.request().url()).pathname);return r.fulfill({contentType:'image/svg+xml',body:svg});});
+  await context.route('**/fixtures/**',r=>{
+    const path=new URL(r.request().url()).pathname;assets.push(path);
+    return options.brokenMain && path==='/fixtures/main' ? r.fulfill({status:404,body:'missing'}) : r.fulfill({contentType:'image/svg+xml',body:svg});
+  });
   await context.route('**/api/**',async route=>{
     const req=route.request(), url=new URL(req.url()), method=req.method();
     const json=data=>route.fulfill({json:{code:0,data}});
@@ -46,9 +49,11 @@ async function setup(extra={}, options={}) {
       assert.equal(payload.revision,item.revision);
       assert.ok(!('auto_quad_points' in payload));
       assert.ok(!(payload.crop && payload.quad_points));
-      const visual=['title','bag_type','crop','quad_points','rotation'].some(k=>k in payload);
+      const visual=['title','bag_type','crop','quad_points','rotation','dimensions_mm'].some(k=>k in payload);
       if('rotation' in payload && payload.rotation!==item.rotation) item.auto_quad_points=null;
       Object.assign(item,payload,{revision:item.revision+1,preview_stale:visual});
+      if('dimensions_mm' in payload) item.dimensions_custom=payload.dimensions_mm!==null;
+      if(!item.dimensions_custom) item.dimensions_mm=item.bag_type==='红茶'?{width:52,height:110}:{width:55,height:150};
       if(!visual) item.generated_revision=item.revision;
       return json(item);
     }
@@ -63,7 +68,8 @@ async function setup(extra={}, options={}) {
   await page.goto(`${base}/admin/products`);
   await page.getByRole('button',{name:'泡袋任务',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'泡袋导入',exact:true});
-  if(!options.noSource) {
+  if(!options.mainFirst) await dialog.getByRole('tab',{name:'原稿',exact:true}).click();
+  if(!options.noSource && !options.mainFirst) {
     await dialog.locator('.bag-import-crop-frame img').waitFor();
     await page.waitForFunction(()=>document.querySelector('.bag-import-crop-frame img')?.naturalWidth>0);
   }
@@ -82,6 +88,7 @@ async function setup(extra={}, options={}) {
     await page.mouse.move(frame.x+frame.width*p.x,frame.y+frame.height*p.y,{steps:6});await page.mouse.up();
   }
   return {page,context,browser,dialog,editor,item,other,writes,errors,assets,save,combined,points,drag,
+    recoverMain:()=>{options.brokenMain=false},
     failPatch:()=>{failPatch=true},failGenerate:()=>{failGenerate=true},
     close:async()=>{await context.close();await browser.close();}};
 }
@@ -107,6 +114,7 @@ test('inline automatic handles are editable without opening another dialog; save
     assert.equal(s.writes[1].path.endsWith('/generate'),true);
     assert.ok(!s.writes.some(w=>w.path.endsWith('/commit')));
     await s.page.reload();await s.page.getByRole('button',{name:'泡袋任务',exact:true}).click();
+    await s.dialog.getByRole('tab',{name:'原稿',exact:true}).click();
     await s.points(s.editor,s.item.quad_points);
     assert.deepEqual(s.errors,[]);
   } finally {await s.close();}
@@ -284,6 +292,7 @@ test('rectangle mode is exclusive, saved legacy crops are editable and missing c
     const payload=JSON.parse(s.writes[0].body);
     assert.ok(payload.crop);assert.equal(payload.quad_points,null);
     await s.page.reload();await s.page.getByRole('button',{name:'泡袋任务',exact:true}).click();
+    await s.dialog.getByRole('tab',{name:'原稿',exact:true}).click();
     await s.editor.locator('.bag-import-crop-rectangle').waitFor();
     assert.equal(await s.editor.getByRole('tab',{name:'矩形裁剪',exact:true}).getAttribute('aria-selected'),'true');
     assert.equal(s.errors.length,0);
@@ -379,5 +388,110 @@ test('restoring auto over a rectangle requires confirmation and cancel preserves
     await s.page.getByRole('alertdialog').getByRole('button',{name:'切换并清除',exact:true}).click();
     await s.points(s.editor,auto);assert.equal(await s.save.isEnabled(),true);
     assert.equal(s.writes.length,0);
+  } finally {await s.close();}
+});
+
+test('each task opens main image first, source last; refresh never interrupts the selected view', {timeout:45000},async()=>{
+  const s=await setup({}, {mainFirst:true});
+  try {
+    assert.equal(await s.dialog.getByRole('tab',{name:'主图',exact:true}).getAttribute('aria-selected'),'true');
+    assert.deepEqual(await s.editor.locator('.bag-import-preview-heading [role=tab]').allTextContents(),['主图','详情图','标准图','原稿']);
+    assert.equal(await s.editor.locator('img[alt="主图"]').count(),1);
+    assert.equal(s.assets.includes('/fixtures/editor'),false,'checking the main image does not load the source');
+    fs.mkdirSync(output,{recursive:true});
+    for(const [width,height] of [[1280,900],[1920,1080],[2560,1440],[390,844]]) {
+      await s.page.setViewportSize({width,height});await s.page.waitForTimeout(100);
+      assert.equal(await s.dialog.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+      await s.editor.getByLabel('宽度（mm）',{exact:true}).scrollIntoViewIfNeeded();
+      const w=await s.editor.getByLabel('宽度（mm）',{exact:true}).boundingBox();
+      const h=await s.editor.getByLabel('高度（mm）',{exact:true}).boundingBox();
+      if(width>700) assert.ok(Math.abs(w.y-h.y)<1,'dimension inputs align');
+      await s.page.screenshot({path:path.join(output,`dimensions-${width}.png`),fullPage:true});
+    }
+    await s.page.setViewportSize({width:1440,height:1000});
+    await s.dialog.getByRole('tab',{name:'详情图',exact:true}).click();
+    await s.dialog.getByRole('button',{name:'刷新泡袋任务',exact:true}).click();await s.page.waitForTimeout(150);
+    assert.equal(await s.dialog.getByRole('tab',{name:'详情图',exact:true}).getAttribute('aria-selected'),'true');
+    await s.dialog.locator('.bag-import-task-button').filter({hasText:'other.png'}).click();
+    assert.equal(await s.dialog.getByRole('tab',{name:'主图',exact:true}).getAttribute('aria-selected'),'true');
+  } finally {await s.close();}
+});
+
+test('dimensions follow template until customized, keep corners, validate blanks, reset and save size', {timeout:60000},async()=>{
+  const s=await setup();
+  try {
+    const width=s.editor.getByLabel('宽度（mm）',{exact:true}),height=s.editor.getByLabel('高度（mm）',{exact:true});
+    assert.equal(await width.inputValue(),'55');assert.equal(await height.inputValue(),'150');
+    await s.editor.getByRole('combobox',{name:'任务模板',exact:true}).click();
+    await s.page.getByRole('option',{name:'红茶',exact:true}).click();
+    assert.equal(await width.inputValue(),'52');assert.equal(await height.inputValue(),'110');
+    await width.fill('65.5');await height.fill('160');
+    await s.points(s.editor,auto);
+    await s.editor.getByRole('combobox',{name:'任务模板',exact:true}).click();
+    await s.page.getByRole('option',{name:'宽版',exact:true}).click();
+    assert.equal(await width.inputValue(),'65.5');assert.equal(await height.inputValue(),'160');
+    await width.fill('');assert.equal(await s.save.isEnabled(),false);assert.equal(await s.combined.isEnabled(),false);
+    await width.fill('NaN');assert.equal(await s.save.isEnabled(),false);
+    await width.fill('65.5');await s.save.click();await s.page.waitForTimeout(200);
+    const payload=JSON.parse(s.writes[0].body);
+    assert.deepEqual(payload.dimensions_mm,{width:65.5,height:160});assert.ok(!('quad_points' in payload));
+    await s.page.reload();await s.page.getByRole('button',{name:'泡袋任务',exact:true}).click();
+    assert.equal(await width.inputValue(),'65.5');assert.equal(await height.inputValue(),'160');
+    await s.editor.getByRole('button',{name:'恢复模板默认尺寸',exact:true}).click();
+    assert.equal(await width.inputValue(),'55');assert.equal(await height.inputValue(),'150');
+    await s.save.click();await s.page.waitForTimeout(150);
+    assert.equal(JSON.parse(s.writes.at(-1).body).dimensions_mm,null);
+  } finally {await s.close();}
+});
+
+test('main image missing keeps selected main tab with real stage/error and an explicit source shortcut', {timeout:45000},async()=>{
+  const s=await setup({main_url:null,status:'generating'}, {mainFirst:true});
+  try {
+    await s.editor.getByText(/生成中/).first().waitFor();
+    assert.equal(await s.editor.locator('.bag-import-crop-frame').count(),0);
+    Object.assign(s.item,{main_url:'/fixtures/completed',status:'ready'});
+    await s.dialog.getByRole('button',{name:'刷新泡袋任务',exact:true}).click();
+    await s.editor.locator('img[alt="主图"]').waitFor();
+    assert.equal(await s.dialog.getByRole('tab',{name:'主图',exact:true}).getAttribute('aria-selected'),'true');
+  } finally {await s.close();}
+  const f=await setup({main_url:null,status:'failed',error:'No outline'}, {mainFirst:true});
+  try {
+    await f.editor.getByRole('button',{name:'查看原稿',exact:true}).click();
+    await f.editor.locator('.bag-import-quad-handle').first().waitFor();
+    assert.equal(f.writes.length,0);
+  } finally {await f.close();}
+});
+
+test('source recovery stays accessible when its editor proxy failed without fetching full raw image', {timeout:30000},async()=>{
+  const s=await setup({main_url:null,editor_url:null,status:'failed',editor_error:'Preview decode failed'}, {mainFirst:true,noSource:true});
+  try {
+    await s.editor.getByText('Preview decode failed',{exact:true}).waitFor({timeout:5000});
+    await s.editor.getByRole('button',{name:'查看原稿',exact:true}).click();
+    await s.editor.getByRole('button',{name:'替换原稿',exact:true}).waitFor();
+    assert.equal(await s.editor.getByRole('button',{name:'重试预览',exact:true}).isEnabled(),true);
+    assert.equal(s.assets.includes('/fixtures/raw'),false);assert.equal(s.writes.length,0);
+  } finally {await s.close();}
+});
+
+test('failed main image request shows retry, recovers without writes, and new asset URL clears obsolete error', {timeout:45000},async()=>{
+  const s=await setup({}, {mainFirst:true,brokenMain:true});
+  try {
+    await s.editor.getByText('主图加载失败',{exact:true}).waitFor({timeout:5000});
+    assert.equal(await s.editor.getByRole('button',{name:'查看原稿',exact:true}).isEnabled(),true);
+    s.item.main_url='/fixtures/replacement-without-retry';
+    await s.dialog.getByRole('button',{name:'刷新泡袋任务',exact:true}).click();
+    await s.editor.locator('img[alt="主图"][src*="replacement-without-retry"]').waitFor();
+    s.item.main_url='/fixtures/main';
+    await s.dialog.getByRole('button',{name:'刷新泡袋任务',exact:true}).click();
+    await s.editor.getByText('主图加载失败',{exact:true}).waitFor({timeout:5000});
+    s.recoverMain();
+    await s.editor.getByRole('button',{name:'重试加载',exact:true}).click();
+    await s.editor.locator('img[alt="主图"]').waitFor();
+    await s.page.waitForFunction(()=>document.querySelector('img[alt="主图"]')?.naturalWidth>0);
+    assert.equal(await s.dialog.getByRole('tab',{name:'主图',exact:true}).getAttribute('aria-selected'),'true');
+    s.item.main_url='/fixtures/new-main';
+    await s.dialog.getByRole('button',{name:'刷新泡袋任务',exact:true}).click();
+    await s.editor.locator('img[alt="主图"][src*="new-main"]').waitFor();
+    assert.equal(s.writes.length,0);assert.deepEqual(s.errors,[]);
   } finally {await s.close();}
 });

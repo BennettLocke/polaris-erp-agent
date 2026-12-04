@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { BagImportBatch, BagImportItem, BagImportPatch, BagType, ProductCategory } from "@/types";
-import { BAG_STATUS, BAG_TYPES, bagAutomaticPoints, bagEditorSource, bagGeometryWithAutomaticPoints, bagImportFileError, bagTimestamp, isValidBagPrice, validBagGeometry, type BagImportUploadLimits } from "./bag-import-helpers";
+import { BAG_STATUS, BAG_TYPES, bagAutomaticPoints, bagDefaultDimensions, bagDimensionsDraft, bagEditorSource, bagGeometryWithAutomaticPoints, bagImportFileError, bagTimestamp, isValidBagPrice, parseBagDimensions, validBagGeometry, type BagImportUploadLimits } from "./bag-import-helpers";
 import { BagImportCropViewer } from "./bag-import-crop";
 import { BagImportLocation } from "./bag-import-location";
 
@@ -27,10 +27,10 @@ export function BagImportTemplateSelect({ value, disabled, onChange, label = "�
   </Select>;
 }
 type Mutate = <T extends BagImportItem | BagImportBatch>(operation: () => Promise<T>) => Promise<T | null>;
-type Draft = Pick<BagImportItem, "revision" | "title" | "bag_type" | "category_id" | "is_listed" | "rotation" | "crop"> & { price: string; quad_points: NonNullable<BagImportItem["quad_points"]> | null };
+type Draft = Pick<BagImportItem, "revision" | "title" | "bag_type" | "category_id" | "is_listed" | "rotation" | "crop"> & { price: string; quad_points: NonNullable<BagImportItem["quad_points"]> | null; dimensions: ReturnType<typeof bagDimensionsDraft> };
 function draftFrom(item: BagImportItem): Draft {
   return { revision: item.revision, title: item.title, bag_type: item.bag_type, category_id: item.category_id,
-    is_listed: item.is_listed, rotation: item.rotation, crop: item.crop, quad_points: item.quad_points || null, price: String(item.price) };
+    is_listed: item.is_listed, rotation: item.rotation, crop: item.crop, quad_points: item.quad_points || null, price: String(item.price), dimensions: bagDimensionsDraft(item) };
 }
 export type BagImportEditorHandle = { save: () => Promise<boolean>; discard: () => void };
 export function BagImportEditor({ item, categories, busy, mutate, onDirty, onError, uploadLimits, editorRef, onSaveAvailable }: {
@@ -41,10 +41,12 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
 }) {
   const [draft, setDraft] = useState(() => draftFrom(item));
   const [dirty, setDirty] = useState(false);
-  const [view, setView] = useState("source");
+  const [view, setView] = useState("main");
   const [locationMode, setLocationMode] = useState<"crop" | "quad">(item.crop ? "crop" : "quad");
   const [geometryChanged, setGeometryChanged] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [imageFailures, setImageFailures] = useState<Record<string, string>>({});
+  const [imageRetries, setImageRetries] = useState<Record<string, number>>({});
   const [invalidatedAutoRevision, setInvalidatedAutoRevision] = useState<number | null>(null);
   const replacement = useRef<HTMLInputElement>(null);
   const saving = useRef(false);
@@ -56,7 +58,8 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
   const disabled = busy || readOnly || !!generating || conflict;
   const stale = item.preview_stale || item.generated_revision !== item.revision || dirty;
   const geometryValid = !geometryChanged || (validBagGeometry(draft.crop, draft.quad_points) && (locationMode !== "quad" || draft.quad_points?.length === 4));
-  const valid = draft.title.trim().length > 0 && isValidBagPrice(draft.price) && geometryValid;
+  const dimensions = parseBagDimensions(draft.dimensions.width, draft.dimensions.height);
+  const valid = draft.title.trim().length > 0 && isValidBagPrice(draft.price) && geometryValid && !!dimensions;
   useEffect(() => {
     if (!dirty) {
       setDraft(draftFrom(item)); setGeometryChanged(false);
@@ -89,6 +92,9 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     if (payload.quad_points) payload.crop = null;
     if (payload.crop) payload.quad_points = null;
     if (Number(draft.price) !== item.price) payload.price = Number(draft.price);
+    if (JSON.stringify(draft.dimensions) !== JSON.stringify(bagDimensionsDraft(item))) {
+      payload.dimensions_mm = draft.dimensions.custom ? dimensions! : null;
+    }
     let generationFailed = false;
     try {
       // Hold the existing mutation lock across both calls, using the saved revision.
@@ -111,8 +117,29 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
   const automaticPoints = bagAutomaticPoints(item, draft.rotation, invalidatedAutoRevision === item.revision);
   const previewGeometry = geometryChanged ? draft : bagGeometryWithAutomaticPoints(draft, automaticPoints);
   const sources: Record<string, string | null | undefined> = { source, standard: item.standard_url, main: item.main_url, detail: item.detail_url };
-  const labels: Record<string, string> = { source: "原稿", standard: "标准图", main: "主图", detail: "详情图" };
+  const labels: Record<string, string> = { main: "主图", detail: "详情图", standard: "标准图", source: "原稿" };
   const visibleUrl = sources[view];
+  function generatedPreview() {
+    const failed = !!visibleUrl && imageFailures[view] === visibleUrl;
+    if (visibleUrl && !failed) {
+      let url = visibleUrl;
+      if (imageRetries[view]) {
+        const retried = new URL(url, window.location.href);
+        retried.searchParams.set("_preview_retry", String(imageRetries[view]));
+        url = retried.href;
+      }
+      return <img key={url} className="bag-import-generated-image" src={url} alt={labels[view]}
+        onError={() => setImageFailures((current) => ({ ...current, [view]: visibleUrl! }))} />;
+    }
+    return <div className="bag-import-preview-empty" role={failed ? "alert" : "status"}>
+      <span>{failed ? `${labels[view]}加载失败` : item.editor_error || (generating ? `${BAG_STATUS[item.status]} · ${labels[view]}` : item.status === "failed" ? `${labels[view]}生成失败` : `暂无${labels[view]}`)}</span>
+      {failed ? <Button variant="outline" size="sm" onClick={() => {
+        setImageFailures((current) => { const next = { ...current }; delete next[view]; return next; });
+        setImageRetries((current) => ({ ...current, [view]: (current[view] || 0) + 1 }));
+      }}>重试加载</Button> : null}
+      <Button variant="outline" size="sm" onClick={() => { setView("source"); setExpanded(false); }}>查看原稿</Button>
+    </div>;
+  }
   const imageTools = <>
     <BagImportIconButton label="顺时针旋转 90 度" disabled={disabled} onClick={() => { change({ rotation: ((draft.rotation + 90) % 360) as BagImportItem["rotation"], crop: null, quad_points: null }); setGeometryChanged(false); setLocationMode("quad"); }}><RotateCw /></BagImportIconButton>
     <BagImportIconButton label="还原原稿" disabled={disabled || (draft.rotation === 0 && !draft.crop && !draft.quad_points)} onClick={() => { change({ rotation: 0, crop: null, quad_points: null }); setGeometryChanged(false); setLocationMode("quad"); }}><RotateCcw /></BagImportIconButton>
@@ -124,8 +151,7 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     onUndo={() => {
       change({ rotation: item.rotation, crop: item.crop, quad_points: item.quad_points || null });
       setGeometryChanged(false); setInvalidatedAutoRevision(null); setLocationMode(item.crop ? "crop" : "quad");
-    }} canUndo={geometryChanged || draft.rotation !== item.rotation} tools={imageTools} /> : <BagImportCropViewer source={source} rotation={draft.rotation} crop={previewGeometry.crop} quad_points={previewGeometry.quad_points} /> : <div className="bag-import-preview-empty" role={item.editor_error ? "alert" : "status"}>{item.editor_error || (item.status === "failed" && !item.editor_pending ? "原稿无法预览，请替换图片或重试预览" : "编辑预览准备中")}</div> : visibleUrl ?
-      <img className="bag-import-generated-image" src={visibleUrl} alt={labels[view]} /> : <div className="bag-import-preview-empty">暂无{labels[view]}</div>;
+    }} canUndo={geometryChanged || draft.rotation !== item.rotation} tools={imageTools} /> : <BagImportCropViewer source={source} rotation={draft.rotation} crop={previewGeometry.crop} quad_points={previewGeometry.quad_points} /> : <div className="bag-import-preview-empty" role={item.editor_error ? "alert" : "status"}>{item.editor_error || (item.status === "failed" && !item.editor_pending ? "原稿无法预览，请替换图片或重试预览" : "编辑预览准备中")}</div> : generatedPreview();
   const bagCategories = categories.filter((category) => category.id && category.is_enabled !== 0 &&
     (["bag", "bubble_bag"].includes(category.product_type || "") || category.name.includes("泡袋") || category.id === draft.category_id));
   return <article className="bag-import-editor" aria-label="泡袋任务详情">
@@ -158,12 +184,24 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     </> : null}
     <FieldGroup className="bag-import-item-fields">
       <Field data-invalid={!draft.title.trim()}><FieldLabel htmlFor="bag-item-title">名称</FieldLabel><Input id="bag-item-title" value={draft.title} disabled={disabled} aria-invalid={!draft.title.trim()} onChange={(event) => change({ title: event.target.value })} /></Field>
-      <Field><FieldLabel>模板</FieldLabel><BagImportTemplateSelect value={draft.bag_type} disabled={disabled} label="任务模板" onChange={(bag_type) => change({ bag_type })} /></Field>
+      <Field><FieldLabel>模板</FieldLabel><BagImportTemplateSelect value={draft.bag_type} disabled={disabled} label="任务模板" onChange={(bag_type) => {
+        const size = bagDefaultDimensions(bag_type);
+        change({ bag_type, dimensions: draft.dimensions.custom ? draft.dimensions : { width: String(size.width), height: String(size.height), custom: false } });
+      }} /></Field>
       <Field><FieldLabel>分类</FieldLabel><Select value={String(draft.category_id)} disabled={disabled} onValueChange={(value) => change({ category_id: Number(value) })}>
         <SelectTrigger aria-label="任务分类"><SelectValue /></SelectTrigger><SelectContent><SelectGroup>
           {!bagCategories.some((category) => category.id === draft.category_id) ? <SelectItem value={String(draft.category_id)}>{item.category_name || "默认分类"}</SelectItem> : null}
           {bagCategories.map((category) => <SelectItem key={category.id} value={String(category.id)}>{category.name}</SelectItem>)}
         </SelectGroup></SelectContent></Select></Field>
+      <Field data-invalid={!dimensions}><div className="bag-import-dimension-heading"><FieldLabel htmlFor="bag-item-width">宽度（mm）</FieldLabel></div><Input id="bag-item-width" type="text" inputMode="decimal" value={draft.dimensions.width} disabled={disabled} aria-invalid={!dimensions}
+        onChange={(event) => change({ dimensions: { ...draft.dimensions, width: event.target.value, custom: true } })} /></Field>
+      <Field data-invalid={!dimensions}><div className="bag-import-dimension-heading"><FieldLabel htmlFor="bag-item-height">高度（mm）</FieldLabel>
+        <BagImportIconButton label="恢复模板默认尺寸" disabled={disabled || !draft.dimensions.custom} onClick={() => {
+          const size = bagDefaultDimensions(draft.bag_type);
+          change({ dimensions: { width: String(size.width), height: String(size.height), custom: false } });
+        }}><RotateCcw /></BagImportIconButton></div><Input id="bag-item-height" type="text" inputMode="decimal" value={draft.dimensions.height} disabled={disabled} aria-invalid={!dimensions}
+        onChange={(event) => change({ dimensions: { ...draft.dimensions, height: event.target.value, custom: true } })} /></Field>
+      {!dimensions ? <p className="form-error bag-import-dimension-error" role="alert">宽度需为 10–300mm，高度需为 30–500mm，最多两位小数；高宽比需在 0.5–10 之间。</p> : null}
       <Field data-invalid={!isValidBagPrice(draft.price)}><FieldLabel htmlFor="bag-item-price">价格（元/捆）</FieldLabel><Input id="bag-item-price" type="text" inputMode="decimal" value={draft.price} disabled={disabled} aria-invalid={!isValidBagPrice(draft.price)} onChange={(event) => change({ price: event.target.value })} /></Field>
       <Field orientation="horizontal"><Checkbox className="bag-import-checkbox" id="bag-item-listed" checked={draft.is_listed} disabled={disabled} onCheckedChange={(value) => change({ is_listed: value === true })} /><FieldLabel htmlFor="bag-item-listed">上架</FieldLabel></Field>
     </FieldGroup>

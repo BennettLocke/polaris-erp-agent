@@ -109,6 +109,27 @@ class BagImportServiceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service.request_commit(self.owner, batch["id"], [{"id": stale["id"], "revision": stale["revision"]}], False)
 
+    def test_dimensions_defaults_custom_persistence_stale_preview_and_render_contract(self):
+        item = self.ready_batch()["items"][0]
+        self.assertEqual(item.get("dimensions_mm"), {"width": 55, "height": 150})
+        self.assertFalse(item.get("dimensions_custom"))
+        automatic = item["auto_quad_points"]
+        size = {"width": 65.5, "height": 160}
+        updated = self.service.update_item(self.owner, item["id"], item["revision"], {"dimensions_mm": size})
+        self.assertTrue(updated["preview_stale"])
+        self.assertEqual(updated["auto_quad_points"], automatic)
+        self.assertTrue(updated["dimensions_custom"])
+        self.assertEqual(self.service.get_item(self.owner, item["id"])["dimensions_mm"], size)
+        self.service.queue_generation(self.owner, item["id"], updated["revision"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render) as renderer:
+            self.service.process_one()
+            self.assertEqual(renderer.call_args.kwargs["dimensions_mm"], size)
+        ready = self.service.get_item(self.owner, item["id"])
+        self.assertFalse(ready["preview_stale"])
+        reset = self.service.update_item(self.owner, item["id"], ready["revision"], {"dimensions_mm": None, "bag_type": "红茶"})
+        self.assertEqual(reset["dimensions_mm"], {"width": 52, "height": 110})
+        self.assertFalse(reset["dimensions_custom"])
+
     def test_quad_is_durable_manual_render_and_replacement_clears_coordinates(self):
         item = self.ready_batch()["items"][0]
         self.assertEqual(item["title"], "奇兰")

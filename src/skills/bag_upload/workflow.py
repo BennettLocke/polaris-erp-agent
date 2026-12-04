@@ -24,6 +24,7 @@ from src.services.business import get_product_service
 from src.services.bag_archive import MAX_BAG_MEMBER_BYTES, validate_bag_archive
 from src.skills.base import BaseWorkflow
 from src.utils import get_logger
+from scripts.bag_template.bag_dimensions import bag_target_size, resolve_bag_dimensions
 
 logger = get_logger("sjagent.skills.bag_upload")
 
@@ -817,7 +818,7 @@ class BagUploadWorkflow(BaseWorkflow):
         except Exception as e:
             logger.warning(f"{label} 删除失败: {path}, error={e}")
 
-    def _generate_preview_assets(self, image_path: str, code: str, title: str, bag_type: str = "岩茶", *, already_prepared: bool = False, publish_preview: bool = True, capture_geometry: bool = False) -> dict:
+    def _generate_preview_assets(self, image_path: str, code: str, title: str, bag_type: str = "岩茶", *, already_prepared: bool = False, publish_preview: bool = True, capture_geometry: bool = False, dimensions_mm: dict | None = None) -> dict:
         source = Path(str(image_path).strip().strip('"'))
         if not source.exists():
             raise FileNotFoundError(f"找不到图片：{source}")
@@ -836,7 +837,10 @@ class BagUploadWorkflow(BaseWorkflow):
             output_dir.mkdir(parents=True, exist_ok=True)
             if publish_preview:
                 WEB_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
-            bag_meta = BAG_TYPES.get(bag_type, BAG_TYPES["岩茶"])
+            bag_meta = {**BAG_TYPES.get(bag_type, BAG_TYPES["岩茶"])}
+            dimensions = resolve_bag_dimensions(bag_type, dimensions_mm)
+            if dimensions_mm is not None:
+                bag_meta["target_width"], bag_meta["target_height"] = bag_target_size(dimensions)
 
             prepared = output_dir / "_prepared" / f"{code}-standard.png"
             debug_dir = output_dir / "debug"
@@ -860,15 +864,16 @@ class BagUploadWorkflow(BaseWorkflow):
                 else:
                     self._prepare_preview_source(source, prepared, debug_dir, bag_meta)
 
-            self._run_command(
-                [
+            command = [
                     sys.executable,
                     str(BAG_GENERATE_SCRIPT),
                     "--input", str(prepared), "--output", str(output_dir),
                     "--start", code, "--title", title or "泡袋新品",
                     "--template", bag_meta["render_template"],
-                ], cwd=BAG_TEMPLATE_DIR, timeout=180,
-            )
+                ]
+            if dimensions_mm is not None:
+                command.extend(["--width-mm", str(dimensions["width"]), "--height-mm", str(dimensions["height"])])
+            self._run_command(command, cwd=BAG_TEMPLATE_DIR, timeout=180)
 
             main_path, detail_path = self._find_generated_images(output_dir)
             if publish_preview:

@@ -1,6 +1,7 @@
 import argparse
 import base64
 import html
+import math
 import mimetypes
 import re
 import shutil
@@ -9,6 +10,11 @@ import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+
+if __package__:
+    from .bag_dimensions import bag_target_size, resolve_bag_dimensions
+else:
+    from bag_dimensions import bag_target_size, resolve_bag_dimensions
 
 
 ROOT = Path(__file__).resolve().parent
@@ -88,12 +94,75 @@ TEMPLATE_CONFIGS = {
 CONFIG = TEMPLATE_CONFIGS["rock-tea"].copy()
 
 
-def apply_template(template_name):
+def apply_template(template_name, dimensions=None):
     global CONFIG, RATIO_H_OVER_W
     key = normalize_template_name(template_name)
-    CONFIG = TEMPLATE_CONFIGS[key].copy()
-    RATIO_H_OVER_W = CONFIG["target_height"] / CONFIG["target_width"]
+    resolved = resolve_bag_dimensions(key, dimensions)
+    config = TEMPLATE_CONFIGS[key].copy()
+    ratio = config["target_height"] / config["target_width"]
+    if resolved != resolve_bag_dimensions(key):
+        config = custom_dimension_config(config, resolved, ratio)
+        ratio = resolved["height"] / resolved["width"]
+    CONFIG, RATIO_H_OVER_W = config, ratio
     return key
+
+
+def contained_size(width, height, ratio):
+    width = min(width, height / ratio)
+    return width, width * ratio
+
+
+def inset_box(box, width, height):
+    angle = math.radians(box.get("angle", 0))
+    dx, dy = (box["w"] - width) / 2, (box["h"] - height) / 2
+    return dict(box, x=box["x"] + math.cos(angle) * dx - math.sin(angle) * dy,
+                y=box["y"] + math.sin(angle) * dx + math.cos(angle) * dy,
+                w=width, h=height)
+
+
+def custom_dimension_config(config, dimensions, default_ratio):
+    ratio = dimensions["height"] / dimensions["width"]
+    config["_custom_dimensions"] = dimensions
+    config["target_width"], config["target_height"] = bag_target_size(dimensions)
+    config["width_label"] = f"{dimensions['width']:.2f}".rstrip("0").rstrip(".") + "MM"
+    config["height_label"] = f"{dimensions['height']:.2f}".rstrip("0").rstrip(".") + "MM"
+    config["spec"] = config["width_label"] + "x" + config["height_label"]
+    left = config["main_left"]
+    config["main_left"] = inset_box(left, *contained_size(left["w"], left["h"], ratio))
+
+    # Keep the rotated bag inside both its original footprint and the visible
+    # scene, with clearance below the unchanged main-image text.
+    right = config["main_right"]
+    right = inset_box(right, *contained_size(right["w"], right["h"], ratio))
+    angle = math.radians(right["angle"])
+    c, s = math.cos(angle), math.sin(angle)
+    center_x = right["x"] + (c * right["w"] - s * right["h"]) / 2
+    center_y = right["y"] + (s * right["w"] + c * right["h"]) / 2
+    scene = config["main_scene"]
+    top = max(scene["y"], config.get("main_text", {}).get("category_y", 236) + 20)
+    available_w = 2 * min(center_x - scene["x"], scene["x"] + scene["w"] - center_x)
+    available_h = 2 * min(center_y - top, scene["y"] + scene["h"] - center_y)
+    scale = min(1, available_w / (abs(c) * right["w"] + abs(s) * right["h"]),
+                available_h / (abs(s) * right["w"] + abs(c) * right["h"]))
+    config["main_right"] = inset_box(right, right["w"] * scale, right["h"] * scale)
+
+    top_w, top_h = contained_size(350, 350 * default_ratio, ratio)
+    config["_detail_bag_size"] = (top_w, top_h)
+    for name in ("top_left", "top_right"):
+        top_bag = config[name]
+        scale = top_bag["size"] / 350
+        config[name] = dict(top_bag, x=top_bag["x"] + (350 - top_w) * scale / 2,
+                            y=top_bag["y"] + (350 * default_ratio - top_h) * scale / 2)
+    for name in ("corner", "big"):
+        box = config[name]
+        box = dict(box, h=box.get("h", box["w"] * default_ratio))
+        config[name] = inset_box(box, *contained_size(box["w"], box["h"], ratio))
+
+    if "main_spec" in config:
+        spec = config["main_spec"]
+        width = max(spec["w"], text_width("规格：" + config["spec"], spec["size"]) + 22)
+        config["main_spec"] = dict(spec, w=width, text_x=spec["x"] + width / 2)
+    return config
 
 
 def font(size, bold=False):
@@ -126,6 +195,7 @@ def sanitize_name(value):
 
 def normalize_template_name(value):
     value = (value or "rock-tea").strip()
+    value = {"rock": "rock-tea", "red": "black-tea", "宽版": "rock-tea", "宽版泡袋": "rock-tea"}.get(value, value)
     for key, config in TEMPLATE_CONFIGS.items():
         if value == key or value in config["aliases"]:
             return key
@@ -234,8 +304,12 @@ def bag_image_element(id_, href, base_x, base_y, base_w, base_h, mask):
     x, y, w, h = embedded(base_x, base_y, base_w, base_h)
     return (
         f'<image id="{id_}" href="{href}" x="{x:.2f}" y="{y:.2f}" '
-        f'width="{w:.2f}" height="{h:.2f}" preserveAspectRatio="none" mask="url(#{mask})" />'
+        f'width="{w:.2f}" height="{h:.2f}" preserveAspectRatio="{image_aspect_ratio()}" mask="url(#{mask})" />'
     )
+
+
+def image_aspect_ratio():
+    return "xMidYMid slice" if CONFIG.get("_custom_dimensions") else "none"
 
 
 def main_svg(image_href, code, title):
@@ -310,7 +384,7 @@ def main_svg(image_href, code, title):
   </g>
   <g clip-path="url(#rightSceneClip)">
     <g transform="translate({right['x']} {right['y']}) rotate({right['angle']})" filter="url(#rightBagShadow)">
-      <image href="{image_href}" x="{right_img_x:.2f}" y="{right_img_y:.2f}" width="{right_img_w:.2f}" height="{right_img_h:.2f}" preserveAspectRatio="none" mask="url(#rightBagMask)" />
+      <image href="{image_href}" x="{right_img_x:.2f}" y="{right_img_y:.2f}" width="{right_img_w:.2f}" height="{right_img_h:.2f}" preserveAspectRatio="{image_aspect_ratio()}" mask="url(#rightBagMask)" />
     </g>
   </g>
   <g font-family="{font_family()}">
@@ -329,6 +403,9 @@ def detail_svg(image_href, code, title):
     category = CONFIG["category"]
     spec_text = f"规格：{CONFIG['spec']}"
     spec_x, spec_y, spec_w, spec_text_x, spec_size = detail_spec_layout(category, spec_text)
+    if CONFIG.get("_custom_dimensions"):
+        spec_w = max(spec_w, text_width(spec_text, spec_size) + 30)
+        spec_text_x = spec_x + spec_w / 2
     detail_spec = CONFIG.get("detail_spec", {})
     spec_y = detail_spec.get("y", spec_y)
     spec_text_y = detail_spec.get("text_y", 443)
@@ -350,10 +427,15 @@ def detail_svg(image_href, code, title):
         corner_img_w,
         corner_img_h,
     )
+    if CONFIG.get("_custom_dimensions"):
+        corner_img_x, corner_img_y, corner_img_w2, corner_img_h2 = embedded(0, 0, corner["w"], corner["h"])
     big_img_x, big_img_y, big_img_w, big_img_h = embedded(0, 0, big["w"], big["w"] * RATIO_H_OVER_W)
     top_base_w = 350
     top_base_h = top_base_w * RATIO_H_OVER_W
+    top_base_w, top_base_h = CONFIG.get("_detail_bag_size", (top_base_w, top_base_h))
     top_img_x, top_img_y, top_img_w, top_img_h = embedded(0, 0, top_base_w, top_base_h)
+    top_radius = round(min(top_base_w, top_base_h) * 0.08) if CONFIG.get("_custom_dimensions") else 28
+    big_radius = round(min(big["w"], big["w"] * RATIO_H_OVER_W) * 0.08)
 
     return f'''<svg width="1000" height="{detail_height}" viewBox="0 0 1000 {detail_height}" role="img" aria-label="泡袋详情页预览" xmlns="http://www.w3.org/2000/svg">
   <defs>
@@ -368,7 +450,7 @@ def detail_svg(image_href, code, title):
       <path d="{notched_clip_path(corner['w'], corner['h'], round(min(corner['w'], corner['h']) * 0.075))}" />
     </clipPath>
     <mask id="detailFullMask" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="6000" height="8000">
-      <rect x="0" y="0" width="{top_base_w}" height="{top_base_h:.2f}" rx="28" fill="#fff" />
+      <rect x="0" y="0" width="{top_base_w}" height="{top_base_h:.2f}" rx="{top_radius}" fill="#fff" />
       <polygon points="{notch_points(0, 0, top_base_w)}" fill="#000" />
     </mask>
     <mask id="detailCornerMask" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="6000" height="8000">
@@ -376,16 +458,16 @@ def detail_svg(image_href, code, title):
       <polygon points="{notch_points(0, 0, corner['w'])}" fill="#000" />
     </mask>
     <mask id="detailBigMask" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="6000" height="8000">
-      <rect x="0" y="0" width="{big['w']}" height="{big['w'] * RATIO_H_OVER_W:.2f}" rx="{round(big['w'] * 0.08)}" fill="#fff" />
+      <rect x="0" y="0" width="{big['w']}" height="{big['w'] * RATIO_H_OVER_W:.2f}" rx="{big_radius}" fill="#fff" />
       <polygon points="{notch_points(0, 0, big['w'])}" fill="#000" />
     </mask>
     <clipPath id="detailBigClip" clipPathUnits="userSpaceOnUse">
-      <path d="{notched_clip_path(big['w'], big['w'] * RATIO_H_OVER_W, round(big['w'] * 0.08))}" />
+      <path d="{notched_clip_path(big['w'], big['w'] * RATIO_H_OVER_W, big_radius)}" />
     </clipPath>
   </defs>
   <rect width="1000" height="{detail_height}" fill="{BACKGROUND}" />
   <g transform="translate({top_left['x']} {top_left['y']}) scale({left_scale})" filter="url(#detailBagShadow)">
-    <image href="{image_href}" x="{top_img_x:.2f}" y="{top_img_y:.2f}" width="{top_img_w:.2f}" height="{top_img_h:.2f}" preserveAspectRatio="none" mask="url(#detailFullMask)" />
+    <image href="{image_href}" x="{top_img_x:.2f}" y="{top_img_y:.2f}" width="{top_img_w:.2f}" height="{top_img_h:.2f}" preserveAspectRatio="{image_aspect_ratio()}" mask="url(#detailFullMask)" />
   </g>
   <g font-family="{font_family()}">
     <text x="530" y="178" font-size="86" font-weight="900" fill="#050505">{esc(subtitle_a)}</text>
@@ -396,13 +478,13 @@ def detail_svg(image_href, code, title):
     <text x="{spec_text_x:.2f}" y="{spec_text_y}" font-size="{spec_size}" font-weight="700" fill="#62666e" text-anchor="middle">{esc(spec_text)}</text>
   </g>
   <g transform="translate({top_right['x']} {top_right['y']}) scale({right_scale})" filter="url(#detailBagShadow)">
-    <image href="{image_href}" x="{top_img_x:.2f}" y="{top_img_y:.2f}" width="{top_img_w:.2f}" height="{top_img_h:.2f}" preserveAspectRatio="none" mask="url(#detailFullMask)" />
+    <image href="{image_href}" x="{top_img_x:.2f}" y="{top_img_y:.2f}" width="{top_img_w:.2f}" height="{top_img_h:.2f}" preserveAspectRatio="{image_aspect_ratio()}" mask="url(#detailFullMask)" />
   </g>
   <g transform="translate({big['x']} {big['y']}) rotate({big['angle']})" filter="url(#detailSliceShadow)" clip-path="url(#detailBigClip)">
-    <image href="{image_href}" x="{big_img_x:.2f}" y="{big_img_y:.2f}" width="{big_img_w:.2f}" height="{big_img_h:.2f}" preserveAspectRatio="none" />
+    <image href="{image_href}" x="{big_img_x:.2f}" y="{big_img_y:.2f}" width="{big_img_w:.2f}" height="{big_img_h:.2f}" preserveAspectRatio="{image_aspect_ratio()}" />
   </g>
   <g transform="translate({corner['x']} {corner['y']}) rotate({corner['angle']})" filter="url(#detailSliceShadow)" clip-path="url(#detailCornerClip)">
-    <image href="{image_href}" x="{corner_img_x:.2f}" y="{corner_img_y:.2f}" width="{corner_img_w2:.2f}" height="{corner_img_h2:.2f}" preserveAspectRatio="none" />
+    <image href="{image_href}" x="{corner_img_x:.2f}" y="{corner_img_y:.2f}" width="{corner_img_w2:.2f}" height="{corner_img_h2:.2f}" preserveAspectRatio="{image_aspect_ratio()}" />
   </g>
   <g transform="translate({callout['x']} {callout['y']}) rotate({callout['angle']})" font-family="{font_family()}">
     <text x="0" y="0" font-size="56" font-weight="900" fill="#777d84">易撕拉满！！</text>
@@ -464,8 +546,16 @@ def main():
     parser.add_argument("--title-from-filename", action="store_true", help="多张批量时用文件名作为标题")
     parser.add_argument("--template", default="rock-tea", help="模板：rock-tea/岩茶 或 black-tea/红茶")
     parser.add_argument("--keep-svg", action="store_true", help="同时保留中间 SVG，便于检查")
+    parser.add_argument("--width-mm", type=float, help="泡袋实际宽度（毫米），须同时提供 --height-mm")
+    parser.add_argument("--height-mm", type=float, help="泡袋实际高度（毫米），须同时提供 --width-mm")
     args = parser.parse_args()
-    template_key = apply_template(args.template)
+    if (args.width_mm is None) != (args.height_mm is None):
+        parser.error("--width-mm 和 --height-mm 必须同时提供")
+    dimensions = None if args.width_mm is None else {"width": args.width_mm, "height": args.height_mm}
+    try:
+        template_key = apply_template(args.template, dimensions)
+    except ValueError as error:
+        parser.error(str(error))
 
     output_root = Path(args.output)
     files = input_files(args.input)

@@ -8,11 +8,12 @@ import uuid
 from pathlib import Path
 
 from PIL import Image, ImageOps
+from scripts.bag_template.bag_dimensions import resolve_bag_dimensions
 from src.services.bag_import_limits import MAX_BAG_IMPORT_IMAGE_BYTES, MAX_BAG_IMPORT_IMAGE_PIXELS
 
 from src.skills.bag_upload.workflow import BagUploadWorkflow, parse_bag_upload_options
 
-EDITABLE = {"title", "bag_type", "category_id", "price", "is_listed", "rotation", "crop", "quad_points"}
+EDITABLE = {"title", "bag_type", "category_id", "price", "is_listed", "rotation", "crop", "quad_points", "dimensions_mm"}
 RENDER_FIELDS = {"title", "bag_type", "rotation", "crop", "quad_points"}
 MAX_WORKING_EDGE = 6000
 MAX_WORKING_PIXELS = 16_000_000
@@ -110,6 +111,9 @@ def edit_item(item: dict, changes: dict) -> tuple[dict, bool]:
     if "is_listed" in changes and type(changes["is_listed"]) is not bool:
         raise ValueError("上架状态必须为布尔值")
     result.update(options)
+    if "dimensions_mm" in changes:
+        result["dimensions_mm"] = (resolve_bag_dimensions(result["bag_type"], changes["dimensions_mm"])
+                                   if changes["dimensions_mm"] is not None else None)
     if "title" in changes:
         title = str(changes["title"] or "").strip()
         if not title or len(title) > 120:
@@ -132,7 +136,8 @@ def edit_item(item: dict, changes: dict) -> tuple[dict, bool]:
         if (crop["x"] < 0 or crop["y"] < 0 or crop["width"] <= 0 or crop["height"] <= 0
                 or crop["x"] + crop["width"] > 1.000001 or crop["y"] + crop["height"] > 1.000001):
             raise ValueError("裁切区域超出原图")
-    return result, any(result.get(key) != item.get(key) for key in RENDER_FIELDS)
+    size_changed = resolve_bag_dimensions(result["bag_type"], result.get("dimensions_mm")) != resolve_bag_dimensions(item["bag_type"], item.get("dimensions_mm"))
+    return result, size_changed or any(result.get(key) != item.get(key) for key in RENDER_FIELDS)
 
 
 def safe_file(root: Path, relative: str) -> Path:

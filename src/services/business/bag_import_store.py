@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from src.skills.bag_upload.workflow import BAG_TYPES, BagUploadWorkflow, parse_bag_upload_options
+from scripts.bag_template.bag_dimensions import resolve_bag_dimensions
 from .base import BusinessService
 from .products import ProductService
 from .bag_import_rules import automatic_quad, create_editor_preview, edit_item, existing_code, filename_title, safe_file, validate_source
@@ -77,6 +78,8 @@ class BagImportStore(BusinessService):
         result = {key: data.get(key) for key in ("filename", "title", "bag_type", "category_id", "category_name",
             "price", "is_listed", "rotation", "crop", "quad_points", "target_product", "product_id", "spu_id")}
         result["auto_quad_points"], result["auto_quad_error"] = automatic_quad(data)
+        result["dimensions_mm"] = resolve_bag_dimensions(data["bag_type"], data.get("dimensions_mm"))
+        result["dimensions_custom"] = data.get("dimensions_mm") is not None
         result.update(id=row["id"], batch_id=row["batch_id"], index=row["item_index"], code=row["code"],
             revision=row["revision"], generated_revision=row["generated_revision"],
             status="expired" if expired else row["status"], error=row["error"] or "",

@@ -86,6 +86,36 @@ geometry. Price,
 category and listing edits preserve generated previews; name, template and image
 changes require regeneration. Original files are never overwritten.
 
+### Preview Order and Physical Dimensions
+
+Each selected task starts on Main, followed by Detail, Standard, and Source.
+Only an explicit task selection resets this choice; polling and generation
+completion do not interrupt the current view. A missing main image shows its
+real processing/failure state and an explicit Source shortcut.
+Failed image requests also expose retry and Source recovery without changing the
+selected tab or fetching a full-size raw image in place of a failed editor proxy.
+
+Task snapshots include resolved `dimensions_mm: {width,height}` and
+`dimensions_custom`. PATCH accepts `dimensions_mm` as a numeric object or `null`
+to resume template defaults. Dimensions are physical millimeters, not output
+canvas pixels. Defaults remain 55x150 for rock/wide and 52x110 for black tea.
+Widths are 10..300mm, heights 30..500mm, with at most two decimals and an inclusive
+height/width ratio of 0.5..10. Validation is shared by preparation and the CLI;
+the browser uses equivalent exact hundredth-mm comparisons.
+
+Custom dimensions stay with the task when changing templates. Noncustom sizes
+follow the selected template. A physical size change invalidates the generated
+preview while retaining manual/automatic source coordinates. Equivalent effective
+sizes do not invalidate previews. Dimensions use the existing task JSON, with
+legacy tasks resolving defaults; no table/schema migration is required.
+
+Preparation uses roughly 10px/mm within existing working-image budgets. The
+renderer receives paired `--width-mm`/`--height-mm` overrides, updates all size
+labels and fits bag geometry into the original scene footprints without changing
+canvas resolution or typography. Legacy callers that omit the new options retain
+the original output. Dimensions do not change product colors, units, prices,
+category rules or SKU numbering. Committed/expired tasks remain read-only.
+
 ### Fine-tune Automatic Boundaries
 
 The detector can export the exact ordered corners used by its perspective warp.

@@ -80,6 +80,7 @@ test('bag import browser workflow, polling safety and responsive layouts', {time
     await page.getByRole('button',{name:'泡袋任务',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'泡袋导入',exact:true});
     await dialog.waitFor();
+    await dialog.getByRole('tab',{name:'原稿',exact:true}).click();
     const check1=dialog.getByRole('checkbox',{name:'选择 SJ1 岩茶泡袋',exact:true});
     await check1.waitFor();
     assert.equal(await check1.isChecked(),false);

@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from PIL import Image
+from scripts.bag_template.bag_dimensions import bag_target_size, resolve_bag_dimensions
 
 from src.utils import get_logger
 from src.skills.bag_upload.workflow import BAG_TYPES
@@ -140,11 +141,11 @@ class BagImportService(BagImportStore):
         folder.mkdir(parents=True, exist_ok=True)
         editor = self._prepare_editor(row)
         transformed = folder / "input.png"
-        template = BAG_TYPES[data["bag_type"]]
+        dimensions = resolve_bag_dimensions(data["bag_type"], data.get("dimensions_mm"))
         manual = bool(data.get("crop") or data.get("quad_points"))
         transform_source(editor, transformed, rotation=data.get("rotation", 0), crop=data.get("crop"),
                          quad_points=data.get("quad_points"),
-                         target=(template["target_width"], template["target_height"]) if manual else None)
+                         target=bag_target_size(dimensions) if manual else None)
         with self.db.cursor() as cursor:
             cursor.execute("UPDATE bag_import_item SET status='generating' WHERE id=%s AND worker_token=%s AND revision=%s", (row["id"], token, row["revision"]))
             if not cursor.rowcount:
@@ -155,7 +156,7 @@ class BagImportService(BagImportStore):
         try:
             assets = self.workflow._generate_preview_assets(image_path=str(transformed), code=row["code"],
                 title=data["title"], bag_type=data["bag_type"], already_prepared=manual, publish_preview=False,
-                capture_geometry=not manual)
+                capture_geometry=not manual, dimensions_mm=data.get("dimensions_mm"))
             generated = {}
             if not manual:
                 with Image.open(transformed) as image:

@@ -5,6 +5,20 @@ export type BagImportUploadLimits = BagImportLimits;
 
 export const BAG_IMPORT_POLL_MS = 2000;
 export const BAG_TYPES: BagType[] = ["岩茶", "红茶", "宽版"];
+export function bagDefaultDimensions(bagType: BagType) {
+  return bagType === "红茶" ? { width: 52, height: 110 } : { width: 55, height: 150 };
+}
+export function bagDimensionsDraft(item: Pick<BagImportItem, "bag_type" | "dimensions_mm" | "dimensions_custom">) {
+  const size = item.dimensions_mm || bagDefaultDimensions(item.bag_type);
+  return { width: String(size.width), height: String(size.height), custom: item.dimensions_custom === true };
+}
+export function parseBagDimensions(width: string, height: string) {
+  if (![width, height].every((value) => /^\d+(?:\.\d{1,2})?$/.test(value.trim()))) return null;
+  const w = Number(width), h = Number(height);
+  const wc = Math.round(w * 100), hc = Math.round(h * 100);
+  return Number.isFinite(w) && Number.isFinite(h) && w >= 10 && w <= 300 && h >= 30 && h <= 500 && hc * 2 >= wc && hc <= wc * 10
+    ? { width: w, height: h } : null;
+}
 export const BAG_STATUS: Record<BagImportItem["status"], string> = {
   queued: "排队中", preparing: "准备中", generating: "生成中", ready: "待确认",
   failed: "失败", committing: "提交中", committed: "已入库", removed: "已移除", expired: "已过期"

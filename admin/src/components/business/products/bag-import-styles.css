@@ -75,6 +75,9 @@
 .bag-import-expanded-preview > .bag-import-location-viewer { min-height: 0; }
 .bag-import-expanded-preview > .bag-import-inline-location { padding: 10px; }
 .bag-import-preview-empty { color: var(--sj-muted); font-size: 13px; }
+.bag-import-preview-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.bag-import-dimension-heading { display: flex; align-items: center; justify-content: space-between; height: 32px; }
+.bag-import-dimension-error { grid-column: 1 / -1; }
 .bag-import-item-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .bag-import-item-fields > :first-child { grid-column: 1 / -1; }
 .bag-import-item-fields .sj-input, .bag-import-item-fields .sj-select-trigger { width: 100%; min-width: 0; }
