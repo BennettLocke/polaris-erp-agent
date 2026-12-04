@@ -49,6 +49,24 @@ export function bagImportFileError(files: Pick<File, "name" | "size">[], limits:
   return "";
 }
 type Point = { x: number; y: number };
+type BagViewSize = { width: number; height: number };
+export function bagFocusTransform(viewport: BagViewSize, frame: BagViewSize,
+  geometry: { crop: BagImportCrop | null; quad_points: BagImportPoint[] | null }) {
+  if (![viewport.width, viewport.height, frame.width, frame.height].every((n) => Number.isFinite(n) && n > 0)) return null;
+  const { crop, quad_points } = geometry;
+  const points = quad_points?.length === 4 ? quad_points : crop && crop.width > 0 && crop.height > 0
+    ? [{ x: crop.x, y: crop.y }, { x: crop.x + crop.width, y: crop.y + crop.height }] : null;
+  if (!points || points.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
+  const left = Math.min(...points.map((p) => p.x)), right = Math.max(...points.map((p) => p.x));
+  const top = Math.min(...points.map((p) => p.y)), bottom = Math.max(...points.map((p) => p.y));
+  if (right <= left || bottom <= top) return null;
+  // Keep a screen-space handle gutter plus 10% context on each side. Never clamp detector geometry.
+  const gutter = Math.min(24, viewport.width / 4, viewport.height / 4);
+  const zoom = Math.min(8, (viewport.width - gutter * 2) / ((right - left) * frame.width * 1.2),
+    (viewport.height - gutter * 2) / ((bottom - top) * frame.height * 1.2));
+  const pan = { x: (.5 - (left + right) / 2) * frame.width * zoom, y: (.5 - (top + bottom) / 2) * frame.height * zoom };
+  return zoom > 0 && [zoom, pan.x, pan.y].every(Number.isFinite) ? { zoom, pan } : null;
+}
 export function bagEditorSource(item: Pick<BagImportItem, "source_url" | "editor_url">) {
   return item.editor_url === undefined ? item.source_url : item.editor_url;
 }

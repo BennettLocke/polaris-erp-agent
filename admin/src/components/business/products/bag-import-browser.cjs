@@ -118,8 +118,8 @@ test('bag import browser workflow, polling safety and responsive layouts', {time
     await check1.check();
     await dialog.getByRole('button',{name:'顺时针旋转 90 度',exact:true}).click();
     assert.equal(await check1.isChecked(),false,'unsaved visual edit clears selection');
-    await dialog.getByRole('button',{name:'编辑定位',exact:true}).click();
-    const editing=page.getByRole('dialog',{name:'原稿定位',exact:true});
+    const editing=dialog.locator('.bag-import-editor');
+    await editing.getByRole('tab',{name:'矩形裁剪',exact:true}).click();
     await editing.locator('.bag-import-crop-frame img').evaluate(async img=>{if(!img.complete)await new Promise(r=>img.onload=r)});
     const frame=await editing.locator('.bag-import-crop-frame').boundingBox();
     await page.mouse.move(frame.x+frame.width*.1,frame.y+frame.height*.2);
@@ -128,7 +128,6 @@ test('bag import browser workflow, polling safety and responsive layouts', {time
     await page.mouse.up();
     await editing.locator('.bag-import-crop-rectangle').waitFor();
     await page.screenshot({path:path.join(output,'bag-import-crop-1280.png'),fullPage:true});
-    await editing.getByRole('button',{name:'应用定位',exact:true}).click();
     await dialog.getByRole('button',{name:'保存修改',exact:true}).click();
     await page.waitForTimeout(300);
     const patch=JSON.parse(writes.find(write=>write.method==='PATCH').body);

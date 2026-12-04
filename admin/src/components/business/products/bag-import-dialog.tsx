@@ -14,7 +14,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { BagImportDefaults, BagImportItem, ProductCategory } from "@/types";
 import { BAG_STATUS, bagDefaults, bagEditorSource, bagImportFileError, bagTimestamp, canSelectBagItem, formatBagFileSize, hasActiveBagItems, isValidBagPrice, pruneBagSelection, selectedBagItems } from "./bag-import-helpers";
-import { BagImportEditor, BagImportIconButton, BagImportTemplateSelect } from "./bag-import-editor";
+import { BagImportEditor, BagImportIconButton, BagImportTemplateSelect, type BagImportEditorHandle } from "./bag-import-editor";
 import { useBagImportTasks } from "./bag-import-tasks";
 import "./bag-import-styles.css";
 
@@ -36,6 +36,8 @@ export function BagImportDialog({ mode: initialMode, categories, onClose, onComm
   const [batchId, setBatchId] = useState("");
   const [itemId, setItemId] = useState("");
   const [dirtyId, setDirtyId] = useState("");
+  const editorRef = useRef<BagImportEditorHandle>(null);
+  const [editorCanSave, setEditorCanSave] = useState(false);
   const [expiryTick, updateExpiry] = useState(0);
   const [pendingNavigation, setPendingNavigation] = useState<(() => void) | null>(null);
   const [selected, setSelected] = useState<Record<string, number>>({});
@@ -58,6 +60,7 @@ export function BagImportDialog({ mode: initialMode, categories, onClose, onComm
     return () => clearTimeout(timer);
   }, [tasks.batches, expiryTick]);
   function navigate(action: () => void) {
+    if (tasks.busy) return;
     if (dirtyId) setPendingNavigation(() => action);
     else action();
   }
@@ -138,7 +141,7 @@ export function BagImportDialog({ mode: initialMode, categories, onClose, onComm
           {limits.isPending ? <span className="bag-import-meta" role="status">正在获取上传限制</span> : null}
           {limits.error ? <BagImportIconButton label="重新获取上传限制" disabled={limits.isFetching} onClick={() => void limits.refetch()}><RefreshCw /></BagImportIconButton> : null}
           {files.length && uploadError ? <p className="form-error">{uploadError}</p> : null}
-          <Button disabled={tasks.busy || !!uploadError || !validPrice} onClick={() => void upload()}>{tasks.busy ? <Loader2 className="bag-import-spin" /> : <Plus data-icon="inline-start" />}创建任务</Button>
+          <Button disabled={tasks.busy || !!uploadError || !validPrice} onClick={() => navigate(() => void upload())}>{tasks.busy ? <Loader2 className="bag-import-spin" /> : <Plus data-icon="inline-start" />}创建任务</Button>
         </div>
       </div> : null}
       <div className="bag-import-batchbar">
@@ -170,13 +173,14 @@ export function BagImportDialog({ mode: initialMode, categories, onClose, onComm
           })}
         </div>
         {item ? <BagImportEditor key={`${batch.id}:${item.id}`} item={item} categories={categories} busy={tasks.busy} mutate={tasks.mutate} uploadLimits={limits.data || null}
+          editorRef={editorRef} onSaveAvailable={setEditorCanSave}
           onDirty={(dirty) => {
             setDirtyId(dirty ? item.id : "");
             if (dirty) setSelected((current) => { const next = { ...current }; delete next[item.id]; return next; });
           }} onError={tasks.setError} /> : null}
       </div> : <Empty><EmptyHeader><EmptyTitle>{tasks.loading ? "正在加载任务" : "暂无泡袋任务"}</EmptyTitle><EmptyDescription>{tasks.loading ? "" : "当前没有可恢复的批次"}</EmptyDescription></EmptyHeader></Empty>}
       <DialogFooter className="bag-import-footer"><span role="status">已选 {chosen.length} 项{updates.length ? ` · 更新已有商品 ${updates.length} 项` : ""}</span>
-        <Button variant="outline" onClick={close}>关闭</Button>
+        <Button variant="outline" disabled={tasks.busy} onClick={close}>关闭</Button>
         <Button disabled={tasks.busy || !chosen.length} onClick={() => setConfirmation({ kind: "commit", items: chosen.map(({ id, revision }) => ({ id, revision })) })}><Check data-icon="inline-start" />确认入库 ({chosen.length})</Button>
       </DialogFooter>
       <AlertDialog open={!!confirmation} onOpenChange={(open) => { if (!open && !tasks.busy) setConfirmation(null); }}><AlertDialogContent>
@@ -186,14 +190,21 @@ export function BagImportDialog({ mode: initialMode, categories, onClose, onComm
         {confirmation?.kind === "commit" && updates.length ? <ul className="bag-import-update-list">{updates.map((candidate) => <li key={candidate.id}>{candidate.target_product?.title}（#{candidate.target_product?.id}）</li>)}</ul> : null}
         <AlertDialogFooter><AlertDialogCancel disabled={tasks.busy}>取消</AlertDialogCancel><Button disabled={tasks.busy} onClick={() => void confirm()}>{tasks.busy ? <Loader2 className="bag-import-spin" /> : <Check data-icon="inline-start" />}确认</Button></AlertDialogFooter>
       </AlertDialogContent></AlertDialog>
-      <AlertDialog open={!!pendingNavigation} onOpenChange={(open) => { if (!open) setPendingNavigation(null); }}><AlertDialogContent>
-        <AlertDialogHeader><AlertDialogTitle>放弃未保存的修改？</AlertDialogTitle><AlertDialogDescription>当前修改尚未保存。</AlertDialogDescription></AlertDialogHeader>
-        <AlertDialogFooter><AlertDialogCancel>继续编辑</AlertDialogCancel><Button variant="destructive" onClick={() => {
+      <AlertDialog open={!!pendingNavigation} onOpenChange={(open) => { if (!open && !tasks.busy) setPendingNavigation(null); }}><AlertDialogContent>
+        <AlertDialogHeader><AlertDialogTitle>有未保存的修改</AlertDialogTitle><AlertDialogDescription>保存后继续，或放弃当前修改。</AlertDialogDescription></AlertDialogHeader>
+        {tasks.error ? <p className="form-error" role="alert">{tasks.error}</p> : null}
+        <AlertDialogFooter><AlertDialogCancel disabled={tasks.busy}>继续编辑</AlertDialogCancel><Button variant="destructive" disabled={tasks.busy} onClick={() => {
           const action = pendingNavigation;
           setPendingNavigation(null);
+          editorRef.current?.discard();
           setDirtyId("");
           action?.();
-        }}>放弃修改</Button></AlertDialogFooter>
+        }}>放弃修改</Button><Button disabled={tasks.busy || !editorCanSave} onClick={async () => {
+          const action = pendingNavigation;
+          if (await editorRef.current?.save()) {
+            setPendingNavigation(null); setDirtyId(""); action?.();
+          }
+        }}>保存后继续</Button></AlertDialogFooter>
       </AlertDialogContent></AlertDialog>
     </DialogContent>
   </Dialog></TooltipProvider>;

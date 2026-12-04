@@ -97,8 +97,13 @@ compatible; only draft generation requests the optional geometry sidecar.
 
 The editor prefers saved manual geometry, otherwise shows the detected corners.
 Dragging, restoring automatic points or selecting four new corners only changes
-the editor draft. Apply, save and regenerate are explicit, separate operations;
-cancel does not change the task. Rotation/replacement clears the automatic record
+the editor draft. The source preview is directly editable; no location dialog or
+Apply step is required. The optional enlarged preview shares the same geometry
+draft. Save persists edits without generation; Save and Regenerate holds the
+mutation lock across both calls and uses the revision returned by Save. A failed
+save never generates or navigates. A failed generation retains the saved draft
+for explicit retry. Closing/switching tasks offers save, discard, or continue
+editing; no editing operation publishes a product. Rotation/replacement clears the automatic record
 and manual geometry. Price/category/listing changes do not turn automatic points
 into manual points. Manual regeneration preserves the original detection record
 and never silently reruns automatic cropping.
@@ -112,6 +117,16 @@ without a record can regenerate once to capture it; existing manual tasks can
 continue editing their saved geometry. Old render attempts cannot replace newer
 geometry because publication checks both task revision and worker token.
 
+The source viewport can fit the whole image or focus the actual bag boundary,
+including handles and context margin. Initial focus occurs once after loading,
+never while dragging. Zoom/pan do not alter geometry. Automatic corners remain
+display-only until an explicit geometry edit; price/category/listing edits do not
+persist them as manual corners. Manual incomplete, crossed or outside points block
+saving. Already published/expired tasks remain read-only. Concurrent revision
+changes preserve but lock unsaved drafts until the user discards them and loads
+the latest version. Status/validation slots have stable heights to avoid moving
+the image under the pointer on the first edit.
+
 Filename classification and SJ matching use the unmodified filename. Automatic
 new titles remove variety markers and trailing duplicate counters, preserving
 dimensions/internal numbers; manually edited titles keep their digits. Existing
@@ -121,6 +136,8 @@ SJ updates preserve their stored product name unless explicitly edited.
 
 Run `tests/test_bag_import_*.py`, legacy bag/category/limit regressions and frontend
 bag helper/browser checks, then the admin production build and resource checker.
+`bag-import-inline-browser.cjs` replaces the previous dialog-based geometry and
+automatic-geometry suites, covering inline, enlarged, revision and error flows.
 Opt-in SQL tests use only `127.0.0.1:13319/sjagent_model_test`; renderer tests use
 the bundled sample and temporary output. Never direct those integration tests at
 production. Verify real OSS upload/cleanup against a disposable database, and

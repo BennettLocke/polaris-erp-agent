@@ -20,6 +20,72 @@ const item = (extra = {}) => ({ id:'one', revision:3, generated_revision:3, stat
 const automaticQuad = [{x:.1,y:.2},{x:.8,y:.1},{x:.9,y:.9},{x:.2,y:.8}];
 const plain = value => JSON.parse(JSON.stringify(value));
 
+test('bag focus centers the actual quad bounding box with room for every handle', () => {
+  const { bagFocusTransform } = helpers();
+  assert.equal(typeof bagFocusTransform, 'function');
+  const viewport={width:800,height:600}, frame={width:752,height:376};
+  const points=[{x:.62,y:.31},{x:.82,y:.29},{x:.85,y:.71},{x:.6,y:.69}];
+  const before=JSON.stringify(points);
+  const result=bagFocusTransform(viewport,frame,{crop:null,quad_points:points});
+  assert.ok(result.zoom>1 && result.zoom<=8);
+  const screen=p=>({x:400+result.pan.x+(p.x-.5)*frame.width*result.zoom,
+    y:300+result.pan.y+(p.y-.5)*frame.height*result.zoom});
+  for(const p of points) {
+    const s=screen(p);
+    assert.ok(s.x>=24 && s.x<=776 && s.y>=24 && s.y<=576);
+  }
+  assert.ok(Math.abs(screen({x:.725,y:.5}).x-400)<1e-9);
+  assert.ok(Math.abs(screen({x:.725,y:.5}).y-300)<1e-9);
+  assert.equal(JSON.stringify(points),before,'focus never rewrites detector points');
+});
+
+test('bag focus uses rectangle bounds and inverts zoom/pan without changing coordinates', () => {
+  const { bagFocusTransform, normalizedBagPoint } = helpers();
+  assert.equal(typeof bagFocusTransform, 'function');
+  for(const frame of [{width:752,height:376},{width:276,height:552}]) {
+    const crop={x:.1,y:.2,width:.2,height:.5};
+    const result=bagFocusTransform({width:800,height:600},frame,{crop,quad_points:null});
+    const rect={left:400+result.pan.x-frame.width*result.zoom/2,
+      top:300+result.pan.y-frame.height*result.zoom/2,width:frame.width*result.zoom,height:frame.height*result.zoom};
+    const point=normalizedBagPoint({x:rect.left+.17*rect.width,y:rect.top+.44*rect.height},rect);
+    assert.ok(Math.abs(point.x-.17)<1e-9 && Math.abs(point.y-.44)<1e-9);
+    assert.deepEqual(crop,{x:.1,y:.2,width:.2,height:.5});
+  }
+});
+
+test('bag focus preserves extreme out-of-bounds points and can zoom below the manual zoom floor', () => {
+  const { bagFocusTransform } = helpers();
+  assert.equal(typeof bagFocusTransform, 'function');
+  const points=[{x:-4,y:-2},{x:6,y:-2},{x:6,y:3},{x:-4,y:3}];
+  const result=bagFocusTransform({width:320,height:240},{width:272,height:136},{crop:null,quad_points:points});
+  assert.ok(result.zoom>0 && result.zoom<.25);
+  for(const p of points) {
+    const x=160+result.pan.x+(p.x-.5)*272*result.zoom;
+    const y=120+result.pan.y+(p.y-.5)*136*result.zoom;
+    assert.ok(x>=24 && x<=296 && y>=24 && y<=216);
+  }
+  assert.equal(points[0].x,-4);
+});
+
+test('bag focus rejects unavailable or invalid geometry and caps tiny valid targets', () => {
+  const { bagFocusTransform } = helpers();
+  assert.equal(typeof bagFocusTransform, 'function');
+  const viewport={width:800,height:600}, frame={width:752,height:376};
+  for(const geometry of [{crop:null,quad_points:null},{crop:null,quad_points:automaticQuad.slice(0,3)},
+    {crop:null,quad_points:[{x:NaN,y:0},...automaticQuad.slice(1)]},
+    {crop:{x:0,y:0,width:0,height:1},quad_points:null},
+    {crop:{x:0,y:0,width:Infinity,height:1},quad_points:null},
+    {crop:null,quad_points:Array.from({length:4},()=>({x:.5,y:.5}))}]) {
+    assert.equal(bagFocusTransform(viewport,frame,geometry),null);
+  }
+  const geometry={crop:{x:.4,y:.4,width:.001,height:.001},quad_points:null};
+  assert.equal(bagFocusTransform(viewport,frame,geometry).zoom,8);
+  for(const size of [{width:0,height:600},{width:NaN,height:600}]) {
+    assert.equal(bagFocusTransform(size,frame,geometry),null);
+    assert.equal(bagFocusTransform(viewport,size,geometry),null);
+  }
+});
+
 test('automatic points preserve four finite current-source corners exactly, including out-of-bounds or crossed points', () => {
   const { bagAutomaticPoints } = helpers();
   assert.equal(typeof bagAutomaticPoints, 'function');

@@ -40,9 +40,18 @@
 .bag-import-task-button .bag-import-task-error { color: var(--sj-danger-foreground); }
 .bag-import-dialog .bag-import-checkbox { width: 20px; height: 20px; min-width: 20px; min-height: 20px; max-width: 20px; max-height: 20px; aspect-ratio: 1 / 1; flex: 0 0 20px; padding: 0; align-self: center; box-sizing: border-box; }
 .bag-import-editor { display: flex; flex-direction: column; min-width: 0; gap: 10px; padding: 14px 16px; overflow: auto; }
+.bag-import-editor > * { flex-shrink: 0; }
 .bag-import-editor-heading strong { min-width: 0; flex: 1; overflow-wrap: anywhere; font-size: 14px; }
+.bag-import-editor-status { min-height: 32px; flex: 0 0 32px; }
+.bag-import-editor-status .bag-import-warning { max-height: 32px; overflow: auto; }
 .bag-import-warning { margin: 0; border-left: 3px solid var(--sj-ring); padding: 6px 10px; color: var(--sj-foreground); background: var(--sj-surface-subtle); font-size: 12px; overflow-wrap: anywhere; }
 .bag-import-preview { min-height: 180px; height: 310px; flex: 0 0 310px; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--sj-border); border-radius: 6px; background: var(--sj-surface-subtle); }
+.bag-import-preview[data-inline="true"] { height: 480px; flex-basis: 480px; padding: 10px; }
+.bag-import-inline-location { display: flex; flex-direction: column; gap: 8px; width: 100%; height: 100%; min-height: 0; min-width: 0; }
+.bag-import-inline-location > .bag-import-location-viewer { flex: 1; height: auto; }
+.bag-import-inline-location > .bag-import-image-tools, .bag-import-inline-location > .bag-import-meta { flex: none; margin: 0; }
+.bag-import-inline-location .bag-import-image-tools { gap: 8px; }
+.bag-import-dialog .bag-import-geometry-error, .bag-import-image-dialog .bag-import-geometry-error { flex: 0 0 36px; min-height: 36px; max-height: 36px; margin: 0; overflow: auto; font-size: 12px; }
 .bag-import-generated-image { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .bag-import-location-viewer { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .bag-import-source-viewport { position: relative; width: 100%; min-height: 0; flex: 1; overflow: hidden; touch-action: none; }
@@ -64,6 +73,7 @@
 .bag-import-location-body .bag-import-source-viewport { border: 1px solid var(--sj-border); border-radius: 4px; background: var(--sj-surface-subtle); }
 .bag-import-location-dialog .form-error { margin: 0; height: 64px; min-height: 64px; max-height: 64px; flex: 0 0 64px; overflow: auto; }
 .bag-import-expanded-preview > .bag-import-location-viewer { min-height: 0; }
+.bag-import-expanded-preview > .bag-import-inline-location { padding: 10px; }
 .bag-import-preview-empty { color: var(--sj-muted); font-size: 13px; }
 .bag-import-item-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .bag-import-item-fields > :first-child { grid-column: 1 / -1; }
@@ -80,6 +90,7 @@
 @media (min-width: 1800px) {
   .sj-dialog-content.bag-import-dialog { width: min(1740px, calc(100vw - 80px)); height: min(1120px, calc(100dvh - 80px)); }
   .bag-import-preview { height: 400px; flex-basis: 400px; }
+  .bag-import-preview[data-inline="true"] { height: 560px; flex-basis: 560px; }
 }
 @media (max-width: 700px) {
   .sj-dialog-content.bag-import-dialog { width: calc(100vw - 16px); height: calc(100dvh - 16px); max-height: calc(100dvh - 16px); padding: 14px 10px; gap: 10px; overflow: auto; }
@@ -91,6 +102,8 @@
   .bag-import-task-list { max-height: 200px; border-right: 0; border-bottom: 1px solid var(--sj-border); }
   .bag-import-editor { padding: 12px 0; overflow: visible; }
   .bag-import-preview { height: 280px; flex-basis: 280px; }
+  .bag-import-preview[data-inline="true"] { height: 450px; flex-basis: 450px; }
+  .bag-import-location-tools { gap: 6px; }
   .bag-import-item-fields { grid-template-columns: minmax(0, 1fr); }
   .bag-import-footer { position: sticky; bottom: -14px; background: var(--sj-surface); padding: 10px 0; }
   .bag-import-footer > span { flex-basis: 100%; }
