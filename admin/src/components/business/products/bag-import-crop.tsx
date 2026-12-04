@@ -101,7 +101,7 @@ export function BagImportCropViewer({ source, rotation, crop, quad_points = null
       {tool("放大", <Plus />, () => scaleTo(zoom * 1.25))}
       {tool("适应窗口", <Maximize />, () => { setZoom(1); setPan({ x: 0, y: 0 }); })}
       {tool("抓手平移", <Hand />, () => setHand(!hand), hand)}
-      {tool("重置定位", <RotateCcw />, () => onChange?.({ crop: null, quad_points: null }))}
+      {tool(mode === "quad" ? "重新选择四点" : "重置定位", <RotateCcw />, () => onChange?.({ crop: null, quad_points: null }))}
       <span className="bag-import-meta" role="status">{mode === "quad" ? (quad_points?.length === 4 ? "四角已定位" : `定位${corners[quad_points?.length || 0]}`) : "矩形裁剪"}</span>
     </div> : null}
     <div ref={viewport} className="bag-import-source-viewport" tabIndex={selecting ? 0 : undefined} data-hand={hand || space}

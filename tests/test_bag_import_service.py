@@ -69,6 +69,11 @@ class BagImportServiceTest(unittest.TestCase):
         root = Path(self.folder.name) / uuid.uuid4().hex
         root.mkdir()
         result = {"generated_dir": str(root)}
+        if kwargs.get("capture_geometry"):
+            with Image.open(kwargs["image_path"]) as source:
+                width, height = source.size
+            result["auto_geometry"] = {"version": 1, "method": "linefit", "image_width": width, "image_height": height,
+                "quad_points": [{"x": .1, "y": .1}, {"x": .9, "y": .12}, {"x": .88, "y": .9}, {"x": .12, "y": .88}]}
         for kind in ("standard", "main", "detail"):
             path = root / f"{kind}.png"
             Image.new("RGB", (100, 300), "red").save(path)
@@ -108,9 +113,12 @@ class BagImportServiceTest(unittest.TestCase):
         item = self.ready_batch()["items"][0]
         self.assertEqual(item["title"], "奇兰")
         self.assertIn("/files/editor?", item["editor_url"])
+        automatic = item.get("auto_quad_points")
+        self.assertIsNotNone(automatic)
         quad = [{"x": .1, "y": .1}, {"x": .9, "y": .2}, {"x": .8, "y": .9}, {"x": .2, "y": .8}]
         updated = self.service.update_item(self.owner, item["id"], item["revision"], {"quad_points": quad})
         self.assertEqual(self.service.get_item(self.owner, item["id"])["quad_points"], quad)
+        self.assertEqual(updated["auto_quad_points"], automatic)
         self.assertTrue(updated["preview_stale"])
         with self.assertRaises(ValueError):
             self.service.request_commit(self.owner, item["batch_id"], [{"id": item["id"], "revision": updated["revision"]}], False)
@@ -118,16 +126,20 @@ class BagImportServiceTest(unittest.TestCase):
         with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render) as renderer:
             self.service.process_one()
             self.assertTrue(renderer.call_args.kwargs["already_prepared"])
+            self.assertFalse(renderer.call_args.kwargs["capture_geometry"])
         ready = self.service.get_item(self.owner, item["id"])
         self.assertFalse(ready["preview_stale"])
+        self.assertEqual(ready["auto_quad_points"], automatic)
         rotated = self.service.update_item(self.owner, item["id"], ready["revision"], {"rotation": 90})
         self.assertIsNone(rotated["quad_points"])
+        self.assertIsNone(rotated["auto_quad_points"])
         path = Path(self.folder.name) / "replacement.png"
         Image.new("RGB", (200, 300), "blue").save(path)
         replaced = self.service.replace_source(self.owner, item["id"], rotated["revision"], path)
         self.assertIsNone(replaced["crop"])
         self.assertIsNone(replaced["quad_points"])
         self.assertEqual(replaced["rotation"], 0)
+        self.assertIsNone(replaced["auto_quad_points"])
         self.assertNotEqual(replaced["editor_url"], item["editor_url"])
         with Image.open(self.service.asset_path(self.owner, item["id"], "editor")) as proxy:
             self.assertEqual(proxy.size, (200, 300))
@@ -257,6 +269,29 @@ class BagImportServiceTest(unittest.TestCase):
         self.assertEqual(regenerated["revision"], item["revision"])
         self.assertNotEqual(regenerated["main_url"], item["main_url"])
 
+    def test_automatic_points_survive_metadata_edits_and_legacy_tasks_get_regeneration_guidance(self):
+        batch = self.ready_batch()
+        item = batch["items"][0]
+        self.assertIsNotNone(item.get("auto_quad_points"))
+        self.assertIsNone(item["quad_points"], "automatic points are never silently saved as manual")
+        original = item["auto_quad_points"]
+        updated = self.service.update_item(self.owner, item["id"], item["revision"], {"price": 19})
+        self.assertEqual(updated["auto_quad_points"], original)
+        with self.db.cursor() as cursor:
+            import json
+            cursor.execute("SELECT data_json FROM bag_import_item WHERE id=%s", (item["id"],))
+            data = json.loads(cursor.fetchone()["data_json"])
+            data.pop("auto_geometry", None)
+            cursor.execute("UPDATE bag_import_item SET data_json=%s WHERE id=%s", (json.dumps(data), item["id"]))
+        legacy = self.service.get_item(self.owner, item["id"])
+        self.assertIsNone(legacy["auto_quad_points"])
+        self.assertIn("重新生成", legacy["auto_quad_error"])
+        self.assertEqual(legacy["main_url"], item["main_url"])
+        self.service.queue_generation(self.owner, item["id"], legacy["revision"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        self.assertEqual(self.service.get_item(self.owner, item["id"])["auto_quad_points"], original)
+
     def test_corrupted_cached_proxy_is_rebuilt_before_regeneration(self):
         batch = self.ready_batch()
         item = batch["items"][0]
@@ -299,6 +334,7 @@ class BagImportServiceTest(unittest.TestCase):
         self.assertEqual(result["title"], "纠正后的标题")
         self.assertTrue(result["preview_stale"])
         self.assertFalse(result["main_url"])
+        self.assertIsNone(result["auto_quad_points"])
 
     def test_interrupted_generation_is_recovered_by_new_worker(self):
         batch = self.create(1)

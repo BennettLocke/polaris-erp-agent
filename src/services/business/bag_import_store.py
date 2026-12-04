@@ -13,7 +13,7 @@ from pathlib import Path
 from src.skills.bag_upload.workflow import BAG_TYPES, BagUploadWorkflow, parse_bag_upload_options
 from .base import BusinessService
 from .products import ProductService
-from .bag_import_rules import create_editor_preview, edit_item, existing_code, filename_title, safe_file, validate_source
+from .bag_import_rules import automatic_quad, create_editor_preview, edit_item, existing_code, filename_title, safe_file, validate_source
 
 ROOT = Path(__file__).resolve().parents[3] / "data/generated/bag_import"
 LIVE_WORK = {"queued", "preparing", "generating", "committing"}
@@ -76,6 +76,7 @@ class BagImportStore(BusinessService):
         expired = row["expires_at"] <= datetime.now() and row["status"] not in {"committed", "removed", "committing"}
         result = {key: data.get(key) for key in ("filename", "title", "bag_type", "category_id", "category_name",
             "price", "is_listed", "rotation", "crop", "quad_points", "target_product", "product_id", "spu_id")}
+        result["auto_quad_points"], result["auto_quad_error"] = automatic_quad(data)
         result.update(id=row["id"], batch_id=row["batch_id"], index=row["item_index"], code=row["code"],
             revision=row["revision"], generated_revision=row["generated_revision"],
             status="expired" if expired else row["status"], error=row["error"] or "",
@@ -241,7 +242,7 @@ class BagImportStore(BusinessService):
                 editor_relative = relative[:-4] + "-editor.png"
                 create_editor_preview(safe_file(self.root, relative), safe_file(self.root, editor_relative))
                 data.update(source_path=relative, rotation=0, crop=None, quad_points=None,
-                            editor_path=editor_relative, editor_pending=False, editor_error="")
+                            auto_geometry=None, editor_path=editor_relative, editor_pending=False, editor_error="")
                 self._persist(cursor, row, data, status="ready" if row["generated_revision"] else "failed", revision=revision + 1,
                               generated_revision=row["generated_revision"], error="原图已替换，请重新生成")
         except Exception:

@@ -6,6 +6,7 @@ publishing files or saving products until the user explicitly confirms.
 from __future__ import annotations
 
 import html
+import json
 import os
 import posixpath
 import re
@@ -816,7 +817,7 @@ class BagUploadWorkflow(BaseWorkflow):
         except Exception as e:
             logger.warning(f"{label} 删除失败: {path}, error={e}")
 
-    def _generate_preview_assets(self, image_path: str, code: str, title: str, bag_type: str = "岩茶", *, already_prepared: bool = False, publish_preview: bool = True) -> dict:
+    def _generate_preview_assets(self, image_path: str, code: str, title: str, bag_type: str = "岩茶", *, already_prepared: bool = False, publish_preview: bool = True, capture_geometry: bool = False) -> dict:
         source = Path(str(image_path).strip().strip('"'))
         if not source.exists():
             raise FileNotFoundError(f"找不到图片：{source}")
@@ -839,11 +840,25 @@ class BagUploadWorkflow(BaseWorkflow):
 
             prepared = output_dir / "_prepared" / f"{code}-standard.png"
             debug_dir = output_dir / "debug"
+            auto_geometry = None
             if already_prepared:
                 prepared.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, prepared)
             else:
-                self._prepare_preview_source(source, prepared, debug_dir, bag_meta)
+                if capture_geometry:
+                    geometry_output = output_dir / "_prepared" / "geometry.json"
+                    try:
+                        self._prepare_preview_source(source, prepared, debug_dir, bag_meta, geometry_output=geometry_output)
+                    except RuntimeError as error:
+                        if "No bag outline found." in str(error):
+                            raise ValueError("未识别到可靠的泡袋边界，请打开编辑定位手动选四点") from None
+                        raise
+                    try:
+                        auto_geometry = json.loads(geometry_output.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        raise ValueError("自动定位信息保存失败，请重新生成或手动定位") from None
+                else:
+                    self._prepare_preview_source(source, prepared, debug_dir, bag_meta)
 
             self._run_command(
                 [
@@ -867,6 +882,7 @@ class BagUploadWorkflow(BaseWorkflow):
 
         return {
             "generated_dir": str(output_dir), "standard_path": str(prepared),
+            "auto_geometry": auto_geometry,
             "main_path": str(main_path), "detail_path": str(detail_path),
             "web_standard_path": str(web_standard) if publish_preview else None,
             "web_main_path": str(web_main) if publish_preview else None,
@@ -876,11 +892,14 @@ class BagUploadWorkflow(BaseWorkflow):
             "detail_url": f"/api/images/file/{web_detail.name}" if publish_preview else None,
         }
 
-    def _prepare_preview_source(self, source, prepared, debug_dir, bag_meta):
+    def _prepare_preview_source(self, source, prepared, debug_dir, bag_meta, *, geometry_output=None):
+        command = [sys.executable, str(BAG_PREPARE_SCRIPT), str(source), str(prepared),
+                   "--debug-dir", str(debug_dir), "--target-width", str(bag_meta["target_width"]),
+                   "--target-height", str(bag_meta["target_height"])]
+        if geometry_output is not None:
+            command.extend(["--geometry-output", str(geometry_output)])
         self._run_command(
-            [sys.executable, str(BAG_PREPARE_SCRIPT), str(source), str(prepared),
-             "--debug-dir", str(debug_dir), "--target-width", str(bag_meta["target_width"]),
-             "--target-height", str(bag_meta["target_height"])],
+            command,
             cwd=BAG_TEMPLATE_DIR, timeout=120,
         )
 

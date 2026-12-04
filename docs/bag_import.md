@@ -86,6 +86,32 @@ geometry. Price,
 category and listing edits preserve generated previews; name, template and image
 changes require regeneration. Original files are never overwritten.
 
+### Fine-tune Automatic Boundaries
+
+The detector can export the exact ordered corners used by its perspective warp.
+The draft importer stores that record with the immutable source path and rotation;
+it does not run detection again when the editor opens. Snapshots expose
+`auto_quad_points` and `auto_quad_error`, separate from manually saved `quad_points`.
+The original two-value Python preparation result and legacy CLI callers remain
+compatible; only draft generation requests the optional geometry sidecar.
+
+The editor prefers saved manual geometry, otherwise shows the detected corners.
+Dragging, restoring automatic points or selecting four new corners only changes
+the editor draft. Apply, save and regenerate are explicit, separate operations;
+cancel does not change the task. Rotation/replacement clears the automatic record
+and manual geometry. Price/category/listing changes do not turn automatic points
+into manual points. Manual regeneration preserves the original detection record
+and never silently reruns automatic cropping.
+
+Some detections intentionally extend a little beyond the source and use edge
+replication. Those exact points remain visible with a warning, not silently
+clamped to a different boundary. Applying manual geometry requires all four points
+to be inside the image and form a nondegenerate, noncrossing quadrilateral.
+Malformed metadata is rejected rather than guessed. Legacy auto-cropped tasks
+without a record can regenerate once to capture it; existing manual tasks can
+continue editing their saved geometry. Old render attempts cannot replace newer
+geometry because publication checks both task revision and worker token.
+
 Filename classification and SJ matching use the unmodified filename. Automatic
 new titles remove variety markers and trailing duplicate counters, preserving
 dimensions/internal numbers; manually edited titles keep their digits. Existing

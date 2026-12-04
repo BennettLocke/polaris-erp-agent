@@ -17,6 +17,43 @@ const helpers = () => load(path.join(__dirname, 'bag-import-helpers.ts'));
 const item = (extra = {}) => ({ id:'one', revision:3, generated_revision:3, status:'ready',
   expires_at:'2099-01-01T00:00:00Z', preview_stale:false, ...extra });
 
+const automaticQuad = [{x:.1,y:.2},{x:.8,y:.1},{x:.9,y:.9},{x:.2,y:.8}];
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('automatic points preserve four finite current-source corners exactly, including out-of-bounds or crossed points', () => {
+  const { bagAutomaticPoints } = helpers();
+  assert.equal(typeof bagAutomaticPoints, 'function');
+  const current = item({rotation:0,auto_quad_points:automaticQuad});
+  assert.deepEqual(plain(bagAutomaticPoints(current,0)),automaticQuad);
+  for(const auto_quad_points of [undefined,null,[],automaticQuad.slice(0,3),
+    [{x:Infinity,y:0},...automaticQuad.slice(1)]]) {
+    assert.equal(bagAutomaticPoints({...current,auto_quad_points},0),null);
+  }
+  for(const auto_quad_points of [[{x:-.023,y:.1},{x:1.023,y:.1},{x:1.023,y:.9},{x:-.023,y:.9}],
+    [automaticQuad[0],automaticQuad[2],automaticQuad[1],automaticQuad[3]]]) {
+    assert.deepEqual(plain(bagAutomaticPoints({...current,auto_quad_points},0)),auto_quad_points);
+    assert.equal(helpers().validBagGeometry(null,auto_quad_points),false,'displayable does not mean saveable');
+  }
+  assert.equal(bagAutomaticPoints(current,90),null,'unsaved rotation invalidates auto points');
+  assert.equal(bagAutomaticPoints(current,0,true),null,'rotation round trip or source replacement stays invalidated');
+});
+
+test('automatic preview geometry is cloned, display-only and subordinate to manual points or crop', () => {
+  const { bagGeometryWithAutomaticPoints } = helpers();
+  assert.equal(typeof bagGeometryWithAutomaticPoints, 'function');
+  const draft={crop:null,quad_points:null};
+  const preview=bagGeometryWithAutomaticPoints(draft,automaticQuad);
+  assert.deepEqual(plain(preview),{crop:null,quad_points:automaticQuad});
+  preview.quad_points[0].x=.3;
+  assert.equal(automaticQuad[0].x,.1);
+  assert.deepEqual(draft,{crop:null,quad_points:null},'preview never promotes automatic points into the save draft');
+  const manual=automaticQuad.map(p=>({x:p.x*.9,y:p.y*.9}));
+  assert.deepEqual(plain(bagGeometryWithAutomaticPoints({crop:null,quad_points:manual},automaticQuad)),{crop:null,quad_points:manual});
+  const crop={x:.2,y:.2,width:.4,height:.5};
+  assert.deepEqual(plain(bagGeometryWithAutomaticPoints({crop,quad_points:null},automaticQuad)),{crop,quad_points:null});
+  assert.deepEqual(plain(bagGeometryWithAutomaticPoints(draft,null)),draft);
+});
+
 test('only current, unexpired ready previews can be individually selected', () => {
   const { canSelectBagItem } = helpers();
   assert.equal(canSelectBagItem(item()), true);

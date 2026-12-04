@@ -8,10 +8,11 @@ import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
+from PIL import Image
 
 from src.utils import get_logger
 from src.skills.bag_upload.workflow import BAG_TYPES
-from .bag_import_rules import create_editor_preview, safe_file, transform_source, validate_source, MAX_WORKING_PIXELS
+from .bag_import_rules import create_editor_preview, make_auto_geometry, safe_file, transform_source, validate_source, MAX_WORKING_PIXELS
 from .bag_import_store import BagImportStore, dumps, number_lock, product_fingerprint
 
 logger = get_logger("sjagent.bag_import")
@@ -153,8 +154,12 @@ class BagImportService(BagImportStore):
         keep = False
         try:
             assets = self.workflow._generate_preview_assets(image_path=str(transformed), code=row["code"],
-                title=data["title"], bag_type=data["bag_type"], already_prepared=manual, publish_preview=False)
+                title=data["title"], bag_type=data["bag_type"], already_prepared=manual, publish_preview=False,
+                capture_geometry=not manual)
             generated = {}
+            if not manual:
+                with Image.open(transformed) as image:
+                    generated["auto_geometry"] = make_auto_geometry(data, assets.get("auto_geometry"), image.size)
             for kind in ("standard", "main", "detail"):
                 relative = f"{relative_dir}/{kind}.png"
                 shutil.copy2(assets[kind + "_path"], safe_file(self.root, relative))

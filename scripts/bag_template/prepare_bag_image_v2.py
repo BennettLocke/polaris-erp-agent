@@ -1,4 +1,6 @@
 import argparse
+import json
+import uuid
 from pathlib import Path
 
 import cv2
@@ -192,20 +194,34 @@ def warp_to_target(image, rect, target_w=DEFAULT_TARGET_W, target_h=DEFAULT_TARG
     )
 
 
-def prepare(image, debug_dir=None, target_w=DEFAULT_TARGET_W, target_h=DEFAULT_TARGET_H):
+def prepare(image, debug_dir=None, target_w=DEFAULT_TARGET_W, target_h=DEFAULT_TARGET_H, *, geometry_output=None):
     mask, contour = make_mask(image)
     rect = linefit_rect(mask, contour)
     method = "linefit"
     if rect is None:
         rect = raw_rect(contour)
         method = "raw"
-    warped = warp_to_target(image, rect, target_w=target_w, target_h=target_h)
+    rect = order_points(rect)
+    warped = warp_to_target(image, rect, target_w=target_w, target_h=target_h, ordered=True)
+
+    if geometry_output is not None:
+        height, width = image.shape[:2]
+        metadata = {"version": 1, "method": method, "image_width": width, "image_height": height,
+                    "quad_points": [{"x": float(x) / (width - 1), "y": float(y) / (height - 1)} for x, y in rect]}
+        output = Path(geometry_output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        temporary = output.with_name(f".{output.name}-{uuid.uuid4().hex}.tmp")
+        try:
+            temporary.write_text(json.dumps(metadata, allow_nan=False), encoding="utf-8")
+            temporary.replace(output)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     if debug_dir:
         debug = Path(debug_dir)
         debug.mkdir(parents=True, exist_ok=True)
         overlay = image.copy()
-        cv2.polylines(overlay, [order_points(rect).astype(np.int32)], True, (0, 255, 255), 6)
+        cv2.polylines(overlay, [rect.astype(np.int32)], True, (0, 255, 255), 6)
         write_image(debug / f"corners-{method}.jpg", overlay)
         write_image(debug / "mask.png", mask)
     return warped, method
@@ -218,6 +234,7 @@ def main():
     parser.add_argument("--debug-dir")
     parser.add_argument("--target-width", type=int, default=DEFAULT_TARGET_W)
     parser.add_argument("--target-height", type=int, default=DEFAULT_TARGET_H)
+    parser.add_argument("--geometry-output")
     args = parser.parse_args()
 
     image = load_image(args.input)
@@ -226,6 +243,7 @@ def main():
         debug_dir=args.debug_dir,
         target_w=args.target_width,
         target_h=args.target_height,
+        geometry_output=args.geometry_output,
     )
     output = Path(args.output)
     write_image(output, prepared, [cv2.IMWRITE_PNG_COMPRESSION, 3])

@@ -33,6 +33,8 @@ export type BagImportItem = {
   rotation: 0 | 90 | 180 | 270;
   crop: BagImportCrop | null;
   quad_points?: BagImportPoint[] | null;
+  auto_quad_points?: BagImportPoint[] | null;
+  auto_quad_error?: string;
   expires_at: string;
   preview_stale: boolean;
 };

@@ -52,6 +52,17 @@ type Point = { x: number; y: number };
 export function bagEditorSource(item: Pick<BagImportItem, "source_url" | "editor_url">) {
   return item.editor_url === undefined ? item.source_url : item.editor_url;
 }
+export function bagAutomaticPoints(item: Pick<BagImportItem, "rotation" | "auto_quad_points">, rotation: BagImportItem["rotation"], invalidated = false): BagImportPoint[] | null {
+  const points = item.auto_quad_points;
+  // Detector corners may extend beyond the image; display them exactly for correction.
+  if (invalidated || rotation !== item.rotation || !Array.isArray(points) || points.length !== 4
+    || points.some((point) => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))) return null;
+  return points.map((point) => ({ ...point }));
+}
+export function bagGeometryWithAutomaticPoints(geometry: { crop: BagImportCrop | null; quad_points: BagImportPoint[] | null }, automaticPoints: BagImportPoint[] | null) {
+  if (geometry.crop || geometry.quad_points?.length || !automaticPoints) return geometry;
+  return { crop: null, quad_points: automaticPoints.map((point) => ({ ...point })) };
+}
 export function normalizedBagPoint(point: Point, rect: { left: number; top: number; width: number; height: number }): BagImportPoint | null {
   if (rect.width <= 0 || rect.height <= 0) return null;
   return { x: Math.min(1, Math.max(0, (point.x - rect.left) / rect.width)), y: Math.min(1, Math.max(0, (point.y - rect.top) / rect.height)) };

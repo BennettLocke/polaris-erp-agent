@@ -80,7 +80,7 @@ test('quad dialog isolates draft, inverts zoom/pan, moves handles, saves revisio
     assert.equal(writes.length,0);
     await dialog.getByRole('button',{name:'编辑定位',exact:true}).click();
     await editing.getByRole('tab',{name:'四点定位',exact:true}).click();
-    await editing.getByRole('button',{name:'重置定位',exact:true}).click();
+    await editing.getByRole('button',{name:'重新选择四点',exact:true}).click();
     const viewport=editing.locator('.bag-import-source-viewport');
     const vb=await viewport.boundingBox();
     await page.mouse.move(vb.x+vb.width/2,vb.y+vb.height/2);

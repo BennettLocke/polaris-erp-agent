@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { BagImportBatch, BagImportItem, BagImportPatch, BagType, ProductCategory } from "@/types";
-import { BAG_STATUS, BAG_TYPES, bagEditorSource, bagImportFileError, bagTimestamp, isValidBagPrice, type BagImportUploadLimits } from "./bag-import-helpers";
+import { BAG_STATUS, BAG_TYPES, bagAutomaticPoints, bagEditorSource, bagGeometryWithAutomaticPoints, bagImportFileError, bagTimestamp, isValidBagPrice, type BagImportUploadLimits } from "./bag-import-helpers";
 import { BagImportCropViewer } from "./bag-import-crop";
 import { BagImportLocation } from "./bag-import-location";
 
@@ -42,6 +42,7 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
   const [view, setView] = useState("source");
   const [locating, setLocating] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [invalidatedAutoRevision, setInvalidatedAutoRevision] = useState<number | null>(null);
   const replacement = useRef<HTMLInputElement>(null);
   const expired = bagTimestamp(item.expires_at) <= Date.now() || item.status === "expired";
   const readOnly = expired || ["committed", "committing", "removed"].includes(item.status);
@@ -59,6 +60,7 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     }
   }, [locating, item.revision, onError]);
   function change(patch: Partial<Draft>) {
+    if (patch.rotation !== undefined && patch.rotation !== draft.rotation) setInvalidatedAutoRevision(item.revision);
     setDraft((current) => ({ ...current, ...patch }));
     setDirty(true);
     onDirty(true);
@@ -76,11 +78,13 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     if (result) { setDraft(draftFrom(result)); setDirty(false); onDirty(false); }
   }
   const source = bagEditorSource(item);
+  const automaticPoints = bagAutomaticPoints(item, draft.rotation, invalidatedAutoRevision === item.revision);
+  const previewGeometry = bagGeometryWithAutomaticPoints(draft, automaticPoints);
   const sources: Record<string, string | null | undefined> = { source, standard: item.standard_url, main: item.main_url, detail: item.detail_url };
   const labels: Record<string, string> = { source: "原稿", standard: "标准图", main: "主图", detail: "详情图" };
   const visibleUrl = sources[view];
-  const preview = () => view === "source" ? source ? <BagImportCropViewer source={source} rotation={draft.rotation} crop={draft.crop}
-    quad_points={draft.quad_points} /> : <div className="bag-import-preview-empty" role={item.editor_error ? "alert" : "status"}>{item.editor_error || (item.status === "failed" && !item.editor_pending ? "原稿无法预览，请替换图片或重试预览" : "编辑预览准备中")}</div> : visibleUrl ?
+  const preview = () => view === "source" ? source ? <BagImportCropViewer source={source} rotation={draft.rotation} crop={previewGeometry.crop}
+    quad_points={previewGeometry.quad_points} /> : <div className="bag-import-preview-empty" role={item.editor_error ? "alert" : "status"}>{item.editor_error || (item.status === "failed" && !item.editor_pending ? "原稿无法预览，请替换图片或重试预览" : "编辑预览准备中")}</div> : visibleUrl ?
       <img className="bag-import-generated-image" src={visibleUrl} alt={labels[view]} /> : <div className="bag-import-preview-empty">暂无{labels[view]}</div>;
   const bagCategories = categories.filter((category) => category.id && category.is_enabled !== 0 &&
     (["bag", "bubble_bag"].includes(category.product_type || "") || category.name.includes("泡袋") || category.id === draft.category_id));
@@ -108,8 +112,11 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
         if (!/\.png$/i.test(file.name)) { onError("替换原稿仅支持 PNG"); return; }
         const uploadError = bagImportFileError([file], uploadLimits);
         if (uploadError) { onError(uploadError); return; }
+        const previousInvalidation = invalidatedAutoRevision;
+        setInvalidatedAutoRevision(item.revision);
         const result = await mutate(() => api.replaceBagImportSource(item.id, file, item.revision));
         if (result) { setDraft(draftFrom(result)); setView("source"); }
+        else setInvalidatedAutoRevision(previousInvalidation);
       }} />
     </div> : null}
     <FieldGroup className="bag-import-item-fields">
@@ -130,7 +137,7 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     <Dialog open={expanded} onOpenChange={setExpanded}><DialogContent className="bag-import-image-dialog" aria-describedby={undefined}>
       <DialogHeader><DialogTitle>{labels[view]} · {item.title}</DialogTitle></DialogHeader><div className="bag-import-expanded-preview">{preview()}</div>
     </DialogContent></Dialog>
-    {locating !== null && source ? <BagImportLocation source={source} rotation={draft.rotation} geometry={{ crop: draft.crop, quad_points: draft.quad_points }} onClose={() => setLocating(null)} onApply={(geometry) => {
+    {locating !== null && source ? <BagImportLocation source={source} rotation={draft.rotation} geometry={{ crop: draft.crop, quad_points: draft.quad_points }} automaticPoints={automaticPoints} automaticError={item.auto_quad_error} onClose={() => setLocating(null)} onApply={(geometry) => {
       if (item.revision === locating) change(geometry);
       else onError("任务已在其他页面更新，请重新打开定位");
     }} /> : null}

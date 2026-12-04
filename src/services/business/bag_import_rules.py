@@ -43,6 +43,41 @@ def validate_quad(points):
     return points
 
 
+def _finite_quad(points):
+    return (isinstance(points, list) and len(points) == 4 and all(
+        isinstance(p, dict) and set(p) == {"x", "y"}
+        and all(type(n) in (float, int) and math.isfinite(n) for n in p.values()) for p in points))
+
+
+def make_auto_geometry(item, metadata, expected_size):
+    if (not isinstance(metadata, dict) or type(metadata.get("version")) is not int or metadata["version"] != 1
+            or metadata.get("method") not in {"linefit", "raw"}
+            or any(type(metadata.get(key)) is not int or metadata[key] < 2 or metadata[key] > MAX_WORKING_EDGE for key in ("image_width", "image_height"))
+            or (metadata["image_width"], metadata["image_height"]) != tuple(expected_size)
+            or metadata["image_width"] * metadata["image_height"] > MAX_WORKING_PIXELS):
+        raise ValueError("自动定位信息与当前原稿不符，请重新生成")
+    points = metadata.get("quad_points")
+    if not _finite_quad(points):
+        raise ValueError("自动定位信息不完整，请重新生成")
+    # Keep the exact detector output. Clamping would describe a different warp.
+    return {**{key: metadata[key] for key in ("version", "method", "image_width", "image_height", "quad_points")},
+            "source_path": item["source_path"], "rotation": item.get("rotation", 0)}
+
+
+def automatic_quad(item):
+    record = item.get("auto_geometry")
+    if (not isinstance(record, dict) or record.get("version") != 1
+            or record.get("source_path") != item.get("source_path") or record.get("rotation") != item.get("rotation", 0)):
+        return None, "尚无自动定位信息，重新生成后可微调"
+    points = record.get("quad_points")
+    if not _finite_quad(points):
+        return None, "自动定位信息无效，请重新生成或手动定位"
+    try:
+        return validate_quad(points), ""
+    except ValueError:
+        return points, "程序自动边界无效或超出原图，请拖动调整或重新选四点"
+
+
 def existing_code(filename):
     raw = re.findall(r"(?i)SJ[\s_-]*\d+", filename)
     if not raw:
@@ -65,6 +100,7 @@ def edit_item(item: dict, changes: dict) -> tuple[dict, bool]:
     elif changes.get("crop") is not None:
         result["quad_points"] = None
     if "rotation" in changes and changes["rotation"] != item.get("rotation", 0):
+        result["auto_geometry"] = None
         if "quad_points" not in changes:
             result["quad_points"] = None
         if "crop" not in changes:
