@@ -125,12 +125,21 @@ main/detail bag geometry uses the same 1:2 aspect without changing the square
 main-image canvas. Rock/black-tea defaults and their rendered SVGs are unchanged.
 Custom task dimensions and the reset-to-default control continue to work.
 
-Successful draft rendering stores `render_template_version=wide-65x130-v1` in
+The lower detail section follows the rock-tea composition: a large diagonal
+opening closeup followed by an oversized diagonal bag-surface crop. Complete
+bags at the top remain fully visible. Detail crop viewports have independent
+position, angle and anchors; the source is uniformly scaled to fill those windows,
+never squeezed into their aspect ratio. Changing physical dimensions keeps those
+viewports in place while updating the source aspect and complete-bag sizes.
+
+Successful draft rendering stores `render_template_version=wide-65x130-v2-closeups` in
 the existing task JSON. Old generated wide drafts keep their files but are stale
 until explicitly regenerated; both request admission and the publication worker
 reject the old layout before OSS/product writes. Metadata-only edits cannot
 bypass that guard. Existing committed tasks are not rewritten; an old committed
-wide task without an explicit size still displays its actual legacy 55x150 size.
+wide task without an explicit size or template version still displays its actual
+legacy 55x150 size. Committed v1 tasks retain their 65x130 default size; old
+uncommitted v1 full-bag layouts require regeneration as well.
 No schema migration or automatic rewrite of formal products is performed.
 
 ### Fine-tune Automatic Boundaries

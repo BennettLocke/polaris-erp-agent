@@ -82,7 +82,9 @@ class WideBagTemplateTest(unittest.TestCase):
                     for image in root.findall(".//s:image", NS):
                         self.assertAlmostEqual(float(image.get("height")) / float(image.get("width")), ratio, delta=0.001)
                         self.assertEqual(image.get("preserveAspectRatio"), "xMidYMid slice")
-                    for rect in root.findall(".//s:mask/s:rect", NS):
+                    full_masks = ("leftBagMask", "rightBagMask") if kind == "main" else ("detailFullMask",)
+                    for mask in full_masks:
+                        rect = root.find(f".//s:mask[@id='{mask}']/s:rect", NS)
                         self.assertAlmostEqual(float(rect.get("height")) / float(rect.get("width")), ratio, delta=0.001)
                 if dimensions is None:
                     self.assertNotIn("_custom_dimensions", renderer.CONFIG)
@@ -100,7 +102,7 @@ class WideBagTemplateTest(unittest.TestCase):
                 self.assertGreaterEqual(y, config["main_text"]["category_y"] + 30)
             self.assertLess(left["x"] + left["w"] + 48, config["main_text"]["title_x"])
 
-    def test_detail_bags_are_unclipped_separate_and_clear_text(self):
+    def test_complete_detail_bags_remain_unclipped_and_separate_from_closeups(self):
         for dimensions in (None, *CUSTOM):
             renderer.apply_template("wide", dimensions)
             config = renderer.CONFIG
@@ -110,8 +112,6 @@ class WideBagTemplateTest(unittest.TestCase):
             for name in ("top_left", "top_right"):
                 top = config[name]
                 boxes.append(dict(top, w=raw_w * top["size"] / 350, h=raw_h * top["size"] / 350))
-            boxes.extend(dict(config[name], h=config[name].get("h", config[name]["w"] * ratio))
-                         for name in ("corner", "big"))
             for index, box in enumerate(boxes):
                 for x, y in points(box):
                     self.assertTrue(35 <= x <= 965, (dimensions, box, x))
@@ -121,9 +121,37 @@ class WideBagTemplateTest(unittest.TestCase):
             self.assertLessEqual(max(x for x, _ in points(boxes[0])), 500)
             self.assertGreaterEqual(min(y for _, y in points(boxes[1])), 500)
             callout = config["detail_callout"]
-            self.assertEqual(callout["angle"], 0)
-            self.assertGreater(callout["y"] - 60, max(y for _, y in points(boxes[1])))
-            self.assertLess(callout["y"] + 90, min(y for _, y in points(boxes[2])))
+            self.assertGreaterEqual(callout["y"] - 60, max(y for _, y in points(boxes[1])))
+            self.assertGreaterEqual(config["corner"]["y"] - 30, max(y for _, y in points(boxes[1])))
+
+    def test_closeups_use_rotated_overscan_and_uniform_source_scale_not_full_bag_fit(self):
+        for dimensions in (None, *CUSTOM):
+            renderer.apply_template("wide", dimensions)
+            config = renderer.CONFIG
+            self.assertTrue(config.get("detail_closeups"))
+            self.assertGreaterEqual(config["corner"]["w"], 750)
+            self.assertGreaterEqual(config["big"]["w"], 800)
+            self.assertTrue(40 <= config["corner"]["angle"] <= 55)
+            self.assertTrue(40 <= config["big"]["angle"] <= 55)
+            self.assertTrue(40 <= config["detail_callout"]["angle"] <= 55)
+            # These are deliberate viewport crops, not miniature full products.
+            self.assertLess(min(x for x, _ in points(config["corner"])), 0)
+            self.assertGreater(max(x for x, _ in points(config["big"])), 1000)
+            root = ET.fromstring(renderer.detail_svg("image", "SJ990099", "宽版泡袋"))
+            for name, clip in (("corner", "detailCornerClip"), ("big", "detailBigClip")):
+                box = config[name]
+                group = root.find(f"s:g[@clip-path='url(#{clip})']", NS)
+                image = group.find("s:image", NS)
+                x, y, w, h = (float(image.get(key)) for key in ("x", "y", "width", "height"))
+                self.assertAlmostEqual(h / w, renderer.RATIO_H_OVER_W, delta=.001)
+                self.assertLessEqual(x, .01)
+                self.assertLessEqual(y, .01)
+                self.assertGreaterEqual(x + w + .01, box["w"])
+                self.assertGreaterEqual(y + h + .01, box["h"])
+                self.assertEqual(image.get("preserveAspectRatio"), "xMidYMid slice")
+            if dimensions is None:
+                corner_image = root.find("s:g[@clip-path='url(#detailCornerClip)']/s:image", NS)
+                self.assertGreater(float(corner_image.get("height")), config["corner"]["h"] * 1.5)
 
     def test_spec_and_text_fit_without_collisions(self):
         for dimensions in (None, *CUSTOM):
@@ -159,6 +187,45 @@ class WideBagTemplateTest(unittest.TestCase):
         self.assertEqual(renderer.TEMPLATE_CONFIGS, before)
         renderer.apply_template("wide", {"width": 65.0, "height": 130.0})
         self.assertEqual(renderer.CONFIG, before["wide"])
+
+    def test_main_composition_is_unchanged_by_detail_closeup_redesign(self):
+        renderer.apply_template("wide")
+        with patch.object(renderer, "text_width", side_effect=lambda text, size, bold=True: len(text) * size * 0.6):
+            svg = renderer.main_svg("image", "SJ990065", "wide")
+        self.assertEqual(hashlib.sha256(svg.encode()).hexdigest(),
+                         "d753cd43a15ee4d2a222597f226ad241b9687611915c0d9a863776c08474a383")
+
+    def test_crop_anchor_keeps_top_opening_visible_without_changing_source_aspect(self):
+        for dimensions in (None, {"width": 300, "height": 150}, {"width": 50, "height": 500}):
+            renderer.apply_template("wide", dimensions)
+            box = renderer.CONFIG["corner"]
+            x, y, w, h = renderer.detail_crop_image(box)
+            self.assertEqual(y, 0)
+            self.assertAlmostEqual(x + w * .8, box["w"] * .8)
+            self.assertAlmostEqual(h / w, renderer.RATIO_H_OVER_W)
+            self.assertGreaterEqual(h, box["h"])
+
+    def test_opening_callout_does_not_overlap_either_detail_crop(self):
+        renderer.apply_template("wide")
+        config = renderer.CONFIG
+        callout = config["detail_callout"]
+        angle = math.radians(callout["angle"])
+        for value, x, y, size in (("易撕拉满！！", 0, -56, 56), ("边缘开口设计", -28, 2, 70)):
+            box = dict(x=callout["x"] + math.cos(angle) * x - math.sin(angle) * y,
+                       y=callout["y"] + math.sin(angle) * x + math.cos(angle) * y,
+                       angle=callout["angle"], w=renderer.text_width(value, size), h=size * 1.2)
+            for name in ("corner", "big"):
+                self.assertTrue(separated(box, config[name]), (value, name))
+
+    def test_bottom_surface_crop_covers_lower_left_corner_instead_of_leaving_a_large_empty_wedge(self):
+        renderer.apply_template("wide")
+        box = renderer.CONFIG["big"]
+        angle = math.radians(box["angle"])
+        dx, dy = -box["x"], renderer.CONFIG["detail_height"] - box["y"]
+        x = math.cos(angle) * dx + math.sin(angle) * dy
+        y = -math.sin(angle) * dx + math.cos(angle) * dy
+        self.assertTrue(0 < x < box["w"])
+        self.assertTrue(0 < y < box["h"])
 
     def test_legacy_svg_bytes_are_unchanged(self):
         expected = {

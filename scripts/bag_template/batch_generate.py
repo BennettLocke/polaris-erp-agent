@@ -103,6 +103,7 @@ TEMPLATE_CONFIGS = {
         "embed_x": 0,
         "embed_y": 0,
         "full_bag_layout": True,
+        "detail_closeups": True,
         "main_left": {"x": 45, "y": 125, "w": 280, "h": 560},
         "main_right": {"x": 430, "y": 280, "angle": 0, "w": 230, "h": 460},
         "main_scene": {"x": 395, "y": 270, "w": 405, "h": 530},
@@ -124,9 +125,9 @@ TEMPLATE_CONFIGS = {
         "top_left": {"x": 58, "y": 110, "size": 400},
         "top_right": {"x": 535, "y": 520, "size": 390},
         "detail_height": 3350,
-        "detail_callout": {"x": 200, "y": 1400, "angle": 0},
-        "corner": {"x": 310, "y": 1580, "angle": 18, "w": 380, "h": 760, "scale": 1.0},
-        "big": {"x": 440, "y": 2550, "angle": -15, "w": 350},
+        "detail_callout": {"x": 236, "y": 1484, "angle": 50},
+        "corner": {"x": 45, "y": 1430, "angle": 48, "w": 800, "h": 840, "scale": 1.0, "anchor": (0.8, 0)},
+        "big": {"x": 1180, "y": 1622, "angle": 49, "w": 1050, "h": 2100, "anchor": (0.5, 0.5)},
     },
 }
 
@@ -194,6 +195,8 @@ def custom_dimension_config(config, dimensions, default_ratio):
         config[name] = dict(top_bag, x=top_bag["x"] + (350 - top_w) * scale / 2,
                             y=top_bag["y"] + (350 * default_ratio - top_h) * scale / 2)
     for name in ("corner", "big"):
+        if config.get("detail_closeups"):
+            continue
         box = config[name]
         box = dict(box, h=box.get("h", box["w"] * default_ratio))
         config[name] = inset_box(box, *contained_size(box["w"], box["h"], ratio))
@@ -438,6 +441,14 @@ def main_svg(image_href, code, title):
 </svg>'''
 
 
+def detail_crop_image(box):
+    # Fill a detail viewport uniformly; a crop is not a new full-bag shape.
+    width = max(box["w"], box["h"] / RATIO_H_OVER_W)
+    height = width * RATIO_H_OVER_W
+    anchor_x, anchor_y = box["anchor"]
+    return (box["w"] - width) * anchor_x, (box["h"] - height) * anchor_y, width, height
+
+
 def detail_svg(image_href, code, title):
     subtitle_a, subtitle_b = split_subtitle(CONFIG["subtitle"])
     category = CONFIG["category"]
@@ -470,6 +481,10 @@ def detail_svg(image_href, code, title):
     if CONFIG.get("_custom_dimensions") or CONFIG.get("full_bag_layout"):
         corner_img_x, corner_img_y, corner_img_w2, corner_img_h2 = embedded(0, 0, corner["w"], corner["h"])
     big_img_x, big_img_y, big_img_w, big_img_h = embedded(0, 0, big["w"], big["w"] * RATIO_H_OVER_W)
+    big_clip_h = big.get("h", big["w"] * RATIO_H_OVER_W)
+    if CONFIG.get("detail_closeups"):
+        corner_img_x, corner_img_y, corner_img_w2, corner_img_h2 = detail_crop_image(corner)
+        big_img_x, big_img_y, big_img_w, big_img_h = detail_crop_image(big)
     top_base_w = 350
     top_base_h = top_base_w * RATIO_H_OVER_W
     top_base_w, top_base_h = CONFIG.get("_detail_bag_size", (top_base_w, top_base_h))
@@ -498,11 +513,11 @@ def detail_svg(image_href, code, title):
       <polygon points="{notch_points(0, 0, corner['w'])}" fill="#000" />
     </mask>
     <mask id="detailBigMask" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="6000" height="8000">
-      <rect x="0" y="0" width="{big['w']}" height="{big['w'] * RATIO_H_OVER_W:.2f}" rx="{big_radius}" fill="#fff" />
+      <rect x="0" y="0" width="{big['w']}" height="{big_clip_h:.2f}" rx="{big_radius}" fill="#fff" />
       <polygon points="{notch_points(0, 0, big['w'])}" fill="#000" />
     </mask>
     <clipPath id="detailBigClip" clipPathUnits="userSpaceOnUse">
-      <path d="{notched_clip_path(big['w'], big['w'] * RATIO_H_OVER_W, big_radius)}" />
+      <path d="{notched_clip_path(big['w'], big_clip_h, big_radius)}" />
     </clipPath>
   </defs>
   <rect width="1000" height="{detail_height}" fill="{BACKGROUND}" />

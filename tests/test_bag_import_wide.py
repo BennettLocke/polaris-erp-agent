@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from src.services.business.bag_import import BagImportService
 from src.services.business.bag_import_rules import edit_item
+from src.services.business.bag_import_rules import WIDE_TEMPLATE_VERSION
 
 
 class WideBagCompatibilityTest(unittest.TestCase):
@@ -42,16 +43,23 @@ class WideBagCompatibilityTest(unittest.TestCase):
         self.assertTrue(item["preview_stale"])
 
     def test_current_wide_generation_is_not_stale(self):
-        item = self.service._snapshot(self.row(render_template_version="wide-65x130-v1"))
+        item = self.service._snapshot(self.row(render_template_version=WIDE_TEMPLATE_VERSION))
         self.assertFalse(item["preview_stale"])
         self.assertEqual(item["dimensions_mm"], {"width": 65, "height": 130})
 
+    def test_previous_full_bag_layout_needs_regeneration_but_committed_size_is_preserved(self):
+        for status in ("ready", "committed"):
+            item = self.service._snapshot(self.row(status=status, render_template_version="wide-65x130-v1"))
+            self.assertEqual(item["preview_stale"], status == "ready")
+            self.assertEqual(item["dimensions_mm"], {"width": 65, "height": 130})
+
     def test_worker_rejects_old_pending_commit_before_any_oss_or_product_write(self):
-        row = self.row(commit_revision=2)
-        with patch.object(self.service, "upload_asset") as upload:
-            with self.assertRaisesRegex(ValueError, "宽版模板已更新"):
-                self.service._commit(row)
-            upload.assert_not_called()
+        for version in (None, "wide-65x130-v1"):
+            row = self.row(commit_revision=2, render_template_version=version)
+            with self.subTest(version=version), patch.object(self.service, "upload_asset") as upload:
+                with self.assertRaisesRegex(ValueError, "宽版模板已更新"):
+                    self.service._commit(row)
+                upload.assert_not_called()
 
     def test_client_cannot_forge_a_current_render_template_version(self):
         with self.assertRaisesRegex(ValueError, "不可编辑"):

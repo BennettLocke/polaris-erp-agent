@@ -81,7 +81,7 @@ class BagImportStore(BusinessService):
         result["dimensions_mm"] = resolve_bag_dimensions(data["bag_type"], data.get("dimensions_mm"))
         result["dimensions_custom"] = data.get("dimensions_mm") is not None
         old_wide = outdated_wide_preview(data)
-        if old_wide and row["status"] == "committed" and not result["dimensions_custom"]:
+        if old_wide and not data.get("render_template_version") and row["status"] == "committed" and not result["dimensions_custom"]:
             result["dimensions_mm"] = {"width": 55, "height": 150}
         needs_template_refresh = old_wide and row["generated_revision"] is not None and row["status"] != "committed"
         result.update(id=row["id"], batch_id=row["batch_id"], index=row["item_index"], code=row["code"],
