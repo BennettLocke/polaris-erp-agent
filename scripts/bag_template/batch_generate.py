@@ -122,7 +122,7 @@ TEMPLATE_CONFIGS = {
             "category_y": 230,
             "category_size": 22,
         },
-        "main_spec": {"x": 550, "y": 213, "w": 180, "text_x": 640, "text_y": 228, "size": 11},
+        "main_spec": {"x": 510, "y": 213, "w": 180, "text_x": 600, "text_y": 228, "size": 11},
         "top_left": {"x": 58, "y": 110, "size": 400},
         "top_right": {"x": 535, "y": 520, "size": 390},
         "detail_height": 3350,

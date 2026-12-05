@@ -187,6 +187,16 @@ class WideBagTemplateTest(unittest.TestCase):
                             self.assertTrue(x + tw + 10 <= sx or x >= sx + sw + 10
                                             or y + 6 <= sy or y - size >= sy + float(spec.get("height")), value)
 
+    def test_main_spec_is_close_to_category_with_a_small_readable_gap(self):
+        renderer.apply_template("wide")
+        config = renderer.CONFIG
+        text, spec = config["main_text"], config["main_spec"]
+        gap = spec["x"] - text["category_x"] - renderer.text_width(config["category"], text["category_size"])
+        self.assertGreaterEqual(gap, 8)
+        self.assertLessEqual(gap, 16)
+        self.assertEqual(spec["text_x"], spec["x"] + spec["w"] / 2)
+        self.assertEqual((spec["y"], spec["w"], spec["text_y"], spec["size"]), (213, 180, 228, 11))
+
     def test_custom_config_does_not_mutate_defaults(self):
         before = copy.deepcopy(renderer.TEMPLATE_CONFIGS)
         for dimensions in CUSTOM:
