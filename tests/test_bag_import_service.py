@@ -130,6 +130,62 @@ class BagImportServiceTest(unittest.TestCase):
         self.assertEqual(reset["dimensions_mm"], {"width": 52, "height": 110})
         self.assertFalse(reset["dimensions_custom"])
 
+    def test_wide_template_upgrade_blocks_old_previews_until_explicit_generation(self):
+        import json
+        from src.services.business.bag_import_rules import WIDE_TEMPLATE_VERSION
+        item = self.ready_batch()["items"][0]
+        item = self.service.update_item(self.owner, item["id"], item["revision"], {"bag_type": "宽版"})
+        self.assertEqual(item["dimensions_mm"], {"width": 65, "height": 130})
+        self.assertEqual(float(item["price"]), 18)
+        self.assertEqual(item["category_id"], 21)
+        self.service.queue_generation(self.owner, item["id"], item["revision"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        row = self.db.query("SELECT data_json FROM bag_import_item WHERE id=%s", (item["id"],))[0]
+        data = json.loads(row["data_json"])
+        self.assertEqual(data.pop("render_template_version"), WIDE_TEMPLATE_VERSION)
+        with self.db.cursor() as cursor:
+            cursor.execute("UPDATE bag_import_item SET data_json=%s WHERE id=%s", (json.dumps(data), item["id"]))
+        old = self.service.get_item(self.owner, item["id"])
+        self.assertTrue(old["preview_stale"])
+        self.assertIn("宽版模板已更新", old["error"])
+        for changes in ({}, {"price": "19"}):
+            if changes:
+                old = self.service.update_item(self.owner, old["id"], old["revision"], changes)
+            with self.assertRaisesRegex(ValueError, "宽版模板已更新"):
+                self.service.request_commit(self.owner, old["batch_id"], [{"id": old["id"], "revision": old["revision"]}])
+        self.service.queue_generation(self.owner, old["id"], old["revision"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        current = self.service.get_item(self.owner, old["id"])
+        self.assertFalse(current["preview_stale"])
+        self.assertEqual(current["error"], "")
+
+    def test_old_wide_pending_commit_stops_without_upload_and_can_regenerate(self):
+        import json
+        item = self.ready_batch()["items"][0]
+        row = self.db.query("SELECT data_json FROM bag_import_item WHERE id=%s", (item["id"],))[0]
+        data = json.loads(row["data_json"])
+        data.update(bag_type="宽版", commit_revision=item["revision"])
+        data.pop("render_template_version", None)
+        with self.db.cursor() as cursor:
+            cursor.execute("UPDATE bag_import_item SET status='committing',data_json=%s WHERE id=%s",
+                           (json.dumps(data), item["id"]))
+        with patch.object(self.service, "upload_asset") as upload, \
+                patch.object(self.service, "cleanup_objects", return_value=True):
+            self.service.process_one()
+            upload.assert_not_called()
+        stopped = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(stopped["status"], "failed")
+        self.assertIn("宽版模板已更新", stopped["error"])
+        self.service.queue_generation(self.owner, stopped["id"], stopped["revision"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        ready = self.service.get_item(self.owner, stopped["id"])
+        self.assertFalse(ready["preview_stale"])
+        batch = self.service.request_commit(self.owner, ready["batch_id"], [{"id": ready["id"], "revision": ready["revision"]}])
+        self.assertEqual(batch["items"][0]["status"], "committing")
+
     def test_quad_is_durable_manual_render_and_replacement_clears_coordinates(self):
         item = self.ready_batch()["items"][0]
         self.assertEqual(item["title"], "奇兰")

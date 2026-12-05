@@ -98,7 +98,8 @@ selected tab or fetching a full-size raw image in place of a failed editor proxy
 Task snapshots include resolved `dimensions_mm: {width,height}` and
 `dimensions_custom`. PATCH accepts `dimensions_mm` as a numeric object or `null`
 to resume template defaults. Dimensions are physical millimeters, not output
-canvas pixels. Defaults remain 55x150 for rock/wide and 52x110 for black tea.
+canvas pixels. Defaults are 55x150 for rock tea, 52x110 for black tea, and
+65x130 for the independent wide-bag template. Wide-bag price remains 18 yuan/bundle.
 Widths are 10..300mm, heights 30..500mm, with at most two decimals and an inclusive
 height/width ratio of 0.5..10. Validation is shared by preparation and the CLI;
 the browser uses equivalent exact hundredth-mm comparisons.
@@ -115,6 +116,22 @@ labels and fits bag geometry into the original scene footprints without changing
 canvas resolution or typography. Legacy callers that omit the new options retain
 the original output. Dimensions do not change product colors, units, prices,
 category rules or SKU numbering. Committed/expired tasks remain read-only.
+
+### Independent Wide Template
+
+The `wide` renderer (aliases `wide-bag`, `宽版`, `宽版泡袋`) has its own layout,
+category label and 65MMx130MM annotations. Its standard image is 650x1300px;
+main/detail bag geometry uses the same 1:2 aspect without changing the square
+main-image canvas. Rock/black-tea defaults and their rendered SVGs are unchanged.
+Custom task dimensions and the reset-to-default control continue to work.
+
+Successful draft rendering stores `render_template_version=wide-65x130-v1` in
+the existing task JSON. Old generated wide drafts keep their files but are stale
+until explicitly regenerated; both request admission and the publication worker
+reject the old layout before OSS/product writes. Metadata-only edits cannot
+bypass that guard. Existing committed tasks are not rewritten; an old committed
+wide task without an explicit size still displays its actual legacy 55x150 size.
+No schema migration or automatic rewrite of formal products is performed.
 
 ### Fine-tune Automatic Boundaries
 

@@ -47,7 +47,7 @@ def rotated_points(box):
 class BagDimensionsTest(unittest.TestCase):
     def test_defaults_and_aliases_are_fresh(self):
         api = dimension_api()
-        for name in ("rock", "rock-tea", "yancha", "岩茶", "长泡袋", "宽版", "宽版泡袋"):
+        for name in ("rock", "rock-tea", "yancha", "岩茶", "长泡袋"):
             with self.subTest(name=name):
                 result = api.resolve_bag_dimensions(name)
                 self.assertEqual(result, {"width": 55, "height": 150})
@@ -55,6 +55,9 @@ class BagDimensionsTest(unittest.TestCase):
                 self.assertEqual(api.resolve_bag_dimensions(name)["width"], 55)
         for name in ("red", "black-tea", "hongcha", "红茶", "短泡袋"):
             self.assertEqual(api.resolve_bag_dimensions(name), {"width": 52, "height": 110})
+        for name in ("wide", "wide-bag", "宽版", "宽版泡袋"):
+            self.assertEqual(api.resolve_bag_dimensions(name), {"width": 65, "height": 130})
+            self.assertEqual(api.bag_target_size(api.resolve_bag_dimensions(name)), (650, 1300))
 
     def test_valid_dimensions_and_inputs_are_not_mutated(self):
         api = dimension_api()
@@ -109,7 +112,7 @@ class BagDimensionsTest(unittest.TestCase):
 
     def test_pixel_defaults_and_custom_density_and_caps(self):
         api = dimension_api()
-        for name, size in (("岩茶", (550, 1500)), ("红茶", (520, 1100)), ("宽版", (550, 1500))):
+        for name, size in (("岩茶", (550, 1500)), ("红茶", (520, 1100)), ("宽版", (650, 1300))):
             self.assertEqual(api.bag_target_size(api.resolve_bag_dimensions(name)), size)
         self.assertEqual(api.bag_target_size({"width": 55.55, "height": 153.67}), (556, 1537))
         self.assertEqual(api.bag_target_size({"width": 300, "height": 500}), (3000, 5000))

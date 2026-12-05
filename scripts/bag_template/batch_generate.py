@@ -88,6 +88,46 @@ TEMPLATE_CONFIGS = {
         "corner": {"x": 45, "y": 1325, "angle": 48, "w": 800, "h": 940, "scale": 1.0},
         "big": {"x": 900, "y": 1870, "angle": 49, "w": 800},
     },
+    "wide": {
+        "aliases": {"wide", "wide-bag", "宽版", "宽版泡袋"},
+        "color_name": "宽版泡袋",
+        "subtitle": "雅致非凡，尽显格调",
+        "category": "宽版泡袋",
+        "target_width": 650,
+        "target_height": 1300,
+        "spec": "65MMx130MM",
+        "width_label": "65MM",
+        "height_label": "130MM",
+        "product_image": "SJ0506-raw-standard.png",
+        "embed_scale": 1.0,
+        "embed_x": 0,
+        "embed_y": 0,
+        "full_bag_layout": True,
+        "main_left": {"x": 45, "y": 125, "w": 280, "h": 560},
+        "main_right": {"x": 430, "y": 280, "angle": 0, "w": 230, "h": 460},
+        "main_scene": {"x": 395, "y": 270, "w": 405, "h": 530},
+        "main_text": {
+            "code_x": 410,
+            "code_y": 65,
+            "code_size": 20,
+            "title_x": 410,
+            "title_y": 146,
+            "title_size": 76,
+            "subtitle_x": 410,
+            "subtitle_y": 190,
+            "subtitle_size": 24,
+            "category_x": 410,
+            "category_y": 230,
+            "category_size": 22,
+        },
+        "main_spec": {"x": 550, "y": 213, "w": 180, "text_x": 640, "text_y": 228, "size": 11},
+        "top_left": {"x": 58, "y": 110, "size": 400},
+        "top_right": {"x": 535, "y": 520, "size": 390},
+        "detail_height": 3350,
+        "detail_callout": {"x": 200, "y": 1400, "angle": 0},
+        "corner": {"x": 310, "y": 1580, "angle": 18, "w": 380, "h": 760, "scale": 1.0},
+        "big": {"x": 440, "y": 2550, "angle": -15, "w": 350},
+    },
 }
 
 
@@ -195,7 +235,7 @@ def sanitize_name(value):
 
 def normalize_template_name(value):
     value = (value or "rock-tea").strip()
-    value = {"rock": "rock-tea", "red": "black-tea", "宽版": "rock-tea", "宽版泡袋": "rock-tea"}.get(value, value)
+    value = {"rock": "rock-tea", "red": "black-tea"}.get(value, value)
     for key, config in TEMPLATE_CONFIGS.items():
         if value == key or value in config["aliases"]:
             return key
@@ -309,7 +349,7 @@ def bag_image_element(id_, href, base_x, base_y, base_w, base_h, mask):
 
 
 def image_aspect_ratio():
-    return "xMidYMid slice" if CONFIG.get("_custom_dimensions") else "none"
+    return "xMidYMid slice" if CONFIG.get("_custom_dimensions") or CONFIG.get("full_bag_layout") else "none"
 
 
 def main_svg(image_href, code, title):
@@ -427,7 +467,7 @@ def detail_svg(image_href, code, title):
         corner_img_w,
         corner_img_h,
     )
-    if CONFIG.get("_custom_dimensions"):
+    if CONFIG.get("_custom_dimensions") or CONFIG.get("full_bag_layout"):
         corner_img_x, corner_img_y, corner_img_w2, corner_img_h2 = embedded(0, 0, corner["w"], corner["h"])
     big_img_x, big_img_y, big_img_w, big_img_h = embedded(0, 0, big["w"], big["w"] * RATIO_H_OVER_W)
     top_base_w = 350
@@ -544,7 +584,7 @@ def main():
     parser.add_argument("--start", required=True, help="起始编码，例如 SJ01001")
     parser.add_argument("--title", help="统一标题；不填则使用网页版默认标题")
     parser.add_argument("--title-from-filename", action="store_true", help="多张批量时用文件名作为标题")
-    parser.add_argument("--template", default="rock-tea", help="模板：rock-tea/岩茶 或 black-tea/红茶")
+    parser.add_argument("--template", default="rock-tea", help="模板：rock-tea/岩茶、black-tea/红茶 或 wide/宽版")
     parser.add_argument("--keep-svg", action="store_true", help="同时保留中间 SVG，便于检查")
     parser.add_argument("--width-mm", type=float, help="泡袋实际宽度（毫米），须同时提供 --height-mm")
     parser.add_argument("--height-mm", type=float, help="泡袋实际高度（毫米），须同时提供 --width-mm")

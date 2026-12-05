@@ -1,0 +1,62 @@
+"""Wide template upgrades must not publish previews made with the old layout."""
+import json
+import unittest
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
+from src.services.business.bag_import import BagImportService
+from src.services.business.bag_import_rules import edit_item
+
+
+class WideBagCompatibilityTest(unittest.TestCase):
+    def setUp(self):
+        self.service = object.__new__(BagImportService)
+
+    def row(self, status="ready", **data):
+        return dict(id="task", batch_id="batch", item_index=1, code="SJ9999", revision=2,
+                    generated_revision=2, status=status, error="", expires_at=datetime.now() + timedelta(hours=1),
+                    data_json=json.dumps(dict(bag_type="宽版", title="奇兰", price=18,
+                                              main_path="batch/task/main.png", **data)))
+
+    def test_old_ready_wide_is_stale_and_uses_new_default_without_rewriting_assets(self):
+        row = self.row()
+        before = row["data_json"]
+        item = self.service._snapshot(row)
+        self.assertTrue(item["preview_stale"])
+        self.assertIn("宽版模板已更新", item["error"])
+        self.assertEqual(item["dimensions_mm"], {"width": 65, "height": 130})
+        self.assertIn("/files/main?", item["main_url"])
+        self.assertEqual(row["data_json"], before)
+
+    def test_old_committed_wide_keeps_its_actual_legacy_size_and_readonly_preview(self):
+        item = self.service._snapshot(self.row(status="committed"))
+        self.assertFalse(item["preview_stale"])
+        self.assertEqual(item["dimensions_mm"], {"width": 55, "height": 150})
+        self.assertEqual(item["error"], "")
+
+    def test_old_custom_dimensions_are_preserved_but_need_new_layout_generation(self):
+        size = {"width": 70, "height": 140}
+        item = self.service._snapshot(self.row(dimensions_mm=size))
+        self.assertEqual(item["dimensions_mm"], size)
+        self.assertTrue(item["dimensions_custom"])
+        self.assertTrue(item["preview_stale"])
+
+    def test_current_wide_generation_is_not_stale(self):
+        item = self.service._snapshot(self.row(render_template_version="wide-65x130-v1"))
+        self.assertFalse(item["preview_stale"])
+        self.assertEqual(item["dimensions_mm"], {"width": 65, "height": 130})
+
+    def test_worker_rejects_old_pending_commit_before_any_oss_or_product_write(self):
+        row = self.row(commit_revision=2)
+        with patch.object(self.service, "upload_asset") as upload:
+            with self.assertRaisesRegex(ValueError, "宽版模板已更新"):
+                self.service._commit(row)
+            upload.assert_not_called()
+
+    def test_client_cannot_forge_a_current_render_template_version(self):
+        with self.assertRaisesRegex(ValueError, "不可编辑"):
+            edit_item(json.loads(self.row()["data_json"]), {"render_template_version": "wide-65x130-v1"})
+
+
+if __name__ == "__main__":
+    unittest.main()

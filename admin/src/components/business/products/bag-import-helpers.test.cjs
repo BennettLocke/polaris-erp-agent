@@ -24,7 +24,9 @@ test('physical dimensions keep legacy template defaults, explicit mode and stric
   const {bagDefaultDimensions,bagDimensionsDraft,parseBagDimensions}=helpers();
   assert.deepEqual(plain(bagDefaultDimensions('岩茶')),{width:55,height:150});
   assert.deepEqual(plain(bagDefaultDimensions('红茶')),{width:52,height:110});
-  assert.deepEqual(plain(bagDefaultDimensions('宽版')),{width:55,height:150});
+  assert.deepEqual(plain(bagDefaultDimensions('宽版')),{width:65,height:130});
+  assert.deepEqual(plain(bagDimensionsDraft({bag_type:'宽版'})),{width:'65',height:'130',custom:false});
+  assert.deepEqual(plain(bagDimensionsDraft({bag_type:'宽版',dimensions_mm:{width:70,height:140},dimensions_custom:true})),{width:'70',height:'140',custom:true});
   assert.deepEqual(plain(bagDimensionsDraft({bag_type:'岩茶'})),{width:'55',height:'150',custom:false});
   assert.deepEqual(plain(bagDimensionsDraft({bag_type:'红茶',dimensions_mm:{width:65.5,height:160},dimensions_custom:true})),{width:'65.5',height:'160',custom:true});
   assert.deepEqual(plain(parseBagDimensions('65.5','160')),{width:65.5,height:160});

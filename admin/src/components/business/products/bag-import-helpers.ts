@@ -6,6 +6,7 @@ export type BagImportUploadLimits = BagImportLimits;
 export const BAG_IMPORT_POLL_MS = 2000;
 export const BAG_TYPES: BagType[] = ["岩茶", "红茶", "宽版"];
 export function bagDefaultDimensions(bagType: BagType) {
+  if (bagType === "宽版") return { width: 65, height: 130 };
   return bagType === "红茶" ? { width: 52, height: 110 } : { width: 55, height: 150 };
 }
 export function bagDimensionsDraft(item: Pick<BagImportItem, "bag_type" | "dimensions_mm" | "dimensions_custom">) {

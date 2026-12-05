@@ -11,6 +11,13 @@ from src.skills.bag_upload import workflow
 
 
 class BagImportDimensionsTest(unittest.TestCase):
+    def test_wide_workflow_uses_independent_template_size_price_and_category(self):
+        meta = workflow.BAG_TYPES["宽版"]
+        self.assertEqual(meta["render_template"], "wide")
+        self.assertEqual((meta["target_width"], meta["target_height"]), (650, 1300))
+        self.assertEqual(meta["price"], 18)
+        self.assertEqual(workflow.BagUploadWorkflow()._default_category("宽版")["category_name"], "宽版泡袋")
+
     def item(self, **extra):
         return dict(title="奇兰", bag_type="岩茶", price=18, is_listed=True,
                     rotation=0, crop=None, quad_points=None, **extra)

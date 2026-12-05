@@ -61,9 +61,9 @@ BAG_TYPES = {
     "宽版": {
         "suffix": "宽版泡袋",
         "template": "宽版泡袋模板",
-        "render_template": "rock-tea",
-        "target_width": 550,
-        "target_height": 1500,
+        "render_template": "wide",
+        "target_width": 650,
+        "target_height": 1300,
         "price": 18,
     },
 }

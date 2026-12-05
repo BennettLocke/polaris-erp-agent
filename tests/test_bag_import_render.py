@@ -29,6 +29,8 @@ class BagImportRenderTest(unittest.TestCase):
                     self.assertEqual((geometry["image_width"], geometry["image_height"]), (width, height))
                     points = np.array([[p["x"] * (width - 1), p["y"] * (height - 1)] for p in geometry["quad_points"]], dtype=np.float32)
                     actual = load_image(assets["standard_path"])
+                    target = {"岩茶": (1500, 550), "红茶": (1100, 520), "宽版": (1300, 650)}[bag_type]
+                    self.assertEqual(actual.shape[:2], target)
                     expected = warp_to_target(original, points, target_w=actual.shape[1], target_h=actual.shape[0], ordered=True)
                     np.testing.assert_array_equal(actual, expected)
                     for kind in ("main", "detail"):

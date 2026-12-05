@@ -10,10 +10,12 @@ __all__ = ["resolve_bag_dimensions", "bag_target_size"]
 _DEFAULTS = {
     "rock-tea": (55, 150),
     "black-tea": (52, 110),
+    "wide": (65, 130),
 }
 _ALIASES = {
-    "rock-tea": {"rock", "rock-tea", "yancha", "岩茶", "长泡袋", "宽版", "宽版泡袋"},
+    "rock-tea": {"rock", "rock-tea", "yancha", "岩茶", "长泡袋"},
     "black-tea": {"red", "black-tea", "hongcha", "红茶", "短泡袋"},
+    "wide": {"wide", "wide-bag", "宽版", "宽版泡袋"},
 }
 
 

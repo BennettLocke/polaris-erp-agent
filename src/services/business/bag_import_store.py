@@ -14,7 +14,7 @@ from src.skills.bag_upload.workflow import BAG_TYPES, BagUploadWorkflow, parse_b
 from scripts.bag_template.bag_dimensions import resolve_bag_dimensions
 from .base import BusinessService
 from .products import ProductService
-from .bag_import_rules import automatic_quad, create_editor_preview, edit_item, existing_code, filename_title, safe_file, validate_source
+from .bag_import_rules import automatic_quad, create_editor_preview, edit_item, existing_code, filename_title, outdated_wide_preview, safe_file, validate_source
 
 ROOT = Path(__file__).resolve().parents[3] / "data/generated/bag_import"
 LIVE_WORK = {"queued", "preparing", "generating", "committing"}
@@ -80,12 +80,18 @@ class BagImportStore(BusinessService):
         result["auto_quad_points"], result["auto_quad_error"] = automatic_quad(data)
         result["dimensions_mm"] = resolve_bag_dimensions(data["bag_type"], data.get("dimensions_mm"))
         result["dimensions_custom"] = data.get("dimensions_mm") is not None
+        old_wide = outdated_wide_preview(data)
+        if old_wide and row["status"] == "committed" and not result["dimensions_custom"]:
+            result["dimensions_mm"] = {"width": 55, "height": 150}
+        needs_template_refresh = old_wide and row["generated_revision"] is not None and row["status"] != "committed"
         result.update(id=row["id"], batch_id=row["batch_id"], index=row["item_index"], code=row["code"],
             revision=row["revision"], generated_revision=row["generated_revision"],
             status="expired" if expired else row["status"], error=row["error"] or "",
             expires_at=wire_time(row["expires_at"]),
             editor_pending=bool(data.get("editor_pending")), editor_error=data.get("editor_error") or "",
-            preview_stale=row["revision"] != row["generated_revision"])
+            preview_stale=row["revision"] != row["generated_revision"] or needs_template_refresh)
+        if needs_template_refresh and not result["error"]:
+            result["error"] = "宽版模板已更新，请重新生成并检查后入库"
         for kind in ("source", "standard", "main", "detail"):
             asset = data.get(kind + "_path")
             asset_tag = hashlib.sha256(str(asset).encode()).hexdigest()[:20]
@@ -309,6 +315,8 @@ class BagImportStore(BusinessService):
                 if row["status"] != "ready" or row["generated_revision"] != row["revision"]:
                     raise ValueError("请先重新生成并检查勾选项，失败或过期预览不能入库")
                 data = json.loads(row["data_json"])
+                if outdated_wide_preview(data):
+                    raise ValueError("宽版模板已更新，请重新生成并检查后入库")
                 if data.get("target_product") and confirm_updates is not True:
                     raise ValueError("包含更新已有商品，请先确认更新目标")
                 cursor.execute("SELECT COUNT(*) AS n FROM bag_import_item WHERE batch_id=%s AND code=%s AND status NOT IN ('removed','expired')", (batch_id, row["code"]))

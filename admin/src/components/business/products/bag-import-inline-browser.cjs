@@ -53,7 +53,7 @@ async function setup(extra={}, options={}) {
       if('rotation' in payload && payload.rotation!==item.rotation) item.auto_quad_points=null;
       Object.assign(item,payload,{revision:item.revision+1,preview_stale:visual});
       if('dimensions_mm' in payload) item.dimensions_custom=payload.dimensions_mm!==null;
-      if(!item.dimensions_custom) item.dimensions_mm=item.bag_type==='红茶'?{width:52,height:110}:{width:55,height:150};
+      if(!item.dimensions_custom) item.dimensions_mm=item.bag_type==='红茶'?{width:52,height:110}:item.bag_type==='宽版'?{width:65,height:130}:{width:55,height:150};
       if(!visual) item.generated_revision=item.revision;
       return json(item);
     }
@@ -425,6 +425,10 @@ test('dimensions follow template until customized, keep corners, validate blanks
     await s.editor.getByRole('combobox',{name:'任务模板',exact:true}).click();
     await s.page.getByRole('option',{name:'红茶',exact:true}).click();
     assert.equal(await width.inputValue(),'52');assert.equal(await height.inputValue(),'110');
+    await s.editor.getByRole('combobox',{name:'任务模板',exact:true}).click();
+    await s.page.getByRole('option',{name:'宽版',exact:true}).click();
+    assert.equal(await width.inputValue(),'65');assert.equal(await height.inputValue(),'130');
+    assert.equal(await s.editor.getByLabel('价格（元/捆）',{exact:true}).inputValue(),'18');
     await width.fill('65.5');await height.fill('160');
     await s.points(s.editor,auto);
     await s.editor.getByRole('combobox',{name:'任务模板',exact:true}).click();
@@ -438,7 +442,7 @@ test('dimensions follow template until customized, keep corners, validate blanks
     await s.page.reload();await s.page.getByRole('button',{name:'泡袋任务',exact:true}).click();
     assert.equal(await width.inputValue(),'65.5');assert.equal(await height.inputValue(),'160');
     await s.editor.getByRole('button',{name:'恢复模板默认尺寸',exact:true}).click();
-    assert.equal(await width.inputValue(),'55');assert.equal(await height.inputValue(),'150');
+    assert.equal(await width.inputValue(),'65');assert.equal(await height.inputValue(),'130');
     await s.save.click();await s.page.waitForTimeout(150);
     assert.equal(JSON.parse(s.writes.at(-1).body).dimensions_mm,null);
   } finally {await s.close();}

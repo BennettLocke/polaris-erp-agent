@@ -13,7 +13,7 @@ from scripts.bag_template.bag_dimensions import bag_target_size, resolve_bag_dim
 
 from src.utils import get_logger
 from src.skills.bag_upload.workflow import BAG_TYPES
-from .bag_import_rules import create_editor_preview, make_auto_geometry, safe_file, transform_source, validate_source, MAX_WORKING_PIXELS
+from .bag_import_rules import create_editor_preview, make_auto_geometry, outdated_wide_preview, safe_file, transform_source, validate_source, MAX_WORKING_PIXELS, WIDE_TEMPLATE_VERSION
 from .bag_import_store import BagImportStore, dumps, number_lock, product_fingerprint
 
 logger = get_logger("sjagent.bag_import")
@@ -158,6 +158,8 @@ class BagImportService(BagImportStore):
                 title=data["title"], bag_type=data["bag_type"], already_prepared=manual, publish_preview=False,
                 capture_geometry=not manual, dimensions_mm=data.get("dimensions_mm"))
             generated = {}
+            if data["bag_type"] == "宽版":
+                generated["render_template_version"] = WIDE_TEMPLATE_VERSION
             if not manual:
                 with Image.open(transformed) as image:
                     generated["auto_geometry"] = make_auto_geometry(data, assets.get("auto_geometry"), image.size)
@@ -182,6 +184,8 @@ class BagImportService(BagImportStore):
         data = json.loads(row["data_json"])
         if row["generated_revision"] != row["revision"] or data.get("commit_revision") != row["revision"]:
             raise ValueError("预览已失效，请重新生成并检查")
+        if outdated_wide_preview(data):
+            raise ValueError("宽版模板已更新，请重新生成并检查后入库")
         data["oss_revisions"] = sorted(set(data.get("oss_revisions", []) + [row["revision"]]))
         with self.db.cursor() as cursor:
             cursor.execute("UPDATE bag_import_item SET data_json=%s WHERE id=%s AND worker_token=%s", (dumps(data), row["id"], row["worker_token"]))
