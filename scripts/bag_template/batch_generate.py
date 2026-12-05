@@ -104,8 +104,9 @@ TEMPLATE_CONFIGS = {
         "embed_y": 0,
         "full_bag_layout": True,
         "detail_closeups": True,
+        "main_overscan": True,
         "main_left": {"x": 45, "y": 125, "w": 280, "h": 560},
-        "main_right": {"x": 430, "y": 280, "angle": 0, "w": 230, "h": 460},
+        "main_right": {"x": 410, "y": 395, "angle": -22, "w": 330, "h": 660},
         "main_scene": {"x": 395, "y": 270, "w": 405, "h": 530},
         "main_text": {
             "code_x": 410,
@@ -171,21 +172,23 @@ def custom_dimension_config(config, dimensions, default_ratio):
     left = config["main_left"]
     config["main_left"] = inset_box(left, *contained_size(left["w"], left["h"], ratio))
 
-    # Keep the rotated bag inside both its original footprint and the visible
-    # scene, with clearance below the unchanged main-image text.
+    # Overscan scenes retain their intentional crop; other templates keep the
+    # custom-sized product fully inside its original scene.
     right = config["main_right"]
     right = inset_box(right, *contained_size(right["w"], right["h"], ratio))
-    angle = math.radians(right["angle"])
-    c, s = math.cos(angle), math.sin(angle)
-    center_x = right["x"] + (c * right["w"] - s * right["h"]) / 2
-    center_y = right["y"] + (s * right["w"] + c * right["h"]) / 2
-    scene = config["main_scene"]
-    top = max(scene["y"], config.get("main_text", {}).get("category_y", 236) + 20)
-    available_w = 2 * min(center_x - scene["x"], scene["x"] + scene["w"] - center_x)
-    available_h = 2 * min(center_y - top, scene["y"] + scene["h"] - center_y)
-    scale = min(1, available_w / (abs(c) * right["w"] + abs(s) * right["h"]),
-                available_h / (abs(s) * right["w"] + abs(c) * right["h"]))
-    config["main_right"] = inset_box(right, right["w"] * scale, right["h"] * scale)
+    if not config.get("main_overscan"):
+        angle = math.radians(right["angle"])
+        c, s = math.cos(angle), math.sin(angle)
+        center_x = right["x"] + (c * right["w"] - s * right["h"]) / 2
+        center_y = right["y"] + (s * right["w"] + c * right["h"]) / 2
+        scene = config["main_scene"]
+        top = max(scene["y"], config.get("main_text", {}).get("category_y", 236) + 20)
+        available_w = 2 * min(center_x - scene["x"], scene["x"] + scene["w"] - center_x)
+        available_h = 2 * min(center_y - top, scene["y"] + scene["h"] - center_y)
+        scale = min(1, available_w / (abs(c) * right["w"] + abs(s) * right["h"]),
+                    available_h / (abs(s) * right["w"] + abs(c) * right["h"]))
+        right = inset_box(right, right["w"] * scale, right["h"] * scale)
+    config["main_right"] = right
 
     top_w, top_h = contained_size(350, 350 * default_ratio, ratio)
     config["_detail_bag_size"] = (top_w, top_h)

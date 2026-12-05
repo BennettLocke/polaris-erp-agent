@@ -17,7 +17,7 @@ EDITABLE = {"title", "bag_type", "category_id", "price", "is_listed", "rotation"
 RENDER_FIELDS = {"title", "bag_type", "rotation", "crop", "quad_points"}
 MAX_WORKING_EDGE = 6000
 MAX_WORKING_PIXELS = 16_000_000
-WIDE_TEMPLATE_VERSION = "wide-65x130-v2-closeups"
+WIDE_TEMPLATE_VERSION = "wide-65x130-v3-main"
 
 
 def outdated_wide_preview(item):

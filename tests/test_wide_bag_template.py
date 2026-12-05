@@ -89,7 +89,7 @@ class WideBagTemplateTest(unittest.TestCase):
                 if dimensions is None:
                     self.assertNotIn("_custom_dimensions", renderer.CONFIG)
 
-    def test_main_bags_fit_scene_and_clear_labels(self):
+    def test_main_left_is_complete_and_diagonal_right_overscans_below_labels(self):
         for dimensions in (None, *CUSTOM):
             renderer.apply_template("wide", dimensions)
             config = renderer.CONFIG
@@ -97,10 +97,17 @@ class WideBagTemplateTest(unittest.TestCase):
             for x, y in points(left):
                 self.assertTrue(25 <= x <= 375 and 55 <= y <= 760)
             for x, y in points(right):
-                self.assertTrue(scene["x"] <= x <= scene["x"] + scene["w"])
-                self.assertTrue(scene["y"] <= y <= scene["y"] + scene["h"])
                 self.assertGreaterEqual(y, config["main_text"]["category_y"] + 30)
             self.assertLess(left["x"] + left["w"] + 48, config["main_text"]["title_x"])
+            self.assertTrue(config.get("main_overscan"))
+            self.assertTrue(-30 <= right["angle"] <= -15)
+            root = ET.fromstring(renderer.main_svg("image", "SJ1", "宽版"))
+            clip = root.find(".//s:clipPath[@id='rightSceneClip']/s:rect", NS)
+            self.assertGreater(float(clip.get("x")), left["x"] + left["w"] + 39)
+            if dimensions is None or dimensions == {"width": 80, "height": 160}:
+                self.assertGreater(right["w"], left["w"] * 1.1)
+                self.assertGreater(max(y for _, y in points(right)), 800)
+                self.assertGreater(max(x for x, _ in points(right)), 800)
 
     def test_complete_detail_bags_remain_unclipped_and_separate_from_closeups(self):
         for dimensions in (None, *CUSTOM):
@@ -188,12 +195,12 @@ class WideBagTemplateTest(unittest.TestCase):
         renderer.apply_template("wide", {"width": 65.0, "height": 130.0})
         self.assertEqual(renderer.CONFIG, before["wide"])
 
-    def test_main_composition_is_unchanged_by_detail_closeup_redesign(self):
+    def test_detail_composition_is_unchanged_by_main_image_redesign(self):
         renderer.apply_template("wide")
         with patch.object(renderer, "text_width", side_effect=lambda text, size, bold=True: len(text) * size * 0.6):
-            svg = renderer.main_svg("image", "SJ990065", "wide")
+            svg = renderer.detail_svg("image", "SJ990065", "wide")
         self.assertEqual(hashlib.sha256(svg.encode()).hexdigest(),
-                         "d753cd43a15ee4d2a222597f226ad241b9687611915c0d9a863776c08474a383")
+                         "ccf4b17f1c8c96c8fcee9a65d6652e576fe0becf3aaab247bf2ec3659fb1d41e")
 
     def test_crop_anchor_keeps_top_opening_visible_without_changing_source_aspect(self):
         for dimensions in (None, {"width": 300, "height": 150}, {"width": 50, "height": 500}):

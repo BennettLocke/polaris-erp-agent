@@ -48,13 +48,14 @@ class WideBagCompatibilityTest(unittest.TestCase):
         self.assertEqual(item["dimensions_mm"], {"width": 65, "height": 130})
 
     def test_previous_full_bag_layout_needs_regeneration_but_committed_size_is_preserved(self):
-        for status in ("ready", "committed"):
-            item = self.service._snapshot(self.row(status=status, render_template_version="wide-65x130-v1"))
-            self.assertEqual(item["preview_stale"], status == "ready")
-            self.assertEqual(item["dimensions_mm"], {"width": 65, "height": 130})
+        for version in ("wide-65x130-v1", "wide-65x130-v2-closeups"):
+            for status in ("ready", "committed"):
+                item = self.service._snapshot(self.row(status=status, render_template_version=version))
+                self.assertEqual(item["preview_stale"], status == "ready")
+                self.assertEqual(item["dimensions_mm"], {"width": 65, "height": 130})
 
     def test_worker_rejects_old_pending_commit_before_any_oss_or_product_write(self):
-        for version in (None, "wide-65x130-v1"):
+        for version in (None, "wide-65x130-v1", "wide-65x130-v2-closeups"):
             row = self.row(commit_revision=2, render_template_version=version)
             with self.subTest(version=version), patch.object(self.service, "upload_asset") as upload:
                 with self.assertRaisesRegex(ValueError, "宽版模板已更新"):

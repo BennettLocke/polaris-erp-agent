@@ -132,14 +132,19 @@ position, angle and anchors; the source is uniformly scaled to fill those window
 never squeezed into their aspect ratio. Changing physical dimensions keeps those
 viewports in place while updating the source aspect and complete-bag sizes.
 
-Successful draft rendering stores `render_template_version=wide-65x130-v2-closeups` in
+The main image retains a complete dimensioned bag on the left. On the right,
+the enlarged bag is rotated -22 degrees and intentionally extends beyond the
+scene's right/bottom edges. The scene clip protects the dimension guide and text;
+custom sizes keep their true aspect without being shrunk back into full view.
+
+Successful draft rendering stores `render_template_version=wide-65x130-v3-main` in
 the existing task JSON. Old generated wide drafts keep their files but are stale
 until explicitly regenerated; both request admission and the publication worker
 reject the old layout before OSS/product writes. Metadata-only edits cannot
 bypass that guard. Existing committed tasks are not rewritten; an old committed
 wide task without an explicit size or template version still displays its actual
 legacy 55x150 size. Committed v1 tasks retain their 65x130 default size; old
-uncommitted v1 full-bag layouts require regeneration as well.
+uncommitted v1 full-bag and v2 upright-main layouts require regeneration as well.
 No schema migration or automatic rewrite of formal products is performed.
 
 ### Fine-tune Automatic Boundaries
