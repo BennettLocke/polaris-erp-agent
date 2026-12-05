@@ -97,7 +97,7 @@ class WideBagTemplateTest(unittest.TestCase):
             for x, y in points(left):
                 self.assertTrue(25 <= x <= 375 and 55 <= y <= 760)
             for x, y in points(right):
-                self.assertGreaterEqual(y, config["main_text"]["category_y"] + 30)
+                self.assertGreaterEqual(y, config["main_text"]["category_y"] + 20)
             self.assertLess(left["x"] + left["w"] + 48, config["main_text"]["title_x"])
             self.assertTrue(config.get("main_overscan"))
             self.assertTrue(-30 <= right["angle"] <= -15)
@@ -194,8 +194,50 @@ class WideBagTemplateTest(unittest.TestCase):
         gap = spec["x"] - text["category_x"] - renderer.text_width(config["category"], text["category_size"])
         self.assertGreaterEqual(gap, 8)
         self.assertLessEqual(gap, 16)
-        self.assertEqual(spec["text_x"], spec["x"] + spec["w"] / 2)
-        self.assertEqual((spec["y"], spec["w"], spec["text_y"], spec["size"]), (213, 180, 228, 11))
+        self.assertTrue(spec.get("fit_text"))
+        self.assertEqual((spec["y"], spec["text_y"], spec["size"]), (233, 248, 11))
+
+    def test_main_left_product_guides_and_labels_are_scaled_as_one_group(self):
+        renderer.apply_template("wide")
+        config = renderer.CONFIG
+        transform = config.get("main_left_group")
+        self.assertIsNotNone(transform)
+        self.assertTrue(1.05 <= transform["scale"] <= 1.08)
+        root = ET.fromstring(renderer.main_svg("image", "SJ1959", "大红袍"))
+        group = root.find("s:g[@id='leftDimensionedProduct']", NS)
+        self.assertEqual(group.get("transform"),
+                         f"translate({transform['x']} {transform['y']}) scale({transform['scale']})")
+        self.assertIsNotNone(group.find("s:g[@stroke='#bfc3c8']", NS))
+        self.assertEqual(len(group.findall("s:text", NS)), 2)
+        self.assertIsNotNone(group.find("s:g[@filter='url(#leftBagShadow)']", NS))
+        left = config["main_left"]
+        self.assertAlmostEqual(left["w"] * transform["scale"], 296.8)
+        for x, y in points(left):
+            self.assertTrue(25 < x * transform["scale"] + transform["x"] < 380)
+            self.assertTrue(55 < y * transform["scale"] + transform["y"] < 760)
+        self.assertLess((left["x"] + left["w"] + 48) * transform["scale"] + transform["x"], config["main_scene"]["x"])
+
+    def test_main_text_block_moves_down_together_without_moving_right_product(self):
+        renderer.apply_template("wide")
+        config = renderer.CONFIG
+        text = config["main_text"]
+        self.assertEqual([text[key] for key in ("code_y", "title_y", "subtitle_y", "category_y")],
+                         [85, 166, 210, 250])
+        self.assertEqual([text[key] for key in ("code_size", "title_size", "subtitle_size", "category_size")],
+                         [20, 76, 24, 22])
+        self.assertEqual(config["main_right"], {"x": 410, "y": 395, "angle": -22, "w": 330, "h": 660})
+
+    def test_main_spec_border_tracks_text_width_with_small_equal_padding(self):
+        for dimensions in (None, *CUSTOM):
+            renderer.apply_template("wide", dimensions)
+            root = ET.fromstring(renderer.main_svg("image", "SJ1959", "大红袍"))
+            group = next(g for g in root.findall("s:g", NS)
+                         if any((t.text or "").startswith("规格：") for t in g.findall("s:text", NS)))
+            text = next(t for t in group.findall("s:text", NS) if (t.text or "").startswith("规格："))
+            rect = group.find("s:rect", NS)
+            expected = renderer.text_width(text.text, int(text.get("font-size")))
+            self.assertAlmostEqual(float(rect.get("width")) - expected, 20, delta=.02)
+            self.assertAlmostEqual(float(text.get("x")), float(rect.get("x")) + float(rect.get("width")) / 2, delta=.02)
 
     def test_custom_config_does_not_mutate_defaults(self):
         before = copy.deepcopy(renderer.TEMPLATE_CONFIGS)

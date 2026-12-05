@@ -136,6 +136,10 @@ The main image retains a complete dimensioned bag on the left. On the right,
 the enlarged bag is rotated -22 degrees and intentionally extends beyond the
 scene's right/bottom edges. The scene clip protects the dimension guide and text;
 custom sizes keep their true aspect without being shrunk back into full view.
+The left product, guides and dimension labels share a 1.06 scale transform. The
+right text block is moved down by 20 design pixels without moving the diagonal
+product. Its inline specification border follows measured text width with 10px
+padding on each side, including custom physical dimensions.
 
 Successful draft rendering stores `render_template_version=wide-65x130-v3-main` in
 the existing task JSON. Old generated wide drafts keep their files but are stale

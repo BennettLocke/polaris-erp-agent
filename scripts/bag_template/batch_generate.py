@@ -105,24 +105,25 @@ TEMPLATE_CONFIGS = {
         "full_bag_layout": True,
         "detail_closeups": True,
         "main_overscan": True,
+        "main_left_group": {"scale": 1.06, "x": -7.7, "y": -17.5},
         "main_left": {"x": 45, "y": 125, "w": 280, "h": 560},
         "main_right": {"x": 410, "y": 395, "angle": -22, "w": 330, "h": 660},
         "main_scene": {"x": 395, "y": 270, "w": 405, "h": 530},
         "main_text": {
             "code_x": 410,
-            "code_y": 65,
+            "code_y": 85,
             "code_size": 20,
             "title_x": 410,
-            "title_y": 146,
+            "title_y": 166,
             "title_size": 76,
             "subtitle_x": 410,
-            "subtitle_y": 190,
+            "subtitle_y": 210,
             "subtitle_size": 24,
             "category_x": 410,
-            "category_y": 230,
+            "category_y": 250,
             "category_size": 22,
         },
-        "main_spec": {"x": 510, "y": 213, "w": 180, "text_x": 600, "text_y": 228, "size": 11},
+        "main_spec": {"x": 510, "y": 233, "fit_text": True, "padding": 10, "text_y": 248, "size": 11},
         "top_left": {"x": 58, "y": 110, "size": 400},
         "top_right": {"x": 535, "y": 520, "size": 390},
         "detail_height": 3350,
@@ -204,7 +205,7 @@ def custom_dimension_config(config, dimensions, default_ratio):
         box = dict(box, h=box.get("h", box["w"] * default_ratio))
         config[name] = inset_box(box, *contained_size(box["w"], box["h"], ratio))
 
-    if "main_spec" in config:
+    if "main_spec" in config and not config["main_spec"].get("fit_text"):
         spec = config["main_spec"]
         width = max(spec["w"], text_width("规格：" + config["spec"], spec["size"]) + 22)
         config["main_spec"] = dict(spec, w=width, text_x=spec["x"] + width / 2)
@@ -367,8 +368,12 @@ def main_svg(image_href, code, title):
     spec_text = f"规格：{CONFIG['spec']}"
     if "main_spec" in CONFIG:
         spec = CONFIG["main_spec"]
-        spec_x, spec_y, spec_w = spec["x"], spec["y"], spec["w"]
-        spec_text_x = spec["text_x"]
+        spec_x, spec_y = spec["x"], spec["y"]
+        if spec.get("fit_text"):
+            spec_w = text_width(spec_text, spec["size"]) + 2 * spec["padding"]
+            spec_text_x = spec_x + spec_w / 2
+        else:
+            spec_w, spec_text_x = spec["w"], spec["text_x"]
         spec_text_y = spec["text_y"]
         spec_size = spec["size"]
         sub_size = CONFIG.get("main_text", {}).get("subtitle_size", 28)
@@ -395,6 +400,10 @@ def main_svg(image_href, code, title):
     guide_mid_y = left["y"] + left["h"] / 2
     guide_side_x = guide_right + 24
     guide_side_text_x = guide_side_x + 15
+    left_group = CONFIG.get("main_left_group")
+    left_group_start = (f'\n  <g id="leftDimensionedProduct" transform="translate({left_group["x"]} {left_group["y"]}) scale({left_group["scale"]})">'
+                        if left_group else "")
+    left_group_end = '\n  </g>' if left_group else ""
 
     return f'''<svg width="1600" height="1600" viewBox="0 0 800 800" role="img" aria-label="泡袋主图预览" xmlns="http://www.w3.org/2000/svg">
   <defs>
@@ -416,7 +425,7 @@ def main_svg(image_href, code, title):
       <polygon points="{notch_points(0, 0, right['w'])}" fill="#000" />
     </mask>
   </defs>
-  <rect width="800" height="800" fill="{BACKGROUND}" />
+  <rect width="800" height="800" fill="{BACKGROUND}" />{left_group_start}
   <g stroke="#bfc3c8" stroke-width="2" fill="none">
     <path d="M{left['x']} {left['y'] - 18} H{guide_right}" />
     <path d="M{left['x']} {left['y'] - 26} V{left['y'] - 10} M{guide_right} {left['y'] - 26} V{left['y'] - 10}" />
@@ -427,7 +436,7 @@ def main_svg(image_href, code, title):
   <text x="{guide_side_text_x:.2f}" y="{guide_mid_y:.2f}" fill="#9a9da3" font-family="{font_family()}" font-size="16" font-weight="700" text-anchor="middle" transform="rotate(90 {guide_side_text_x:.2f} {guide_mid_y:.2f})" letter-spacing="1">{esc(CONFIG['height_label'])}</text>
   <g filter="url(#leftBagShadow)">
     {bag_image_element('leftProductImage', image_href, left['x'], left['y'], left['w'], left['h'], 'leftBagMask')}
-  </g>
+  </g>{left_group_end}
   <g clip-path="url(#rightSceneClip)">
     <g transform="translate({right['x']} {right['y']}) rotate({right['angle']})" filter="url(#rightBagShadow)">
       <image href="{image_href}" x="{right_img_x:.2f}" y="{right_img_y:.2f}" width="{right_img_w:.2f}" height="{right_img_h:.2f}" preserveAspectRatio="{image_aspect_ratio()}" mask="url(#rightBagMask)" />
