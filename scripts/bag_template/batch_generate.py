@@ -103,6 +103,7 @@ TEMPLATE_CONFIGS = {
         "embed_x": 0,
         "embed_y": 0,
         "full_bag_layout": True,
+        "square_corners": True,
         "detail_closeups": True,
         "main_overscan": True,
         "main_left_group": {"scale": 1.06, "x": -7.7, "y": -17.5},
@@ -302,6 +303,9 @@ def notched_clip_path(width, height, radius):
     notch_h = max(8, width * 0.055)
     left = cx - notch_w / 2
     right = cx + notch_w / 2
+    if radius == 0:
+        return (f"M 0 0 H {left} L {cx} {notch_h} L {right} 0 "
+                f"H {width} V {height} H 0 Z")
     return (
         f"M {radius} 0 "
         f"H {left} L {cx} {notch_h} L {right} 0 "
@@ -362,6 +366,8 @@ def image_aspect_ratio():
 def main_svg(image_href, code, title):
     left = CONFIG["main_left"]
     right = CONFIG["main_right"]
+    left_radius = 0 if CONFIG.get("square_corners") else round(min(left["w"], left["h"]) * 0.08)
+    right_radius = 0 if CONFIG.get("square_corners") else round(min(right["w"], right["h"]) * 0.085)
     scene = CONFIG["main_scene"]
     subtitle = CONFIG["subtitle"]
     category = CONFIG["category"]
@@ -417,11 +423,11 @@ def main_svg(image_href, code, title):
     </filter>
     <clipPath id="rightSceneClip"><rect x="{scene['x']}" y="{scene['y']}" width="{scene['w']}" height="{scene['h']}" /></clipPath>
     <mask id="leftBagMask" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="6000" height="8000">
-      <rect x="{left['x']}" y="{left['y']}" width="{left['w']}" height="{left['h']}" rx="{round(min(left['w'], left['h']) * 0.08)}" fill="#fff" />
+      <rect x="{left['x']}" y="{left['y']}" width="{left['w']}" height="{left['h']}" rx="{left_radius}" fill="#fff" />
       <polygon points="{notch_points(left['x'], left['y'], left['w'])}" fill="#000" />
     </mask>
     <mask id="rightBagMask" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="6000" height="8000">
-      <rect x="0" y="0" width="{right['w']}" height="{right['h']}" rx="{round(min(right['w'], right['h']) * 0.085)}" fill="#fff" />
+      <rect x="0" y="0" width="{right['w']}" height="{right['h']}" rx="{right_radius}" fill="#fff" />
       <polygon points="{notch_points(0, 0, right['w'])}" fill="#000" />
     </mask>
   </defs>
@@ -502,7 +508,10 @@ def detail_svg(image_href, code, title):
     top_base_w, top_base_h = CONFIG.get("_detail_bag_size", (top_base_w, top_base_h))
     top_img_x, top_img_y, top_img_w, top_img_h = embedded(0, 0, top_base_w, top_base_h)
     top_radius = round(min(top_base_w, top_base_h) * 0.08) if CONFIG.get("_custom_dimensions") else 28
+    corner_radius = round(min(corner["w"], corner["h"]) * 0.075)
     big_radius = round(min(big["w"], big["w"] * RATIO_H_OVER_W) * 0.08)
+    if CONFIG.get("square_corners"):
+        top_radius = corner_radius = big_radius = 0
 
     return f'''<svg width="1000" height="{detail_height}" viewBox="0 0 1000 {detail_height}" role="img" aria-label="泡袋详情页预览" xmlns="http://www.w3.org/2000/svg">
   <defs>
@@ -514,14 +523,14 @@ def detail_svg(image_href, code, title):
       <feDropShadow dx="0" dy="16" stdDeviation="14" flood-color="#111820" flood-opacity="0.16" />
     </filter>
     <clipPath id="detailCornerClip" clipPathUnits="userSpaceOnUse">
-      <path d="{notched_clip_path(corner['w'], corner['h'], round(min(corner['w'], corner['h']) * 0.075))}" />
+      <path d="{notched_clip_path(corner['w'], corner['h'], corner_radius)}" />
     </clipPath>
     <mask id="detailFullMask" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="6000" height="8000">
       <rect x="0" y="0" width="{top_base_w}" height="{top_base_h:.2f}" rx="{top_radius}" fill="#fff" />
       <polygon points="{notch_points(0, 0, top_base_w)}" fill="#000" />
     </mask>
     <mask id="detailCornerMask" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="6000" height="8000">
-      <rect x="0" y="0" width="{corner['w']}" height="{corner['h']}" rx="{round(min(corner['w'], corner['h']) * 0.075)}" fill="#fff" />
+      <rect x="0" y="0" width="{corner['w']}" height="{corner['h']}" rx="{corner_radius}" fill="#fff" />
       <polygon points="{notch_points(0, 0, corner['w'])}" fill="#000" />
     </mask>
     <mask id="detailBigMask" maskUnits="userSpaceOnUse" x="-2000" y="-2000" width="6000" height="8000">

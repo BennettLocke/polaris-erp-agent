@@ -247,12 +247,21 @@ class WideBagTemplateTest(unittest.TestCase):
         renderer.apply_template("wide", {"width": 65.0, "height": 130.0})
         self.assertEqual(renderer.CONFIG, before["wide"])
 
-    def test_detail_composition_is_unchanged_by_main_image_redesign(self):
+    def test_detail_composition_is_unchanged_except_product_corners(self):
         renderer.apply_template("wide")
         with patch.object(renderer, "text_width", side_effect=lambda text, size, bold=True: len(text) * size * 0.6):
             svg = renderer.detail_svg("image", "SJ990065", "wide")
-        self.assertEqual(hashlib.sha256(svg.encode()).hexdigest(),
+            renderer.CONFIG = dict(renderer.CONFIG, square_corners=False)
+            rounded_svg = renderer.detail_svg("image", "SJ990065", "wide")
+        self.assertEqual(hashlib.sha256(rounded_svg.encode()).hexdigest(),
                          "ccf4b17f1c8c96c8fcee9a65d6652e576fe0becf3aaab247bf2ec3659fb1d41e")
+        roots = [ET.fromstring(value) for value in (svg, rounded_svg)]
+        for root in roots:
+            for mask in ("detailFullMask", "detailCornerMask", "detailBigMask"):
+                root.find(f".//s:mask[@id='{mask}']/s:rect", NS).attrib.pop("rx", None)
+            for clip in ("detailCornerClip", "detailBigClip"):
+                root.find(f".//s:clipPath[@id='{clip}']/s:path", NS).set("d", "product-outline")
+        self.assertEqual(ET.tostring(roots[0]), ET.tostring(roots[1]))
 
     def test_crop_anchor_keeps_top_opening_visible_without_changing_source_aspect(self):
         for dimensions in (None, {"width": 300, "height": 150}, {"width": 50, "height": 500}):

@@ -140,15 +140,19 @@ The left product, guides and dimension labels share a 1.06 scale transform. The
 right text block is moved down by 20 design pixels without moving the diagonal
 product. Its inline specification border follows measured text width with 10px
 padding on each side, including custom physical dimensions.
+Wide product masks and close-up clips use square corners, including custom
+dimensions. Tear notches and shadows are retained; specification label borders
+and the rock/black tea templates keep their existing corner styles.
 
-Successful draft rendering stores `render_template_version=wide-65x130-v3-main` in
+Successful draft rendering stores `render_template_version=wide-65x130-v4-square` in
 the existing task JSON. Old generated wide drafts keep their files but are stale
 until explicitly regenerated; both request admission and the publication worker
 reject the old layout before OSS/product writes. Metadata-only edits cannot
 bypass that guard. Existing committed tasks are not rewritten; an old committed
 wide task without an explicit size or template version still displays its actual
 legacy 55x150 size. Committed v1 tasks retain their 65x130 default size; old
-uncommitted v1 full-bag and v2 upright-main layouts require regeneration as well.
+uncommitted v1 full-bag, v2 upright-main and v3 rounded-main layouts require
+regeneration as well.
 No schema migration or automatic rewrite of formal products is performed.
 
 ### Fine-tune Automatic Boundaries
