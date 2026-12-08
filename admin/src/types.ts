@@ -40,6 +40,7 @@ export type BagImportItem = {
   preview_stale: boolean;
   dimensions_mm?: BagImportDimensions;
   dimensions_custom?: boolean;
+  dimensions_updating?: boolean;
 };
 export type BagImportBatch = {
   id: string;

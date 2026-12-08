@@ -203,6 +203,34 @@ SJ updates preserve their stored product name unless explicitly edited.
 
 ## Verification
 
+### Dimension Annotation Updates
+
+The importer treats `dimensions_mm` as physical specification labels, not an
+instruction to re-detect, stretch or shrink the product. Saving a changed size
+automatically queues the existing worker; no extra Generate click is required.
+An unchanged numeric size remains a metadata-only save.
+
+Full processing stores a `prepared_fingerprint` of source path, template,
+rotation and crop/quad settings. Dimension-only refreshes reuse that exact
+standard PNG and its automatic/manual boundary record. Current legacy previews
+can seed the fingerprint only when their generated revision matches the saved
+revision; stale geometry cannot be reused. Legacy custom-sized standards retain
+their independent layout dimensions. Resetting labels to template defaults does
+not change that saved layout.
+
+The worker uses separate label-only renderer arguments. Original physical-size
+CLI arguments remain supported for explicit layout work, but no longer force
+the right-hand close-up completely into its scene. Template scene clips, image
+positions, close-up crops and wide square corners remain authoritative.
+
+While refreshing, snapshots expose `dimensions_updating` with existing queued /
+preparing / generating statuses. Old assets remain available, but no commit is
+allowed until the latest revision finishes. Failures preserve old files and
+allow explicit retry. Edits during processing invalidate the previous worker
+token and keep the latest request queued; stale outputs are discarded. Source,
+template or boundary changes use full processing instead of the cached standard.
+All state lives in existing task JSON; no schema migration is needed.
+
 Run `tests/test_bag_import_*.py`, legacy bag/category/limit regressions and frontend
 bag helper/browser checks, then the admin production build and resource checker.
 `bag-import-inline-browser.cjs` replaces the previous dialog-based geometry and

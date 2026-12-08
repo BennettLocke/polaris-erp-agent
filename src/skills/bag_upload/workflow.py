@@ -818,7 +818,7 @@ class BagUploadWorkflow(BaseWorkflow):
         except Exception as e:
             logger.warning(f"{label} 删除失败: {path}, error={e}")
 
-    def _generate_preview_assets(self, image_path: str, code: str, title: str, bag_type: str = "岩茶", *, already_prepared: bool = False, publish_preview: bool = True, capture_geometry: bool = False, dimensions_mm: dict | None = None) -> dict:
+    def _generate_preview_assets(self, image_path: str, code: str, title: str, bag_type: str = "岩茶", *, already_prepared: bool = False, publish_preview: bool = True, capture_geometry: bool = False, dimensions_mm: dict | None = None, layout_dimensions_mm: dict | None = None) -> dict:
         source = Path(str(image_path).strip().strip('"'))
         if not source.exists():
             raise FileNotFoundError(f"找不到图片：{source}")
@@ -839,8 +839,6 @@ class BagUploadWorkflow(BaseWorkflow):
                 WEB_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
             bag_meta = {**BAG_TYPES.get(bag_type, BAG_TYPES["岩茶"])}
             dimensions = resolve_bag_dimensions(bag_type, dimensions_mm)
-            if dimensions_mm is not None:
-                bag_meta["target_width"], bag_meta["target_height"] = bag_target_size(dimensions)
 
             prepared = output_dir / "_prepared" / f"{code}-standard.png"
             debug_dir = output_dir / "debug"
@@ -871,8 +869,13 @@ class BagUploadWorkflow(BaseWorkflow):
                     "--start", code, "--title", title or "泡袋新品",
                     "--template", bag_meta["render_template"],
                 ]
-            if dimensions_mm is not None:
-                command.extend(["--width-mm", str(dimensions["width"]), "--height-mm", str(dimensions["height"])])
+            if dimensions_mm is not None or layout_dimensions_mm is not None:
+                command.extend(["--label-width-mm", str(dimensions["width"]), "--label-height-mm", str(dimensions["height"])])
+            if layout_dimensions_mm is not None:
+                if not already_prepared:
+                    raise ValueError("旧版标准图排版只允许用于已校准图片")
+                layout = resolve_bag_dimensions(bag_type, layout_dimensions_mm)
+                command.extend(["--width-mm", str(layout["width"]), "--height-mm", str(layout["height"])])
             self._run_command(command, cwd=BAG_TEMPLATE_DIR, timeout=180)
 
             main_path, detail_path = self._find_generated_images(output_dir)

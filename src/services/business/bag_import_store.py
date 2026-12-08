@@ -14,7 +14,7 @@ from src.skills.bag_upload.workflow import BAG_TYPES, BagUploadWorkflow, parse_b
 from scripts.bag_template.bag_dimensions import resolve_bag_dimensions
 from .base import BusinessService
 from .products import ProductService
-from .bag_import_rules import automatic_quad, create_editor_preview, edit_item, existing_code, filename_title, outdated_wide_preview, safe_file, validate_source
+from .bag_import_rules import automatic_quad, create_editor_preview, edit_item, existing_code, filename_title, outdated_wide_preview, prepared_fingerprint, remember_prepared, safe_file, validate_source
 
 ROOT = Path(__file__).resolve().parents[3] / "data/generated/bag_import"
 LIVE_WORK = {"queued", "preparing", "generating", "committing"}
@@ -89,6 +89,7 @@ class BagImportStore(BusinessService):
             status="expired" if expired else row["status"], error=row["error"] or "",
             expires_at=wire_time(row["expires_at"]),
             editor_pending=bool(data.get("editor_pending")), editor_error=data.get("editor_error") or "",
+            dimensions_updating=data.get("render_reason") == "dimensions" and row["status"] in {"queued", "preparing", "generating"},
             preview_stale=row["revision"] != row["generated_revision"] or needs_template_refresh)
         if needs_template_refresh and not result["error"]:
             result["error"] = "宽版模板已更新，请重新生成并检查后入库"
@@ -216,6 +217,7 @@ class BagImportStore(BusinessService):
             row = self._row(cursor, owner, item_id, lock=True)
             self._editable(row, revision)
             data = json.loads(row["data_json"])
+            remember_prepared(row, data)
             updated, render_changed = edit_item(data, changes)
             if "category_id" in changes:
                 cursor.execute("SELECT id,name FROM product_category WHERE id=%s AND is_enabled=1", (updated["category_id"],))
@@ -229,8 +231,18 @@ class BagImportStore(BusinessService):
             generated = row["generated_revision"]
             if not render_changed and generated == row["revision"]:
                 generated = next_revision
-            self._persist(cursor, row, updated, status="ready" if generated else "failed", revision=next_revision,
-                          generated_revision=generated, error="资料已修改，请重新生成" if render_changed else row["error"] or "")
+            size_changed = resolve_bag_dimensions(data["bag_type"], data.get("dimensions_mm")) != resolve_bag_dimensions(updated["bag_type"], updated.get("dimensions_mm"))
+            status = "ready" if generated else "failed"
+            if size_changed or row["status"] in {"queued", "preparing", "generating"}:
+                if updated.get("existing_code") and not updated.get("target_product"):
+                    raise ValueError("原文件的SJ编号没有对应泡袋商品，请重新添加正确文件")
+                status = "queued"
+                full_pending = row["status"] in {"queued", "preparing", "generating"} and data.get("render_reason") != "dimensions"
+                updated["render_reason"] = ("dimensions" if updated.get("standard_path")
+                    and updated.get("prepared_fingerprint") == prepared_fingerprint(updated)
+                    and not outdated_wide_preview(updated) and not full_pending else "full")
+            self._persist(cursor, row, updated, status=status, revision=next_revision,
+                          generated_revision=generated, error="" if status == "queued" else "资料已修改，请重新生成" if render_changed else row["error"] or "")
         return self.get_item(owner, item_id)
 
     def get_item(self, owner, item_id):
@@ -284,6 +296,16 @@ class BagImportStore(BusinessService):
                 raise ValueError("原文件的SJ编号没有对应泡袋商品，请重新添加正确文件")
             if row["status"] in {"queued", "preparing", "generating"}:
                 return self._snapshot(row)
+            remember_prepared(row, data)
+            # An explicit retry may rebuild a missing cache, never fake an update.
+            if data.get("standard_path"):
+                try:
+                    validate_source(safe_file(self.root, data["standard_path"]))
+                except (OSError, ValueError):
+                    data.pop("prepared_fingerprint", None)
+            data["render_reason"] = ("dimensions" if data.get("render_reason") == "dimensions"
+                and data.get("prepared_fingerprint") == prepared_fingerprint(data)
+                and not outdated_wide_preview(data) else "full")
             self._persist(cursor, row, data, status="queued", generated_revision=row["generated_revision"])
         return self.get_item(owner, item_id)
 

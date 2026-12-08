@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { BagImportBatch, BagImportItem, BagImportPatch, BagType, ProductCategory } from "@/types";
-import { BAG_STATUS, BAG_TYPES, bagAutomaticPoints, bagDefaultDimensions, bagDimensionsDraft, bagEditorSource, bagGeometryWithAutomaticPoints, bagImportFileError, bagTimestamp, isValidBagPrice, parseBagDimensions, validBagGeometry, type BagImportUploadLimits } from "./bag-import-helpers";
+import { BAG_STATUS, BAG_TYPES, bagAutomaticPoints, bagDefaultDimensions, bagDimensionsChanged, bagDimensionsDraft, bagEditorSource, bagGeometryWithAutomaticPoints, bagImportFileError, bagSaveNeedsGeneration, bagTimestamp, isValidBagPrice, parseBagDimensions, validBagGeometry, type BagImportUploadLimits } from "./bag-import-helpers";
 import { BagImportCropViewer } from "./bag-import-crop";
 import { BagImportLocation } from "./bag-import-location";
 
@@ -54,7 +54,9 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
   const expired = bagTimestamp(item.expires_at) <= Date.now() || item.status === "expired";
   const readOnly = expired || ["committed", "committing", "removed"].includes(item.status);
   const conflict = dirty && draft.revision !== item.revision;
-  const generating = ["queued", "preparing", "generating"].includes(item.status) || item.editor_pending;
+  const generationQueued = ["queued", "preparing", "generating"].includes(item.status);
+  const generating = generationQueued || item.editor_pending;
+  const dimensionsUpdating = generationQueued && item.dimensions_updating && !expired;
   const disabled = busy || readOnly || !!generating || conflict;
   const stale = item.preview_stale || item.generated_revision !== item.revision || dirty;
   const geometryValid = !geometryChanged || (validBagGeometry(draft.crop, draft.quad_points) && (locationMode !== "quad" || draft.quad_points?.length === 4));
@@ -95,12 +97,13 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     if (JSON.stringify(draft.dimensions) !== JSON.stringify(bagDimensionsDraft(item))) {
       payload.dimensions_mm = draft.dimensions.custom ? dimensions! : null;
     }
+    const dimensionsChanged = dirty && bagDimensionsChanged(item, dimensions!);
     let generationFailed = false;
     try {
       // Hold the existing mutation lock across both calls, using the saved revision.
       const result = await mutate(async () => {
         const saved = dirty ? await api.patchBagImportItem(item.id, payload) : item;
-        if (!generate) return saved;
+        if (!generate || !bagSaveNeedsGeneration(saved, dimensionsChanged)) return saved;
         try { return await api.generateBagImportItem(saved.id, saved.revision); }
         catch (error) {
           generationFailed = true;
@@ -132,7 +135,7 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
         onError={() => setImageFailures((current) => ({ ...current, [view]: visibleUrl! }))} />;
     }
     return <div className="bag-import-preview-empty" role={failed ? "alert" : "status"}>
-      <span>{failed ? `${labels[view]}加载失败` : item.editor_error || (generating ? `${BAG_STATUS[item.status]} · ${labels[view]}` : item.status === "failed" ? `${labels[view]}生成失败` : `暂无${labels[view]}`)}</span>
+      <span>{failed ? `${labels[view]}加载失败` : item.editor_error || (generating ? `${dimensionsUpdating ? "更新尺寸标注中" : BAG_STATUS[item.status]} · ${labels[view]}` : item.status === "failed" ? `${labels[view]}生成失败` : `暂无${labels[view]}`)}</span>
       {failed ? <Button variant="outline" size="sm" onClick={() => {
         setImageFailures((current) => { const next = { ...current }; delete next[view]; return next; });
         setImageRetries((current) => ({ ...current, [view]: (current[view] || 0) + 1 }));
@@ -160,7 +163,7 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     {item.target_product ? <p className="bag-import-warning" role="status">将更新已有商品：{item.target_product.title}（#{item.target_product.id}）</p> : null}
     {item.error ? <p className="form-error" role="alert">{item.error}</p> : null}
     {conflict ? <div className="bag-import-warning" role="alert">任务已在其他页面更新，当前修改不能覆盖新版本。<Button variant="outline" size="sm" onClick={discard}>放弃修改并加载最新</Button></div> : null}
-    <div className="bag-import-editor-status">{stale && !readOnly ? <p className="bag-import-warning" role="status">{dirty ? "有未保存修改" : "预览已过期，请重新生成"}</p> : null}</div>
+    <div className="bag-import-editor-status">{dimensionsUpdating ? <p className="bag-import-meta" role="status">更新尺寸标注中</p> : stale && !readOnly ? <p className="bag-import-warning" role="status">{dirty ? "有未保存修改" : "预览已过期，请重新生成"}</p> : null}</div>
     <div className="bag-import-preview-heading">
       <Tabs value={view} onValueChange={setView}><TabsList>{Object.entries(labels).map(([key, label]) => <TabsTrigger key={key} value={key}>{label}</TabsTrigger>)}</TabsList></Tabs>
       <BagImportIconButton label="放大预览" disabled={!visibleUrl} onClick={() => setExpanded(true)}><Maximize2 /></BagImportIconButton>

@@ -38,6 +38,35 @@ test('physical dimensions keep legacy template defaults, explicit mode and stric
   }
 });
 
+test('dimension changes compare actual sizes, not custom mode or numeric formatting', () => {
+  const {bagDimensionsChanged}=helpers();
+  assert.equal(typeof bagDimensionsChanged,'function');
+  const legacy={bag_type:'岩茶'};
+  assert.equal(bagDimensionsChanged(legacy,{width:55,height:150}),false);
+  assert.equal(bagDimensionsChanged(legacy,{width:Number('55.00'),height:Number('150.0')}),false);
+  assert.equal(bagDimensionsChanged(legacy,{width:55.01,height:150}),true);
+  assert.equal(bagDimensionsChanged(legacy,{width:55,height:150.01}),true);
+  assert.equal(bagDimensionsChanged(legacy,{width:52,height:110}),true,'default template change');
+  const custom={bag_type:'岩茶',dimensions_mm:{width:60,height:160},dimensions_custom:true};
+  assert.equal(bagDimensionsChanged(custom,{width:60,height:160}),false);
+  assert.equal(bagDimensionsChanged(custom,{width:55,height:150}),true,'reset to template dimensions');
+  assert.equal(bagDimensionsChanged({...custom,dimensions_mm:{width:55,height:150}},{width:55,height:150}),false,'resetting mode alone does not queue');
+});
+
+test('successful size PATCH owns generation even when the worker finishes or fails before the response', () => {
+  const {bagSaveNeedsGeneration}=helpers();
+  assert.equal(typeof bagSaveNeedsGeneration,'function');
+  for(const status of ['queued','preparing','generating','ready','failed']) {
+    assert.equal(bagSaveNeedsGeneration(item({status}),true),false,status);
+  }
+  for(const status of ['queued','preparing','generating']) {
+    assert.equal(bagSaveNeedsGeneration(item({status}),false),false,status);
+  }
+  for(const status of ['ready','failed']) {
+    assert.equal(bagSaveNeedsGeneration(item({status}),false),true,`${status} still supports explicit generation/retry`);
+  }
+});
+
 test('bag focus centers the actual quad bounding box with room for every handle', () => {
   const { bagFocusTransform } = helpers();
   assert.equal(typeof bagFocusTransform, 'function');

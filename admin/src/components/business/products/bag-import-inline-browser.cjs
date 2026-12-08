@@ -49,18 +49,27 @@ async function setup(extra={}, options={}) {
       assert.equal(payload.revision,item.revision);
       assert.ok(!('auto_quad_points' in payload));
       assert.ok(!(payload.crop && payload.quad_points));
+      const previousSize=structuredClone(item.dimensions_mm);
       const visual=['title','bag_type','crop','quad_points','rotation','dimensions_mm'].some(k=>k in payload);
       if('rotation' in payload && payload.rotation!==item.rotation) item.auto_quad_points=null;
       Object.assign(item,payload,{revision:item.revision+1,preview_stale:visual});
       if('dimensions_mm' in payload) item.dimensions_custom=payload.dimensions_mm!==null;
       if(!item.dimensions_custom) item.dimensions_mm=item.bag_type==='红茶'?{width:52,height:110}:item.bag_type==='宽版'?{width:65,height:130}:{width:55,height:150};
       if(!visual) item.generated_revision=item.revision;
+      const sizeChanged=JSON.stringify(previousSize)!==JSON.stringify(item.dimensions_mm);
+      if(sizeChanged || options.patchStatus) {
+        const status=options.patchStatus || options.dimensionStatus || 'ready';
+        const pending=['queued','preparing','generating'].includes(status);
+        const geometryChanged=['bag_type','crop','quad_points','rotation'].some(k=>k in payload);
+        Object.assign(item,{status,dimensions_updating:pending && sizeChanged && !geometryChanged,preview_stale:status!=='ready',error:status==='failed'?'尺寸标注更新失败':''});
+        if(status==='ready') item.generated_revision=item.revision;
+      }
       return json(item);
     }
     if(url.pathname.endsWith('/items/inline/generate')) {
       assert.equal(req.postDataJSON().revision,item.revision);
       if(failGenerate) return route.fulfill({json:{code:1,msg:'Generate failed'}});
-      Object.assign(item,{generated_revision:item.revision,preview_stale:false,status:'ready'});
+      Object.assign(item,{generated_revision:item.revision,preview_stale:false,status:'ready',dimensions_updating:false,error:''});
       return json(item);
     }
     return json({list:[],total:0});
@@ -445,6 +454,121 @@ test('dimensions follow template until customized, keep corners, validate blanks
     assert.equal(await width.inputValue(),'65');assert.equal(await height.inputValue(),'130');
     await s.save.click();await s.page.waitForTimeout(150);
     assert.equal(JSON.parse(s.writes.at(-1).body).dimensions_mm,null);
+  } finally {await s.close();}
+});
+
+test('dimension-only Save reports real stages, keeps old preview, blocks submit and exposes failed update retry', {timeout:60000},async()=>{
+  const s=await setup({}, {mainFirst:true,dimensionStatus:'queued'});
+  try {
+    const selection=s.dialog.getByRole('checkbox',{name:'选择 Inline bag',exact:true});
+    await selection.check();
+    const oldPreview=s.editor.locator('img[alt="主图"]');
+    await oldPreview.evaluate(img=>{img.dataset.dimensionPreview='original';});
+    await s.editor.getByLabel('宽度（mm）',{exact:true}).fill('60');
+    await s.save.click();
+    await s.editor.getByRole('status').filter({hasText:'更新尺寸标注中'}).waitFor({timeout:3000});
+    for(const status of ['queued','preparing','generating']) {
+      Object.assign(s.item,{status});
+      await s.dialog.getByRole('button',{name:'刷新泡袋任务',exact:true}).click();
+      await s.editor.locator('.bag-import-editor-heading').getByText({queued:'排队中',preparing:'准备中',generating:'生成中'}[status],{exact:true}).waitFor();
+      assert.equal(await oldPreview.getAttribute('src'),'/fixtures/main');
+      assert.equal(await oldPreview.getAttribute('data-dimension-preview'),'original','polling must retain the old image node');
+      assert.equal(await selection.isEnabled(),false);
+      assert.equal(await s.dialog.getByRole('button',{name:'确认入库 (0)',exact:true}).isEnabled(),false);
+      assert.equal(await s.editor.getByLabel('宽度（mm）',{exact:true}).isEnabled(),false);
+      assert.equal(await s.editor.getByText('预览已过期，请重新生成',{exact:true}).count(),0);
+      assert.doesNotMatch(await s.editor.locator('.bag-import-editor-status').innerText(),/\d+\s*%/);
+    }
+    assert.equal(s.writes.length,1);assert.equal(s.writes[0].method,'PATCH');
+    fs.mkdirSync(output,{recursive:true});
+    for(const [width,height] of [[1440,1000],[390,844]]) {
+      await s.page.setViewportSize({width,height});
+      const status=s.editor.getByRole('status').filter({hasText:'更新尺寸标注中'});
+      await status.scrollIntoViewIfNeeded();
+      const bounds=await status.boundingBox(),container=await s.editor.boundingBox();
+      assert.ok(bounds.x>=container.x && bounds.x+bounds.width<=container.x+container.width+1,'status stays inside the editor');
+      assert.equal(await s.dialog.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+      await s.page.screenshot({path:path.join(output,`dimension-refresh-pending-${width}.png`),fullPage:true});
+    }
+    Object.assign(s.item,{status:'failed',dimensions_updating:false,error:'尺寸标注更新失败'});
+    await s.editor.getByRole('alert').filter({hasText:'尺寸标注更新失败'}).waitFor({timeout:5000});
+    assert.equal(await oldPreview.getAttribute('src'),'/fixtures/main');
+    assert.equal(await s.editor.getByText('更新尺寸标注中',{exact:true}).count(),0);
+    const retry=s.editor.getByRole('button',{name:'重试生成',exact:true});
+    assert.equal(await retry.isEnabled(),true);
+    await retry.click();
+    await s.editor.locator('.bag-import-editor-heading').getByText('待确认',{exact:true}).waitFor();
+    assert.equal(await selection.isEnabled(),true);assert.equal(await selection.isChecked(),false);
+    assert.equal(s.writes.filter(w=>w.method==='PATCH').length,1);
+    assert.equal(s.writes.filter(w=>w.path.endsWith('/generate')).length,1);
+    assert.deepEqual(s.errors,[]);
+    await s.page.screenshot({path:path.join(output,'dimension-refresh-retry.png'),fullPage:true});
+  } finally {await s.close();}
+});
+
+test('size Save-and-generate never duplicates backend generation, including fast completion and mixed geometry', {timeout:90000},async()=>{
+  for(const [status,geometry] of [['queued',false],['preparing',false],['generating',false],['ready',false],['failed',false],['queued',true],['ready',true]]) {
+    const s=await setup({}, {dimensionStatus:status});
+    try {
+      await s.editor.getByLabel('宽度（mm）',{exact:true}).fill('60');
+      if(geometry) await s.editor.getByRole('button',{name:'左上定位点',exact:true}).press('ArrowRight');
+      await s.combined.click();await s.page.waitForTimeout(200);
+      assert.equal(s.writes.length,1,`${status}, geometry=${geometry}: PATCH alone owns generation`);
+      const patch=JSON.parse(s.writes[0].body);
+      assert.deepEqual(patch.dimensions_mm,{width:60,height:150});
+      assert.equal('quad_points' in patch,geometry);
+      assert.equal(await s.editor.getByText('有未保存修改',{exact:true}).count(),0);
+      if(geometry) assert.equal(await s.editor.getByText('更新尺寸标注中',{exact:true}).count(),0,'full generation is not mislabeled dimension-only');
+      if(status==='failed') await s.editor.getByRole('alert').filter({hasText:'尺寸标注更新失败'}).waitFor();
+      assert.deepEqual(s.errors,[]);
+    } finally {await s.close();}
+  }
+});
+
+test('queued PATCH without size changes also skips explicit generation', {timeout:30000},async()=>{
+  const s=await setup({}, {patchStatus:'preparing'});
+  try {
+    await s.editor.getByLabel('名称',{exact:true}).fill('New title');
+    await s.combined.click();await s.page.waitForTimeout(200);
+    assert.equal(s.writes.length,1);
+    assert.equal(s.item.status,'preparing');
+  } finally {await s.close();}
+});
+
+test('numeric-equivalent sizes still explicitly regenerate, while real template/reset size changes do not', {timeout:60000},async()=>{
+  for(const mode of ['format','reset-same','reset-changed','template']) {
+    const extra=mode.startsWith('reset')?{dimensions_custom:true,dimensions_mm:mode==='reset-same'?{width:55,height:150}:{width:60,height:160}}:{};
+    const s=await setup(extra);
+    try {
+      if(mode==='format') await s.editor.getByLabel('宽度（mm）',{exact:true}).fill('55.00');
+      else if(mode.startsWith('reset')) await s.editor.getByRole('button',{name:'恢复模板默认尺寸',exact:true}).click();
+      else {
+        await s.editor.getByRole('combobox',{name:'任务模板',exact:true}).click();
+        await s.page.getByRole('option',{name:'红茶',exact:true}).click();
+      }
+      await s.combined.click();await s.page.waitForTimeout(200);
+      assert.equal(s.writes.filter(w=>w.method==='PATCH').length,1,mode);
+      assert.equal(s.writes.filter(w=>w.path.endsWith('/generate')).length,['format','reset-same'].includes(mode)?1:0,mode);
+      assert.deepEqual(s.errors,[]);
+    } finally {await s.close();}
+  }
+});
+
+test('failed size PATCH retains dirty draft and never generates; external revision still blocks size save', {timeout:45000},async()=>{
+  const s=await setup();
+  try {
+    await s.editor.getByLabel('宽度（mm）',{exact:true}).fill('60');s.failPatch();
+    await s.combined.click();await s.dialog.getByText('Save failed',{exact:true}).waitFor();
+    assert.equal(s.writes.length,1);assert.equal(await s.save.isEnabled(),true);
+    assert.equal(await s.editor.getByLabel('宽度（mm）',{exact:true}).inputValue(),'60');
+    await s.dialog.getByRole('button',{name:'关闭',exact:true}).click();
+    await s.page.getByRole('alertdialog').getByRole('button',{name:'继续编辑',exact:true}).click();
+    Object.assign(s.item,{revision:2,dimensions_mm:{width:65,height:150},dimensions_custom:true});
+    await s.dialog.getByRole('button',{name:'刷新泡袋任务',exact:true}).click();
+    await s.editor.getByRole('alert').filter({hasText:'任务已在其他页面更新'}).waitFor();
+    assert.equal(await s.save.isEnabled(),false);assert.equal(await s.combined.isEnabled(),false);
+    assert.equal(await s.editor.getByLabel('宽度（mm）',{exact:true}).inputValue(),'60');
+    assert.equal(s.writes.length,1);
   } finally {await s.close();}
 });
 

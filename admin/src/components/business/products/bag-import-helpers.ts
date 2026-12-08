@@ -1,4 +1,4 @@
-import type { BagImportDefaults, BagImportItem, BagImportCrop, BagImportPoint, BagImportLimits, BagType } from "@/types";
+import type { BagImportDefaults, BagImportDimensions, BagImportItem, BagImportCrop, BagImportPoint, BagImportLimits, BagType } from "@/types";
 import { formatBagFileSize } from "../workbench/bag-upload-dialog.helpers";
 export { formatBagFileSize, isValidBagPrice } from "../workbench/bag-upload-dialog.helpers";
 export type BagImportUploadLimits = BagImportLimits;
@@ -12,6 +12,14 @@ export function bagDefaultDimensions(bagType: BagType) {
 export function bagDimensionsDraft(item: Pick<BagImportItem, "bag_type" | "dimensions_mm" | "dimensions_custom">) {
   const size = item.dimensions_mm || bagDefaultDimensions(item.bag_type);
   return { width: String(size.width), height: String(size.height), custom: item.dimensions_custom === true };
+}
+export function bagDimensionsChanged(item: Pick<BagImportItem, "bag_type" | "dimensions_mm">, dimensions: BagImportDimensions) {
+  const current = item.dimensions_mm || bagDefaultDimensions(item.bag_type);
+  return current.width !== dimensions.width || current.height !== dimensions.height;
+}
+export function bagSaveNeedsGeneration(item: Pick<BagImportItem, "status">, dimensionsChanged: boolean) {
+  // A successful size PATCH owns its generation, even if the worker has already finished.
+  return !dimensionsChanged && !["queued", "preparing", "generating"].includes(item.status);
 }
 export function parseBagDimensions(width: string, height: string) {
   if (![width, height].every((value) => /^\d+(?:\.\d{1,2})?$/.test(value.trim()))) return null;

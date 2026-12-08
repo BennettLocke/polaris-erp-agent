@@ -117,10 +117,11 @@ class BagImportServiceTest(unittest.TestCase):
         size = {"width": 65.5, "height": 160}
         updated = self.service.update_item(self.owner, item["id"], item["revision"], {"dimensions_mm": size})
         self.assertTrue(updated["preview_stale"])
+        self.assertEqual(updated["status"], "queued")
+        self.assertTrue(updated["dimensions_updating"])
         self.assertEqual(updated["auto_quad_points"], automatic)
         self.assertTrue(updated["dimensions_custom"])
         self.assertEqual(self.service.get_item(self.owner, item["id"])["dimensions_mm"], size)
-        self.service.queue_generation(self.owner, item["id"], updated["revision"])
         with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render) as renderer:
             self.service.process_one()
             self.assertEqual(renderer.call_args.kwargs["dimensions_mm"], size)
@@ -129,6 +130,175 @@ class BagImportServiceTest(unittest.TestCase):
         reset = self.service.update_item(self.owner, item["id"], ready["revision"], {"dimensions_mm": None, "bag_type": "红茶"})
         self.assertEqual(reset["dimensions_mm"], {"width": 52, "height": 110})
         self.assertFalse(reset["dimensions_custom"])
+
+    def test_dimension_save_reuses_standard_without_preparation_or_geometry_changes(self):
+        item = self.ready_batch()["items"][0]
+        old = self.service.asset_path(self.owner, item["id"], "standard").read_bytes()
+        updated = self.service.update_item(self.owner, item["id"], item["revision"],
+                                           {"dimensions_mm": {"width": 55, "height": 149.99}})
+        self.assertEqual(updated["status"], "queued")
+        with patch.object(self.service, "_prepare_editor", side_effect=AssertionError("must reuse standard")), \
+                patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render) as render:
+            self.service.process_one()
+        self.assertTrue(render.call_args.kwargs["already_prepared"])
+        self.assertFalse(render.call_args.kwargs["capture_geometry"])
+        ready = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(ready["status"], "ready", ready)
+        self.assertFalse(ready["dimensions_updating"])
+        self.assertFalse(ready["preview_stale"])
+        self.assertEqual(ready["auto_quad_points"], item["auto_quad_points"])
+        self.assertEqual(self.service.asset_path(self.owner, item["id"], "standard").read_bytes(), old)
+
+    def test_metadata_during_dimension_refresh_keeps_queue_and_does_not_allow_commit(self):
+        item = self.ready_batch()["items"][0]
+        updated = self.service.update_item(self.owner, item["id"], item["revision"],
+                                           {"dimensions_mm": {"width": 55, "height": 145}})
+        latest = self.service.update_item(self.owner, item["id"], updated["revision"], {"price": 20})
+        self.assertEqual(latest["status"], "queued")
+        with self.assertRaises(ValueError):
+            self.service.request_commit(self.owner, item["batch_id"], [{"id": item["id"], "revision": latest["revision"]}])
+
+    def test_old_dimension_render_cannot_replace_latest_size_or_images(self):
+        item = self.ready_batch()["items"][0]
+        updated = self.service.update_item(self.owner, item["id"], item["revision"],
+                                           {"dimensions_mm": {"width": 55, "height": 145}})
+        def delayed(**kwargs):
+            self.service.update_item(self.owner, item["id"], updated["revision"],
+                                     {"dimensions_mm": {"width": 55, "height": 140}})
+            return self.render(**kwargs)
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=delayed):
+            self.service.process_one()
+        latest = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(latest["dimensions_mm"], {"width": 55, "height": 140})
+        self.assertEqual(latest["main_url"], item["main_url"])
+        self.assertEqual(latest["status"], "queued")
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        ready = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(ready["dimensions_mm"], {"width": 55, "height": 140})
+        self.assertFalse(ready["preview_stale"])
+
+    def test_same_dimension_values_only_save_metadata_without_queuing(self):
+        item = self.ready_batch()["items"][0]
+        updated = self.service.update_item(self.owner, item["id"], item["revision"],
+                                           {"dimensions_mm": {"width": 55, "height": 150}})
+        self.assertEqual(updated["status"], "ready")
+        self.assertFalse(updated["preview_stale"])
+        self.assertFalse(updated["dimensions_updating"])
+
+    def test_unmatched_sj_cannot_bypass_rejection_by_changing_dimensions(self):
+        source = Path(self.folder.name) / "unknown.png"
+        Image.new("RGB", (100, 300), "red").save(source)
+        batch = self.service.create_batch(self.owner, uuid.uuid4().hex,
+            {"bag_type": "岩茶", "price": "18", "is_listed": True},
+            [{"path": source, "filename": "SJ999999998-不存在.png"}])
+        item = batch["items"][0]
+        self.assertEqual(item["status"], "failed")
+        with self.assertRaisesRegex(ValueError, "SJ编号"):
+            self.service.update_item(self.owner, item["id"], item["revision"],
+                                     {"dimensions_mm": {"width": 55, "height": 145}})
+        self.assertEqual(self.service.get_item(self.owner, item["id"])["status"], "failed")
+
+    def test_outdated_wide_standard_is_not_reused_for_size_refresh(self):
+        import json
+        item = self.ready_batch()["items"][0]
+        data = json.loads(self.db.query("SELECT data_json FROM bag_import_item WHERE id=%s", (item["id"],))[0]["data_json"])
+        data.update(bag_type="宽版", render_template_version="wide-65x130-v1")
+        data.pop("prepared_fingerprint", None)
+        with self.db.cursor() as cursor:
+            cursor.execute("UPDATE bag_import_item SET data_json=%s WHERE id=%s", (json.dumps(data), item["id"]))
+        updated = self.service.update_item(self.owner, item["id"], item["revision"],
+                                           {"dimensions_mm": {"width": 65, "height": 125}})
+        self.assertFalse(updated["dimensions_updating"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render) as render:
+            self.service.process_one()
+        self.assertTrue(render.call_args.kwargs["capture_geometry"])
+        self.assertFalse(render.call_args.kwargs["already_prepared"])
+
+    def test_metadata_edit_does_not_downgrade_explicit_full_regeneration(self):
+        import json
+        item = self.ready_batch()["items"][0]
+        data = json.loads(self.db.query("SELECT data_json FROM bag_import_item WHERE id=%s", (item["id"],))[0]["data_json"])
+        data.pop("auto_geometry", None)
+        with self.db.cursor() as cursor:
+            cursor.execute("UPDATE bag_import_item SET data_json=%s WHERE id=%s", (json.dumps(data), item["id"]))
+        self.service.queue_generation(self.owner, item["id"], item["revision"])
+        saved = self.service.update_item(self.owner, item["id"], item["revision"], {"price": 19})
+        self.assertEqual(saved["status"], "queued")
+        self.assertFalse(saved["dimensions_updating"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render) as render:
+            self.service.process_one()
+        self.assertTrue(render.call_args.kwargs["capture_geometry"])
+        self.assertEqual(self.service.get_item(self.owner, item["id"])["auto_quad_points"], item["auto_quad_points"])
+
+    def test_replaced_source_is_never_reused_by_dimension_refresh(self):
+        item = self.ready_batch()["items"][0]
+        source = Path(self.folder.name) / "replacement.png"
+        Image.new("RGB", (300, 500), "blue").save(source)
+        replaced = self.service.replace_source(self.owner, item["id"], item["revision"], source)
+        updated = self.service.update_item(self.owner, item["id"], replaced["revision"],
+                                           {"dimensions_mm": {"width": 55, "height": 145}})
+        self.assertEqual(updated["status"], "queued")
+        self.assertFalse(updated["dimensions_updating"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render) as render:
+            self.service.process_one()
+        self.assertFalse(render.call_args.kwargs["already_prepared"])
+        self.assertTrue(render.call_args.kwargs["capture_geometry"])
+
+    def test_geometry_and_size_save_queues_full_processing_not_stale_standard(self):
+        item = self.ready_batch()["items"][0]
+        quad = [{"x": .1, "y": .1}, {"x": .9, "y": .1}, {"x": .9, "y": .9}, {"x": .1, "y": .9}]
+        updated = self.service.update_item(self.owner, item["id"], item["revision"],
+            {"quad_points": quad, "dimensions_mm": {"width": 55, "height": 145}})
+        self.assertEqual(updated["status"], "queued")
+        self.assertFalse(updated["dimensions_updating"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render) as render, \
+                patch.object(self.service, "_prepare_editor", wraps=self.service._prepare_editor) as prepare:
+            self.service.process_one()
+        prepare.assert_called_once()
+        with Image.open(render.call_args.kwargs["image_path"]) as image:
+            self.assertEqual(image.size, (550, 1500))
+
+    def test_failed_dimension_refresh_preserves_old_files_and_retries_without_redetection(self):
+        item = self.ready_batch()["items"][0]
+        updated = self.service.update_item(self.owner, item["id"], item["revision"],
+                                           {"dimensions_mm": {"width": 55, "height": 145}})
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=ValueError("尺寸标注更新测试失败")):
+            self.service.process_one()
+        failed = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["main_url"], item["main_url"])
+        self.assertTrue(failed["preview_stale"])
+        self.service.queue_generation(self.owner, item["id"], updated["revision"])
+        with patch.object(self.service, "_prepare_editor", side_effect=AssertionError("must reuse standard")), \
+                patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        self.assertEqual(self.service.get_item(self.owner, item["id"])["status"], "ready")
+
+    def test_legacy_current_standard_can_be_reused_but_stale_geometry_cannot(self):
+        import json
+        item = self.ready_batch()["items"][0]
+        data = json.loads(self.db.query("SELECT data_json FROM bag_import_item WHERE id=%s", (item["id"],))[0]["data_json"])
+        data.pop("prepared_fingerprint", None)
+        data.pop("prepared_layout_dimensions_mm", None)
+        with self.db.cursor() as cursor:
+            cursor.execute("UPDATE bag_import_item SET data_json=%s WHERE id=%s", (json.dumps(data), item["id"]))
+        updated = self.service.update_item(self.owner, item["id"], item["revision"],
+                                           {"dimensions_mm": {"width": 55, "height": 145}})
+        with patch.object(self.service, "_prepare_editor", side_effect=AssertionError("must reuse legacy standard")), \
+                patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render):
+            self.service.process_one()
+        ready = self.service.get_item(self.owner, item["id"])
+        self.assertEqual(ready["status"], "ready", ready)
+        rotated = self.service.update_item(self.owner, item["id"], ready["revision"], {"rotation": 90})
+        queued = self.service.update_item(self.owner, item["id"], rotated["revision"],
+                                          {"dimensions_mm": {"width": 55, "height": 140}})
+        self.assertEqual(queued["status"], "queued")
+        self.assertFalse(queued["dimensions_updating"])
+        with patch.object(self.service.workflow, "_generate_preview_assets", side_effect=self.render), \
+                patch.object(self.service, "_prepare_editor", wraps=self.service._prepare_editor) as prepare:
+            self.service.process_one()
+        prepare.assert_called_once()
 
     def test_wide_template_upgrade_blocks_old_previews_until_explicit_generation(self):
         import json

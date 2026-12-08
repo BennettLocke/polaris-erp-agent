@@ -221,10 +221,9 @@ class BagDimensionRendererTest(unittest.TestCase):
                     scene = original["main_scene"]
                     right = renderer.CONFIG["main_right"]
                     self.assert_contained(right, original["main_right"])
-                    for x, y in rotated_points(right):
-                        self.assertTrue(scene["x"] - 0.001 <= x <= scene["x"] + scene["w"] + 0.001)
-                        self.assertTrue(scene["y"] - 0.001 <= y <= scene["y"] + scene["h"] + 0.001)
-                        self.assertGreater(y, original.get("main_text", {}).get("category_y", 236) + 12)
+                    expected = renderer.inset_box(original["main_right"], *renderer.contained_size(
+                        original["main_right"]["w"], original["main_right"]["h"], ratio))
+                    self.assertEqual(right, expected)
 
     def test_custom_detail_images_clips_and_containment(self):
         for template in ("rock-tea", "black-tea"):

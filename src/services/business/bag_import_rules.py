@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+import hashlib
+import json
 import re
 import warnings
 import uuid
@@ -18,6 +20,19 @@ RENDER_FIELDS = {"title", "bag_type", "rotation", "crop", "quad_points"}
 MAX_WORKING_EDGE = 6000
 MAX_WORKING_PIXELS = 16_000_000
 WIDE_TEMPLATE_VERSION = "wide-65x130-v4-square"
+
+
+def prepared_fingerprint(data):
+    source = {key: data.get(key) for key in ("source_path", "bag_type", "rotation", "crop", "quad_points")}
+    return hashlib.sha256(json.dumps(source, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def remember_prepared(row, data):
+    # A current legacy preview proves its standard belongs to the current source.
+    if (not data.get("prepared_fingerprint") and data.get("standard_path")
+            and row["generated_revision"] == row["revision"] and not outdated_wide_preview(data)):
+        data["prepared_fingerprint"] = prepared_fingerprint(data)
+        data["prepared_layout_dimensions_mm"] = data.get("dimensions_mm")
 
 
 def outdated_wide_preview(item):

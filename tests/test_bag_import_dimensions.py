@@ -60,7 +60,7 @@ class BagImportDimensionsTest(unittest.TestCase):
                 rules.edit_item(item, {"dimensions_mm": size})
             self.assertNotIn("dimensions_mm", item)
 
-    def test_workflow_passes_custom_size_to_detection_and_render_but_legacy_omits_flags(self):
+    def test_workflow_passes_custom_size_only_to_labels_not_detection_or_layout(self):
         processor = workflow.BagUploadWorkflow()
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -81,12 +81,13 @@ class BagImportDimensionsTest(unittest.TestCase):
                         publish_preview=False, dimensions_mm=custom)
                     try:
                         prepare, render = commands
-                        self.assertEqual(prepare[prepare.index("--target-width") + 1], "655" if custom else "550")
-                        self.assertEqual(prepare[prepare.index("--target-height") + 1], "1600" if custom else "1500")
-                        self.assertEqual("--width-mm" in render, custom is not None)
+                        self.assertEqual(prepare[prepare.index("--target-width") + 1], "550")
+                        self.assertEqual(prepare[prepare.index("--target-height") + 1], "1500")
+                        self.assertNotIn("--width-mm", render)
+                        self.assertEqual("--label-width-mm" in render, custom is not None)
                         if custom:
-                            self.assertEqual(render[render.index("--width-mm") + 1], "65.5")
-                            self.assertEqual(float(render[render.index("--height-mm") + 1]), 160)
+                            self.assertEqual(render[render.index("--label-width-mm") + 1], "65.5")
+                            self.assertEqual(float(render[render.index("--label-height-mm") + 1]), 160)
                     finally:
                         processor._cleanup_generated_assets(assets)
 

@@ -138,7 +138,7 @@ TEMPLATE_CONFIGS = {
 CONFIG = TEMPLATE_CONFIGS["rock-tea"].copy()
 
 
-def apply_template(template_name, dimensions=None):
+def apply_template(template_name, dimensions=None, *, label_dimensions=None):
     global CONFIG, RATIO_H_OVER_W
     key = normalize_template_name(template_name)
     resolved = resolve_bag_dimensions(key, dimensions)
@@ -147,6 +147,9 @@ def apply_template(template_name, dimensions=None):
     if resolved != resolve_bag_dimensions(key):
         config = custom_dimension_config(config, resolved, ratio)
         ratio = resolved["height"] / resolved["width"]
+    if label_dimensions is not None:
+        config = dimension_label_config(config, resolve_bag_dimensions(key, label_dimensions))
+        config["_custom_labels"] = True
     CONFIG, RATIO_H_OVER_W = config, ratio
     return key
 
@@ -164,32 +167,28 @@ def inset_box(box, width, height):
                 w=width, h=height)
 
 
+def dimension_label_config(config, dimensions):
+    config["width_label"] = f"{dimensions['width']:.2f}".rstrip("0").rstrip(".") + "MM"
+    config["height_label"] = f"{dimensions['height']:.2f}".rstrip("0").rstrip(".") + "MM"
+    config["spec"] = config["width_label"] + "x" + config["height_label"]
+    if "main_spec" in config and not config["main_spec"].get("fit_text"):
+        spec = config["main_spec"]
+        width = max(spec["w"], text_width("规格：" + config["spec"], spec["size"]) + 22)
+        config["main_spec"] = dict(spec, w=width, text_x=spec["x"] + width / 2)
+    return config
+
+
 def custom_dimension_config(config, dimensions, default_ratio):
     ratio = dimensions["height"] / dimensions["width"]
     config["_custom_dimensions"] = dimensions
     config["target_width"], config["target_height"] = bag_target_size(dimensions)
-    config["width_label"] = f"{dimensions['width']:.2f}".rstrip("0").rstrip(".") + "MM"
-    config["height_label"] = f"{dimensions['height']:.2f}".rstrip("0").rstrip(".") + "MM"
-    config["spec"] = config["width_label"] + "x" + config["height_label"]
+    config = dimension_label_config(config, dimensions)
     left = config["main_left"]
     config["main_left"] = inset_box(left, *contained_size(left["w"], left["h"], ratio))
 
-    # Overscan scenes retain their intentional crop; other templates keep the
-    # custom-sized product fully inside its original scene.
+    # The right product is a deliberate close-up; never shrink it into full view.
     right = config["main_right"]
     right = inset_box(right, *contained_size(right["w"], right["h"], ratio))
-    if not config.get("main_overscan"):
-        angle = math.radians(right["angle"])
-        c, s = math.cos(angle), math.sin(angle)
-        center_x = right["x"] + (c * right["w"] - s * right["h"]) / 2
-        center_y = right["y"] + (s * right["w"] + c * right["h"]) / 2
-        scene = config["main_scene"]
-        top = max(scene["y"], config.get("main_text", {}).get("category_y", 236) + 20)
-        available_w = 2 * min(center_x - scene["x"], scene["x"] + scene["w"] - center_x)
-        available_h = 2 * min(center_y - top, scene["y"] + scene["h"] - center_y)
-        scale = min(1, available_w / (abs(c) * right["w"] + abs(s) * right["h"]),
-                    available_h / (abs(s) * right["w"] + abs(c) * right["h"]))
-        right = inset_box(right, right["w"] * scale, right["h"] * scale)
     config["main_right"] = right
 
     top_w, top_h = contained_size(350, 350 * default_ratio, ratio)
@@ -206,10 +205,6 @@ def custom_dimension_config(config, dimensions, default_ratio):
         box = dict(box, h=box.get("h", box["w"] * default_ratio))
         config[name] = inset_box(box, *contained_size(box["w"], box["h"], ratio))
 
-    if "main_spec" in config and not config["main_spec"].get("fit_text"):
-        spec = config["main_spec"]
-        width = max(spec["w"], text_width("规格：" + config["spec"], spec["size"]) + 22)
-        config["main_spec"] = dict(spec, w=width, text_x=spec["x"] + width / 2)
     return config
 
 
@@ -472,7 +467,7 @@ def detail_svg(image_href, code, title):
     category = CONFIG["category"]
     spec_text = f"规格：{CONFIG['spec']}"
     spec_x, spec_y, spec_w, spec_text_x, spec_size = detail_spec_layout(category, spec_text)
-    if CONFIG.get("_custom_dimensions"):
+    if CONFIG.get("_custom_dimensions") or CONFIG.get("_custom_labels"):
         spec_w = max(spec_w, text_width(spec_text, spec_size) + 30)
         spec_text_x = spec_x + spec_w / 2
     detail_spec = CONFIG.get("detail_spec", {})
@@ -624,12 +619,17 @@ def main():
     parser.add_argument("--keep-svg", action="store_true", help="同时保留中间 SVG，便于检查")
     parser.add_argument("--width-mm", type=float, help="泡袋实际宽度（毫米），须同时提供 --height-mm")
     parser.add_argument("--height-mm", type=float, help="泡袋实际高度（毫米），须同时提供 --width-mm")
+    parser.add_argument("--label-width-mm", type=float, help="仅更新规格标注宽度，不修改图片比例")
+    parser.add_argument("--label-height-mm", type=float, help="仅更新规格标注高度，不修改图片比例")
     args = parser.parse_args()
     if (args.width_mm is None) != (args.height_mm is None):
         parser.error("--width-mm 和 --height-mm 必须同时提供")
+    if (args.label_width_mm is None) != (args.label_height_mm is None):
+        parser.error("--label-width-mm 和 --label-height-mm 必须同时提供")
     dimensions = None if args.width_mm is None else {"width": args.width_mm, "height": args.height_mm}
+    labels = None if args.label_width_mm is None else {"width": args.label_width_mm, "height": args.label_height_mm}
     try:
-        template_key = apply_template(args.template, dimensions)
+        template_key = apply_template(args.template, dimensions, label_dimensions=labels)
     except ValueError as error:
         parser.error(str(error))
 

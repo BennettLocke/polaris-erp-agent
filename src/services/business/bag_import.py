@@ -13,7 +13,7 @@ from scripts.bag_template.bag_dimensions import bag_target_size, resolve_bag_dim
 
 from src.utils import get_logger
 from src.skills.bag_upload.workflow import BAG_TYPES
-from .bag_import_rules import create_editor_preview, make_auto_geometry, outdated_wide_preview, safe_file, transform_source, validate_source, MAX_WORKING_PIXELS, WIDE_TEMPLATE_VERSION
+from .bag_import_rules import create_editor_preview, make_auto_geometry, outdated_wide_preview, prepared_fingerprint, safe_file, transform_source, validate_source, MAX_WORKING_PIXELS, WIDE_TEMPLATE_VERSION
 from .bag_import_store import BagImportStore, dumps, number_lock, product_fingerprint
 
 logger = get_logger("sjagent.bag_import")
@@ -95,7 +95,8 @@ class BagImportService(BagImportStore):
                     self._render(row)
             except Exception as error:
                 logger.exception("泡袋任务失败 task=%s stage=%s", row["id"], status)
-                message = str(error) if isinstance(error, ValueError) else "处理失败或中断，请重试当前任务"
+                fallback = "尺寸标注更新失败，请重试当前任务" if json.loads(row["data_json"]).get("render_reason") == "dimensions" else "处理失败或中断，请重试当前任务"
+                message = str(error) if isinstance(error, ValueError) else fallback
                 with self.db.transaction() as cursor:
                     latest = self._row(cursor, row["owner_id"], row["id"], lock=True)
                     if latest["worker_token"] == token and latest["status"] != "committed":
@@ -138,14 +139,22 @@ class BagImportService(BagImportStore):
         token = row["worker_token"]
         relative_dir = f"{row['batch_id']}/{row['id']}/render-{row['revision']}-{token}"
         folder = safe_file(self.root, relative_dir)
+        reusable = bool(data.get("render_reason") == "dimensions" and data.get("standard_path")
+                        and data.get("prepared_fingerprint") == prepared_fingerprint(data)
+                        and not outdated_wide_preview(data))
+        cached = safe_file(self.root, data["standard_path"]) if reusable else None
+        if reusable and not cached.is_file():
+            raise ValueError("已校准标准图已失效，请点击重新生成恢复")
         folder.mkdir(parents=True, exist_ok=True)
-        editor = self._prepare_editor(row)
-        transformed = folder / "input.png"
-        dimensions = resolve_bag_dimensions(data["bag_type"], data.get("dimensions_mm"))
         manual = bool(data.get("crop") or data.get("quad_points"))
-        transform_source(editor, transformed, rotation=data.get("rotation", 0), crop=data.get("crop"),
-                         quad_points=data.get("quad_points"),
-                         target=bag_target_size(dimensions) if manual else None)
+        if reusable:
+            transformed = cached
+        else:
+            editor = self._prepare_editor(row)
+            transformed = folder / "input.png"
+            transform_source(editor, transformed, rotation=data.get("rotation", 0), crop=data.get("crop"),
+                             quad_points=data.get("quad_points"),
+                             target=bag_target_size(resolve_bag_dimensions(data["bag_type"])) if manual else None)
         with self.db.cursor() as cursor:
             cursor.execute("UPDATE bag_import_item SET status='generating' WHERE id=%s AND worker_token=%s AND revision=%s", (row["id"], token, row["revision"]))
             if not cursor.rowcount:
@@ -155,12 +164,15 @@ class BagImportService(BagImportStore):
         keep = False
         try:
             assets = self.workflow._generate_preview_assets(image_path=str(transformed), code=row["code"],
-                title=data["title"], bag_type=data["bag_type"], already_prepared=manual, publish_preview=False,
-                capture_geometry=not manual, dimensions_mm=data.get("dimensions_mm"))
-            generated = {}
+                title=data["title"], bag_type=data["bag_type"], already_prepared=reusable or manual, publish_preview=False,
+                capture_geometry=not reusable and not manual, dimensions_mm=data.get("dimensions_mm"),
+                layout_dimensions_mm=data.get("prepared_layout_dimensions_mm") if reusable else None)
+            generated = {"prepared_fingerprint": prepared_fingerprint(data),
+                         "prepared_layout_dimensions_mm": data.get("prepared_layout_dimensions_mm") if reusable else None,
+                         "render_reason": None}
             if data["bag_type"] == "宽版":
                 generated["render_template_version"] = WIDE_TEMPLATE_VERSION
-            if not manual:
+            if not reusable and not manual:
                 with Image.open(transformed) as image:
                     generated["auto_geometry"] = make_auto_geometry(data, assets.get("auto_geometry"), image.size)
             for kind in ("standard", "main", "detail"):
