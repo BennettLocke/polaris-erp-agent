@@ -57,6 +57,18 @@ class BagImageExportApiTest(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
         self.manager.start.assert_not_called()
 
+    def test_batch_routes_are_guarded_and_use_server_owner(self):
+        for path in ('preview', 'jobs'):
+            with patch.object(http_api, '_current_web_user', return_value=None):
+                self.assertEqual(self.client.post('/api/product/bag-image-export/batch/' + path, json={}, headers={'X-SJ-Client': 'miniapp'}).status_code, 401)
+        response = self.client.post('/api/product/bag-image-export/batch/preview', json={'product_ids': [12, 13]})
+        self.assertEqual(response.status_code, 200)
+        self.service.preview.assert_called_once_with([12, 13])
+        response = self.client.post('/api/product/bag-image-export/batch/jobs', json={'product_ids': [12, 13], 'manifest_token': 'token', 'request_id': 'request-123'})
+        self.assertEqual(response.status_code, 200)
+        self.manager.start.assert_called_once_with(88, [12, 13], 'token', 'request-123')
+        self.assertEqual(self.client.post('/api/product/bag-image-export/batch/preview', json={'product_ids': [12], 'urls': ['http://localhost']}).status_code, 400)
+
     def test_archive_is_private_and_only_completed_jobs_download(self):
         from src.services.business.bag_image_export_jobs import BagImageDownload
         job_id = "bix-" + "a" * 32

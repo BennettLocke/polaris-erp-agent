@@ -53,6 +53,22 @@ def register_bag_image_export_routes(app):
             raise ValueError("导出任务标识无效，每次最多查询50项")
         return {"list": get_bag_image_export_job_manager().list_snapshots(actor, ids)}
 
+    @app.post("/api/product/bag-image-export/batch/preview")
+    @guarded
+    def bag_image_batch_preview(actor):
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) != {'product_ids'} or not isinstance(data['product_ids'], list):
+            raise ValueError("请选择泡袋商品")
+        return BagImageExportService().preview(data['product_ids'])
+
+    @app.post("/api/product/bag-image-export/batch/jobs")
+    @guarded
+    def bag_image_batch_start(actor):
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) != {'product_ids', 'manifest_token', 'request_id'} or not isinstance(data['product_ids'], list):
+            raise ValueError("批量导出参数无效")
+        return get_bag_image_export_job_manager().start(actor, data['product_ids'], data['manifest_token'], data['request_id'])
+
     @app.get("/api/product/bag-image-export/jobs/<job_id>/download")
     @guarded
     def bag_image_export_download(actor, job_id):

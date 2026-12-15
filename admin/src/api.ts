@@ -546,6 +546,10 @@ export const api = {
     request<ProductItem>(`/api/product/${id}`, withRequestOptions(undefined, options)),
   bagImageExportPreview: (skuId: number) =>
     request<BagImageExportPreview>(`/api/product/${skuId}/bag-image-export/preview`),
+  bagImageExportBatchPreview: (product_ids: number[]) =>
+    request<{ products: BagImageExportPreview[]; manifest_token: string; image_count: number; title: string }>("/api/product/bag-image-export/batch/preview", { method: "POST", body: JSON.stringify({ product_ids }) }),
+  startBagImageExportBatch: (payload: { product_ids: number[]; manifest_token: string; request_id: string }) =>
+    request<TaobaoDetailExportJob>("/api/product/bag-image-export/batch/jobs", { method: "POST", body: JSON.stringify(payload) }),
   startBagImageExport: (skuId: number, payload: { manifest_token: string; request_id: string }) =>
     request<TaobaoDetailExportJob>(`/api/product/${skuId}/bag-image-export/jobs`, { method: "POST", body: JSON.stringify(payload) }),
   bagImageExportJobs: (ids: string[]) =>

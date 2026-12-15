@@ -31,8 +31,10 @@ const preview = {product_id:12, spu_id:12, title:'大红袍宽版泡袋', manife
         const json=data=>route.fulfill({json:{code:0,data}});
         if(url.pathname.includes('taobao-detail-export')) throw new Error('Bag export must not call giftbox APIs');
         if(url.pathname==='/api/web-auth/me') return json({user:{id:1,username:'qa',role:'admin',is_admin:1,is_active:1,permissions:[]}});
-        if(url.pathname==='/api/product/list') return json({list:[product('bubble_bag',12,'大红袍宽版泡袋'),product('gift_box',13,'喜悦半斤礼盒')],total:2,page:1,page_size:30});
+        if(url.pathname==='/api/product/list') return json({list:[product('bubble_bag',12,'大红袍宽版泡袋'),product('gift_box',13,'喜悦半斤礼盒'),product('bag',14,'水仙泡袋')],total:3,page:1,page_size:30});
         if(url.pathname==='/api/product/categories') return json({list:[],total:0});
+        if(url.pathname==='/api/product/bag-image-export/batch/preview') return json({products:req.postDataJSON().product_ids.map(id=>({...preview,product_id:id,spu_id:id})),manifest_token:'batch',image_count:8,title:'泡袋批量导出（2款）'});
+        if(url.pathname==='/api/product/bag-image-export/batch/jobs') {assert.deepEqual(req.postDataJSON().product_ids,[12,14]);return json(job());}
         if(url.pathname.endsWith('/bag-image-export/preview')) return json(preview);
         if(url.pathname==='/api/product/12/bag-image-export/jobs' && method==='POST') {
           starts++; assert.equal(req.postDataJSON().manifest_token,'manifest');return json(job());
@@ -71,6 +73,18 @@ const preview = {product_id:12, spu_id:12, title:'大红袍宽版泡袋', manife
       await page.getByRole('menuitem',{name:'导出淘宝详情页',exact:true}).click();
       const giftDialog=page.getByRole('dialog',{name:'导出淘宝资料',exact:true});
       await giftDialog.waitFor();assert.equal(await giftDialog.locator('input[type=file]').count(),1);
+      await giftDialog.getByRole('button',{name:'取消',exact:true}).click();
+      await page.keyboard.press('Escape');
+      await page.getByRole('button',{name:'批量导出泡袋',exact:true}).click();
+      const batchDialog=page.getByRole('dialog',{name:'批量导出泡袋',exact:true});
+      assert.equal(await batchDialog.getByRole('checkbox').count(),3);
+      await batchDialog.getByText('全选',{exact:true}).click();
+      await batchDialog.getByText('已选 2/20 款 · 8 张原图 · 1 个 ZIP',{exact:true}).waitFor();
+      const squares=await batchDialog.getByRole('checkbox').evaluateAll(nodes=>nodes.map(n=>({w:n.getBoundingClientRect().width,h:n.getBoundingClientRect().height})));
+      assert.ok(squares.every(s=>Math.abs(s.w-s.h)<1));
+      await page.screenshot({path:path.join(output,`batch-${width}.png`)});
+      await batchDialog.getByRole('button',{name:'开始导出',exact:true}).click();
+      await batchDialog.waitFor({state:'hidden'});
       assert.equal(calls.some(c=>c[1].includes('taobao-detail-export')),false);
       assert.deepEqual(errors,[]);
       await context.close();

@@ -6,6 +6,9 @@
   overflow: hidden;
 }
 .bag-image-export-body { min-height: 0; overflow: auto; }
+.bag-batch-row { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--sj-border); }
+.bag-batch-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bag-batch-row > small { flex-shrink: 0; color: var(--sj-muted); }
 .bag-image-export-group { padding: 12px 0; border-top: 1px solid var(--sj-border); }
 .bag-image-export-group h3 { display: flex; justify-content: space-between; margin: 0 0 10px; font-size: 14px; }
 .bag-image-export-group h3 span { font-weight: 400; color: var(--sj-muted); }

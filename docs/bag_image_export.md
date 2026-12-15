@@ -26,7 +26,9 @@ than producing an incomplete successful archive.
 
 Only configured OSS/CDN storage hosts can be read. Private addresses, credentials,
 nonstandard ports, redirects and non-image responses are rejected. PNG, JPEG,
-WebP and GIF bytes are validated and stored unchanged, without re-encoding.
+WebP and GIF sources are validated before packaging.
+Main/color bytes remain unchanged. Each detail image is cut horizontally into
+two lossless PNGs, in top-to-bottom order; no resizing or stored-product edits.
 Archives contain image files only, grouped as main / color / detail. No HTML,
 text, source code, regenerations or product writes are performed.
 
@@ -35,6 +37,12 @@ eight active jobs. Terminal jobs expire after 30 minutes, with periodic cleanup,
 at most 20 retained terminal jobs and a 1GB archive budget. Downloads open their
 file under the ownership lock, so expiry cannot invalidate an active stream.
 Server restarts invalidate jobs; browser history then marks them expired.
+
+Batch preview/start use `POST /api/product/bag-image-export/batch/preview` and
+`POST /api/product/bag-image-export/batch/jobs` with `product_ids` (1-20 products).
+Start also requires the preview manifest and request ID. Each SPU is selected
+once; the final archive contains one title-and-SPU folder per product, no nested
+ZIPs. Any failure discards the incomplete batch. Batch output is capped at 500MB.
 
 The browser uses account-scoped localStorage and independent batch polling. The
 existing task window is shared only as a view. Completed jobs require an explicit

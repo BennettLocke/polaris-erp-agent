@@ -53,6 +53,9 @@ class BagImageJob:
         result = {key: getattr(self, key) for key in ("job_id", "product_id", "status", "progress", "message",
                   "filename", "error", "created_at", "updated_at", "completed_at")}
         result.update(steps=steps, include_main_image=True)
+        if isinstance(self.product_id, list):
+            result['product_ids'] = self.product_id
+            result['product_id'] = self.product_id[0]
         if self.status == "completed":
             result["download_url"] = f"/api/product/bag-image-export/jobs/{self.job_id}/download"
         return result
@@ -102,7 +105,8 @@ class BagImageExportJobManager:
             raise ValueError("缺少有效的导出请求标识")
         if not isinstance(manifest_token, str) or not manifest_token:
             raise ValueError("请先打开泡袋图片预览再导出")
-        owner, product_id = int(owner), int(product_id)
+        owner = int(owner)
+        product_id = list(product_id) if isinstance(product_id, list) else int(product_id)
         self._cleanup()
         with self._lock:
             for existing in self._jobs.values():

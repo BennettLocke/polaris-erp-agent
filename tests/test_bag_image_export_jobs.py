@@ -57,6 +57,16 @@ class BagImageExportJobsTest(unittest.TestCase):
             self.manager.start(7, 12, "wrong", "request_0003")
         self.service.export_zip.assert_not_called()
 
+    def test_batch_jobs_share_one_archive_and_request_identity(self):
+        first = self.manager.start(7, [12, 13], 'manifest', 'request_batch')
+        self.ready(first['job_id'])
+        self.assertEqual(first['product_id'], 12)
+        self.assertEqual(first['product_ids'], [12, 13])
+        self.assertEqual(self.manager.start(7, [12, 13], 'manifest', 'request_batch')['job_id'], first['job_id'])
+        self.assertEqual(self.service.export_zip.call_args.args[0], [12, 13])
+        with self.assertRaises(ValueError):
+            self.manager.start(7, [12, 14], 'manifest', 'request_batch')
+
     def test_failure_is_visible_and_never_downloadable(self):
         self.service.export_zip.side_effect = ValueError("详情图第1张下载失败")
         job = self.manager.start(7, 12, "manifest", "request_0004")

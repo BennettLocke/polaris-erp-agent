@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import socket
+import shutil
 from urllib.parse import urlsplit
 import warnings
 import zipfile
@@ -116,6 +117,16 @@ class BagImageExportService:
         self.fetch_image = image_fetcher or download_saved_image
 
     def preview(self, product_id):
+        if isinstance(product_id, list):
+            if not 1 <= len(product_id) <= 20 or any(type(value) is not int or value <= 0 for value in product_id):
+                raise ValueError("每批请选择1至20款泡袋")
+            products = [self.preview(value) for value in dict.fromkeys(product_id)]
+            if len({item['spu_id'] for item in products}) != len(products):
+                raise ValueError("同款泡袋请勿重复选择不同颜色")
+            result = {"products": products, "title": f"泡袋批量导出（{len(products)}款）",
+                      "image_count": sum(item['image_count'] for item in products)}
+            result['manifest_token'] = hashlib.sha256(json.dumps(result, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            return result
         product = self.products.info(int(product_id))
         if not product:
             raise LookupError("商品不存在或已删除")
@@ -174,6 +185,8 @@ class BagImageExportService:
         return result
 
     def export_zip(self, product_id, directory, *, manifest_token=None, progress_callback=None):
+        if isinstance(product_id, list):
+            return self.export_batch(product_id, directory, manifest_token=manifest_token, progress_callback=progress_callback)
         manifest = self.preview(product_id)
         if manifest_token is not None and manifest_token != manifest["manifest_token"]:
             raise ValueError("商品图片已变更，请重新打开导出窗口核对")
@@ -191,11 +204,24 @@ class BagImageExportService:
                             suffix = image_extension(data)
                         except Exception as error:
                             raise ValueError(f"{label}下载失败或图片损坏，请检查商品图片后重试") from error
-                        total_bytes += len(data)
-                        if total_bytes > MAX_EXPORT_BYTES:
-                            raise ValueError("导出图片总量超过200MB，请先整理商品图片")
                         stem = _safe_name(image["name"], group["label"])
-                        archive.writestr(f"{group['label']}/{index:02d}-{stem}{suffix}", data)
+                        if group['key'] == 'detail':
+                            with Image.open(io.BytesIO(data)) as original:
+                                if original.height < 2:
+                                    raise ValueError("详情图高度不足，无法切成两张")
+                                middle = original.height // 2
+                                for part, (top, bottom) in enumerate(((0, middle), (middle, original.height)), 1):
+                                    output = io.BytesIO()
+                                    original.crop((0, top, original.width, bottom)).save(output, 'PNG')
+                                    total_bytes += output.tell()
+                                    if total_bytes > MAX_EXPORT_BYTES:
+                                        raise ValueError("导出图片总量超过200MB，请分批导出")
+                                    archive.writestr(f"详情图/{index:02d}-{part}-{stem}.png", output.getvalue())
+                        else:
+                            total_bytes += len(data)
+                            if total_bytes > MAX_EXPORT_BYTES:
+                                raise ValueError("导出图片总量超过200MB，请分批导出")
+                            archive.writestr(f"{group['label']}/{index:02d}-{stem}{suffix}", data)
                         completed += 1
                         if progress_callback:
                             progress_callback("images", 10 + int(75 * completed / manifest["image_count"]),
@@ -208,3 +234,38 @@ class BagImageExportService:
             target.unlink(missing_ok=True)
             raise
         return BagImageExportResult(_safe_name(manifest["title"], "泡袋") + "-泡袋图片.zip", target)
+
+    def export_batch(self, ids, directory, *, manifest_token=None, progress_callback=None):
+        manifest = self.preview(ids)
+        if manifest_token != manifest['manifest_token']:
+            raise ValueError("商品图片已变更，请重新核对")
+        directory = Path(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        target, partial = directory / 'images.zip', directory / 'images.partial'
+        total = 0
+        try:
+            with zipfile.ZipFile(partial, 'w', compression=zipfile.ZIP_STORED) as merged:
+                for index, product in enumerate(manifest['products'], 1):
+                    folder = directory / f'product-{index}'
+                    try:
+                        result = self.export_zip(product['product_id'], folder, manifest_token=product['manifest_token'])
+                        prefix = f"{_safe_name(product['title'], '泡袋')}-SPU{product['spu_id']}"
+                        with zipfile.ZipFile(result.path) as source:
+                            for entry in source.infolist():
+                                total += entry.file_size
+                                if total > 500 * 1024 * 1024:
+                                    raise ValueError("批量导出图片超过500MB，请分批导出")
+                                with source.open(entry) as incoming, merged.open(prefix + '/' + entry.filename, 'w') as outgoing:
+                                    shutil.copyfileobj(incoming, outgoing, 256 * 1024)
+                    except Exception as error:
+                        raise ValueError(f"{product['title']}：{error}") from error
+                    finally:
+                        shutil.rmtree(folder, ignore_errors=True)
+                    if progress_callback:
+                        progress_callback('images', 10 + int(80 * index / len(manifest['products'])), f"已完成 {index}/{len(manifest['products'])} 款泡袋")
+            partial.replace(target)
+        except Exception:
+            partial.unlink(missing_ok=True)
+            target.unlink(missing_ok=True)
+            raise
+        return BagImageExportResult('泡袋批量图片.zip', target)

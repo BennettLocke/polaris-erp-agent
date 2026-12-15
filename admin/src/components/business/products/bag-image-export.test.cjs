@@ -63,3 +63,17 @@ test('protected giftbox functions remain byte-for-byte identical to HEAD', () =>
     assert.deepEqual(snippets(current),snippets(baseline));
   }
 });
+
+test('batch bag contract sends selected IDs and stable request data to independent endpoints', async () => {
+  const calls = [];
+  const { api } = load(path.join(__dirname, '../../../api.ts'), { fetch: async (url, init) => {
+    calls.push({ url, init });
+    return { ok: true, status: 200, json: async () => ({ code: 0, data: {} }) };
+  } });
+  await api.bagImageExportBatchPreview([12, 13]);
+  await api.startBagImageExportBatch({ product_ids: [12, 13], manifest_token: 'batch-token', request_id: 'uuid' });
+  assert.deepEqual(calls.map(call => call.url), ['/api/product/bag-image-export/batch/preview', '/api/product/bag-image-export/batch/jobs']);
+  assert.ok(calls.every(call => call.init.method === 'POST'));
+  assert.deepEqual(JSON.parse(calls[0].init.body), { product_ids: [12, 13] });
+  assert.deepEqual(JSON.parse(calls[1].init.body), { product_ids: [12, 13], manifest_token: 'batch-token', request_id: 'uuid' });
+});

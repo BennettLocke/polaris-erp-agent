@@ -87,6 +87,7 @@ import { isProductModelConfigValid, ProductModelEditor, reconcileProductModelCon
 import { queueStagedModelUploads, releaseStagedModelUploads } from "./product-model-staging";
 import { BagImportDialog } from "./bag-import-dialog";
 import { BagImageExportDialog } from "./bag-image-export-dialog";
+import { BagImageExportBatchDialog } from "./bag-image-export-batch-dialog";
 import { isBagImageProduct } from "./bag-image-export-helpers";
 import { useBagImageExport } from "./use-bag-image-export";
 import type { BagImageExportTask } from "./bag-image-export-types";
@@ -1970,6 +1971,7 @@ function ProductToolbar({
   onReset,
   onCreate,
   onAddBag,
+  onBatchBagExport,
   onBagTasks
 }: {
   keyword: string;
@@ -1983,6 +1985,7 @@ function ProductToolbar({
   onReset: () => void;
   onCreate: () => void;
   onAddBag: () => void;
+  onBatchBagExport: () => void;
   onBagTasks: () => void;
 }) {
   return (
@@ -2012,6 +2015,7 @@ function ProductToolbar({
           新增商品
         </Button>
         <Button type="button" variant="outline" onClick={onAddBag}><ImagePlus data-icon="inline-start" />添加泡袋</Button>
+        <Button type="button" variant="outline" disabled={loading} onClick={onBatchBagExport}><Download data-icon="inline-start" />批量导出泡袋</Button>
         <Button type="button" variant="outline" onClick={onBagTasks}><RefreshCw data-icon="inline-start" />泡袋任务</Button>
       </form>
     </div>
@@ -2907,6 +2911,7 @@ export function ProductsPage() {
   const [confirmAction, setConfirmAction] = useState<ProductConfirmAction | null>(null);
   const [taobaoExportProduct, setTaobaoExportProduct] = useState<ProductItem | null>(null);
   const [bagExportProduct, setBagExportProduct] = useState<ProductItem | null>(null);
+  const [batchBagProducts, setBatchBagProducts] = useState<{ id: number; title: string }[] | null>(null);
   const bagImageExport = useBagImageExport();
   const [taobaoExportTasks, setTaobaoExportTasks] = useState<TaobaoExportTask[]>(() => loadTaobaoExportTasks());
   const [taobaoTaskPanelOpen, setTaobaoTaskPanelOpen] = useState(false);
@@ -3185,6 +3190,10 @@ export function ProductsPage() {
         total={total}
         loading={loading}
         onKeywordChange={setKeyword}
+        onBatchBagExport={() => setBatchBagProducts(Array.from(new Map(items.filter(isBagImageProduct).map((product) => {
+          const id = Number(product.id || product.product_id || productSkuIds(product)[0] || 0);
+          return [id, { id, title: String(product.title || product.name || "泡袋") }] as const;
+        })).values()).filter((product) => Number.isInteger(product.id) && product.id > 0))}
         onSearch={() => void loadProducts(1, keyword, categoryId, productType, listedState, stockMode, quality)}
         onReset={resetFilters}
         onAddBag={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.products.root }); void loadProducts(); setBagImportMode("new"); }}
@@ -3297,6 +3306,9 @@ export function ProductsPage() {
           setTaobaoTaskPanelOpen(true);
         }}
       /> : null}
+      {batchBagProducts ? <BagImageExportBatchDialog products={batchBagProducts}
+        onClose={() => setBatchBagProducts(null)}
+        onStarted={(job, title) => { bagImageExport.add(job, title); setTaobaoTaskPanelOpen(true); }} /> : null}
       <TaobaoExportDialog
         product={taobaoExportProduct}
         busy={!!taobaoExportProduct && actionProductId === productActionId(taobaoExportProduct)}

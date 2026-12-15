@@ -54,7 +54,7 @@ export function BagImageExportDialog({ skuId, onClose, onStarted }: {
     <DialogContent className="bag-image-export-dialog" showCloseButton={!busy}>
       <DialogHeader>
         <DialogTitle>导出泡袋图片</DialogTitle>
-        <DialogDescription>{preview ? `${preview.title} · ${preview.image_count} 张图片` : "图片清单"}</DialogDescription>
+        <DialogDescription>{preview ? `${preview.title} · ${preview.image_count} 张原图` : "图片清单"}</DialogDescription>
       </DialogHeader>
       <div className="bag-image-export-body" aria-busy={loading}>
         {loading ? <p role="status">正在加载图片…</p> : null}

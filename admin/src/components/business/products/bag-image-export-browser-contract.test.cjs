@@ -33,6 +33,41 @@ function harness(filename, api, extra = {}) {
 }
 function nodes(tree) { if(!tree || typeof tree!=='object')return [];return [tree,...[tree.props?.children].flat(Infinity).flatMap(nodes)]; }
 function button(tree,text) { return nodes(tree).find(node=>node.type==='Button' && [node.props.children].flat().includes(text)); }
+
+test('batch selection caps at twenty and failed submit retries UUID without concurrent jobs', async () => {
+  const calls = [];
+  const submission = deferred();
+  const h = harness('bag-image-export-batch-dialog.tsx', {
+    bagImageExportBatchPreview: async ids => ({ products: ids.map(product_id => ({ product_id, image_count: 3 })), image_count: ids.length * 3, manifest_token: 'token', title: 'Batch' }),
+    startBagImageExportBatch: payload => { calls.push(payload); return calls.length === 1 ? submission.promise : Promise.resolve({ job_id: 'bix-batch', product_id: 1 }); }
+  });
+  const started = [];
+  const props = { products: Array.from({ length: 21 }, (_, i) => ({ id: i + 1, title: `Bag ${i}` })), onClose() {}, onStarted: (...args) => started.push(args) };
+  const render = () => h.render('BagImageExportBatchDialog', props);
+  let tree = render();
+  nodes(tree).find(n => n.type === 'Checkbox').props.onCheckedChange(true);
+  tree = render();
+  await flush();
+  tree = render();
+  const checks = nodes(tree).filter(n => n.type === 'Checkbox');
+  assert.equal(checks.slice(1).filter(n => n.props.checked === true).length, 20);
+  assert.equal(checks.at(-1).props.disabled, true);
+  const start = button(tree, '开始导出');
+  const pending = start.props.onClick();
+  start.props.onClick();
+  assert.equal(calls.length, 1);
+  submission.reject(new Error('network'));
+  await pending;
+  await flush();
+  tree = render();
+  await button(tree, '重试提交').props.onClick();
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].request_id, calls[1].request_id);
+  assert.equal(calls[0].product_ids.length, 20);
+  assert.equal(started.length, 1);
+  h.dispose();
+});
 const preview={product_id:12,spu_id:3,title:'Bag',manifest_token:'manifest',image_count:3,groups:[{key:'main',label:'主图',images:[{url:'/main',name:'main'}]},{key:'color',label:'颜色图',images:[{url:'/color',name:'color'}]},{key:'detail',label:'详情图',images:[{url:'/detail',name:'detail'}]}]};
 test('dialog browser contract: ordered thumbnails, loading/error gate, stable UUID retry and single-flight submit',async()=>{
   const pre=deferred(),first=deferred(), calls=[],started=[];

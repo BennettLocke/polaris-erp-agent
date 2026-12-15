@@ -50,12 +50,49 @@ class BagImageExportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = self.service.export_zip(12, Path(directory), manifest_token=preview["manifest_token"])
             with zipfile.ZipFile(result.path) as archive:
-                self.assertEqual(archive.namelist(), ["主图/01-主图.png", "颜色图/01-黄色.png", "详情图/01-详情图.png", "详情图/02-详情图.png"])
+                self.assertEqual(archive.namelist(), ["主图/01-主图.png", "颜色图/01-黄色.png", "详情图/01-1-详情图.png", "详情图/01-2-详情图.png", "详情图/02-1-详情图.png", "详情图/02-2-详情图.png"])
                 self.assertEqual(archive.read("主图/01-主图.png"), image_bytes())
                 self.assertTrue(all(Path(name).suffix in {".png", ".jpg"} for name in archive.namelist()))
             self.assertIn("SJ1959", result.filename)
             self.assertIn("泡袋图片", result.filename)
         self.assertFalse(self.products.save.called)
+
+    def test_detail_slices_reconstruct_all_original_pixels_for_odd_height(self):
+        original = Image.new('RGBA', (17, 65))
+        original.putdata([(x % 255, x // 17, 5, 123) for x in range(17 * 65)])
+        encoded = io.BytesIO(); original.save(encoded, 'PNG')
+        self.fetch.side_effect = lambda url: encoded.getvalue()
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.service.export_zip(12, directory)
+            with zipfile.ZipFile(result.path) as archive:
+                top = Image.open(io.BytesIO(archive.read('详情图/01-1-详情图.png')))
+                bottom = Image.open(io.BytesIO(archive.read('详情图/01-2-详情图.png')))
+                rebuilt = Image.new('RGBA', original.size)
+                rebuilt.paste(top, (0, 0)); rebuilt.paste(bottom, (0, top.height))
+                self.assertEqual(rebuilt.tobytes(), original.tobytes())
+
+    def test_batch_folders_are_unique_and_no_nested_archives(self):
+        second = dict(self.product, id=13, spu_id=4)
+        self.products.info.side_effect = lambda value: self.product if value == 12 else second
+        self.products.media_assets.return_value = []
+        manifest = self.service.preview([12, 13])
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.service.export_zip([12, 13], directory, manifest_token=manifest['manifest_token'])
+            with zipfile.ZipFile(result.path) as archive:
+                roots = {name.split('/')[0] for name in archive.namelist()}
+                self.assertEqual(len(roots), 2)
+                self.assertTrue(all(name.endswith('.png') for name in archive.namelist()))
+        self.assertFalse(self.products.save.called)
+
+    def test_batch_rejects_giftboxes_invalid_sizes_and_duplicate_spu(self):
+        for ids in ([], [12] * 21, ['12'], [True]):
+            with self.assertRaises(ValueError):
+                self.service.preview(ids)
+        with self.assertRaisesRegex(ValueError, '同款'):
+            self.service.preview([12, 13])
+        self.product['product_type'] = 'gift_box'
+        with self.assertRaisesRegex(ValueError, '泡袋'):
+            self.service.preview([12])
 
     def test_giftboxes_and_untyped_products_are_rejected(self):
         for kind in ("gift_box", "service", "", None):
@@ -135,7 +172,18 @@ class BagImageExportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = self.service.export_zip(12, Path(directory))
             with zipfile.ZipFile(result.path) as archive:
-                self.assertTrue(all(name.endswith(".jpg") for name in archive.namelist()))
+                self.assertTrue(all(name.endswith(".png" if name.startswith('详情图/') else ".jpg") for name in archive.namelist()))
+
+    def test_batch_failure_discards_partial_archive_and_names_product(self):
+        second = dict(self.product, id=13, spu_id=4)
+        self.products.info.side_effect = lambda value: self.product if value == 12 else second
+        self.products.media_assets.return_value = []
+        manifest = self.service.preview([12, 13])
+        self.fetch.side_effect = OSError('offline')
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, 'SJ1959'):
+                self.service.export_zip([12, 13], directory, manifest_token=manifest['manifest_token'])
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
 
 if __name__ == "__main__":
