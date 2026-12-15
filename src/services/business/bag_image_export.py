@@ -111,6 +111,15 @@ class BagImageExportResult:
     path: Path
 
 
+def jpeg_bytes(image):
+    rgba = image.convert('RGBA')
+    background = Image.new('RGB', rgba.size, 'white')
+    background.paste(rgba, mask=rgba.getchannel('A'))
+    output = io.BytesIO()
+    background.save(output, 'JPEG', quality=95, subsampling=0)
+    return output.getvalue()
+
+
 class BagImageExportService:
     def __init__(self, *, product_service=None, image_fetcher=None):
         self.products = product_service or get_product_service()
@@ -211,17 +220,19 @@ class BagImageExportService:
                                     raise ValueError("详情图高度不足，无法切成两张")
                                 middle = original.height // 2
                                 for part, (top, bottom) in enumerate(((0, middle), (middle, original.height)), 1):
-                                    output = io.BytesIO()
-                                    original.crop((0, top, original.width, bottom)).save(output, 'PNG')
-                                    total_bytes += output.tell()
+                                    output = jpeg_bytes(original.crop((0, top, original.width, bottom)))
+                                    total_bytes += len(output)
                                     if total_bytes > MAX_EXPORT_BYTES:
                                         raise ValueError("导出图片总量超过200MB，请分批导出")
-                                    archive.writestr(f"详情图/{index:02d}-{part}-{stem}.png", output.getvalue())
+                                    archive.writestr(f"详情图/{index:02d}-{part}-{stem}.jpg", output)
                         else:
+                            if suffix != '.jpg':
+                                with Image.open(io.BytesIO(data)) as original:
+                                    data = jpeg_bytes(original)
                             total_bytes += len(data)
                             if total_bytes > MAX_EXPORT_BYTES:
                                 raise ValueError("导出图片总量超过200MB，请分批导出")
-                            archive.writestr(f"{group['label']}/{index:02d}-{stem}{suffix}", data)
+                            archive.writestr(f"{group['label']}/{index:02d}-{stem}.jpg", data)
                         completed += 1
                         if progress_callback:
                             progress_callback("images", 10 + int(75 * completed / manifest["image_count"]),

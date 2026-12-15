@@ -27,8 +27,10 @@ than producing an incomplete successful archive.
 Only configured OSS/CDN storage hosts can be read. Private addresses, credentials,
 nonstandard ports, redirects and non-image responses are rejected. PNG, JPEG,
 WebP and GIF sources are validated before packaging.
-Main/color bytes remain unchanged. Each detail image is cut horizontally into
-two lossless PNGs, in top-to-bottom order; no resizing or stored-product edits.
+All exports use JPEG. Existing main/color JPEGs remain unchanged; other formats
+are converted with quality 95, no chroma subsampling, and white behind alpha.
+Each detail image is cut horizontally into two JPEGs, in top-to-bottom order;
+no resizing or stored-product edits.
 Archives contain image files only, grouped as main / color / detail. No HTML,
 text, source code, regenerations or product writes are performed.
 

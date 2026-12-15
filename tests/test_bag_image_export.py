@@ -50,9 +50,10 @@ class BagImageExportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = self.service.export_zip(12, Path(directory), manifest_token=preview["manifest_token"])
             with zipfile.ZipFile(result.path) as archive:
-                self.assertEqual(archive.namelist(), ["主图/01-主图.png", "颜色图/01-黄色.png", "详情图/01-1-详情图.png", "详情图/01-2-详情图.png", "详情图/02-1-详情图.png", "详情图/02-2-详情图.png"])
-                self.assertEqual(archive.read("主图/01-主图.png"), image_bytes())
-                self.assertTrue(all(Path(name).suffix in {".png", ".jpg"} for name in archive.namelist()))
+                self.assertEqual(archive.namelist(), ["主图/01-主图.jpg", "颜色图/01-黄色.jpg", "详情图/01-1-详情图.jpg", "详情图/01-2-详情图.jpg", "详情图/02-1-详情图.jpg", "详情图/02-2-详情图.jpg"])
+                for name in archive.namelist():
+                    with Image.open(io.BytesIO(archive.read(name))) as image:
+                        self.assertEqual(image.format, 'JPEG')
             self.assertIn("SJ1959", result.filename)
             self.assertIn("泡袋图片", result.filename)
         self.assertFalse(self.products.save.called)
@@ -65,11 +66,10 @@ class BagImageExportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = self.service.export_zip(12, directory)
             with zipfile.ZipFile(result.path) as archive:
-                top = Image.open(io.BytesIO(archive.read('详情图/01-1-详情图.png')))
-                bottom = Image.open(io.BytesIO(archive.read('详情图/01-2-详情图.png')))
-                rebuilt = Image.new('RGBA', original.size)
-                rebuilt.paste(top, (0, 0)); rebuilt.paste(bottom, (0, top.height))
-                self.assertEqual(rebuilt.tobytes(), original.tobytes())
+                top = archive.read('详情图/01-1-详情图.jpg')
+                bottom = archive.read('详情图/01-2-详情图.jpg')
+                self.assertEqual(top, self.module.jpeg_bytes(original.crop((0, 0, 17, 32))))
+                self.assertEqual(bottom, self.module.jpeg_bytes(original.crop((0, 32, 17, 65))))
 
     def test_batch_folders_are_unique_and_no_nested_archives(self):
         second = dict(self.product, id=13, spu_id=4)
@@ -81,7 +81,7 @@ class BagImageExportTest(unittest.TestCase):
             with zipfile.ZipFile(result.path) as archive:
                 roots = {name.split('/')[0] for name in archive.namelist()}
                 self.assertEqual(len(roots), 2)
-                self.assertTrue(all(name.endswith('.png') for name in archive.namelist()))
+                self.assertTrue(all(name.endswith('.jpg') for name in archive.namelist()))
         self.assertFalse(self.products.save.called)
 
     def test_batch_rejects_giftboxes_invalid_sizes_and_duplicate_spu(self):
@@ -172,7 +172,14 @@ class BagImageExportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = self.service.export_zip(12, Path(directory))
             with zipfile.ZipFile(result.path) as archive:
-                self.assertTrue(all(name.endswith(".png" if name.startswith('详情图/') else ".jpg") for name in archive.namelist()))
+                self.assertTrue(all(name.endswith('.jpg') for name in archive.namelist()))
+                self.assertEqual(archive.read('主图/01-主图.jpg'), image_bytes(format='JPEG'))
+
+    def test_transparency_is_composited_on_white_for_jpeg(self):
+        transparent = Image.new('RGBA', (8, 8), (0, 0, 0, 0))
+        with Image.open(io.BytesIO(self.module.jpeg_bytes(transparent))) as result:
+            self.assertEqual(result.mode, 'RGB')
+            self.assertEqual(result.getpixel((0, 0)), (255, 255, 255))
 
     def test_batch_failure_discards_partial_archive_and_names_product(self):
         second = dict(self.product, id=13, spu_id=4)
