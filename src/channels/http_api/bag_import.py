@@ -23,6 +23,9 @@ from src.skills.bag_upload.workflow import BagUploadWorkflow, parse_bag_upload_o
 
 def register_bag_import_routes(app):
     from src.channels import http_api
+    from .bag_image_export import register_bag_image_export_routes
+
+    register_bag_image_export_routes(app)
 
     def guarded(handler):
         @wraps(handler)

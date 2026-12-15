@@ -86,6 +86,10 @@ import { queryKeys } from "@/lib/admin-query";
 import { isProductModelConfigValid, ProductModelEditor, reconcileProductModelConfig } from "./product-model-editor";
 import { queueStagedModelUploads, releaseStagedModelUploads } from "./product-model-staging";
 import { BagImportDialog } from "./bag-import-dialog";
+import { BagImageExportDialog } from "./bag-image-export-dialog";
+import { isBagImageProduct } from "./bag-image-export-helpers";
+import { useBagImageExport } from "./use-bag-image-export";
+import type { BagImageExportTask } from "./bag-image-export-types";
 import type {
   ProductCategory,
   ProductItem,
@@ -2128,6 +2132,7 @@ type ProductCardProps = {
   onPrepareEdit?: (product: ProductItem) => void;
   onToggleShelves: (product: ProductItem, state: number) => void;
   onExportTaobaoDetail: (product: ProductItem) => void;
+  onExportBagImages: (product: ProductItem) => void;
   onDelete: (product: ProductItem) => void;
 };
 
@@ -2141,6 +2146,7 @@ type TaobaoExportOptions = {
 };
 
 type TaobaoExportTask = {
+  kind?: "bag-images";
   job: TaobaoDetailExportJob;
   productName: string;
   productId: number;
@@ -2377,7 +2383,7 @@ function expiredTaobaoTask(task: TaobaoExportTask): TaobaoExportTask {
   };
 }
 
-function ProductCard({ product, actionBusy, onEdit, onPrepareEdit, onToggleShelves, onExportTaobaoDetail, onDelete }: ProductCardProps) {
+function ProductCard({ product, actionBusy, onEdit, onPrepareEdit, onToggleShelves, onExportTaobaoDetail, onExportBagImages, onDelete }: ProductCardProps) {
   const image = productImageUrl(product);
   const colors = productColorNames(product);
   const isListed = Number(product.system_goods_is_shelves ?? product.is_listed ?? 0) === 1;
@@ -2445,13 +2451,18 @@ function ProductCard({ product, actionBusy, onEdit, onPrepareEdit, onToggleShelv
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuGroup>
-              <DropdownMenuItem onSelect={(event) => {
+              {isBagImageProduct(product) ? <DropdownMenuItem onSelect={() => {
+                onExportBagImages(product);
+              }}>
+                <Download data-icon="inline-start" />
+                导出泡袋图片
+              </DropdownMenuItem> : <DropdownMenuItem onSelect={(event) => {
                 event.preventDefault();
                 onExportTaobaoDetail(product);
               }}>
                 <Download data-icon="inline-start" />
                 导出淘宝详情页
-              </DropdownMenuItem>
+              </DropdownMenuItem>}
               <DropdownMenuItem className="product-menu-danger" onSelect={(event) => {
                 event.preventDefault();
                 onDelete(product);
@@ -2633,7 +2644,7 @@ function TaobaoExportTaskPanel({
                 <div>
                   <strong>{task.productName}</strong>
                   <span>
-                    {task.includeMainImage || job.include_main_image ? "含淘宝主图" : "仅详情页"}
+                    {task.kind === "bag-images" ? "泡袋图片" : task.includeMainImage || job.include_main_image ? "含淘宝主图" : "仅详情页"}
                     {currentStep?.label ? ` · ${currentStep.label}` : ""}
                   </span>
                 </div>
@@ -2644,7 +2655,7 @@ function TaobaoExportTaskPanel({
               <div className="taobao-export-progress" aria-label={`导出进度 ${progress}%`}>
                 <span style={{ width: `${progress}%` }} />
               </div>
-              {job.status === "failed" ? (
+              {job.status === "failed" || (task.kind === "bag-images" && task.error) ? (
                 <p className="taobao-export-task-error">{task.error || job.error || job.message || "导出失败"}</p>
               ) : null}
               <div className="taobao-export-task-actions">
@@ -2806,6 +2817,7 @@ function ProductCardGrid({
   onReset,
   onToggleShelves,
   onExportTaobaoDetail,
+  onExportBagImages,
   onDelete
 }: {
   items: ProductItem[];
@@ -2817,6 +2829,7 @@ function ProductCardGrid({
   onReset: () => void;
   onToggleShelves: (product: ProductItem, state: number) => void;
   onExportTaobaoDetail: (product: ProductItem) => void;
+  onExportBagImages: (product: ProductItem) => void;
   onDelete: (product: ProductItem) => void;
 }) {
   if (loading) return <ProductListSkeleton />;
@@ -2832,6 +2845,7 @@ function ProductCardGrid({
           onPrepareEdit={onPrepareEdit}
           onToggleShelves={onToggleShelves}
           onExportTaobaoDetail={onExportTaobaoDetail}
+          onExportBagImages={onExportBagImages}
           onDelete={onDelete}
         />
       ))}
@@ -2892,6 +2906,8 @@ export function ProductsPage() {
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
   const [confirmAction, setConfirmAction] = useState<ProductConfirmAction | null>(null);
   const [taobaoExportProduct, setTaobaoExportProduct] = useState<ProductItem | null>(null);
+  const [bagExportProduct, setBagExportProduct] = useState<ProductItem | null>(null);
+  const bagImageExport = useBagImageExport();
   const [taobaoExportTasks, setTaobaoExportTasks] = useState<TaobaoExportTask[]>(() => loadTaobaoExportTasks());
   const [taobaoTaskPanelOpen, setTaobaoTaskPanelOpen] = useState(false);
   const [downloadingTaobaoJobId, setDownloadingTaobaoJobId] = useState("");
@@ -3242,6 +3258,9 @@ export function ProductsPage() {
           setNotice("");
           setTaobaoExportProduct(product);
         }}
+        onExportBagImages={(product) => {
+          if (isBagImageProduct(product)) setBagExportProduct(product);
+        }}
         onDelete={(product) => {
           setConfirmAction({ action: "delete", product });
         }}
@@ -3269,6 +3288,15 @@ export function ProductsPage() {
         void queryClient.invalidateQueries({ queryKey: queryKeys.products.root });
         void loadProducts();
       }} /> : null}
+      {bagExportProduct ? <BagImageExportDialog
+        key={productActionId(bagExportProduct)}
+        skuId={Number(bagExportProduct.id || bagExportProduct.product_id || productSkuIds(bagExportProduct)[0] || 0)}
+        onClose={() => setBagExportProduct(null)}
+        onStarted={(job, title) => {
+          bagImageExport.add(job, title);
+          setTaobaoTaskPanelOpen(true);
+        }}
+      /> : null}
       <TaobaoExportDialog
         product={taobaoExportProduct}
         busy={!!taobaoExportProduct && actionProductId === productActionId(taobaoExportProduct)}
@@ -3284,12 +3312,18 @@ export function ProductsPage() {
         onConfirmDelete={(product) => void deleteProduct(product)}
       />
       <TaobaoExportTaskPanel
-        tasks={taobaoExportTasks}
+        tasks={[...taobaoExportTasks, ...bagImageExport.tasks]}
         open={taobaoTaskPanelOpen}
-        downloadingJobId={downloadingTaobaoJobId}
+        downloadingJobId={bagImageExport.downloadingJobId || downloadingTaobaoJobId}
         onOpenChange={setTaobaoTaskPanelOpen}
-        onDownload={(task) => void downloadTaobaoExportTask(task)}
-        onRemove={removeTaobaoExportTask}
+        onDownload={(task) => {
+          if (task.kind === "bag-images" || task.job.job_id.startsWith("bix-")) void bagImageExport.download(task as BagImageExportTask);
+          else void downloadTaobaoExportTask(task);
+        }}
+        onRemove={(jobId) => {
+          if (jobId.startsWith("bix-") || bagImageExport.tasks.some((task) => task.job.job_id === jobId)) bagImageExport.remove(jobId);
+          else removeTaobaoExportTask(jobId);
+        }}
       />
     </section>
   );

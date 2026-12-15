@@ -1,3 +1,4 @@
+import type { BagImageExportPreview } from "./components/business/products/bag-image-export-types";
 import type {
   ApiResult,
   AgentChatResponse,
@@ -543,6 +544,14 @@ export const api = {
     request<ListResult<ProductCategory>>("/api/product/categories", withRequestOptions(undefined, options)),
   productDetail: (id: number, options?: ApiRequestOptions) =>
     request<ProductItem>(`/api/product/${id}`, withRequestOptions(undefined, options)),
+  bagImageExportPreview: (skuId: number) =>
+    request<BagImageExportPreview>(`/api/product/${skuId}/bag-image-export/preview`),
+  startBagImageExport: (skuId: number, payload: { manifest_token: string; request_id: string }) =>
+    request<TaobaoDetailExportJob>(`/api/product/${skuId}/bag-image-export/jobs`, { method: "POST", body: JSON.stringify(payload) }),
+  bagImageExportJobs: (ids: string[]) =>
+    request<{ list: TaobaoDetailExportJob[] }>(`/api/product/bag-image-export/jobs?ids=${ids.map(encodeURIComponent).join(",")}`),
+  downloadBagImageExportJob: (jobId: string, fallbackFilename = "bag-images.zip") =>
+    requestBlob(`/api/product/bag-image-export/jobs/${encodeURIComponent(jobId)}/download`, fallbackFilename),
   exportProductTaobaoDetail: (id: number) =>
     requestBlob(`/api/product/${id}/taobao-detail-export`, `taobao-detail-${id}.zip`),
   startProductTaobaoDetailExport: (id: number, options: TaobaoDetailExportStartOptions = {}) => {
