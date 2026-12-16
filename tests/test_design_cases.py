@@ -62,8 +62,9 @@ class Store:
     def put_object(self, path, content, headers):
         assert not list(lib.TEMP.iterdir()), "source remains on disk during upload"
         assert headers["x-oss-object-acl"] == "private"
-        assert path.endswith(".jpg") and content.startswith(b"\xff\xd8")
-        if self.fail_second and path.endswith("thumb.jpg"):
+        assert path.endswith(".bin") and headers["Content-Type"] == "application/octet-stream"
+        assert lib.cipher().decrypt(content[:12], content[12:], path.encode()).startswith(b"\xff\xd8")
+        if self.fail_second and path.endswith("thumb.bin"):
             raise OSError("temporary outage")
         self.objects[path] = content
 
@@ -98,6 +99,7 @@ class SqlTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.enterContext(patch.object(lib, "TEMP", Path(tmp.name)))
         self.store = Store()
+        self.enterContext(patch.object(lib, "cipher", return_value=lib.AESGCM(os.urandom(32))))
         self.enterContext(patch.object(lib, "bucket", return_value=self.store))
         self.client = http_api.app.test_client()
         self.service = lib.DesignCases(self.db, 1111)
@@ -185,3 +187,15 @@ class SqlTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/cases", json=body).status_code, 200)
         result = self.client.get("/api/cases/categories").json["data"]
         self.assertEqual(next(r["count"] for r in result["list"] if r["id"] == self.category), 1)
+
+    def test_wrong_object_and_tampering_rejected(self):
+        from cryptography.exceptions import InvalidTag
+        asset = self.upload()["draft_id"]
+        content = self.store.objects[lib.key(asset)]
+        self.store.objects[lib.key(asset, True)] = content
+        self.store.objects[lib.key(asset)] = content[:-1] + bytes([content[-1] ^ 1])
+        for small in (True, False):
+            with self.assertRaises(InvalidTag):
+                self.service.image(asset, small)
+        self.service.discard(asset)
+        self.assertFalse(self.store.objects)

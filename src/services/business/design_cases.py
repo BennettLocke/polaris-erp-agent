@@ -1,5 +1,6 @@
 """Design cases: source files are conversion inputs only, never persisted assets."""
 import logging
+import os
 import re
 import shutil
 import tempfile
@@ -10,11 +11,13 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .case_render import render_case
 
 log = logging.getLogger(__name__)
 TEMP = Path.home() / ".cache" / "sjagent-case-render"
+KEY_FILE = Path.home() / ".config" / "sjagent" / "case-assets.key"
 RENDER_SLOT = threading.BoundedSemaphore(1)
 MAX_BYTES = 50 * 1024 * 1024
 SELECT_CASE = """SELECT c.*, k.name AS category_name FROM design_case c
@@ -42,7 +45,15 @@ def label(value, length):
 def key(asset, small=False):
     if not isinstance(asset, str) or not re.fullmatch("[a-f0-9]{32}", asset):
         raise CaseError("案例图片编号无效")
-    return f"design_cases/{asset}/{'thumb' if small else 'image'}.jpg"
+    return f"design_cases/{asset}/{'thumb' if small else 'image'}.bin"
+
+
+def cipher():
+    # Fail closed if the operator's key is unavailable. Never auto-rotate it.
+    secret = KEY_FILE.read_bytes()
+    if len(secret) != 32:
+        raise RuntimeError("Invalid case asset key")
+    return AESGCM(secret)
 
 
 def urls(asset):
@@ -107,6 +118,7 @@ class DesignCases:
         self.db, self.owner = db, owner
 
     def draft(self, upload):
+        encryption = cipher()
         if not RENDER_SLOT.acquire(timeout=5):
             raise CaseError("正在处理其他案例，请稍后重试", 429)
         try:
@@ -120,8 +132,13 @@ class DesignCases:
         try:
             store = bucket()
             for small, content in ((False, jpg), (True, thumb)):
-                store.put_object(key(asset, small), content, headers={
-                    "Content-Type": "image/jpeg", "x-oss-object-acl": "private"})
+                path = key(asset, small)
+                # The shared image CDN may fetch private objects with origin credentials.
+                nonce = os.urandom(12)
+                sealed = nonce + encryption.encrypt(nonce, content, path.encode("ascii"))
+                store.put_object(path, sealed, headers={
+                    "Content-Type": "application/octet-stream", "Cache-Control": "private, no-store",
+                    "x-oss-object-acl": "private"})
             if not self.db.execute("UPDATE design_case_asset SET state='draft' WHERE id=%s AND state='uploading'", (asset,)):
                 raise CaseError("上传已过期，请重新上传")
         except Exception:
@@ -162,7 +179,8 @@ class DesignCases:
             (state='bound' OR (state='draft' AND owner_id=%s AND created_at >= NOW() - INTERVAL 24 HOUR))""",
                              (asset, self.owner)):
             raise CaseError("图片不存在或已过期", 404)
-        return bucket().get_object(path).read()
+        data = bucket().get_object(path).read()
+        return cipher().decrypt(data[:12], data[12:], path.encode("ascii"))
 
     def categories(self):
         rows = self.db.query("""SELECT k.id,k.name,k.sort_order,k.is_active,

@@ -1,6 +1,6 @@
 # 北极星后台 · 案例功能开发说明
 
-版本：2026-12-16，代码集成及测试版。**新功能未发布到生产环境。**
+版本：2026-12-16，后台案例库及加密存储。
 
 ## 1. 给使用者
 
@@ -50,7 +50,8 @@
 - `design_case_category`：独立分类，名称唯一，排序和启用状态。
 - `design_case_asset`：随机资产 ID、上传账号、状态、创建时间。状态为 uploading → draft → bound；放弃、超时、替换旧图或删除时转为 garbage。清理只处理 garbage。
 - `design_case`：案例编号对应自增 ID，另存标题、分类、唯一图片资产、创建账号和时间。使用事务锁定资产，防止重复保存同一草稿。
-- 临时目录：运行账号的 `~/.cache/sjagent-case-render/job-*`；OSS：`design_cases/<32位随机ID>/image.jpg` 和 `thumb.jpg`。数据库不存源文件，也不接受客户端传入 OSS 路径。
+- 临时目录：运行账号的 `~/.cache/sjagent-case-render/job-*`；OSS：`design_cases/<32位随机ID>/image.bin` 和 `thumb.bin`。两份 JPG 在上传前分别使用 AES-256-GCM 加密，随机 12 字节 nonce 和密文一同保存，对象路径参与认证。仅后台鉴权后解密。数据库不存源文件，也不接受客户端传入 OSS 路径。
+- 首次发布须为服务账号配置 `~/.config/sjagent/case-assets.key`，32 字节随机密钥，权限 0600，独立安全备份。多实例共用同一密钥，迁移时一并恢复，**不得直接覆盖或丢失**，否则历史图片无法解密。缺失时禁止上传和读取，没有明文回退。
 - 仅后台登录账号可用。查看需后台准入和「查看」权限，管理案例还需「图片上传」「图片绑定」，维护分类需「设置」。未保存的预览仅上传者可访问。正式图经后台鉴权读取，不向前端提供 OSS 密钥。
 
 | 路径（前缀 /api/cases） | 方法 | 用途 |
@@ -69,7 +70,7 @@
 
 1. 核对生产分支及未提交改动，先备份代码、Nginx 配置和数据库。勿覆盖现有服务器定制。核实核心库目标后使用 `python scripts/deploy_database_schema.py --only 007_design_cases.sql --dry-run`，核对三张新表后再去掉 `--dry-run` 执行。
 2. 核实 Python 依赖、Ghostscript、bubblewrap、prlimit、字体、非特权用户命名空间。以应用运行账号执行 `SJAGENT_RUN_CASE_EPS_TESTS=1 python -m unittest tests.test_case_render`。运行账号为 root 时，子进程必须可降权到 nobody。
-3. 验证 OSS 身份对案例前缀有私有写入、读取、删除权限，匿名访问需被拒绝。确认 CDN 无公开回源绕过，禁用案例图片公共缓存。
+3. 验证 OSS 身份对案例前缀有私有写入、读取、删除权限，匿名直连 OSS 应被拒绝。共享 CDN 可能有回源权限，必须验证未登录者拿不到图片明文，禁止将未加密的预览写入 OSS。
 4. 在管理域名的 server 块引入 `scripts/nginx/design-case-upload.conf`，核实 upstream，检查配置后重载。仅草稿上传允许 51 MiB 请求体，其中 1 MiB 为表单余量。
 5. 发布前后端及构建产物，重启服务。安装 `scripts/systemd/sjagent-case-cleanup.service` 和同名 timer 到 systemd 目录，保持服务账号、HOME、环境和项目路径一致。执行 `systemctl daemon-reload`、`systemctl enable --now sjagent-case-cleanup.timer`。
 6. 用无敏感信息的测试稿验证上传、预览、取消、保存、下载、删除，核对临时目录和 OSS。检查 `systemctl list-timers sjagent-case-cleanup.timer` 及 `journalctl -u sjagent-case-cleanup.service`，确认无持续积压。若需回滚，恢复原应用和配置，保留已保存的案例表和正式图片。
