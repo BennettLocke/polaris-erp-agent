@@ -131,6 +131,8 @@ class WorkbenchUploadRequest(Request):
     @property
     def max_content_length(self):
         # Flask 3.0 has no per-request limit setter. Leave other routes unchanged.
+        if self.path == "/api/cases/drafts":
+            return 51 * 1024 * 1024
         if self.path == "/api/product/models/upload":
             return MAX_MODEL_UPLOAD_BYTES + 1024 * 1024
         if self.path.startswith("/api/product/bag-import/"):
@@ -155,7 +157,9 @@ def _request_size_guard():
 @app.errorhandler(413)
 def _upload_too_large(error):
     image_mb = MAX_IMAGE_UPLOAD_BYTES / (1024 * 1024)
-    if request.path == "/api/images/upload-batch":
+    if request.path == "/api/cases/drafts":
+        message = "单个案例文件不能超过 50MB"
+    elif request.path == "/api/images/upload-batch":
         message = f"本批图片过大，最多 {MAX_IMAGE_BATCH_UPLOAD_BYTES / (1024 * 1024):g}MB；单张图片最多 {image_mb:g}MB。"
     elif request.path == "/api/product/models/upload":
         message = f"模型文件过大，最多允许 {MAX_MODEL_UPLOAD_BYTES / (1024 * 1024):g}MB。"
@@ -5351,6 +5355,9 @@ from .product_models import register_product_model_routes
 register_product_model_routes(app)
 from .bag_import import register_bag_import_routes
 register_bag_import_routes(app)
+
+from .design_cases import register_design_case_routes
+register_design_case_routes(app)
 
 
 @app.route("/api/product/crop-square", methods=["POST"])

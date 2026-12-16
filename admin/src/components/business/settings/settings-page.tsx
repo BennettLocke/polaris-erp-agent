@@ -4,6 +4,7 @@ import {
   Boxes,
   Eye,
   Factory,
+  FolderTree,
   Hash,
   History,
   Image,
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 
 import { api } from "@/api";
+import { CaseCategoriesPanel } from "../cases/case-categories-panel";
 import { queryKeys } from "@/lib/admin-query";
 import {
   AlertDialog,
@@ -112,6 +114,7 @@ type SettingsSectionKey =
   | "payment"
   | "pricing"
   | "media"
+  | "case-categories"
   | "miniapp"
   | "users"
   | "print";
@@ -157,6 +160,7 @@ const sectionItems: Array<{
   { key: "payment", label: "收款结款", desc: "付款状态和余额", icon: WalletCards },
   { key: "pricing", label: "客户价格", desc: "历史成交价记忆规则", icon: History },
   { key: "media", label: "图片资产", desc: "商品图资产库", icon: Images },
+  { key: "case-categories", label: "案例分类", desc: "分类名称、排序和启用状态", icon: FolderTree },
   { key: "miniapp", label: "小程序设置", desc: "轮播、分类、导航", icon: Smartphone },
   { key: "users", label: "用户权限", desc: "账号角色和启用", icon: Users },
   { key: "print", label: "打印", desc: "销售单打印模板", icon: Printer }
@@ -381,6 +385,7 @@ function SettingsPage({ currentUser }: SettingsPageProps) {
       {activeSection === "payment" ? <PaymentRulesPanel {...callbacks} /> : null}
       {activeSection === "pricing" ? <CustomerPriceRulesPanel {...callbacks} /> : null}
       {activeSection === "media" ? <MediaSettingsPanel {...callbacks} /> : null}
+      {activeSection === "case-categories" ? <CaseCategoriesPanel onSaved={callbacks.onSaved} /> : null}
       {activeSection === "miniapp" ? <MiniappSettingsPanel {...callbacks} /> : null}
       {activeSection === "users" ? <UserPermissionsPanel {...callbacks} currentUser={currentUser} /> : null}
       {activeSection === "print" ? <PrintSettingsPanel {...callbacks} /> : null}

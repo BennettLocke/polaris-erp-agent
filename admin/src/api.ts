@@ -277,6 +277,63 @@ function listParams(options: InventoryListQuery = {}) {
   return params.toString();
 }
 
+export type CaseCategoryInput = { name: string; sort_order: number; is_active: boolean };
+export type CaseCategory = CaseCategoryInput & { id: number; count: number };
+export type CaseDraft = {
+  draft_id: string;
+  title: string;
+  url: string;
+  thumbnail_url: string;
+  width: number;
+  height: number;
+};
+export type CaseInput = { title: string; category_id: number; draft_id?: string };
+export type CaseItem = {
+  id: number;
+  code: string;
+  title: string;
+  category_id: number;
+  category_name: string;
+  url: string;
+  thumbnail_url: string;
+  created_at: string;
+};
+
+const casesPath = "/api/cases";
+export const caseApi = {
+  categories: () => request<{ list: CaseCategory[]; can_manage: boolean; can_configure: boolean }>(casesPath + "/categories"),
+  saveCategory: (input: CaseCategoryInput, id?: number) =>
+    request<unknown>(casesPath + "/categories" + (id == null ? "" : "/" + id), {
+      method: id == null ? "POST" : "PATCH", body: JSON.stringify(input)
+    }),
+  deleteCategory: (id: number) => request<unknown>(casesPath + "/categories/" + id, { method: "DELETE" }),
+  list: (category: string, keyword: string, page: number, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ category_id: category, keyword, page: String(page), page_size: "30" });
+    return request<{ list: CaseItem[]; total: number; page: number; page_size: number }>(casesPath + "?" + query, { signal });
+  },
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return requestForm<CaseDraft>(casesPath + "/drafts", form);
+  },
+  discard: (id: string) => request<unknown>(casesPath + "/drafts/" + encodeURIComponent(id), { method: "DELETE" }),
+  create: (input: Required<CaseInput>) => request<CaseItem>(casesPath, { method: "POST", body: JSON.stringify(input) }),
+  update: (id: number, input: CaseInput | Pick<CaseInput, "category_id">) =>
+    request<CaseItem>(casesPath + "/" + id, { method: "PATCH", body: JSON.stringify(input) }),
+  delete: (id: number) => request<{ deleted: true }>(casesPath + "/" + id, { method: "DELETE" }),
+  download: async (ids: number[]) => {
+    const response = await fetch(casesPath + "/download", {
+      method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids })
+    });
+    if (!response.ok || response.headers.get("Content-Type")?.includes("json")) {
+      const payload = await response.json().catch(() => null);
+      throw new ApiError(payload?.msg || "案例下载失败", response.status, payload?.code);
+    }
+    return response.blob();
+  }
+};
+
 export const api = {
   bagImportLimits: (options?: ApiRequestOptions) =>
     request<BagImportLimits>("/api/product/bag-import/limits", withRequestOptions(undefined, options)),

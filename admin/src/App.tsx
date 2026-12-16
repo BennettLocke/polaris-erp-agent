@@ -6,6 +6,7 @@ import {
   Boxes,
   ClipboardList,
   Home,
+  Images,
   Package,
   ReceiptText,
   Settings,
@@ -17,6 +18,7 @@ import {
   CustomersPage,
 } from "./components/business/customers";
 import { DataPage } from "./components/business/data";
+import { CasesPage } from "./components/business/cases/cases-page";
 import { InventoryPage } from "./components/business/inventory";
 import { OrdersPage } from "./components/business/orders";
 import { ProductsPage } from "./components/business/products";
@@ -112,7 +114,7 @@ import type {
   Warehouse
 } from "./types";
 
-type RouteKey = "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "products" | "media" | "miniapp-images" | "inventory" | "orders" | "settings";
+type RouteKey = "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "products" | "media" | "miniapp-images" | "inventory" | "orders" | "cases" | "settings";
 
 const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?: string }> = [
   { key: "dashboard", label: "工作台", icon: Home },
@@ -123,12 +125,13 @@ const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?:
   { key: "products", label: "商品", icon: Package },
   { key: "inventory", label: "库存", icon: Boxes },
   { key: "orders", label: "订单", icon: ClipboardList },
+  { key: "cases", label: "案例", icon: Images },
   { key: "settings", label: "设置", icon: Settings }
 ];
 
 const navGroups: Array<AppNavGroup<RouteKey>> = [
   { label: "主业务", items: navItems.filter((item) => ["dashboard", "sales-new", "sales", "data", "customers"].includes(item.key)) },
-  { label: "资产", items: navItems.filter((item) => ["products", "inventory", "orders"].includes(item.key)) },
+  { label: "资产", items: navItems.filter((item) => ["products", "inventory", "orders", "cases"].includes(item.key)) },
   { label: "系统", items: navItems.filter((item) => ["settings"].includes(item.key)) }
 ];
 
@@ -144,6 +147,7 @@ const pageMap: Record<RouteKey, { title: string; desc: string; status: string }>
   "miniapp-images": { title: "小程序图片", desc: "维护首页、分类和底部导航使用的图片地址。", status: "已接入" },
   inventory: { title: "库存", desc: "查看库存总览、明细、流水、出入库、盘点和调拨。", status: "已接入" },
   orders: { title: "订单", desc: "跟进客户订单、制作、发货和完成状态。", status: "已接入基础版" },
+  cases: { title: "案例", desc: "按分类查找和维护案例图片。", status: "已接入" },
   settings: { title: "设置", desc: "编号、商品基础、库存规则、收款结款、图片、用户和打印。", status: "已接入" }
 };
 
@@ -1620,6 +1624,8 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
         <InventoryPage currentUser={user} />
       ) : route === "orders" ? (
         <OrdersPage />
+      ) : route === "cases" ? (
+        <CasesPage />
       ) : (
         <PlaceholderPage route={route} />
       )}
