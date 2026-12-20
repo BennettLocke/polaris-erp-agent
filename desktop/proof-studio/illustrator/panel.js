@@ -233,7 +233,9 @@
     message(name+' · 已选用');
   },lock);
   if($('show-publish')&&typeof website==='function'){
-    website({action:'capabilities'}).then(r=>{$('show-publish').hidden=!r.designTest;}).catch(()=>{});
+    const checkBridge=()=>website({action:'capabilities'}).then(r=>{$('show-publish').hidden=!r.designTest;}).catch(()=>{});
+    checkBridge();
+    window.addEventListener('focus',()=>{if($('show-publish').hidden&&!busy)checkBridge();});
     let ready,order,source,pending;
     const mode=$('publish-mode');
     const receiptKey=()=> 'sj:design-test:'+source.doc.split(':').pop();
@@ -274,7 +276,8 @@
       message('正在核对网站配置…');
       ready=await website({action:'prepare',model:boxId,skuKey:sku,hex:source.hex});
       $('publish-summary').textContent=[ready.box,ready.color,ready.designer].join(' · ');
-      const record=JSON.parse(localStorage.getItem(receiptKey())||'null');
+      let record;
+      try{record=JSON.parse(localStorage.getItem(receiptKey())||'null');}catch{}
       mode.value=record?'update':'new';
       $('customer').value=$('internal').value=$('title').value='';
       $('order-number').value=record?.orderNo||'';
@@ -305,6 +308,7 @@
       }
       if(pending&&JSON.stringify(fields)!==JSON.stringify(pending.fields))throw Error('重试请保留原内容；如需修改请取消后重新发布');
       if(!pending){
+        if(mode.value==='clone'&&!order)throw Error('请先查找原单，或选择新建设计单');
         message('正在重新导出当前画板…');
         const [ok,err,,,,rev,,identity,,model,,key]=(await invoke('preview')).split('|');
         if(ok!=='OK'||identity!==source.doc||model!==source.model||key!==source.sku||!rev)throw Error(ok==='ERR'?err:'导出信息不符，请重新发布');
@@ -314,6 +318,7 @@
       message('正在校验并发布到测试站…');
       $('commit').textContent='重试上次发布';
       const result=await website(pending);
+      if(!result?.orderNo||!result.versionId)throw Error('未收到发布确认，请重试');
       try{localStorage.setItem(receiptKey(),JSON.stringify({orderNo:result.orderNo,versionId:result.versionId}));}catch{}
       close();
       message('已发布 '+result.orderNo+' · V'+result.versionNo);

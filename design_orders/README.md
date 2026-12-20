@@ -1,0 +1,18 @@
+# 设计单测试服务
+
+本目录是独立员工测试站，不在 ERP 的应用工厂中注册，也不使用 ERP 数据库。测试域名复用 ai.513sjbz.com 已有证书，只有 /design-test/ 转发到 127.0.0.1:18759。单独 Linux 用户、受限 systemd 单元、私有 SQLite/WAL 和摘要文件目录、独立随机测试密码及员工读取令牌。禁止使用真实客户资料。仅允许受控测试，不支持生产客户访问。
+
+## 部署边界
+
+- 仅从 GitHub main 核对 SHA 后在 /opt/sj-design-test 独立工作树发布。保留 /opt/sjagent 代码、进程、配置和数据库。不要把账号、实际模型、文档、日志、归档目录提交 Git。
+- 首次部署才使用 provision.sh <sha> <已审核模型资产编号>。本地运行 python -m design_orders.accounts --new <私密新目录>，权限仅本人；只将 account.hash 经加密连接作为标准输入，不能传密码、令牌或正式会话。用户侧保管 employee.txt 和 mini-token.txt。生产目录中只运行只读 export_catalog.py，输出过滤后的 2 面商品配置；实际模型、模板、环境及方案由隔离进程预检。测试账号无生产数据库权限。后续更新测试目录需单独审核、备份归档和 SQLite，不能重复执行首装。
+- 路由单独使用 test-route.py add <变更前虚拟站点配置哈希>；先检查服务、保存配置备份、语法检测，再平滑加载，失败回退。撤下用 remove 和当时核对的哈希，先撤路由，再禁用独立服务。不要重启 ERP、替换证书或改默认站点。
+- 运行时 catalog.json 是只读导入快照。更新模型时由操作员重新运行受审核的 export_catalog 与 prepare 管道，确认 SHA、模板版本、有效 SKU、全局灯光及几何绑定。变更后发布需刷新确认，旧单仍读不可变归档。软光贴图是固定引擎的通用资源，不是商品素材。当前只支持启用的一款标准双画板。三小盒、双盖和真实员工绑定待下一阶段。
+- 发布分 start、upload、commit 三步。仅测试管理员的网页会话可写；员工 token 只读列表、详情、资源。所有归档按内容去重，缺图和并发失败不切换当前版；未提交批次一小时失效。测试期间监控磁盘空间，不自动删除历史资产。第三期只预建 design_share、design_share_grant、design_share_event，禁止发放客户凭据。
+- 生产启用前须复核独立权限、会话隔离、资源配额和未引用文件清理策略；当前测试路径和正式站同源，不作为跨租户安全边界。
+
+## 本机
+
+桌面端目录 desktop/proof-studio 执行 npm ci、npm test、node scripts/build-design-site.mjs；默认工作室的 npm run build 必须先于独立管理页构建。npm test 依赖本机准备的 public/models/xiyue-half.glb。独立面板使用 node scripts/install-illustrator.mjs --design-test，升级追加 --upgrade；运行 scripts/start-design-test.ps1 启动 127.0.0.1:5298。独立面板读写 SJBZ-Proof-Test，不覆盖原面板的模板和用户缓存。默认面板不启用测试发布。
+
+仓库根目录执行 python -m pytest -q design_orders。桌面端 tests/design-live.mjs <输出目录> <测试账号目录> 仅限受控联调，会创建合成稿和 V2；设置 REPLAY_ORDER 只读已有单。tests/design-panel.mjs <测试账号目录> 在独立面板验证 UI、网站选盒与登录，模拟宿主回调，不是 Illustrator 原生验收。
