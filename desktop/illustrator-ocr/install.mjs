@@ -47,7 +47,10 @@ function install() {
   // Only install the signed version of this checkout's panel, not a different build.
   const files = dir => readdirSync(dir,{recursive:true}).filter(p=>lstatSync(join(dir,p)).isFile()).sort();
   const originals = files(source);
-  const packed = files(stage).filter(p=>!/^META-INF[\\/]/i.test(p));
+  // ZXPSignCmd adds the UCF type and signature, neither is panel source.
+  if (readFileSync(join(stage,'mimetype'),'utf8') !== 'application/vnd.adobe.air-ucf-package+zip')
+    throw Error('不支持的 Adobe 安装包格式');
+  const packed = files(stage).filter(p=>p!=='mimetype' && !/^META-INF[\\/]signatures\.xml$/.test(p));
   if (originals.join('|') !== packed.join('|') ||
       originals.some(p=>!readFileSync(join(source,p)).equals(readFileSync(join(stage,p)))))
     throw Error('签名包与本地源码不同，已停止');
