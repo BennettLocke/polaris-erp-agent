@@ -1,0 +1,330 @@
+"""Isolated, immutable proof archive. The employee site never opens the ERP database."""
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import tempfile
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
+
+from PIL import Image, UnidentifiedImageError
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+
+def instant():
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+class Rejected(Exception):
+    def __init__(self, msg, code="INVALID_INPUT", status=400):
+        super().__init__(msg)
+        self.code, self.status = code, status
+
+
+def require(ok, msg="发布数据不完整", code="INVALID_INPUT", status=400):
+    if not ok:
+        raise Rejected(msg, code, status)
+
+
+def text(value, limit=80):
+    require(isinstance(value, str) and 0 < len(value.strip()) <= limit and value.isprintable(), "请检查名称和编号")
+    return value.strip()
+
+
+def conflict(ok):
+    require(ok, "设计单或模板已更新，请刷新后重新确认", "VERSION_CONFLICT", 409)
+
+
+def resource(ok):
+    require(ok, "资源缺失、校验失败或尺寸不一致", "ASSET_INCOMPLETE", 422)
+
+
+def opaque():
+    return secrets.token_hex(16)
+
+
+def png(data, spec):
+    resource(len(data) == spec["bytes"] and sha(data) == spec["sha256"])
+    try:
+        with Image.open(BytesIO(data), formats=["PNG"]) as im:
+            resource(im.size == (spec["width"], spec["height"]) and im.mode in ("RGB", "RGBA")
+                     and not im.is_animated)
+            im.verify()
+        with Image.open(BytesIO(data)) as im:
+            im.load()
+    except (Image.DecompressionBombError, UnidentifiedImageError, OSError, SyntaxError, ValueError):
+        resource(False)
+
+
+def validate(body, catalog):
+    item = catalog["items"][0]
+    ref = body["binding"]
+    conflict(item["enabled"] and len(item["boards"]) == 2 and item["mode"] == "shared"
+             and all(ref[k] == item[k] for k in ("spuId","assetId","revision","sha256","mode","boards"))
+             and ref["renderRevision"] == catalog["renderRevision"]
+             and ref["catalogVersion"] == catalog["catalogVersion"])
+    cfg = item["config"]
+    key = text(body["skuKey"], 16)
+    selected = next((s for s in item["skus"] if str(s["id"]) == key), None)
+    indices = [cfg["material_index"]] if cfg["version"] == 1 else cfg["material_indices"]
+    require(selected and cfg["asset_id"] == item["assetId"] and key in cfg["sku_colors"]
+            and indices and set(indices) <= {m["index"] for m in item["materials"]}, "请重新选择网站配色")
+    overrides = cfg.get("material_colors", {}).get(key, {})
+    color = dict(skuKey=key, label=selected["color"], hex=cfg["sku_colors"][key].upper(),
+                 indices=list(dict.fromkeys(indices)),
+                 overrides={str(i):overrides[str(i)].upper() for i in indices if str(i) in overrides})
+    conflict(body["color"] == color)
+    recipe = body["finish"]
+    for k, maximum in (("manualGrainPct",100), ("uvGlossPct",100), ("uvHeightMm",.52)):
+        require(type(recipe[k]) in (float,int) and 0 <= recipe[k] <= maximum, "工艺参数无效")
+    auto = recipe["autoOpacityPct"]
+    require(isinstance(auto, list) and len(auto) <= 128 and
+            all(type(n) in (int,float) and 0 <= n <= 100 for n in auto) and sorted(set(auto)) == auto)
+    finish = dict(uvHeightMm=recipe["uvHeightMm"], uvGlossPct=recipe["uvGlossPct"],
+                  manualGrainPct=recipe["manualGrainPct"], autoOpacityPct=auto,
+                  grainContrast=.78 if auto else 0, manualStrengthBaked=True, multiplyOpacityBaked=True)
+    require(recipe == finish and re.fullmatch(r"[0-9]{13}", body["rev"]))
+    specs = body["resources"]
+    boards = {}
+    ids = set()
+    for face,size in zip(("front","back"), item["boards"]):
+        board = body["boards"][face]
+        expected = dict(sizeMm=size, blank=False, art=face+"Art", flat=face+"Flat", mask=face+"Mask",
+                        multiply=face+"Multiply" if board["multiply"] is not None else None)
+        require(board == expected and (auto or not board["multiply"]), "画板映射或尺寸不一致")
+        boards[face] = expected
+        dims = set()
+        for slot in ("art","flat","mask","multiply"):
+            name = board[slot]
+            if not name:
+                continue
+            ids.add(name)
+            info = specs[name]
+            resource(set(info) == {"mime","width","height","bytes","sha256"} and info["mime"] == "image/png"
+                     and type(info["bytes"]) is int and 0 < info["bytes"] <= 20*1024*1024
+                     and re.fullmatch("[0-9a-f]{64}", info["sha256"]))
+            w,h = info["width"],info["height"]
+            resource(all(type(x) is int and 1 <= x <= 4096 for x in (w,h)) and w*h <= 9000000
+                     and abs(w*size[1]/size[0]-h) <= 1.1)
+            dims.add((w,h))
+        resource(len(dims) == 1)
+    resource(ids == set(specs) and set(boards) == set(body["boards"]))
+    return dict(schemaVersion=1, title=text(body["title"]), boxLabel=item["title"],
+                cover="frontFlat", model=dict(assetId=item["assetId"], templateRevision=item["revision"],
+                glb="model", closedAt="end", durationSec=catalog["durationSec"],
+                defaultPose="closed", autoOpen=False, autoRotate=False),
+                color=color, mode=item["mode"], layout=catalog["layout"], faceToBoard=catalog["faceToBoard"],
+                render=dict(engine="three@0.186.1", renderRevision=catalog["renderRevision"],
+                            profile="profile", environment="environment", environmentMeta=catalog["environmentMeta"]),
+                boards=boards, finish=finish, resources={**specs, **catalog["files"]},
+                export=dict(format="SJBZ4", rev=body["rev"]))
+
+
+class Archive:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.files = self.root / "objects"
+        self.files.mkdir(parents=True, exist_ok=True)
+        self.db = self.root / "archive.sqlite3"
+        with self.connection() as c:
+            c.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf8"))
+
+    @contextmanager
+    def connection(self, write=False):
+        c = sqlite3.connect(self.db, timeout=10, isolation_level=None)
+        c.row_factory = sqlite3.Row
+        try:
+            c.execute("PRAGMA foreign_keys=ON")
+            with c:
+                if write:
+                    c.execute("BEGIN IMMEDIATE")
+                yield c
+        finally:
+            c.close()
+
+    def catalog(self):
+        return json.loads((self.root/"catalog.json").read_text(encoding="utf8"))
+
+    def put(self, data, mime):
+        digest = sha(data)
+        path = self.files/digest
+        if not self.valid(dict(sha256=digest, bytes=len(data))):
+            with tempfile.NamedTemporaryFile(dir=self.files, delete=False) as tmp:
+                tmp.write(data)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+        return dict(bytes=len(data), sha256=digest, mime=mime)
+
+    def valid(self, spec):
+        path = self.files/spec["sha256"]
+        return path.is_file() and path.stat().st_size == spec["bytes"] and sha(path.read_bytes()) == spec["sha256"]
+
+    def batch(self, c, actor, batch):
+        row = c.execute("SELECT * FROM design_batch WHERE id=? AND actor=?", (text(batch),actor)).fetchone()
+        require(row, "未找到发布批次", "FORBIDDEN", 403)
+        require(row["receipt"] or row["expires"] > time.time(), "批次过期，请重新发布", "RESOURCE_EXPIRED", 410)
+        return row
+
+    def start(self, actor, body):
+        key = text(body["requestId"])
+        raw = encode(body)
+        digest = sha(raw.encode())
+        with self.connection(True) as c:
+            row = c.execute("SELECT * FROM design_batch WHERE actor=? AND request_id=?", (actor,key)).fetchone()
+            if row:
+                conflict(row["digest"] == digest)
+                if row["receipt"]:
+                    return dict(receipt=json.loads(row["receipt"]))
+                self.batch(c, actor, row["id"])
+            else:
+                require(body["action"] in ("new","update","clone"))
+                text(body["internalName"])
+                text(body["customer"])
+                self.target(c, body)
+                validate(body, self.catalog())
+                batch = opaque()
+                c.execute("INSERT INTO design_batch VALUES (?,?,?,?,?,?,NULL)",
+                          (batch,actor,key,digest,raw,int(time.time())+3600))
+        return dict(batchId=row["id"] if row else batch,
+                    missing=[k for k,v in body["resources"].items() if not self.valid(v)])
+
+    def upload(self, actor, batch, name, data):
+        with self.connection() as c:
+            row = self.batch(c, actor, batch)
+        conflict(not row["receipt"])
+        spec = json.loads(row["payload"])["resources"].get(name)
+        resource(spec)
+        png(data, spec)
+        self.put(data, "image/png")
+        return {"uploaded":name}
+
+    def target(self, c, body):
+        if body["action"] in ("new","clone"):
+            require(not body.get("orderId") and not body.get("baseVersionId"))
+            return None
+        row = self.order(c, body["orderId"])
+        require(row["customer"] == text(body["customer"]), "换客户请另存为新单")
+        conflict(row["current_version"] == body["baseVersionId"])
+        return row
+
+    def publish(self, actor, designer, body, restore=False):
+        with self.connection(True) as c:
+            if restore:
+                key = text(body["requestId"])
+                digest = sha(encode(body).encode())
+                row = c.execute("SELECT * FROM design_batch WHERE actor=? AND request_id=?", (actor,key)).fetchone()
+                if row:
+                    conflict(row["digest"] == digest and row["receipt"])
+                    return json.loads(row["receipt"])
+                batch = opaque()
+                c.execute("INSERT INTO design_batch VALUES(?,?,?,?,?,?,NULL)", (batch,actor,key,digest,"{}",0))
+                current = self.order(c, body["orderId"])
+                conflict(current["current_version"] == body["baseVersionId"])
+                prior = self.version(c, current["id"], body["versionId"])
+                manifest = json.loads(prior["manifest"])
+                internal,product,source = prior["internal_name"],prior["product_code"],prior["id"]
+            else:
+                batch = body["batchId"]
+                row = self.batch(c, actor, batch)
+                if row["receipt"]:
+                    return json.loads(row["receipt"])
+                body = json.loads(row["payload"])
+                current = self.target(c, body)
+                catalog = self.catalog()
+                manifest = validate(body, catalog)
+                internal,product,source = text(body["internalName"]),catalog["items"][0]["codes"][0],None
+            for rid,spec in manifest["resources"].items():
+                resource(self.valid(spec))
+                if spec["mime"] == "image/png":
+                    image = (self.files/spec["sha256"]).read_bytes()
+                    png(image, spec)
+                    if rid.endswith(("Mask","Art")):
+                        resource(image[25] == 6 and image[24] == 8)
+            now,vid = instant(),opaque()
+            if current:
+                oid,number,seq = current["id"],current["number"],current["seq"]+1
+                c.execute("UPDATE design_order SET current_version=?,updated_at=? WHERE id=?", (vid,now,oid))
+            else:
+                oid,seq = opaque(),1
+                number = "DS"+now[:10].replace("-","")+oid[:10].upper()
+                c.execute("INSERT INTO design_order VALUES(?,?,?,?,?,?)",
+                          (oid,number,text(body["customer"]),actor,vid,now))
+            result = dict(orderId=oid,orderNo=number,versionId=vid,versionNo=seq,publishedAt=now)
+            manifest.update(versionId=vid, versionNo=seq, publishedAt=now)
+            c.execute("INSERT INTO design_version VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (vid,oid,seq,internal,manifest["title"],product,manifest["boxLabel"],manifest["color"]["label"],
+                       actor,designer,now,source,encode(manifest)))
+            c.execute("UPDATE design_batch SET receipt=?,payload='{}' WHERE id=?", (encode(result),batch))
+            return result
+
+    def order(self, c, oid):
+        row = c.execute(self.summary+" WHERE o.id=?", (text(oid),)).fetchone()
+        require(row, "设计单不存在", "VERSION_UNAVAILABLE", 404)
+        return row
+
+    def version(self, c, oid, vid):
+        row = c.execute("SELECT * FROM design_version WHERE order_id=? AND id=?", (oid,text(vid))).fetchone()
+        require(row, "该版本不存在", "VERSION_UNAVAILABLE", 404)
+        return row
+
+    summary = """SELECT o.*,v.seq,v.product_code,v.color_label,v.title,v.internal_name,v.designer,v.box_label
+                 FROM design_order o JOIN design_version v ON o.current_version=v.id"""
+
+    @staticmethod
+    def info(row):
+        return dict(orderId=row["id"],orderNo=row["number"],customer=row["customer"],designer=row["designer"],
+                    internalName=row["internal_name"],title=row["title"],boxLabel=row["box_label"],
+                    productCode=row["product_code"],color=row["color_label"],updatedAt=row["updated_at"],
+                    versionId=row["current_version"],versionNo=row["seq"],thumbnail="frontFlat",
+                    shareStatus="disabled",actions=["preview","history"])
+
+    def listing(self, body):
+        page,size = body.get("page",1),body.get("pageSize",20)
+        require(all(type(n) is int for n in (page,size)) and 1<=page<=100000 and 1<=size<=80)
+        require(body.get("status") in (None,"","all","published","disabled"))
+        keyword = str(body.get("keyword","")).strip()[:100]
+        filters,params = [],[]
+        if keyword:
+            cols = ["number","customer","designer","title","internal_name","product_code","box_label","color_label"]
+            filters.append("("+ " OR ".join("instr(lower("+k+"),lower(?))" for k in cols)+")")
+            params.extend([keyword]*len(cols))
+        for k in ("designer","product_code"):
+            if body.get(k):
+                filters.append(k+"=?")
+                params.append(text(body[k]))
+        search = self.summary + (" WHERE "+" AND ".join(filters) if filters else "")
+        with self.connection() as c:
+            c.execute("BEGIN")
+            total = c.execute("SELECT COUNT(*) FROM ("+search+")",params).fetchone()[0]
+            rows = c.execute(search+" ORDER BY updated_at DESC,o.id LIMIT ? OFFSET ?",params+[size,(page-1)*size])
+            designers = [r[0] for r in c.execute("""SELECT DISTINCT designer FROM design_order o
+                         JOIN design_version v ON v.id=o.current_version ORDER BY designer""")]
+            return dict(items=[self.info(row) for row in rows],total=total,page=page,pageSize=size,designers=designers)
+
+    def detail(self, body):
+        with self.connection() as c:
+            row = self.order(c, body["orderId"])
+            version = self.version(c, row["id"], body.get("versionId") or row["current_version"])
+            history = c.execute("""SELECT id AS versionId,seq AS versionNo,designer,published_at AS publishedAt,
+                                 restored_from AS restoredFrom,internal_name AS internalName,title FROM design_version
+                                 WHERE order_id=? ORDER BY seq DESC""",(row["id"],))
+            return dict(order=self.info(row),manifest=json.loads(version["manifest"]),history=[dict(v) for v in history])
+
+    def assets(self, vid):
+        with self.connection() as c:
+            row = c.execute("SELECT manifest FROM design_version WHERE id=?", (text(vid),)).fetchone()
+        require(row, "版本不存在", "VERSION_UNAVAILABLE", 404)
+        return json.loads(row["manifest"])["resources"]

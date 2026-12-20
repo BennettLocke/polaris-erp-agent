@@ -1,7 +1,7 @@
 import {regionPath} from '../src/proof-material.js';
 
 // Deliberately synthetic separation input, never the user's Illustrator cache.
-export function halfProofArt(region){
+export function halfProofArt(region,second=false){
   const front=region.key==='front';
   const w=2048,h=Math.round(w*223/350);
   const sheet=()=>{
@@ -53,8 +53,8 @@ export function halfProofArt(region){
     // Local spot UV: the name, sun and two strokes. The ordinary ink
     // under the varnish remains present in art, just like the CEP exporter.
     for(const c of [art,uv]){
-      text(c,'云',135,122,52,ivory);
-      text(c,'岫',213,122,52,ivory);
+      text(c,second?'山':'云',135,122,52,ivory);
+      text(c,second?'岚':'岫',213,122,52,ivory);
       disk(c,175,56,5.6,gold);
     }
     for(let i=0;i<19;i++){
@@ -88,7 +88,7 @@ export function halfProofArt(region){
       text(c,'茶礼',238,123,13,ivory);
     }
     small(art,'S E R I E S    /    0 1',55,70,3.7,gold,'left');
-    text(art,'云岫',54,101,25,ivory,'Noto Serif SC, SimSun',600,'left');
+    text(art,second?'山岚':'云岫',54,101,25,ivory,'Noto Serif SC, SimSun',600,'left');
     stroke(art,[[55,111],[144,111]],gold,.46);
     text(art,'一 盏 见 山    一 味 入 心',55,126,5.6,ivory,'Noto Serif SC, SimSun',500,'left');
     small(art,'W U Y I    R O C K    T E A',55,139,3.35,gold,'left');
@@ -101,7 +101,7 @@ export function halfProofArt(region){
   stroke(art,[[171.8,25],[175,21.5],[178.2,25]],ivory,.7);
   stroke(art,[[175,21.5],[175,29]],ivory,.7);
   small(art,front?'正面    /    FRONT':'背面    /    BACK',175,36,4.3,ivory);
-  small(art,front?'A   /   SJ1045     ·     V1':'B   /   SJ1045     ·     V1',175,199,3.35);
+  small(art,(front?'A':'B')+'   /   SJ1045     ·     '+(second?'V2':'V1'),175,199,3.35);
   const out={};
   for(const [key,c] of Object.entries({art,grain,uv,'auto-3000':auto})){
     c.resetTransform();

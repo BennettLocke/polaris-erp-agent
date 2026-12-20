@@ -18,10 +18,10 @@ async function read(root, ...segments) {
   return readFile(path);
 }
 const plain = buffer=>buffer.toString('utf8').replace(/^\uFEFF/,'').trim();
-export async function state(root) {
+export async function state(root,revision) {
   if (!root) return null;
   let id;
-  try { id=plain(await read(root,'current.txt')); }
+  try { id=revision??plain(await read(root,'current.txt')); }
   catch(e) { if(e.code==='ENOENT') return null; throw e; }
   if(!version.test(id)) throw Error('Invalid preview id');
   const manifest=plain(await read(root,id,'proof.txt'));
@@ -75,7 +75,8 @@ export function proofPlugin(root=process.env.APPDATA && join(process.env.APPDATA
   let cached;
   return {name:'local-illustrator-proof',configureServer(server) {
     const library=root && modelLibrary(root);
-    const site=root && website(root,library,options.websiteRequest);
+    const site=root && website(root,library,options.websiteRequest,options.designTest?
+      ()=> 'http://127.0.0.1:'+server.httpServer.address().port:null);
     const palette=options.palette||paletteService(id=>id==='xiyue'
       ?readFile(new URL('../public/models/xiyue-half.glb',import.meta.url))
       :read(root,'models',id+'.glb'));

@@ -73,9 +73,9 @@ export async function convertBoards({page,batch,model,state,color,add}){
   for(const side of state.sides){
     const region=model.regions.find(r=>r.key===side);
     const data=await page.evaluate(async args=>{
-      const {mobilePlate}=await import('/scripts/mobile-plate.mjs');
+      const {mobilePlate}=await import(args.module);
       return mobilePlate(args);
-    },{region,side,state,hex:color.hex});
+    },{module:'/scripts/mobile-plate.mjs',region,side,state,hex:color.hex});
     const {width,height}=data;
     if(Math.abs(width*region.board[1]/region.board[0]-height)>1)throw Error('画板比例不一致');
     const artPath=join(batch,side+'-art.png');

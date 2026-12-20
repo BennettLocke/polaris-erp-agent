@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设计单 · 北极星测试站</title>
+<link rel="stylesheet" href="./style.css"></head>
+<body>
+<header><strong><i data-lucide="package-open"></i> 北极星</strong><span>设计单测试站</span><button hidden id="logout" title="退出登录"><i data-lucide="log-out"></i>退出</button></header>
+<form id="login" hidden>
+  <h1>员工登录</h1>
+  <label>测试账号<input id="username" required autocomplete="off"></label>
+  <label>测试密码<input type="password" required id="password" autocomplete="off"></label>
+  <button class="primary">登录测试站</button>
+</form>
+<div role="alert" id="error" hidden></div>
+<main hidden>
+  <section class="tools"><h1>设计单 <span id="count"></span></h1>
+    <form id="filter"><label><i data-lucide="search"></i><input type="search" placeholder="搜索客户、单号、设计名或盒型" id="query"></label>
+    <select id="designer" aria-label="筛选设计师"></select><button title="刷新列表"><i data-lucide="refresh-cw"></i></button></form>
+  </section>
+  <div class="table"><table><thead><tr><th>设计稿 / 单号</th><th>客户</th><th>盒型 / 颜色</th><th>设计师</th><th>版本</th><th>更新时间</th><th></th></tr></thead>
+  <tbody></tbody></table></div>
+  <p id="empty" hidden>没有匹配的设计单</p>
+  <nav><button id="prev" title="上一页"><i data-lucide="chevron-left"></i></button><span id="page"></span><button id="next" title="下一页"><i data-lucide="chevron-right"></i></button></nav>
+</main>
+<dialog>
+  <div class="bar"><h2 id="name"></h2><button id="close" title="关闭"><i data-lucide="x"></i></button></div>
+  <div class="split">
+    <div class="viewer"><div class="tabs"><button data-side="front">正面</button><button data-side="back">背面</button><button data-side="model"><i data-lucide="box"></i>3D 预览</button></div>
+    <div id="stage"></div>
+    <div id="controls" hidden><button id="toggle">打开礼盒</button><button id="flip">翻面</button><button title="重置视角" id="reset"><i data-lucide="rotate-ccw"></i></button></div></div>
+    <aside><dl></dl><h3>版本记录</h3><div id="versions"></div>
+    <button id="restore" hidden>恢复为新版本</button>
+    <h3>分享记录</h3><small>测试阶段未开放分享</small></aside>
+  </div>
+</dialog>
+<script type="module" src="./app.js"></script>
+</body></html>

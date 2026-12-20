@@ -1,0 +1,34 @@
+[Unit]
+Description=Isolated SJ design test site
+After=network.target
+
+[Service]
+Type=simple
+User=sjdesign
+Group=sjdesign
+WorkingDirectory=/opt/sj-design-test
+ExecStart=/opt/sj-design-test/.venv/bin/python -B -m design_orders.run
+Restart=on-failure
+RestartSec=10
+StateDirectory=sj-design-test
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+InaccessiblePaths=/opt/sjagent /www
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+MemoryMax=448M
+CPUQuota=60%
+TasksMax=18
+
+[Install]
+WantedBy=multi-user.target

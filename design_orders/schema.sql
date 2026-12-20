@@ -1,0 +1,80 @@
+-- Private design archive (SQLite). Never run against the ERP database.
+PRAGMA foreign_keys=ON;
+PRAGMA journal_mode=WAL;
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS design_order (
+  id TEXT PRIMARY KEY,
+  number TEXT NOT NULL UNIQUE,
+  customer TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  current_version TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY(id,current_version) REFERENCES design_version(order_id,id) DEFERRABLE INITIALLY DEFERRED
+);
+CREATE INDEX IF NOT EXISTS design_latest ON design_order(updated_at DESC,id);
+CREATE TABLE IF NOT EXISTS design_version (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES design_order(id),
+  seq INTEGER NOT NULL CHECK(seq>0),
+  internal_name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  product_code TEXT NOT NULL,
+  box_label TEXT NOT NULL,
+  color_label TEXT NOT NULL,
+  author TEXT NOT NULL,
+  designer TEXT NOT NULL,
+  published_at TEXT NOT NULL,
+  restored_from TEXT,
+  manifest TEXT NOT NULL,
+  UNIQUE(order_id,seq), UNIQUE(order_id,id),
+  FOREIGN KEY(order_id,restored_from) REFERENCES design_version(order_id,id)
+);
+CREATE TRIGGER IF NOT EXISTS design_immutable BEFORE UPDATE ON design_version
+BEGIN SELECT RAISE(ABORT,'immutable design version'); END;
+CREATE TRIGGER IF NOT EXISTS design_keep BEFORE DELETE ON design_version
+BEGIN SELECT RAISE(ABORT,'immutable design version'); END;
+CREATE TABLE IF NOT EXISTS design_batch (
+  id TEXT PRIMARY KEY,
+  actor TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  expires INTEGER NOT NULL,
+  receipt TEXT,
+  UNIQUE(actor,request_id)
+);
+-- Phase 3: links resolve via order.current_version, not issued_version.
+CREATE TABLE IF NOT EXISTS design_share (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES design_order(id),
+  issued_version TEXT NOT NULL,
+  token_digest BLOB NOT NULL UNIQUE CHECK(length(token_digest)=32),
+  scope TEXT NOT NULL CHECK(scope IN ('link','recipient')),
+  created_by TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL CHECK(expires_at>created_at),
+  revoked_at INTEGER, revoked_by TEXT,
+  CHECK((revoked_at IS NULL)=(revoked_by IS NULL)),
+  UNIQUE(created_by,request_id),
+  FOREIGN KEY(order_id,issued_version) REFERENCES design_version(order_id,id)
+);
+CREATE INDEX IF NOT EXISTS design_share_active ON design_share(order_id,revoked_at,expires_at);
+CREATE TABLE IF NOT EXISTS design_share_grant (
+  share_id TEXT NOT NULL REFERENCES design_share(id),
+  principal_digest BLOB NOT NULL CHECK(length(principal_digest)=32),
+  granted_by TEXT NOT NULL, granted_at INTEGER NOT NULL,
+  revoked_by TEXT, revoked_at INTEGER,
+  CHECK((revoked_at IS NULL)=(revoked_by IS NULL)),
+  PRIMARY KEY(share_id,principal_digest)
+);
+CREATE TABLE IF NOT EXISTS design_share_event (
+  id INTEGER PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES design_share(id),
+  action TEXT NOT NULL CHECK(action IN ('create','resolve','deny','revoke','renew','grant','remove')),
+  version_id TEXT REFERENCES design_version(id),
+  actor_digest BLOB, occurred_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS design_share_history ON design_share_event(share_id,occurred_at);
+PRAGMA user_version=2;
+COMMIT;

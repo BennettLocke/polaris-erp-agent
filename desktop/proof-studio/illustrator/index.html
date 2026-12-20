@@ -61,11 +61,27 @@
     <label>UV 光泽<input type="range" id="uvGloss" min="0" max="100" value="20"><output>20%</output></label>
   </section>
 </main>
+<section id="publish-pane" hidden>
+  <div class="row"><h2>发布设计单 · 测试</h2><button id="close-publish" class="clear">取消</button></div>
+  <small id="publish-summary"></small>
+  <select id="publish-mode" aria-label="发布方式">
+    <option value="new">新建设计单</option><option value="update">更新原设计单</option><option value="clone">另存为新单</option>
+  </select>
+  <div class="row" id="lookup-row" hidden>
+    <input id="order-number" placeholder="设计单号" maxlength="40"><button id="lookup">查找</button>
+  </div>
+  <small id="order-hint"></small>
+  <label>客户<input id="customer" maxlength="80"></label>
+  <label>内部名称<input id="internal" maxlength="80"></label>
+  <label>对外标题<input id="title" maxlength="80"></label>
+  <button id="commit" class="primary">确认发布</button>
+</section>
 <footer>
   <div id="status" role="status"></div>
   <div class="row"><button class="primary" data-action="preview"><i data-icon="refresh-cw"></i>同步 3D 预览</button>
     <button id="browser" title="在浏览器打开本地预览" aria-label="打开预览网页"><i data-icon="external-link"></i></button>
   </div>
+  <button id="show-publish" hidden>发布设计单</button>
 </footer>
 <script src="icons.js"></script>
 <script src="model-template.js"></script>

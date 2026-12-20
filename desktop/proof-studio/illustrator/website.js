@@ -35,6 +35,17 @@ function proofWebsite(cep,choose,lock){
     }
     info(list.children.length?'':text?'没有匹配的盒型':'暂无已启用的打样模型');
   }
+  async function request(body){
+    if(!cep?.getSystemPath || !window.cep?.fs?.readFile) throw Error('请在 Illustrator 面板中使用网站选盒');
+    const ready=await send({action:'ready'});
+    if(body.action==='capabilities')return ready;
+    const root=decodeURI(cep.getSystemPath('userData')).replace(/^file:\/\/\//i,'').replace(/\\/g,'/').replace(/\/$/,'');
+    const file=window.cep.fs.readFile(root+'/SJBZ-Proof/website-key.txt');
+    if(file.err || !/^[a-f0-9]{64}$/.test(file.data)) throw Error('本地服务未连接，请重试');
+    const data=await send({...body,key:file.data});
+    if(data.error)throw Error(data.error);
+    return data;
+  }
   async function run(action,item){
     lock(true);
     info(action==='import'?'正在校验模型和画板…':'正在连接北极星…');
@@ -81,4 +92,5 @@ function proofWebsite(cep,choose,lock){
   $('site-logout').onclick=()=>run('logout');
   $('site-login').onclick=()=>run('login');
   $('site-password').onkeydown=e=>{if(e.key==='Enter') run('login');};
+  return request;
 }

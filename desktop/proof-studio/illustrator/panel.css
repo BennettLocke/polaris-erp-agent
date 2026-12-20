@@ -57,3 +57,12 @@ output {text-align:right;font-variant-numeric:tabular-nums}
 footer button {height:35px}
 body.busy .primary svg {animation:spin 1.3s linear infinite}
 @keyframes spin {to {transform:rotate(360deg)}}
+#publish-pane {display:grid;gap:9px;max-height:calc(100vh - 96px);overflow:auto}
+#publish-pane input {padding:0 6px;min-width:0;user-select:text}
+#publish-pane label {grid-template-columns:60px minmax(0,1fr);align-items:center}
+#lookup-row input {flex:3}
+#order-hint {color:#fbd090;overflow-wrap:anywhere}
+#order-hint:empty {display:none}
+#show-publish {width:100%;margin-top:7px;color:#9de4d2;border-color:#568073}
+#commit {min-height:36px}
+body.publishing main,body.publishing footer .row,body.publishing #show-publish {display:none}

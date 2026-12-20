@@ -222,7 +222,7 @@
   $('color').oninput=()=>{modified=true;useDefault=false;sku='';tone();};
   $('color').onkeydown=e=>{if(e.key==='Enter' && doc) run('apply');};
   $('browser').onclick=showPreview;
-  proofWebsite(cep,async ({id,mode,name})=>{
+  const website=proofWebsite(cep,async ({id,mode,name})=>{
     if(refreshing) await refreshing;
     await refreshModels(true);
     if(!models.some(m=>m.id===id)) throw Error('本地画板读取失败，请刷新模型库');
@@ -232,6 +232,93 @@
     if(loading) await loading;
     message(name+' · 已选用');
   },lock);
+  if($('show-publish')&&typeof website==='function'){
+    website({action:'capabilities'}).then(r=>{$('show-publish').hidden=!r.designTest;}).catch(()=>{});
+    let ready,order,source,pending;
+    const mode=$('publish-mode');
+    const receiptKey=()=> 'sj:design-test:'+source.doc.split(':').pop();
+    function close(){
+      $('publish-pane').hidden=true;
+      document.body.classList.remove('publishing');
+      pending=order=ready=source=null;
+    }
+    function form(){
+      const update=mode.value==='update';
+      $('lookup-row').hidden=mode.value==='new';
+      $('customer').readOnly=update;
+      $('order-hint').textContent=!order||mode.value==='new'?'':order.orderNo+' · V'+order.versionNo+
+        (update?' · 原分享将显示新版本':' · 原单不变');
+      $('commit').textContent=update&&order?'发布 V'+(order.versionNo+1):'确认发布';
+      if(order&&mode.value!=='new'){
+        $('customer').value=order.customer;
+        $('internal').value=order.internalName;
+        $('title').value=order.title;
+      }
+    }
+    async function lookup(){
+      order=null;
+      form();
+      const row=await website({action:'lookup',number:$('order-number').value.trim()});
+      order=row;
+      form();
+    }
+    const task=fn=>async()=>{
+      if(busy)return;
+      lock(true);
+      try{await fn();}catch(e){message(e.message||'网站连接失败',true);}
+      finally{lock(false);}
+    };
+    $('show-publish').onclick=task(async()=>{
+      if(!doc||docModel!==boxId||!sku)throw Error('请用测试站盒型创建文档并选择网站颜色');
+      source={doc,model:boxId,sku,hex:$('color').value};
+      message('正在核对网站配置…');
+      ready=await website({action:'prepare',model:boxId,skuKey:sku,hex:source.hex});
+      $('publish-summary').textContent=[ready.box,ready.color,ready.designer].join(' · ');
+      const record=JSON.parse(localStorage.getItem(receiptKey())||'null');
+      mode.value=record?'update':'new';
+      $('customer').value=$('internal').value=$('title').value='';
+      $('order-number').value=record?.orderNo||'';
+      $('publish-pane').hidden=false;
+      document.body.classList.add('publishing');
+      form();
+      message('仅发布当前稿的预览分版');
+      if(record){
+        await lookup();
+        if(order.versionId!==record.versionId){
+          order=null;form();
+          throw Error('网站已有新版本，请核对后重新查找，或另存新单');
+        }
+      }
+    });
+    $('close-publish').onclick=()=>{close();message('已取消');};
+    mode.onchange=form;
+    $('order-number').oninput=()=>{order=null;form();};
+    $('lookup').onclick=task(async()=>{await lookup();message('已读取原单');});
+    $('commit').onclick=task(async()=>{
+      if(!ready||doc!==source.doc||boxId!==source.model||sku!==source.sku||$('color').value!==source.hex)
+        throw Error('文档或颜色已变更，请重新确认');
+      const fields={action:mode.value,customer:$('customer').value.trim(),internalName:$('internal').value.trim(),title:$('title').value.trim()};
+      if(!fields.customer||!fields.internalName||!fields.title)throw Error('请填写客户、内部名称和对外标题');
+      if(mode.value==='update'){
+        if(!order)throw Error('请先查找并核对原单');
+        Object.assign(fields,{orderId:order.orderId,baseVersionId:order.versionId});
+      }
+      if(pending&&JSON.stringify(fields)!==JSON.stringify(pending.fields))throw Error('重试请保留原内容；如需修改请取消后重新发布');
+      if(!pending){
+        message('正在重新导出当前画板…');
+        const [ok,err,,,,rev,,identity,,model,,key]=(await invoke('preview')).split('|');
+        if(ok!=='OK'||identity!==source.doc||model!==source.model||key!==source.sku||!rev)throw Error(ok==='ERR'?err:'导出信息不符，请重新发布');
+        const requestId=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+        pending={action:'publish',fields,model,rev,requestId,catalogVersion:ready.catalogVersion};
+      }
+      message('正在校验并发布到测试站…');
+      $('commit').textContent='重试上次发布';
+      const result=await website(pending);
+      try{localStorage.setItem(receiptKey(),JSON.stringify({orderNo:result.orderNo,versionId:result.versionId}));}catch{}
+      close();
+      message('已发布 '+result.orderNo+' · V'+result.versionNo);
+    });
+  }
   const refresh=()=>{if(!busy && !loading) loadPalette();run('status');};
   window.addEventListener('focus',refresh);
   document.querySelector('[data-action=status]').onclick=refresh;

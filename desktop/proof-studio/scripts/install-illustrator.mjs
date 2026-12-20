@@ -1,18 +1,32 @@
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, unlinkSync, rmdirSync, lstatSync,readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, unlinkSync, rmdirSync, lstatSync,readFileSync,cpSync,writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const base=join(process.env.APPDATA,'Adobe','CEP','extensions');
-const folder=join(base,'com.sjbz.proof');
+const test=process.argv.includes('--design-test');
+const bundle=test?'com.sjbz.proof.test':'com.sjbz.proof';
+const folder=join(base,bundle);
 const update=existsSync(folder);
 if(update && (!process.argv.includes('--upgrade') || lstatSync(folder).isSymbolicLink() ||
-    !readFileSync(join(folder,'CSXS','manifest.xml'),'utf8').includes('ExtensionBundleId="com.sjbz.proof"')))
+    !readFileSync(join(folder,'CSXS','manifest.xml'),'utf8').includes('ExtensionBundleId="'+bundle+'"')))
   throw Error('已有面板，未覆盖：'+folder);
 execFileSync(process.execPath,['scripts/proof-regions.mjs','--check']);
 const signer=resolve('.tmp','ZXPSignCmd.exe');
 const dir=mkdtempSync(join(tmpdir(),'sj-proof-'));
+const source=test?mkdtempSync(resolve('.tmp','design-test-')):resolve('illustrator');
+if(test){
+  cpSync(resolve('illustrator'),source,{recursive:true});
+  for(const name of ['CSXS/manifest.xml','index.html','panel.js','website.js','catalog.js','host.jsx']){
+    const path=join(source,name);
+    const data=readFileSync(path,'utf8').replaceAll('com.sjbz.proof',bundle).replaceAll('5188','5198')
+      .replaceAll('SJBZ-Proof','SJBZ-Proof-Test').replaceAll('SJBZProof','SJBZTestProof')
+      .replaceAll('肆计包装','肆计打样测试').replaceAll('1.9.0','2.0.0')
+      .replaceAll('北极星','测试站').replace('礼盒打样 <small>','打样测试 <small>');
+    writeFileSync(path,data);
+  }
+}
 const key=join(dir,'signer.p12');
 const pass=randomBytes(22).toString('hex');
 const out=resolve('.tmp','SJBZ-Proof-'+Date.now()+'.zxp');
@@ -23,7 +37,7 @@ function sign(...args) {
 }
 try {
   sign('-selfSignedCert','CN','Fujian','SJBZ','SJBZProof',pass,key,'-validityDays','1825');
-  sign('-sign',resolve('illustrator'),out,key,pass);
+  sign('-sign',source,out,key,pass);
 } finally {
   if(existsSync(key)) unlinkSync(key);
   rmdirSync(dir);
@@ -36,7 +50,7 @@ sign('-verify',staging);
 let backup;
 if(update){
   sign('-verify',folder);
-  backup=join(mkdtempSync(join(process.env.APPDATA,'SJBZ-previous-')),'com.sjbz.proof');
+  backup=join(mkdtempSync(join(process.env.APPDATA,'SJBZ-previous-')),bundle);
   renameSync(folder,backup);
   console.log('Backup:',backup);
 }

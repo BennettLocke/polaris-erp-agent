@@ -4,7 +4,6 @@ import {join} from 'node:path';
 import {normalizePalette} from './proof-palette.mjs';
 import {modelId} from './proof-models.mjs';
 
-const api='https://ai.513sjbz.com/api/';
 const asset=/^https:\/\/img\.513sjbz\.com\/product_models\/[\w/-]+\.glb$/i;
 const clean=s=>String(s).replace(/[\x00-\x1f|/\\]/g,' ').trim().slice(0,58);
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -21,20 +20,23 @@ async function replace(path,data){
   } finally {await unlink(tmp).catch(()=>{});}
 }
 
-export function website(root,library,request=fetch){
+export function website(root,library,request=fetch,studioBase=null){
+  const api=studioBase?'https://ai.513sjbz.com/design-test/api/':'https://ai.513sjbz.com/api/';
   let session='',expires=0,cache,until=0,pending;
   function clear(){session='';cache=null;expires=until=0;pending=null;}
   async function call(path,body,cookie=session){
     const headers={'Content-Type':'application/json',Accept:'application/json'};
     if(cookie) headers.Cookie=cookie;
+    const binary=Buffer.isBuffer(body);
+    if(binary)headers['Content-Type']='image/png';
     const r=await request(api+path,{method:body?'POST':'GET',headers,
-      body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(12000)});
+      body:binary?body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(studioBase?90000:12000)});
     if(r.status===401 || r.status===403){
       if(session===cookie) clear();
       throw Error(r.status===403?'本账号无后台权限':path.endsWith('/login')?'账号或密码不正确':'请重新登录北极星');
     }
     const result=await r.json().catch(()=>null);
-    if(!r.ok || result?.code!==0) throw Error(path.endsWith('/login')?'北极星登录失败，请检查账号密码':'网站暂时无法读取');
+    if(!r.ok || result?.code!==0) throw Error(studioBase&&result?.msg|| (path.endsWith('/login')?'北极星登录失败，请检查账号密码':'网站暂时无法读取'));
     const next=r.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
     if(next && cookie===session) session=next;
     return result.data;
@@ -100,7 +102,27 @@ export function website(root,library,request=fetch){
     if(total!==item.bytes || hash(data)!==item.sha256) throw Error('模型文件校验失败，请重新选择');
     return data;
   }
-  async function command({action,username,password,assetId,revision,sha256,spuId}){
+  async function command(params){
+    const {action,username,password,assetId,revision,sha256,spuId}=params;
+    if(studioBase&&['prepare','publish','lookup'].includes(action)){
+      const listing=await catalog(true);
+      if(action==='publish'){
+        const {publish}=await import('./design-publish.mjs');
+        return publish({root,base:studioBase(),library,listing,params,snapshot,call});
+      }
+      if(action==='lookup'){
+        const {items}=await call('design/list',{keyword:params.number,pageSize:10});
+        const order=items.find(x=>x.orderNo===params.number);
+        if(!order)throw Error('未找到设计单，请检查单号');
+        return order;
+      }
+      const model=await library.get(params.model);
+      const item=listing.items.find(i=>model.site&&matches(i,model.site,model.original));
+      if(!item||item.boards.length!==2||item.mode!=='shared')throw Error('请从测试站选用标准正背双画板');
+      const choice=snapshot(item,listing).palette?.colors.find(c=>c.key===params.skuKey);
+      if(!choice||choice.hex!==params.hex)throw Error('请重新选择网站盒色');
+      return {designer:listing.designer,box:item.title,color:choice.label,catalogVersion:listing.catalogVersion};
+    }
     if(action==='logout'){
       const old=session;
       clear();
@@ -148,7 +170,7 @@ export function website(root,library,request=fetch){
       chunks.push(part);
     }
     const body=JSON.parse(Buffer.concat(chunks).toString());
-    if(body?.action==='ready') return reply(200,{ready:true});
+    if(body?.action==='ready') return reply(200,{ready:true,...(studioBase?{designTest:true}:{})});
     if(body?.key!==key) return reply(403,{error:'面板连接已过期，请重试'});
     if(working) return reply(409,{error:'正在读取网站，请稍后再试'});
     working=true;

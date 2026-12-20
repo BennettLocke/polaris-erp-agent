@@ -1,0 +1,118 @@
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+
+import pytest
+from PIL import Image
+
+from .accounts import provision
+from .archive import Archive, Rejected, encode, sha
+from .site import create
+
+
+def draft(key="one", **kwargs):
+    return dict(action="new", requestId=key, customer="客户甲",internalName="山",title="岚",
+                rev="1797759829415",skuKey="10",color=dict(skuKey="10",hex="#C11515",label="红",indices=[0,2],
+                overrides={"2":"#AA0011"}),binding=dict(spuId=3,assetId=15,mode="shared",boards=[[40,30]]*2,
+                revision=1,sha256=sha(b"glb"),renderRevision=0,catalogVersion="test"),
+                boards={s:dict(sizeMm=[40,30],blank=False,art=s+"Art",mask=s+"Mask",flat=s+"Flat",multiply=None)
+                        for s in ("front","back")},
+                finish=dict(uvHeightMm=0,uvGlossPct=0,manualGrainPct=0,autoOpacityPct=[],manualStrengthBaked=True,
+                            multiplyOpacityBaked=True,grainContrast=0),**kwargs)
+
+
+def setup(root):
+    archive=Archive(root)
+    meta=draft()
+    item=dict(meta["binding"],enabled=True,title="喜悦",codes=["SJ1045"],skus=[dict(id=10,color="红")],
+              config=dict(version=2,asset_id=15,sku_colors={"10":"#C11515"},material_indices=[0,2],
+                          material_colors={"10":{"2":"#aa0011"}}),materials=[dict(index=0),dict(index=2)])
+    catalog=dict(items=[item],layout={},faceToBoard=dict(front="front",back="back"),renderRevision=0,profile={},
+                 files=dict(model=archive.put(b"glb","model/gltf-binary")),durationSec=2.5,catalogVersion="test",environmentMeta={})
+    (root/"catalog.json").write_text(encode(catalog),encoding="utf8")
+    f=BytesIO()
+    Image.new("RGBA",(40,30),"red").save(f,"PNG")
+    buf=f.getvalue()
+    meta["resources"]={side+kind:dict(width=40,height=30,bytes=len(buf),mime="image/png",sha256=sha(buf))
+                       for side in ("front","back") for kind in ("Art","Mask","Flat")}
+    return archive,meta,buf
+
+
+def test_atomic_restore_clone_and_collision(tmp_path):
+    a,b,png=setup(tmp_path)
+    start=a.start("a",b)
+    batch=start["batchId"]
+    assert a.start("a",b)==start
+    with pytest.raises(Rejected):a.publish("a","甲",start)
+    with pytest.raises(Rejected):a.upload("x",batch,"frontArt",png)
+    with pytest.raises(Rejected):a.upload("a",batch,"frontArt",b"invalid")
+    with pytest.raises(Rejected):a.start("a",dict(b,title="other"))
+    a.upload("a",batch,"frontArt",png)
+    first=a.publish("a","甲",start)
+    assert a.publish("a","甲",start)==a.start("a",b)["receipt"]==first
+    update=dict(b,action="update",orderId=first["orderId"],baseVersionId=first["versionId"],title="第二版")
+    with pytest.raises(Rejected):a.start("a",dict(update,requestId="bad",customer="客户乙"))
+    jobs=[a.start("a",dict(update,requestId=str(i))) for i in range(2)]
+    def save(x):
+        try:return a.publish("a","甲",x)
+        except Rejected as err:return err.code
+    with ThreadPoolExecutor(2) as pool:
+        results=list(pool.map(save,jobs))
+    assert "VERSION_CONFLICT" in results
+    current=a.detail({"orderId":first["orderId"]})
+    assert current["manifest"]["versionNo"]==2
+    body=dict(first,requestId="restore",baseVersionId=current["order"]["versionId"])
+    v3=a.publish("a","甲",body,True)
+    assert v3==a.publish("a","甲",body,True) and v3["versionNo"]==3
+    assert a.detail(v3)["manifest"]["title"]=="岚"
+    assert a.detail(current["order"])["manifest"]["title"]=="第二版"
+    clone=a.publish("a","甲",a.start("a",dict(b,requestId="copy",action="clone",customer="客户乙")))
+    assert clone["versionNo"]==1 and clone["orderId"]!=first["orderId"]
+    assert a.listing(dict(keyword="乙",designer="甲"))["total"]==1
+    with a.connection(True) as c:
+        with pytest.raises(sqlite3.IntegrityError):c.execute("UPDATE design_version SET title='invalid'")
+        with pytest.raises(sqlite3.IntegrityError):
+            c.execute("INSERT INTO design_share VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      ("s",clone["orderId"],first["versionId"],b"0"*32,"link","a","1",1,2,None,None))
+
+
+def test_archive_revalidates_and_freezes(tmp_path):
+    a,b,png=setup(tmp_path)
+    for invalid in ({"binding":dict(b["binding"],revision=3)},{"color":dict(b["color"],indices=[1])},
+                    {"resources":dict(b["resources"],extra={})},{"finish":dict(b["finish"],uvHeightMm=1)}):
+        with pytest.raises(Rejected):a.start("a",dict(b,**invalid))
+    start=a.start("a",b)
+    a.upload("a",start["batchId"],"frontMask",png)
+    first=a.publish("a","甲",start)
+    x=a.start("a",dict(b,requestId="stale"))
+    (tmp_path/"catalog.json").write_text(encode(dict(a.catalog(),renderRevision=2)),encoding="utf8")
+    with pytest.raises(Rejected):a.publish("a","甲",x)
+    assert a.detail(first)["manifest"]["render"]["renderRevision"]==0
+    assert a.listing({})["total"]==1
+
+
+def test_employee_only(tmp_path):
+    a,b,png=setup(tmp_path)
+    provision(tmp_path,"proof-admin:测试设计师:"+sha(b"test")+":"+sha(b"employee"))
+    app=create(tmp_path,tmp_path,"http://localhost")
+    client=app.test_client()
+    assert client.post("/api/design/list",json={}).status_code==401
+    assert client.post("/api/web-auth/login",json=dict(username="proof-admin",password="test"),
+                       headers={"Origin":"https://evil.invalid"}).status_code==403
+    assert client.post("/api/web-auth/login",json=dict(username="proof-admin",password="test")).status_code==200
+    base="/api/design/publish/"
+    x=client.post(base+"start",json=b).json["data"]
+    assert client.post(base+"upload/"+x["batchId"]+"/frontMask",data=png,content_type="image/png").status_code==200
+    receipt=client.post(base+"commit",json=x).json["data"]
+    url=client.post("/api/design/detail",json=receipt).json["data"]["manifest"]["resources"]["frontArt"]["url"]
+    assert client.get(url).data==png
+    assert client.get(url+"0").status_code==410
+    other=app.test_client()
+    assert other.get(url).status_code==401
+    headers={"X-SJ-Client":"miniapp","X-SJ-Token":"employee"}
+    assert other.get(url,headers=headers).data==png
+    assert other.post("/api/mini/design/list",json={},headers=headers).json["data"]["total"]==1
+    assert other.post("/api/mini/design/restore",json={},headers=headers).status_code==404
+    assert other.post(base+"commit",json=x,headers=headers).status_code==401
+    assert other.post("/api/mini/design/share",json={},headers=headers).status_code==404
+    assert other.get("/api/product/models/proof-library").status_code==401
