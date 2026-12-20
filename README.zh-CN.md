@@ -143,15 +143,7 @@ git clone https://github.com/BennettLocke/polaris-erp-agent.git sjagent
 cd /opt/sjagent
 ```
 
-如果服务器已经有旧仓库：
-
-```bash
-cd /opt/sjagent
-git remote set-url origin https://github.com/BennettLocke/polaris-erp-agent.git
-git fetch origin
-git checkout main
-git pull --ff-only origin main
-```
+如果服务器已经有旧仓库，请按下方「发布更新流程」核对来源、差异与备份，不能直接覆盖旧仓库。
 
 ### 2. 创建 Python 环境
 
@@ -293,20 +285,38 @@ docker compose logs -f sjagent
 
 ## 发布更新流程
 
-服务器以后从 GitHub 拉取：
+正式网站统一走 GitHub：开发工作区测试、构建并提交 → GitHub `main` → 服务器按已确认的提交快进拉取。发布边界见 [AGENTS.md](AGENTS.md)。
+
+1. 在独立工作区从最新版本开始，执行测试。后台有变动时在该工作区的 `admin/` 运行 `npm ci` 和 `npm run build`，检查入口和新资源，保留旧版仍需的资源。逐项审核提交内容，推送后记录 GitHub 上确认的完整 SHA。
+2. 在服务器执行以下预检。核对 origin 是本仓库、当前在 main，留存上一版 SHA。发现未同步的业务改动先核实；本机配置及运行数据不得进入提交，若与发布清单重叠必须停止。发布前备份受影响文件，涉及数据库另做备份。
 
 ```bash
 cd /opt/sjagent
-git fetch origin
-git pull --ff-only origin main
-. .venv/bin/activate
-pip install -r requirements-lock.txt
-cd admin && npm ci && npm run build && cd ..
-python -m unittest discover -s tests
-python scripts/smoke_http_routes.py
-sudo systemctl restart sjagent.service
-sudo systemctl is-active sjagent.service
+git remote get-url origin
+git status --short --branch
+git rev-parse HEAD
+git fetch origin main
+git rev-parse origin/main
+git diff --name-status HEAD origin/main
 ```
+
+3. 确认备份及清单后，设置 `RELEASE_SHA` 为第 1 步批准的完整 SHA。只合并已核对的 GitHub 提交，避免检查与部署之间分支再次移动。
+
+```bash
+(
+  set -e
+  cd /opt/sjagent
+  test "$(git branch --show-current)" = main
+  git diff --cached --quiet
+  test "$(git rev-parse origin/main)" = "${RELEASE_SHA:?请设置已批准的版本}"
+  git merge-base --is-ancestor HEAD "$RELEASE_SHA"
+  git merge --ff-only "$RELEASE_SHA"
+  test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+  .venv/bin/python scripts/check_admin_dist.py
+)
+```
+
+4. 按变更清单处理依赖、迁移和需要重启的服务；不要在生产目录重新构建前端或运行会写入业务数据的测试。核查服务状态、页面入口与相关接口，记录部署 SHA、备份和验证结果。
 
 ## 安全说明
 

@@ -9,6 +9,7 @@ anthropic>=0.52.0
 # 数据库
 pymysql>=1.1.1
 XlsxWriter>=3.2.9
+shapely>=2.1.2,<3
 
 # HTTP 请求
 httpx>=0.28.1

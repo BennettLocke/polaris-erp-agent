@@ -49,16 +49,27 @@ class MiniappModelBadgeTest(unittest.TestCase):
         self.connection = sqlite3.connect(":memory:")
         self.addCleanup(self.connection.close)
         self.connection.row_factory = sqlite3.Row
+        # Match the MySQL functions used by the model visibility join. SQLite's
+        # built-in JSON_EXTRACT would turn false into 0 instead of "false".
+        def extract(value, path):
+            field = json.loads(value).get(path[2:]) if value else None
+            return json.dumps(field) if isinstance(field, bool) else field
+
+        self.connection.create_function("JSON_EXTRACT", 2, extract)
+        self.connection.create_function("JSON_UNQUOTE", 1, lambda value: value)
+        self.connection.create_function("CONCAT", 2, lambda a, b: f"{a}{b}")
         self.connection.executescript("""
+            CREATE TABLE system_setting (setting_key TEXT PRIMARY KEY, setting_value TEXT);
             CREATE TABLE product_spu (id INTEGER PRIMARY KEY, deleted_at TEXT);
             CREATE TABLE product_model_asset (
-                id INTEGER PRIMARY KEY, deleted_at TEXT, url TEXT, materials_json TEXT
+                id INTEGER PRIMARY KEY, deleted_at TEXT, url TEXT, materials_json TEXT,
+                sha256 TEXT DEFAULT 'model-hash'
             );
             CREATE TABLE product_model_binding (spu_id INTEGER, model_asset_id INTEGER);
             INSERT INTO product_spu VALUES
                 (10, NULL), (11, NULL), (12, NULL), (13, 'deleted'),
                 (14, NULL), (15, NULL), (16, NULL), (99, NULL);
-            INSERT INTO product_model_asset VALUES
+            INSERT INTO product_model_asset (id, deleted_at, url, materials_json) VALUES
                 (1, NULL, 'private-model.glb', '[]'),
                 (2, 'deleted', 'deleted-model.glb', '[]'),
                 (3, NULL, 'deleted-spu-model.glb', '[]'),
@@ -114,6 +125,19 @@ class MiniappModelBadgeTest(unittest.TestCase):
                 self.assertIsInstance(detail, dict)
                 self.assertFalse(bool(detail.get("url")))
                 self.assertEqual(self.batch([spu_id]), set())
+
+    def test_visibility_only_applies_to_matching_product_and_model_revision(self):
+        for sha, visible, hidden in (("model-hash", False, True), ("old-hash", False, False),
+                                     ("model-hash", True, False)):
+            with self.subTest(sha=sha, visible=visible):
+                setting = {"spuId": 10, "sha256": sha, "visible": visible}
+                self.connection.execute(
+                    "INSERT OR REPLACE INTO system_setting VALUES ('proof_model_v1_1', ?)",
+                    (json.dumps(setting),),
+                )
+                self.assertEqual(self.batch([10, 99]), {99} if hidden else {10, 99})
+                self.assertEqual(self.db.product_model_for_spu(10).get("_hide_mini", False), hidden)
+                self.assertNotIn("_hide_mini", self.db.product_model_for_spu(99))
 
     def test_batch_deduplicates_ids_and_selects_only_spu_ids(self):
         self.assertEqual(self.batch(iter([15, 16, 10, 10, 12])), {10})
