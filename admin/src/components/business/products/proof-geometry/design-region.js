@@ -7,12 +7,16 @@ export function regionName(key) {
   return REGION_NAMES[key]??'小盒子设计区域'+Number(key.slice(5));
 }
 
+export function guideKey(name){
+  const inner=/^小盒子设计区域([1-9]\d*)?$/.exec(name);
+  return inner?'inner'+(inner[1]||1):Object.keys(REGION_NAMES).find(k=>REGION_NAMES[k]===name);
+}
+
 export function namedRegions(root,strict=false) {
   const regions={};
   root.traverse(node=>{
     const name=node.userData?.name??node.name;
-    const inner=/^小盒子设计区域([1-9]\d*)?$/.exec(name);
-    const key=inner?'inner'+(inner[1]||1):Object.keys(REGION_NAMES).find(k=>REGION_NAMES[k]===name);
+    const key=guideKey(name);
     if(!key){
       if(strict && /设计区域/.test(name)) throw Error('区域命名不规范：'+name+'，请使用正面设计区域、背面设计区域或小盒子设计区域1 等连续编号');
       return;
@@ -20,7 +24,7 @@ export function namedRegions(root,strict=false) {
     node.visible=false;
     if(regions[key] || !node.isMesh || node.isSkinnedMesh)
       throw Error(name+'必须是唯一的平面网格');
-    if(inner && Number(inner[1])>MAX_INNERS) throw Error('目前最多支持 '+MAX_INNERS+' 个小盒');
+    if(key.startsWith('inner') && Number(key.slice(5))>MAX_INNERS) throw Error('目前最多支持 '+MAX_INNERS+' 个小盒');
     regions[key]=node;
   });
   return regions;

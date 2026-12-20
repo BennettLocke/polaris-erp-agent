@@ -1,5 +1,5 @@
 import {Vector3,Triangle} from 'three';
-import {designRegion} from './design-region.js';
+import {designRegion,guideKey} from './design-region.js';
 import {proofFaces} from './proof-material.js';
 
 // A binding belongs to one immutable GLB. Traverse only its original meshes,
@@ -7,11 +7,16 @@ import {proofFaces} from './proof-material.js';
 export function modelMeshes(root){
   const parts=[];
   root.updateWorldMatrix(true,true);
-  root.traverse(node=>{if(node.isMesh) parts.push(node);});
+  root.traverse(node=>{
+    if(!node.isMesh)return;
+    if(guideKey(node.userData?.name??node.name))node.visible=false;
+    parts.push(node);
+  });
   return parts;
 }
 
 export function pickedFace(part,binding){
+  if(part?.visible===false)throw Error('请点选实体面，不要选择设计辅助面');
   if(!part?.isMesh || part.isSkinnedMesh || part.isInstancedMesh || Array.isArray(part.material) ||
      !part.geometry.attributes.normal || part.morphTargetInfluences?.length)
     throw Error('请选择带法线的刚性单材质平面');
