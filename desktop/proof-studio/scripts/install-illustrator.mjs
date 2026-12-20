@@ -20,7 +20,7 @@ if(test){
   cpSync(resolve('illustrator'),source,{recursive:true});
   for(const name of ['CSXS/manifest.xml','index.html','panel.js','website.js','catalog.js','host.jsx']){
     const path=join(source,name);
-    const data=readFileSync(path,'utf8').replaceAll('com.sjbz.proof',bundle).replaceAll('5188','5198')
+    const data=readFileSync(path,'utf8').replaceAll('com.sjbz.proof',bundle).replaceAll('5188','5298')
       .replaceAll('SJBZ-Proof','SJBZ-Proof-Test').replaceAll('SJBZProof','SJBZTestProof')
       .replaceAll('肆计包装','肆计打样测试').replaceAll('1.9.0','2.0.0')
       .replaceAll('北极星','测试站').replace('礼盒打样 <small>','打样测试 <small>');

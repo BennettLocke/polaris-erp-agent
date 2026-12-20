@@ -6,7 +6,7 @@ if (!process.env.APPDATA) throw Error('缺少本地测试目录');
 const root=join(process.env.APPDATA,'SJBZ-Proof-Test');
 const server=await createServer({
   configFile:false,plugins:[proofPlugin(root,{designTest:true,palette:async()=>null})],
-  server:{host:'127.0.0.1',port:5198,strictPort:true,hmr:false,
+  server:{host:'127.0.0.1',port:5298,strictPort:true,hmr:false,
     fs:{deny:['.env','.env.*','*.{crt,pem,p12,zxp}','**/.git/**','**/.tmp/**','**/node_modules/.vite/**/package.json']}},
 });
 await server.listen();
