@@ -5351,6 +5351,9 @@ def _product_crop_number(body: dict, snake_key: str, camel_key: str, default: fl
     except (TypeError, ValueError):
         return float(default)
 
+from .ai_models import register_ai_model_routes
+register_ai_model_routes(app)
+
 
 def _open_product_crop_image(source_url: str):
     """Open a crop source image from OSS/http or local preview URLs."""

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Boxes,
+  Cpu,
   Eye,
   Factory,
   FolderTree,
@@ -28,6 +29,7 @@ import {
 } from "lucide-react";
 
 import { api } from "@/api";
+import { AiModelsPanel } from "./ai-models-panel";
 import { CaseCategoriesPanel } from "../cases/case-categories-panel";
 import { GiftDimensionsPanel } from "./gift-dimensions-panel";
 import { queryKeys } from "@/lib/admin-query";
@@ -120,6 +122,7 @@ type SettingsSectionKey =
   | "media"
   | "case-categories"
   | "miniapp"
+  | "ai-models"
   | "users"
   | "print";
 
@@ -167,6 +170,7 @@ const sectionItems: Array<{
   { key: "media", label: "图片资产", desc: "商品图资产库", icon: Images },
   { key: "case-categories", label: "案例分类", desc: "分类名称、排序和启用状态", icon: FolderTree },
   { key: "miniapp", label: "小程序设置", desc: "轮播、分类、导航", icon: Smartphone },
+  { key: "ai-models", label: "AI 模型", desc: "业务模型及 Illustrator 设计助手", icon: Cpu },
   { key: "users", label: "用户权限", desc: "账号角色和启用", icon: Users },
   { key: "print", label: "打印", desc: "销售单与商品价签", icon: Printer }
 ];
@@ -398,6 +402,7 @@ function SettingsPage({ currentUser }: SettingsPageProps) {
       {activeSection === "media" ? <MediaSettingsPanel {...callbacks} /> : null}
       {activeSection === "case-categories" ? <CaseCategoriesPanel onSaved={callbacks.onSaved} /> : null}
       {activeSection === "miniapp" ? <MiniappSettingsPanel {...callbacks} /> : null}
+      {activeSection === "ai-models" ? <AiModelsPanel isAdmin={Boolean(currentUser?.is_admin)} /> : null}
       {activeSection === "users" ? <UserPermissionsPanel {...callbacks} currentUser={currentUser} /> : null}
       {activeSection === "print" ? <PrintSections {...callbacks} /> : null}
 
