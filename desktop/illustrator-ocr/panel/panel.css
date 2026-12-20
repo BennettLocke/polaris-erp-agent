@@ -1,0 +1,65 @@
+*{box-sizing:border-box;letter-spacing:0}
+[hidden]{display:none!important}
+:root{color-scheme:dark;--edge:#505054;--accent:#8dcaf8;--muted:#c3c3c7}
+body{font:13px/1.5 "Microsoft YaHei UI",sans-serif;color:#f2f2f4;background:#313134;margin:0;display:flex;flex-direction:column;height:100vh;overflow:hidden;user-select:none}
+button,input,textarea,select{font:inherit;color:inherit;min-width:0}
+button,label,header,.bar,#settings{display:flex;align-items:center;gap:6px}
+button{background:#424247;border:1px solid #59595f;border-radius:5px;justify-content:center;min-height:29px;padding:4px 8px;cursor:pointer;white-space:nowrap}
+button svg{flex:none}
+button:hover:not(:disabled){background:#56565c}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button:disabled{opacity:.48;cursor:default}
+.primary{background:#1874ba;border-color:#2685cf;width:100%;min-height:34px;font-weight:600}
+.primary:hover:not(:disabled){background:#1986d8}
+header,footer{padding:10px;flex:none}
+header{border-bottom:1px solid #242426}
+header #scan{background:#404b56;border-color:#5c7487}
+#kind,#total,#zoom,p,#status{color:var(--muted);font-size:12px}
+#account,#kind{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#scan{flex:none}
+#user{margin-left:auto;max-width:34%}
+#user:disabled{opacity:1;background:none;border-color:transparent}
+#user:disabled svg{display:none}
+main{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+#empty{margin:auto;text-align:center;padding:20px 4px}
+#empty svg{width:46px;height:46px;stroke-width:1.15;color:var(--accent)}
+h1,h2{font-size:14px;margin:0;font-weight:600}
+h1{font-size:15px;margin:12px 0 5px}
+p{margin:6px 0 12px;overflow-wrap:anywhere}
+#stage{flex:none;padding:0 10px}
+.bar{min-height:38px;gap:3px}
+.bar button,#exit{border:none;background:none;min-width:26px;padding:4px}
+.bar strong{font-size:12px;font-weight:500}
+#zoom,#copy,#cancel{margin-left:auto}
+#zoom{font-variant-numeric:tabular-nums;padding-right:3px}
+#viewport{height:clamp(128px,32vh,290px);overflow:auto;background:#222225;display:flex;border-radius:4px}
+#picture{position:relative;margin:auto;flex:none;background:white}
+#preview{width:100%;height:100%;display:block}
+#regions button{position:absolute;border:1px solid #0480cf;outline:1px solid #ffffff78;padding:0;min-height:0;border-radius:1px;background:#147dc518;min-width:3px}
+#regions button.off{opacity:.28}
+#regions button.on,#regions button:hover{background:#004adb24;border:2px solid #ffbc38;outline:1px solid #332400;opacity:1;z-index:2}
+#confirm{padding:16px 12px}
+#results{flex:1;min-height:154px;display:flex;flex-direction:column;padding:0 10px}
+#lines{background:#262628;min-height:70px;overflow:auto;flex:1}
+#total{margin-left:5px}
+.line{border-bottom:1px solid #3d3d41;display:grid;grid-template-columns:15px 18px minmax(0,1fr) 45px;align-items:center;padding:5px;gap:4px}
+.line.native{grid-template-columns:15px 18px minmax(0,1fr)}
+.line.active{background:#354552;box-shadow:inset 2px 0 var(--accent)}
+.line .n{color:var(--muted);text-align:center;font:11px Arial}
+input[type=checkbox]{width:14px;height:14px;accent-color:#469fe6;cursor:pointer;margin:0}
+textarea,input:not([type=checkbox]),select{background:#242427;border:1px solid var(--edge);border-radius:3px;padding:5px}
+textarea{display:block;resize:vertical;min-height:30px;line-height:18px;overflow-wrap:anywhere}
+.line input[type=number]{width:45px;text-align:center;font-size:12px;padding:5px 1px}
+.line input::-webkit-inner-spin-button{display:none}
+#settings{padding-top:10px}
+#font{flex:1}
+#color{height:30px;width:38px;padding:0;cursor:pointer}
+#status{margin-bottom:7px;overflow-wrap:anywhere;max-height:58px;overflow:auto}
+#status.warn,#question.warn{color:#ffca80}
+#status.done{color:#8ee1bc}
+#shade{position:fixed;inset:0;background:#131313b5;display:grid;place-items:center;z-index:10;padding:16px}
+#modal{background:#373739;border:1px solid #5d5d61;border-radius:6px;max-height:100%;overflow:auto;width:min(350px,100%);padding:6px 13px 14px}
+#loginFields label{display:grid;margin:8px 0}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#656569;border-radius:4px}
+::-webkit-scrollbar-corner{background:#252526}
