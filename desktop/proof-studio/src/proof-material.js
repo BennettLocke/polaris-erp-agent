@@ -179,7 +179,7 @@ export async function composeMultiply({width,height},levels,load) {
 
 // R/G = softly rounded grain / varnish height. B = exact varnish coverage.
 // The illustration's fill color has no influence on mask strength.
-function reliefTexture(grain,uv,region,manualStrength) {
+export function reliefTexture(grain,uv,region,manualStrength) {
   const {width:w,height:h}=grain;
   const cv=document.createElement('canvas');
   cv.width=w; cv.height=h;

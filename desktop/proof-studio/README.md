@@ -16,3 +16,11 @@
 用本机 .tmp/ZXPSignCmd.exe 和 node scripts/install-illustrator.mjs --upgrade 验签、备份并更新 CEP 插件。预览服务使用 npm run dev，限本机 127.0.0.1:5188。重开 Illustrator 面板，必要时重启本地预览服务。不要覆盖用户稿件或现有灯光方案。
 
 同步更新后台 proof-geometry 下的 mapped-faces.js 与 design-region.js 时，须同时核对本目录 src 下对应的几何实现。
+
+## SJ1045 离线验收
+
+在桌面端根目录执行 `npm ci`，本机准备上述 GLB。需要 Chrome，可通过 CHROME_PATH 指定。以下脚本只构建合成样例，不访问正式站或 Illustrator 用户目录。不要提交输入快照、生成包、模型或客户设计稿。
+
+1. 在 .tmp 放只读脱敏选盒快照：JSON 顶层为 item、profile、renderRevision。item 是已启用的半斤模板，保留 assetId、spuId、sha256、bytes、revision、mode、boards、margins、enabled、config、materials（只需 index）、有效 skus（只需 id 和 color），如有 layout 一并提供。测试目标为红色 SKU 10、材质 1/2/3。环境仅需同版 SoftStudio 元数据和压缩文件。
+2. `node scripts/half-handoff.mjs .tmp/catalog.json .tmp/soft.json .tmp/soft.bin .tmp/new-SJ1045-V1`。只写新目录。测试稿以 SJBZ4 协议模拟，不读已有 current.txt。正式发布须另行接入明确的插件导出批次。
+3. `node scripts/verify-half.mjs .tmp/new-SJ1045-V1` 校验每个文件、裁切及分版；`node tests/half-replay.mjs .tmp/new-SJ1045-V1` 通过工作室真实材质重放包内资源，对比三张参考图。验收脚本的尺寸、工艺、颜色和像素阈值针对这套样稿，不是通用商品限制。
