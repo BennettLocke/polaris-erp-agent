@@ -30,7 +30,7 @@ ROLE_LABEL_TO_CODE = {
     "客户": "customer",
     "访客": "guest",
 }
-PERMISSION_CATALOG = {"开单", "删单", "打印", "查看库存", "调库存", "盘点", "调拨", "调余额", "图片上传", "图片绑定", "设置", "查看"}
+PERMISSION_CATALOG = {"开单", "删单", "打印", "查看库存", "调库存", "盘点", "调拨", "调余额", "图片上传", "图片绑定", "设置", "查看", "供货商对账"}
 FIXED_ROLE_PERMISSIONS = {
     "admin": set(PERMISSION_CATALOG),
     "staff": {"开单", "打印", "查看库存", "图片上传", "图片绑定", "查看"},

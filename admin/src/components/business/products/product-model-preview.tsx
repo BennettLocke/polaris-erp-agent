@@ -1,12 +1,16 @@
-import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
-import { AlertCircle, Compass, Crosshair, Loader2, Package, PackageOpen, RefreshCw, RotateCcw } from "lucide-react";
+import {scanModel,sceneTools,type SceneTools} from "./workbench-scene";
+import { useEffect, useId, useRef, useState, type ReactNode, type ComponentProps } from "react";
+import { AlertCircle, Loader2, Package, PackageOpen, RefreshCw, RotateCcw } from "lucide-react";
 
+import { useGlobalRender, type Profile } from "./global-render-controls";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { BoxAnimationState } from "./product-model-preview.helpers";
 import type { ProductModelConfig } from "@/types";
 import "./product-model-preview.css";
+import { PhotoCompare, type Comparison } from "./product-model-compare";
+import { calibrationMask, matchRender } from "./product-model-sampling";
 import { productModelMaterialIndices } from "./product-model-material-selection";
 
 export interface ProductModelPreviewProps {
@@ -14,20 +18,24 @@ export interface ProductModelPreviewProps {
   onOpenChange: (open: boolean) => void;
   model: { id?: number; url: string; file_name: string; animation_count: number } | null;
   config?: ProductModelConfig | null;
-  colors?: Array<{ key: string; name: string }>;
-  onConfigChange?: (config: ProductModelConfig) => void;
+  activeColor?: string;
+  children: ReactNode;
+  comparison?: Comparison;
 }
 
-export function ProductModelPreview({ open, onOpenChange, model, config, colors, onConfigChange }: ProductModelPreviewProps) {
+export function ProductModelPreview({ open, onOpenChange, model, config, activeColor, comparison, children }: ProductModelPreviewProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {open ? <DialogContent className="product-model-preview-dialog" aria-describedby={undefined}>
         <DialogHeader className="product-model-preview-header">
-          <DialogTitle>3D 模型预览</DialogTitle>
+          <DialogTitle>设置颜色</DialogTitle>
           {model ? <span className="product-model-preview-filename" title={model.file_name}>{model.file_name}</span> : null}
         </DialogHeader>
-        {model ? <ModelViewport key={`${model.url}\0${model.file_name}\0${model.animation_count}`} model={model} config={config} colors={colors} onConfigChange={onConfigChange} /> :
-          <div className="product-model-preview-empty" role="status">暂无模型</div>}
+        <div className="product-model-preview-layout">
+          {model ? <ModelViewport key={`${model.url}\0${model.file_name}\0${model.animation_count}`} model={model} comparison={comparison} config={config} activeColor={activeColor} /> :
+            <div className="product-model-preview-empty" role="status">暂无模型</div>}
+          <aside className="product-model-settings" aria-label="模型配色">{children}</aside>
+        </div>
       </DialogContent> : null}
     </Dialog>
   );
@@ -35,9 +43,11 @@ export function ProductModelPreview({ open, onOpenChange, model, config, colors,
 
 export default ProductModelPreview;
 
-type ViewerCommands = { reset: () => void; toggle: () => void; seek: (openness: number) => void; color: (indices: number[], hex?: string) => void; direction: () => [number, number, number] };
+type ViewerCommands = { match: (target: string, index?:number) => {value:string;error:number}; reset: () => void; toggle: () => void; seek: (openness: number) => void; color: (indices: number[], hex?: string) => void; profile: (value: Profile) => void };
 
-function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<ProductModelPreviewProps, "open" | "onOpenChange" | "model"> & { model: NonNullable<ProductModelPreviewProps["model"]> }) {
+export function ModelViewport({ model, config, activeColor, comparison, tools, compare, overlay, extra, file, globalEdit, digest }: Omit<ProductModelPreviewProps, "open" | "onOpenChange" | "model" | "children"> & { model: NonNullable<ProductModelPreviewProps["model"]>;tools?:SceneTools;compare?:boolean;overlay?:ReactNode;extra?:ReactNode;file?:File;globalEdit?:boolean;digest?:string }) {
+  const toolsRef=useRef(tools);
+  toolsRef.current=tools;
   const hostRef = useRef<HTMLDivElement>(null);
   const commands = useRef<ViewerCommands | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -47,14 +57,17 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
   const opennessId = useId();
   const configRef = useRef(config);
   configRef.current = config;
-  const configuredColors = colors.filter((color) => /^#[\da-f]{6}$/i.test(config?.sku_colors[color.key] || ""));
-  const [activeSku, setActiveSku] = useState<string | null>(config?.default_sku_key || configuredColors[0]?.key || null);
-  const selectedSku = configuredColors.some((color) => color.key === activeSku) ? activeSku : configuredColors.some((color) => color.key === config?.default_sku_key) ? config!.default_sku_key : configuredColors[0]?.key ?? null;
-  const selectedHex = selectedSku ? config?.sku_colors[selectedSku] : undefined;
-  const directionKey = config?.camera_direction?.join(",") || "";
+  const colorRef = useRef(activeColor);
+  colorRef.current = activeColor;
+  const overrides = config?.material_colors?.[comparison?.selectedKey ?? ""];
+  const overridesRef = useRef(overrides);
+  overridesRef.current = overrides;
+  const { profile, bar } = useGlobalRender();
+  const pending = useRef(profile);
+  pending.current = profile;
   const materialKey = productModelMaterialIndices(config).join(",");
-  useEffect(() => { commands.current?.color(productModelMaterialIndices(configRef.current), selectedHex); }, [materialKey, selectedHex, phase]);
-  useEffect(() => { commands.current?.reset(); }, [directionKey]);
+  useEffect(() => { commands.current?.color(productModelMaterialIndices(configRef.current), activeColor); }, [materialKey, activeColor, phase, overrides]);
+  useEffect(() => { commands.current?.profile(profile); }, [profile]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -85,11 +98,11 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
 
     async function start() {
       // Keep Three and its loaders out of the unopened product editor's bundle path.
-      const [THREE, { GLTFLoader }, { OrbitControls }, { RoomEnvironment }, { MeshoptDecoder }, helpers, colorHelpers] = await Promise.all([
+      const [THREE, { GLTFLoader }, { OrbitControls }, studio, { setupLights }, { MeshoptDecoder }, helpers, colorHelpers] = await Promise.all([
         import("three"),
         import("three/addons/loaders/GLTFLoader.js"),
         import("three/addons/controls/OrbitControls.js"),
-        import("three/addons/environments/RoomEnvironment.js"),
+        import("./studio-render"), import("./global-lights"),
         import("three/addons/libs/meshopt_decoder.module.js"),
         import("./product-model-preview.helpers"),
         import("./product-model-color-config.helpers")
@@ -97,11 +110,16 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
       if (cancelled) return;
       const development = (import.meta as ImportMeta & { env: { DEV: boolean } }).env.DEV;
       const request = helpers.modelFetchRequest(model.url, window.location.href, development);
-      const response = await fetch(request.url, { signal: abort.signal, credentials: request.credentials, redirect: "error" });
+      const response = file ? new Response(file) : await fetch(request.url, { signal: abort.signal, credentials: request.credentials, redirect: "error" });
       if (!response.ok) throw new Error(`读取模型失败（${response.status}）。`);
       const buffer = await response.arrayBuffer();
       if (cancelled) return;
       helpers.validateEmbeddedGlb(buffer);
+      if (digest && crypto.subtle) {
+        const hash=await crypto.subtle.digest("SHA-256",buffer);
+        if(Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,"0")).join("")!==digest)throw Error("模型文件已变化，请重新打开商品");
+        if(cancelled)return;
+      }
 
       const resources = helpers.createModelResources();
       // Parser dependencies may finish after cancellation or after another dependency fails.
@@ -136,6 +154,8 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
       const modelColors = colorHelpers.createModelColorController(gltf.scene, gltf.parser.associations, gltf.parser.json);
       const animation = helpers.createBoxAnimation(gltf.scene, gltf.animations);
       disposers.push(() => animation?.dispose());
+      const result=toolsRef.current?scanModel(gltf.scene,animation):undefined;
+      if(result)toolsRef.current?.inspect(result.scan);
       const bounds = helpers.animationEnvelope(gltf.scene, gltf.animations, animation);
       const size = bounds.getSize(new THREE.Vector3());
       const largest = Math.max(size.x, size.y, size.z);
@@ -166,10 +186,16 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
         renderer.forceContextLoss();
         renderer.domElement.remove();
       });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 0.85;
+      const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
+      normalized.traverse(node => {
+        if (!(node instanceof THREE.Mesh)) return;
+        for (const material of [node.material].flat()) {
+          for (const value of Object.values(material)) if (value instanceof THREE.Texture) value.anisotropy = anisotropy;
+        }
+      });
       const canvas = renderer.domElement;
       canvas.tabIndex = 0;
       canvas.setAttribute("aria-label", "3D 模型");
@@ -184,16 +210,53 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
       controls.minPolarAngle = 0.03;
       controls.maxPolarAngle = Math.PI * 0.97;
 
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      const room = new RoomEnvironment();
-      try {
-        const environment = pmrem.fromScene(room, 0.04);
-        scene.environment = environment.texture;
-        disposers.push(() => { scene.environment = null; environment.dispose(); });
-      } finally { room.dispose(); pmrem.dispose(); }
-      const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
-      keyLight.position.set(5, 8, 5);
-      scene.add(keyLight, new THREE.HemisphereLight(0xffffff, 0xd4dce0, 0.5));
+      const fill = new THREE.HemisphereLight();
+      scene.add(fill);
+      const fitBounds = bounds.clone();
+      fitBounds.min.sub(center).multiplyScalar(scale);
+      fitBounds.max.sub(center).multiplyScalar(scale);
+      let lights: ReturnType<typeof setupLights> | undefined;
+      let environment: import("three").WebGLRenderTarget | undefined;
+      let environmentType = "";
+      let yaw = 0, pitch = 0;
+      const fit = () => studio.frameBounds(fitBounds, camera.aspect, pitch);
+      function orient() {
+        lights?.orient(THREE.MathUtils.radToDeg(controls.getAzimuthalAngle()), 90 - THREE.MathUtils.radToDeg(controls.getPolarAngle()));
+      }
+      controls.addEventListener("change", orient);
+      disposers.push(() => {
+        controls.removeEventListener("change", orient);
+        lights?.dispose();
+        fill.dispose();
+        scene.environment = null;
+        environment?.dispose();
+      });
+      function applyProfile(value: Profile) {
+        const s = value.settings;
+        if (environmentType !== s.environment.type) {
+          const pmrem = new THREE.PMREMGenerator(renderer);
+          const room = studio.createStudioEnvironment(s.environment.type);
+          try {
+            const next = pmrem.fromScene(room, s.environment.sigma);
+            scene.environment = next.texture;
+            environment?.dispose();
+            environment = next;
+            environmentType = s.environment.type;
+          } finally { room.dispose(); pmrem.dispose(); }
+        }
+        lights?.dispose();
+        lights = setupLights(scene, s);
+        fill.color.set(s.fillSky);
+        fill.groundColor.set(s.fillGround);
+        fill.intensity = s.fill.enabled ? s.fill.intensity : 0;
+        scene.environmentIntensity = s.reflection.enabled ? s.reflection.intensity : 0;
+        renderer.toneMappingExposure = s.exposure;
+        yaw = THREE.MathUtils.degToRad(s.view.front + s.view.yaw);
+        pitch = THREE.MathUtils.degToRad(s.view.pitch);
+        reset();
+        orient();
+        renderer.render(scene, camera);
+      }
 
       function syncAnimation() {
         const state = animation?.getState() ?? null;
@@ -210,8 +273,8 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
         controls.enableDamping = false;
         controls.update(0);
         controls.reset();
-        const view = helpers.frameSphere(radius, camera.aspect, camera.fov);
-        camera.position.copy(colorHelpers.modelViewDirection(configRef.current?.camera_direction).multiplyScalar(view.distance));
+        const view = fit();
+        camera.position.setFromSphericalCoords(view.distance, Math.PI / 2 - pitch, yaw);
         camera.near = view.near;
         camera.far = view.far;
         camera.updateProjectionMatrix();
@@ -228,28 +291,63 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
         const height = host!.clientHeight;
         if (width <= 0 || height <= 0) return;
         const aspect = width / height;
-        const reframe = Math.abs(camera.aspect - aspect) > 0.01;
+        const before = fit().distance;
         camera.aspect = aspect;
         camera.updateProjectionMatrix();
         renderer.setSize(width, height, false);
-        if (reframe) reset();
+        const next = fit();
+        camera.position.sub(controls.target).multiplyScalar(next.distance / before).add(controls.target);
+        controls.maxDistance = next.distance * 8;
+        camera.near = next.near;
+        camera.far = next.far;
+        camera.updateProjectionMatrix();
       }
 
       const observer = new ResizeObserver(resize);
       observer.observe(host!);
       disposers.push(() => observer.disconnect());
       resize();
-      reset();
+      applyProfile(pending.current);
+      // A small viewport on the same framebuffer keeps ACES, sRGB and exposure identical.
+      // Read synchronously and repaint before yielding, so trial colors are never presented.
+      function match(target: string, index?:number) {
+        const selected=productModelMaterialIndices(configRef.current);
+        const indices=index===undefined?selected:[index];
+        if (!modelColors.hasAll(indices)) throw Error("请选择有效的换色材质");
+        const gl = renderer.getContext();
+        if (gl.isContextLost()) throw Error("渲染已中断");
+        const original = renderer.getViewport(new THREE.Vector4());
+        const ratio = renderer.getPixelRatio();
+        const scale = Math.min(1, 192 / Math.max(canvas.width, canvas.height));
+        const w = Math.floor(canvas.width * scale), h = Math.floor(canvas.height * scale);
+        const renderSample = (value: string) => {
+          modelColors.apply(indices, value);
+          renderer.render(scene,camera);
+          const pixels = new Uint8Array(w*h*4);
+          gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+          return pixels;
+        };
+        try {
+          renderer.setViewport(0,0,w/ratio,h/ratio);
+          const mask = calibrationMask(renderSample("#000000"),renderSample("#ffffff"));
+          return matchRender(target,mask,renderSample);
+        } finally {
+          renderer.setViewport(original);
+          modelColors.apply(selected,colorRef.current,overridesRef.current);
+          renderer.render(scene,camera);
+        }
+      }
       commands.current = {
+        match,
         reset,
         toggle: () => { animation?.toggle(); syncAnimation(); },
         seek: (openness) => { if (animation) animation.seek(animation.getState().duration * (1 - openness)); syncAnimation(); },
-        color: (index, hex) => modelColors.apply(index, hex),
-        direction: () => colorHelpers.captureModelViewDirection(camera.position, controls.target)
+        color: (index, hex) => modelColors.apply(index, hex, overridesRef.current),
+        profile: value => {
+          try { applyProfile(value); } catch (reason) { fail(reason); }
+        }
       };
-      const initialConfig = configRef.current;
-      const initialKey = initialConfig?.default_sku_key || Object.keys(initialConfig?.sku_colors || {})[0];
-      modelColors.apply(productModelMaterialIndices(initialConfig), initialConfig?.sku_colors[initialKey!]);
+      modelColors.apply(productModelMaterialIndices(configRef.current), colorRef.current, overridesRef.current);
 
       function onKeyDown(event: KeyboardEvent) {
         if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -276,6 +374,8 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
       disposers.push(() => canvas.removeEventListener("webglcontextlost", onContextLost));
       syncAnimation();
       let previousTime: number | null = null;
+      const work=result?sceneTools(gltf,result.parts,camera,controls,animation,syncAnimation,()=>toolsRef.current):undefined;
+      disposers.push(()=>work?.dispose());
       function render(time: number) {
         if (cancelled) return;
         try {
@@ -283,7 +383,7 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
           previousTime = time;
           if (animation?.update(delta)) syncAnimation();
           controls.update(delta);
-          renderer.render(scene, camera);
+          renderer.render(scene, work?.view()??camera);
           frame = requestAnimationFrame(render);
         } catch (reason) { fail(reason); }
       }
@@ -298,33 +398,26 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
 
   const toggleLabel = animationState?.nextAction === "close" ? "合上礼盒" : "打开礼盒";
   const poseLabel = animationState ? ({ open: "已打开", closed: "已合上", opening: "正在打开", closing: "正在合上", paused: "已暂停" }[animationState.pose]) : "";
-  function calibrate(direction: [number, number, number] | null) {
-    if (!onConfigChange) return;
-    if (!config && !model.id) return;
-    const base = config || { version: 2 as const, asset_id: model.id!, material_indices: [], sku_colors: {}, default_sku_key: null, camera_direction: null, default_pose: "open" as const };
-    onConfigChange({ ...base, camera_direction: direction });
-  }
 
   return (
     <TooltipProvider>
-      <div className="product-model-preview-body">
+      <div className="product-model-preview-body" data-compare={compare}>
+        {bar(phase === "ready",globalEdit)}
+        <PhotoCompare comparison={comparison} config={config} ready={phase === "ready"} profile={profile}
+          match={(target,index) => commands.current!.match(target,index)}>
         <div className="product-model-preview-stage" data-state={phase} aria-busy={phase === "loading"}>
           <div ref={hostRef} className="product-model-preview-canvas" />
+          {phase==="ready"&&overlay}
           {phase === "loading" ? <div className="product-model-preview-status" role="status"><Loader2 className="product-model-preview-spin" aria-hidden="true" /><span>正在加载模型…</span></div> : null}
           {phase === "error" ? <div className="product-model-preview-status" role="alert">
             <AlertCircle aria-hidden="true" /><span>{error}</span>
             <Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}><RefreshCw data-icon="inline-start" />重试</Button>
           </div> : null}
         </div>
-        {configuredColors.length > 0 && productModelMaterialIndices(config).length > 0 ? <div className="product-model-preview-colors" role="group" aria-label="模型颜色">
-          {configuredColors.map((color) => <button key={color.key} type="button" disabled={phase !== "ready"} aria-pressed={selectedSku === color.key}
-            onClick={() => setActiveSku(color.key)} title={`${color.name} ${config!.sku_colors[color.key]}`}>
-            <span style={{ backgroundColor: config!.sku_colors[color.key] }} aria-hidden="true" />{color.name}
-          </button>)}
-        </div> : null}
+        </PhotoCompare>
         <div className="product-model-preview-toolbar">
-          <PreviewIconButton label="重置视角" disabled={phase !== "ready"} onClick={() => commands.current?.reset()}><RotateCcw /></PreviewIconButton>
-          {phase === "ready" && animationState ? <>
+          <PreviewIconButton label="重置视角" disabled={phase !== "ready"||!!tools?.focus} onClick={() => commands.current?.reset()}><RotateCcw /></PreviewIconButton>
+          {phase === "ready" && animationState && !tools?.focus ? <>
             <PreviewIconButton label={toggleLabel} aria-pressed={animationState.openness > 0.5} onClick={() => commands.current?.toggle()}>
               {animationState.nextAction === "close" ? <Package /> : <PackageOpen />}
             </PreviewIconButton>
@@ -334,10 +427,7 @@ function ModelViewport({ model, config, colors = [], onConfigChange }: Omit<Prod
               onChange={(event) => commands.current?.seek(Number(event.target.value) / 100)} />
             <span className="product-model-preview-pose" role="status" aria-live="polite">{poseLabel}</span>
           </> : null}
-          {onConfigChange ? <div className="product-model-preview-calibration">
-            <PreviewIconButton label="设为默认正面" disabled={phase !== "ready"} onClick={() => { const direction = commands.current?.direction(); if (direction) calibrate(direction); }}><Crosshair /></PreviewIconButton>
-            <PreviewIconButton label="恢复默认正面" disabled={phase !== "ready" || !config?.camera_direction} onClick={() => calibrate(null)}><Compass /></PreviewIconButton>
-          </div> : null}
+          {extra}
         </div>
       </div>
     </TooltipProvider>

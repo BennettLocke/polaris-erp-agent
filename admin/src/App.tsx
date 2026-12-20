@@ -2,9 +2,11 @@
 import * as Tabs from "@radix-ui/react-tabs";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import {
+  MonitorCog,
   BarChart3,
   Boxes,
   ClipboardList,
+  Factory,
   Home,
   Images,
   Package,
@@ -19,9 +21,11 @@ import {
 } from "./components/business/customers";
 import { DataPage } from "./components/business/data";
 import { CasesPage } from "./components/business/cases/cases-page";
+import { SupplierAccounts } from "./components/business/suppliers/supplier-accounts";
 import { InventoryPage } from "./components/business/inventory";
 import { OrdersPage } from "./components/business/orders";
 import { ProductsPage } from "./components/business/products";
+import { PolarisPage } from "./PolarisPage";
 import { SettingsPage } from "./components/business/settings";
 import { WorkbenchPage } from "./components/business/workbench";
 import { PrintFeedbackToast, useSalesPrintFeedback } from "./components/business/print-feedback";
@@ -114,7 +118,7 @@ import type {
   Warehouse
 } from "./types";
 
-type RouteKey = "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "products" | "media" | "miniapp-images" | "inventory" | "orders" | "cases" | "settings";
+type RouteKey = "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "products" | "media" | "miniapp-images" | "inventory" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
 
 const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?: string }> = [
   { key: "dashboard", label: "工作台", icon: Home },
@@ -126,13 +130,15 @@ const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?:
   { key: "inventory", label: "库存", icon: Boxes },
   { key: "orders", label: "订单", icon: ClipboardList },
   { key: "cases", label: "案例", icon: Images },
+  { key: "suppliers", label: "供货商", icon: Factory },
+  { key: "polaris", label: "桌面智能体", icon: MonitorCog },
   { key: "settings", label: "设置", icon: Settings }
 ];
 
 const navGroups: Array<AppNavGroup<RouteKey>> = [
   { label: "主业务", items: navItems.filter((item) => ["dashboard", "sales-new", "sales", "data", "customers"].includes(item.key)) },
-  { label: "资产", items: navItems.filter((item) => ["products", "inventory", "orders", "cases"].includes(item.key)) },
-  { label: "系统", items: navItems.filter((item) => ["settings"].includes(item.key)) }
+  { label: "资产", items: navItems.filter((item) => ["products", "inventory", "orders", "cases", "suppliers"].includes(item.key)) },
+  { label: "系统", items: navItems.filter((item) => ["settings","polaris"].includes(item.key)) }
 ];
 
 const pageMap: Record<RouteKey, { title: string; desc: string; status: string }> = {
@@ -148,6 +154,8 @@ const pageMap: Record<RouteKey, { title: string; desc: string; status: string }>
   inventory: { title: "库存", desc: "查看库存总览、明细、流水、出入库、盘点和调拨。", status: "已接入" },
   orders: { title: "订单", desc: "跟进客户订单、制作、发货和完成状态。", status: "已接入基础版" },
   cases: { title: "案例", desc: "按分类查找和维护案例图片。", status: "已接入" },
+  suppliers: { title: "供货商", desc: "核对进货明细与供货商月账。", status: "已接入" },
+  polaris: { title: "桌面智能体", desc: "站点状态与客服规则", status: "模拟演练" },
   settings: { title: "设置", desc: "编号、商品基础、库存规则、收款结款、图片、用户和打印。", status: "已接入" }
 };
 
@@ -1531,10 +1539,13 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
   const [salesDraftSession] = useState(() => createSalesDraftSession(Number(user.native_user_id || user.id), defaultSalesDraft));
   const [salesVisited, setSalesVisited] = useState(() => routeFromLocation() === "sales-new");
   const { submitting } = useSyncExternalStore(salesDraftSession.subscribe, salesDraftSession.getSnapshot);
+  const managePolaris = user.is_admin === 1 || user.role === "admin";
   const allowedNavGroups = useMemo(() => navGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => item.key !== "settings" || hasPermission(user, "设置"))
+      items: group.items.filter((item) => (item.key !== "polaris" || managePolaris)
+        && (item.key !== "settings" || hasPermission(user, "设置"))
+        && (item.key !== "suppliers" || hasPermission(user, "供货商对账")))
     }))
     .filter((group) => group.items.length > 0), [user]);
 
@@ -1550,7 +1561,9 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
   }, [route]);
 
   useEffect(() => {
-    if (route === "settings" && !hasPermission(user, "设置")) {
+    if ((route === "polaris" && !managePolaris) ||
+        (route === "settings" && !hasPermission(user, "设置")) ||
+        (route === "suppliers" && !hasPermission(user, "供货商对账"))) {
       setRoute("dashboard");
       window.history.replaceState({}, "", "/admin");
     }
@@ -1606,7 +1619,9 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
           <SalesNewPage draftSession={salesDraftSession} active={route === "sales-new"} onReviewSales={() => navigate("sales")} onReviewInventory={() => navigate("inventory")} />
         </div>
       ) : null}
-      {route === "dashboard" ? (
+      {route === "polaris" && managePolaris ? (
+        <PolarisPage />
+      ) : route === "dashboard" ? (
         <WorkbenchPage />
       ) : route === "settings" || route === "media" || route === "miniapp-images" ? (
         <SettingsPage currentUser={user} />
@@ -1619,13 +1634,15 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
       ) : route === "data" ? (
         <DataPage />
       ) : route === "products" ? (
-        <ProductsPage />
+        <ProductsPage printAccount={hasPermission(user, "打印") ? Number(user.native_user_id || user.id) : undefined} />
       ) : route === "inventory" ? (
         <InventoryPage currentUser={user} />
       ) : route === "orders" ? (
         <OrdersPage />
       ) : route === "cases" ? (
         <CasesPage />
+      ) : route === "suppliers" && hasPermission(user, "供货商对账") ? (
+        <SupplierAccounts key={user.id} />
       ) : (
         <PlaceholderPage route={route} />
       )}

@@ -15,7 +15,9 @@ from src.services.bag_import_limits import MAX_BAG_IMPORT_IMAGE_BYTES, MAX_BAG_I
 
 from src.skills.bag_upload.workflow import BagUploadWorkflow, parse_bag_upload_options
 
-EDITABLE = {"title", "bag_type", "category_id", "price", "is_listed", "rotation", "crop", "quad_points", "dimensions_mm"}
+from .listing_terms import cost_value, supplier_id
+
+EDITABLE = {"title", "bag_type", "category_id", "price", "supplier", "cost_price", "is_listed", "rotation", "crop", "quad_points", "dimensions_mm"}
 RENDER_FIELDS = {"title", "bag_type", "rotation", "crop", "quad_points"}
 MAX_WORKING_EDGE = 6000
 MAX_WORKING_PIXELS = 16_000_000
@@ -131,6 +133,10 @@ def edit_item(item: dict, changes: dict) -> tuple[dict, bool]:
     if "is_listed" in changes and type(changes["is_listed"]) is not bool:
         raise ValueError("上架状态必须为布尔值")
     result.update(options)
+    if "cost_price" in changes:
+        result["cost_price"] = cost_value(changes["cost_price"])
+    if "supplier" in changes:
+        result["supplier"] = supplier_id(changes["supplier"])
     if "dimensions_mm" in changes:
         result["dimensions_mm"] = (resolve_bag_dimensions(result["bag_type"], changes["dimensions_mm"])
                                    if changes["dimensions_mm"] is not None else None)

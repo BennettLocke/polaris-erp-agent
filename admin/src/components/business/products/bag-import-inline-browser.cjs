@@ -11,6 +11,77 @@ const auto = [{x:.35,y:.25},{x:.55,y:.25},{x:.55,y:.85},{x:.35,y:.85}];
 const manual = [{x:.2,y:.2},{x:.8,y:.2},{x:.8,y:.8},{x:.2,y:.8}];
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><rect width="1200" height="800" fill="#f4f4f5"/><path d="M420 200H660V680H420Z" fill="#236b60"/><text x="540" y="420" text-anchor="middle" font-size="46" fill="white">SJ513</text></svg>';
 
+async function openTasks(page) {
+  await page.getByRole('button',{name:'上架任务',exact:true}).click();
+  await page.getByRole('button',{name:'泡袋任务',exact:true}).click();
+}
+
+test('bag upload is independent from review and returns to the product picker', {timeout:40000}, async()=>{
+  const s=await setup({}, {mainFirst:true});
+  try {
+    const button=name=>s.page.getByRole('button',{name,exact:true});
+    await button('关闭').last().click();
+    await button('添加商品').click();
+    await button('自动上架泡袋').click();
+    await button('返回').click();
+    await button('自动上架泡袋').click();
+    const start=button('生成并预览');
+    await start.waitFor();
+    assert.equal(await start.isEnabled(),false);
+    assert.equal(await s.editor.count(),0);
+    const upload=s.page.locator('.bag-import-new');
+    for(const width of [1280,375]) {
+      await s.page.setViewportSize({width,height:800});
+      await s.page.waitForTimeout(250);
+      assert.ok(await upload.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await s.page.screenshot({path:path.join(output,'bag-upload-'+width+'.png')});
+    }
+    await upload.getByRole('combobox').selectOption('红茶');
+    assert.equal(await upload.locator('#bag-default-price').inputValue(),'10');
+    await upload.getByRole('combobox').selectOption('宽版');
+    assert.equal(await upload.locator('#bag-default-price').inputValue(),'18');
+    await upload.getByRole('checkbox',{name:'自动上架'}).uncheck();
+    const files=upload.locator('input[type=file]:not([webkitdirectory])');
+    const png={name:'a.png',mimeType:'image/png',buffer:Buffer.from('image')};
+    const zip={name:'b.zip',mimeType:'application/zip',buffer:Buffer.from('archive')};
+    await files.setInputFiles([png,zip]);
+    assert.equal(await start.isEnabled(),false);
+    await files.setInputFiles(zip);
+    assert.equal(await start.isEnabled(),true);
+    await upload.locator('.gi-drop').evaluate(root=>{
+      const dataTransfer=new DataTransfer();
+      for(const name of ['first.png','second.PNG'])dataTransfer.items.add(new File(['demo'],name,{type:'image/png'}));
+      root.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}));
+    });
+    await upload.getByText('first.png、second.PNG',{exact:true}).waitFor();
+    const folder=fs.mkdtempSync(path.join(os.tmpdir(),'bag-folder-'));
+    try {
+      fs.mkdirSync(path.join(folder,'more'));
+      fs.writeFileSync(path.join(folder,'one.png'),'png');
+      fs.writeFileSync(path.join(folder,'more','two.png'),'png');
+      fs.writeFileSync(path.join(folder,'notes.txt'),'ignored');
+      await upload.locator('input[webkitdirectory]').setInputFiles(folder);
+      await upload.getByText(/已选择 2 个文件/).waitFor();
+      const names=await upload.locator('.bag-import-file-summary').textContent();
+      assert.deepEqual(names.split('、').sort(),['one.png','two.png']);
+    } finally {
+      fs.unlinkSync(path.join(folder,'one.png'));
+      fs.unlinkSync(path.join(folder,'more','two.png'));
+      fs.unlinkSync(path.join(folder,'notes.txt'));
+      fs.rmdirSync(path.join(folder,'more'));
+      fs.rmdirSync(folder);
+    }
+    await files.setInputFiles([png,{...png,name:'b.png'}]);
+    await button('泡袋任务').click();
+    await button('新建任务').click();
+    await start.click();
+    await s.editor.waitFor();
+    assert.equal(s.writes.length,1);
+    assert.ok(s.writes[0].path.endsWith('/batches'));
+    assert.deepEqual(s.errors,[]);
+  } finally {await s.close();}
+});
+
 async function setup(extra={}, options={}) {
   const browser = await chromium.launch({headless:true,channel:'msedge'});
   const context = await browser.newContext({viewport:{width:1440,height:1000}});
@@ -75,8 +146,8 @@ async function setup(extra={}, options={}) {
     return json({list:[],total:0});
   });
   await page.goto(`${base}/admin/products`);
-  await page.getByRole('button',{name:'泡袋任务',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'泡袋导入',exact:true});
+  await openTasks(page);
+  const dialog=page.locator('.bag-import-dialog');
   if(!options.mainFirst) await dialog.getByRole('tab',{name:'原稿',exact:true}).click();
   if(!options.noSource && !options.mainFirst) {
     await dialog.locator('.bag-import-crop-frame img').waitFor();
@@ -122,7 +193,7 @@ test('inline automatic handles are editable without opening another dialog; save
     assert.equal(JSON.parse(s.writes[1].body).revision,2);
     assert.equal(s.writes[1].path.endsWith('/generate'),true);
     assert.ok(!s.writes.some(w=>w.path.endsWith('/commit')));
-    await s.page.reload();await s.page.getByRole('button',{name:'泡袋任务',exact:true}).click();
+    await s.page.reload();await openTasks(s.page);
     await s.dialog.getByRole('tab',{name:'原稿',exact:true}).click();
     await s.points(s.editor,s.item.quad_points);
     assert.deepEqual(s.errors,[]);
@@ -300,7 +371,7 @@ test('rectangle mode is exclusive, saved legacy crops are editable and missing c
     await s.save.click();await s.page.waitForTimeout(180);
     const payload=JSON.parse(s.writes[0].body);
     assert.ok(payload.crop);assert.equal(payload.quad_points,null);
-    await s.page.reload();await s.page.getByRole('button',{name:'泡袋任务',exact:true}).click();
+    await s.page.reload();await openTasks(s.page);
     await s.dialog.getByRole('tab',{name:'原稿',exact:true}).click();
     await s.editor.locator('.bag-import-crop-rectangle').waitFor();
     assert.equal(await s.editor.getByRole('tab',{name:'矩形裁剪',exact:true}).getAttribute('aria-selected'),'true');
@@ -334,9 +405,9 @@ test('rotation round trip and failed replacement never reuse stale corners or cr
 test('failed upload limits block upload; missing editor proxy is not replaced with raw full-size image', {timeout:60000},async()=>{
   const s=await setup({}, {failLimits:true});
   try {
-    await s.dialog.getByRole('tab',{name:'添加泡袋',exact:true}).click();
-    assert.equal(await s.dialog.getByRole('button',{name:'选择 PNG / ZIP',exact:true}).isEnabled(),false);
-    await s.dialog.getByRole('button',{name:'重新获取上传限制',exact:true}).waitFor();
+    await s.dialog.getByRole('button',{name:'新建任务',exact:true}).click();
+    assert.equal(await s.page.getByRole('button',{name:'选择图片 / ZIP',exact:true}).isEnabled(),false);
+    await s.page.getByRole('button',{name:'重新获取上传限制',exact:true}).waitFor();
     assert.equal(s.writes.length,0);
   } finally {await s.close();}
   const pending=await setup({editor_url:null,editor_pending:true,status:'failed'}, {noSource:true});
@@ -354,13 +425,13 @@ test('creating a new batch cannot bypass unsaved edit guard', {timeout:45000},as
   const s=await setup();
   try {
     await s.editor.getByLabel('名称',{exact:true}).fill('Unsaved title');
-    await s.dialog.getByRole('tab',{name:'添加泡袋',exact:true}).click();
-    await s.dialog.locator('input[type=file][multiple]').setInputFiles({name:'new.png',mimeType:'image/png',buffer:Buffer.from('test')});
-    await s.dialog.getByRole('button',{name:'创建任务',exact:true}).click();
+    await s.dialog.getByRole('button',{name:'新建任务',exact:true}).click();
     await s.page.getByRole('alertdialog').getByRole('button',{name:'继续编辑',exact:true}).click();
     assert.equal(s.writes.length,0);assert.equal(await s.editor.getByLabel('名称',{exact:true}).inputValue(),'Unsaved title');
-    await s.dialog.getByRole('button',{name:'创建任务',exact:true}).click();
+    await s.dialog.getByRole('button',{name:'新建任务',exact:true}).click();
     await s.page.getByRole('alertdialog').getByRole('button',{name:'保存后继续',exact:true}).click();
+    await s.page.locator('.bag-import-new input[type=file]:not([webkitdirectory])').setInputFiles({name:'new.png',mimeType:'image/png',buffer:Buffer.from('test')});
+    await s.page.getByRole('button',{name:'生成并预览',exact:true}).click();
     await s.page.waitForTimeout(250);
     assert.equal(s.item.title,'Unsaved title');assert.equal(s.writes[0].method,'PATCH');
     assert.equal(s.writes[1].method,'POST');assert.equal(s.writes.length,2);
@@ -448,7 +519,7 @@ test('dimensions follow template until customized, keep corners, validate blanks
     await width.fill('65.5');await s.save.click();await s.page.waitForTimeout(200);
     const payload=JSON.parse(s.writes[0].body);
     assert.deepEqual(payload.dimensions_mm,{width:65.5,height:160});assert.ok(!('quad_points' in payload));
-    await s.page.reload();await s.page.getByRole('button',{name:'泡袋任务',exact:true}).click();
+    await s.page.reload();await openTasks(s.page);
     assert.equal(await width.inputValue(),'65.5');assert.equal(await height.inputValue(),'160');
     await s.editor.getByRole('button',{name:'恢复模板默认尺寸',exact:true}).click();
     assert.equal(await width.inputValue(),'65');assert.equal(await height.inputValue(),'130');

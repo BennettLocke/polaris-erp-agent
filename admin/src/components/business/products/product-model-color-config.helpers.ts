@@ -17,14 +17,19 @@ export function createModelColorController(root: Object3D, associations: Map<obj
     }
   });
   return {
-    apply(index: number | readonly number[] | null, hex?: string) {
+    hasAll(indices: number[]) {
+      const mapped = new Set(Array.from(entries.values(), entry => entry.index));
+      return indices.length > 0 && indices.every(index => mapped.has(index));
+    },
+    apply(index: number | readonly number[] | null, hex?: string, overrides?: Record<string,string>) {
       entries.forEach(({ material, original }) => material.color.copy(original));
       if (index === null || !hex || !/^#[\da-f]{6}$/i.test(hex)) return false;
       const selected = new Set(typeof index === "number" ? [index] : index);
       let matched = false;
       entries.forEach((entry) => {
         if (!selected.has(entry.index)) return;
-        entry.material.color.set(hex);
+        const value = overrides?.[entry.index];
+        entry.material.color.set(value && /^#[\da-f]{6}$/i.test(value) ? value : hex);
         matched = true;
       });
       return matched;

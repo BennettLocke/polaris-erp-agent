@@ -1,11 +1,14 @@
 """Authenticated product GLB upload, isolated from image processing."""
 from pathlib import Path
+from threading import BoundedSemaphore
 import tempfile
 
 from flask import jsonify, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from src.services.business.products import get_product_service
+
+_vision_slots = BoundedSemaphore(2)
 
 
 def register_product_model_routes(app):
@@ -19,6 +22,58 @@ def register_product_model_routes(app):
             if not http_api._has_permission(permission):
                 return None, http_api._permission_denied(permission)
         return user.get("native_user_id") or user["id"], None
+
+    @app.route("/api/product/models/<int:asset_id>/proof", methods=["GET", "POST"])
+    def product_proof_settings(asset_id):
+        actor, error = actor_or_error()
+        if error:
+            return error
+        from src.services.business import model_proof, model_render
+        body = None
+        if request.method == "POST":
+            if not request.content_length or request.content_length > 8192 or not request.is_json:
+                return jsonify(code=400, msg="打样设置格式无效"), 400
+            body = request.get_json(silent=True) or {}
+        try:
+            data = model_proof.settings(get_product_service().db, asset_id, body, actor)
+            return jsonify(code=0, data=data), 200, {"Cache-Control": "no-store"}
+        except model_render.Conflict as exc:
+            return jsonify(code=409, msg=str(exc)), 409
+        except ValueError as exc:
+            return jsonify(code=400, msg=str(exc)), 400
+
+    @app.get("/api/product/models/proof-library")
+    def product_proof_library():
+        user = http_api._current_web_user()
+        if not user:
+            return jsonify(code=401, msg="请先登录北极星"), 401
+        if not http_api.get_auth_service().web_user_can_access_admin(user):
+            return jsonify(code=403, msg="本账号没有后台访问权限"), 403
+        from src.services.business import model_proof
+        data = model_proof.catalog(get_product_service().db)
+        if request.args.get("layout") != "2":
+            data["items"] = [row for row in data["items"] if "layout" not in row]
+        return jsonify(code=0, data=data), 200, {"Cache-Control": "no-store"}
+
+    @app.post("/api/product/models/lid")
+    def product_lid():
+        _, error = actor_or_error()
+        if error:
+            return error
+        if not request.content_length or request.content_length > 768 * 1024:
+            return jsonify(code=413, msg="校色图片过大"), 413
+        from src.services.business.model_lid import locate
+        if not _vision_slots.acquire(blocking=False):
+            return jsonify(code=429, msg="校色繁忙，请稍后重试"), 429
+        try:
+            result = locate(request.get_json(silent=True))
+            return jsonify(code=0, data=result)
+        except ValueError:
+            return jsonify(code=400, msg="校色图片或颜色列表不正确"), 400
+        except Exception:
+            return jsonify(code=503, msg="暂时无法定位盒盖"), 503
+        finally:
+            _vision_slots.release()
 
     @app.route("/api/product/models/upload", methods=["POST"])
     def product_model_upload_api():

@@ -1,0 +1,490 @@
+.tea-workspace {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tea-workspace > .sj-tabs-list {
+  justify-self: start;
+}
+.tea-workspace > .sj-tabs-content[data-state="inactive"] {
+  display: none;
+}
+.tea-page,
+.tea-modal {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.tea-page {
+  container-type: inline-size;
+  background: var(--sj-surface);
+  padding: 14px;
+}
+.tea-heading,
+.tea-filters,
+.tea-actions,
+.tea-pager,
+.tea-line,
+.tea-own,
+.tea-selected,
+.tea-pack,
+.tea-result,
+.tea-weight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.tea-heading h2 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+}
+.tea-stages {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 20px;
+  border-bottom: 1px solid var(--sj-border);
+  margin: 10px 0 14px;
+}
+.tea-stages button,
+.tea-name,
+.tea-choice button,
+.tea-thumb,
+.tea-result > button {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.tea-stages button {
+  color: var(--sj-muted);
+  padding: 10px 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.tea-stages button[aria-pressed="true"] {
+  color: var(--sj-foreground);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.tea-stages button span {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.tea-filters {
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.tea-search {
+  position: relative;
+  flex: 1 1 260px;
+  max-width: 460px;
+  min-width: 0;
+}
+.tea-search svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  color: var(--sj-muted);
+  pointer-events: none;
+}
+.tea-search input {
+  width: 100%;
+  padding-left: 36px;
+}
+.tea-filters select,
+.tea-weight select {
+  background: var(--sj-surface);
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--sj-border);
+  border-radius: 6px;
+  height: 36px;
+  padding: 0 10px;
+}
+.tea-row {
+  display: grid;
+  grid-template-columns: minmax(146px, 1fr) minmax(100px, 0.77fr) repeat(2, minmax(0, 1.25fr)) 56px 180px;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--sj-border);
+}
+.tea-head {
+  background: #fafafa;
+  color: var(--sj-muted);
+  font-size: 13px;
+  padding-block: 10px;
+}
+.tea-row > * {
+  min-width: 0;
+}
+.tea-row-note {
+  grid-column: 1/-1;
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.tea-name {
+  text-align: left;
+  font-weight: 600;
+}
+.tea-name:hover {
+  text-decoration: underline;
+}
+.tea-page small,
+.tea-modal small,
+.tea-muted {
+  color: var(--sj-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.tea-row small,
+.tea-pack span > span,
+.tea-modal :is(.tea-facts, .tea-selected, .tea-result) small {
+  display: block;
+}
+.tea-pack > span,
+.tea-selected > span,
+.tea-result span {
+  min-width: 0;
+}
+.tea-own-label {
+  color: #99450a;
+}
+.tea-state {
+  font-weight: 600;
+  color: #14639f;
+  font-size: 13px;
+}
+.tea-state.waiting {
+  color: #995312;
+}
+.tea-state.canceled {
+  color: var(--sj-muted);
+}
+.tea-state.done,
+.tea-success {
+  color: #087468;
+}
+.tea-actions {
+  gap: 4px;
+}
+.tea-pager {
+  justify-content: flex-end;
+  margin: 14px 0;
+}
+.tea-empty {
+  min-height: 220px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  color: var(--sj-muted);
+}
+.tea-thumb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  color: var(--sj-muted);
+  border: 1px solid var(--sj-border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+span.tea-thumb {
+  cursor: default;
+}
+.tea-thumb img {
+  width: 100%;
+  height: 100%;
+  max-height: 46px;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+.sj-dialog-content.tea-picture {
+  width: min(920px, 96vw);
+  max-width: none;
+}
+.tea-picture img {
+  width: 100%;
+  max-height: 75dvh;
+  object-fit: contain;
+}
+.sj-dialog-content.tea-modal {
+  width: min(680px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  gap: 14px;
+  padding: 20px;
+}
+.tea-modal .sj-dialog-header {
+  padding-right: 26px;
+}
+.tea-modal .sj-dialog-footer {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 14px;
+  border-top: 1px solid var(--sj-border);
+}
+.tea-scroll {
+  overflow: auto;
+  min-height: 0;
+  padding: 2px;
+  overscroll-behavior: contain;
+}
+.tea-editor fieldset,
+.tea-material,
+.tea-editor label {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.tea-material,
+.tea-rule {
+  border-top: 1px solid var(--sj-border);
+  padding-top: 14px;
+}
+.tea-material {
+  gap: 10px;
+  justify-items: start;
+}
+.tea-material > * {
+  max-width: 100%;
+}
+.tea-line {
+  flex-wrap: wrap;
+}
+.tea-line > strong {
+  min-width: 74px;
+  font-size: 14px;
+}
+.tea-line > button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.tea-choice {
+  display: flex;
+  background: #f4f4f5;
+  padding: 3px;
+  border-radius: 7px;
+  gap: 2px;
+}
+.tea-choice button {
+  padding: 5px 12px;
+  border-radius: 5px;
+  color: #52525b;
+}
+.tea-choice button[aria-pressed="true"] {
+  background: white;
+  color: var(--sj-foreground);
+  font-weight: 600;
+  box-shadow: 0 1px 3px #0002;
+}
+.tea-own,
+.tea-selected {
+  width: 100%;
+  gap: 6px;
+}
+.tea-own input,
+.tea-selected > span {
+  flex: 1;
+  min-width: 0;
+}
+.tea-fields {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 12px;
+}
+.tea-editor label {
+  display: block;
+  font-weight: 500;
+}
+.tea-editor label > input,
+.tea-editor label > textarea,
+.tea-weight {
+  display: flex;
+  width: 100%;
+  margin-top: 6px;
+  font-weight: 400;
+}
+.tea-weight {
+  gap: 4px;
+}
+.tea-weight input {
+  min-width: 0;
+}
+.tea-modal.tea-lookup {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  height: min(620px, 90dvh);
+  width: min(540px, calc(100vw - 24px));
+}
+.tea-lookup .tea-search {
+  max-width: none;
+}
+.tea-result {
+  padding: 5px;
+  border-bottom: 1px solid var(--sj-border);
+}
+.tea-result:hover {
+  background: #fafafa;
+}
+.tea-result > button:not(.tea-thumb) {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 0;
+  text-align: left;
+  min-width: 0;
+}
+.tea-result svg {
+  flex: none;
+}
+.tea-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding-block: 12px;
+}
+.tea-facts .tea-pack {
+  margin-top: 4px;
+}
+.tea-note {
+  white-space: pre-wrap;
+}
+.tea-event {
+  padding: 10px 0;
+  border-top: 1px solid var(--sj-border);
+}
+.tea-event :is(p, details) {
+  margin: 6px 0 0;
+}
+.tea-event summary {
+  color: #11655a;
+  cursor: pointer;
+}
+@container (max-width:960px) {
+  .tea-head {
+    display: none;
+  }
+  article.tea-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 14px 0;
+    align-items: start;
+    gap: 14px 8px;
+  }
+  .tea-row .tea-state {
+    align-self: center;
+  }
+  .tea-actions {
+    justify-self: end;
+  }
+  .tea-row .tea-pack {
+    align-items: start;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .tea-row .tea-pack > span:not(.tea-thumb) {
+    flex: 1 1 90px;
+  }
+}
+@container (max-width:640px) {
+  .tea-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .tea-stages {
+    column-gap: 14px;
+  }
+  .tea-filters {
+    gap: 5px;
+  }
+  .tea-filters select {
+    flex: 1;
+    padding: 0 3px;
+  }
+
+  .tea-row .tea-state {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: end;
+  }
+  .tea-row .tea-actions {
+    grid-row: 3;
+    grid-column: 1;
+    justify-self: start;
+  }
+  .tea-row {
+    font-size: 13px;
+  }
+  .tea-actions button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 600px) {
+  .tea-page {
+    padding: 10px 6px;
+  }
+  .sj-dialog-content.tea-modal {
+    padding: 14px;
+    gap: 10px;
+  }
+  .tea-editor fieldset {
+    gap: 12px;
+  }
+  .tea-fields,
+  .tea-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .tea-modal .sj-dialog-footer {
+    flex-direction: row;
+    gap: 6px;
+    padding-top: 10px;
+  }
+  .tea-modal .sj-dialog-footer button {
+    width: auto;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+  .tea-line {
+    gap: 6px;
+  }
+  .tea-line > strong {
+    min-width: 60px;
+  }
+  .tea-choice button {
+    padding-inline: 9px;
+  }
+  .tea-own {
+    flex-wrap: wrap;
+  }
+  .tea-own input:not([hidden]) {
+    flex-basis: 100%;
+  }
+  .tea-editor .tea-selected {
+    flex-wrap: wrap;
+  }
+  .tea-editor .tea-selected > span {
+    flex-basis: 100px;
+  }
+}

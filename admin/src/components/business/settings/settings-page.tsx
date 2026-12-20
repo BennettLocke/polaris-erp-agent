@@ -14,6 +14,7 @@ import {
   Package,
   Plus,
   Printer,
+  Ruler,
   RefreshCw,
   Save,
   Search,
@@ -28,6 +29,7 @@ import {
 
 import { api } from "@/api";
 import { CaseCategoriesPanel } from "../cases/case-categories-panel";
+import { GiftDimensionsPanel } from "./gift-dimensions-panel";
 import { queryKeys } from "@/lib/admin-query";
 import {
   AlertDialog,
@@ -86,6 +88,7 @@ import {
   TableRow
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { LabelSettings } from "../price-labels/labels";
 import type {
   AuthUser,
   CustomerItem,
@@ -109,6 +112,7 @@ import type {
 type SettingsSectionKey =
   | "number"
   | "product"
+  | "gift-dimensions"
   | "manufacturers"
   | "inventory"
   | "payment"
@@ -155,6 +159,7 @@ const sectionItems: Array<{
 }> = [
   { key: "number", label: "编号", desc: "SKU 编号规则", icon: Hash },
   { key: "product", label: "商品基础", desc: "分类、单位、件规", icon: Package },
+  { key: "gift-dimensions", label: "礼盒规格", desc: "礼盒外尺寸 · 同款各颜色共用，单位为厘米", icon: Ruler },
   { key: "manufacturers", label: "厂家设置", desc: "厂家资料和停用", icon: Factory },
   { key: "inventory", label: "库存规则", desc: "扣库存和仓库", icon: Boxes },
   { key: "payment", label: "收款结款", desc: "付款状态和余额", icon: WalletCards },
@@ -163,7 +168,7 @@ const sectionItems: Array<{
   { key: "case-categories", label: "案例分类", desc: "分类名称、排序和启用状态", icon: FolderTree },
   { key: "miniapp", label: "小程序设置", desc: "轮播、分类、导航", icon: Smartphone },
   { key: "users", label: "用户权限", desc: "账号角色和启用", icon: Users },
-  { key: "print", label: "打印", desc: "销售单打印模板", icon: Printer }
+  { key: "print", label: "打印", desc: "销售单与商品价签", icon: Printer }
 ];
 
 const sectionKeySet = new Set(sectionItems.map((item) => item.key));
@@ -380,6 +385,12 @@ function SettingsPage({ currentUser }: SettingsPageProps) {
       {error ? <div className="form-error">{error}</div> : null}
       {activeSection === "number" ? <NumberSettingsPanel {...callbacks} /> : null}
       {activeSection === "product" ? <ProductBasicPanel {...callbacks} /> : null}
+      {activeSection === "gift-dimensions" ? <GiftDimensionsPanel
+        registerSave={callbacks.registerSave}
+        onDirty={(changed) => { setDirty(changed); setMessage(""); setError(""); }}
+        onSaved={callbacks.onSaved}
+        onError={callbacks.onError}
+      /> : null}
       {activeSection === "manufacturers" ? <ManufacturersPanel {...callbacks} /> : null}
       {activeSection === "inventory" ? <InventoryRulesPanel {...callbacks} /> : null}
       {activeSection === "payment" ? <PaymentRulesPanel {...callbacks} /> : null}
@@ -388,7 +399,7 @@ function SettingsPage({ currentUser }: SettingsPageProps) {
       {activeSection === "case-categories" ? <CaseCategoriesPanel onSaved={callbacks.onSaved} /> : null}
       {activeSection === "miniapp" ? <MiniappSettingsPanel {...callbacks} /> : null}
       {activeSection === "users" ? <UserPermissionsPanel {...callbacks} currentUser={currentUser} /> : null}
-      {activeSection === "print" ? <PrintSettingsPanel {...callbacks} /> : null}
+      {activeSection === "print" ? <PrintSections {...callbacks} /> : null}
 
       <AlertDialog open={Boolean(pendingSection)} onOpenChange={(open) => {
         if (!open) setPendingSection(null);
@@ -2201,6 +2212,7 @@ function MediaSettingsPanel({ markDirty, onSaved, onError, registerSave }: Panel
 }
 
 function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
+  const [cycle, setCycle] = useState<boolean | null>(null);
   const [config, setConfig] = useState<MiniappImageConfig>({ assets: [], categories: [] });
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState("");
@@ -2209,6 +2221,7 @@ function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
     setLoading(true);
     try {
       const data = await api.miniappImageConfig();
+      setCycle(data.category_cycle ?? null);
       setConfig({
         assets: Array.isArray(data.assets) ? data.assets : [],
         categories: Array.isArray(data.categories) ? data.categories : []
@@ -2281,6 +2294,36 @@ function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
     }
   }
 
+  async function toggleCycle(enabled: boolean) {
+    if (busyKey) return;
+    setBusyKey("category_cycle");
+    try {
+      await api.setCategoryCycle(enabled);
+      setCycle(enabled);
+      onSaved(enabled ? "已开启分类综合轮换" : "分类综合已恢复原排序");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "分类轮换设置失败");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  const casesTab = config.assets.find(item => item.scene === "bottom_tab" && item.link_value === "/pages/cases/index");
+  async function toggleCases(enabled: boolean) {
+    if (!casesTab || busyKey) return;
+    setBusyKey("cases_tab");
+    try {
+      await api.setCasesTab(casesTab.id, enabled);
+      setConfig(prev => ({ ...prev, assets: prev.assets.map(item =>
+        item.id === casesTab.id ? { ...item, enabled: Number(enabled) } : item) }));
+      onSaved(enabled ? "案例入口已显示" : "案例入口已隐藏");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "案例入口设置失败");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
   if (loading) return <SettingsLoading rows={4} />;
 
   return (
@@ -2289,6 +2332,16 @@ function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
         <CardHeader>
           <CardTitle>小程序设置</CardTitle>
           <CardDescription>这里维护小程序首页轮播、商品分类图标和底部导航图标，和商品图片资产独立保存。</CardDescription>
+          {cycle !== null && <label className="flex items-center justify-between gap-3 pt-3 text-sm">
+            <span>礼盒、泡袋分类综合排序轮换
+              <span className="block text-xs text-muted-foreground">每天 00:00、09:00、12:00、17:00 更新，所有顾客共用同一顺序。不影响首页推荐。</span>
+            </span>
+            <Switch checked={cycle} disabled={!!busyKey} onCheckedChange={toggleCycle} />
+          </label>}
+          {casesTab && <label className="flex items-center justify-between gap-3 pt-3 text-sm">
+            <span>底部导航显示「案例」</span>
+            <Switch checked={casesTab.enabled === 1} disabled={!!busyKey} onCheckedChange={toggleCases} />
+          </label>}
         </CardHeader>
       </Card>
       <MiniappImageConfigTable
@@ -2676,6 +2729,23 @@ function CustomerBindDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+function PrintSections(props: PanelCallbacks) {
+  const [tab, setTab] = useState("sales");
+  const [opened, setOpened] = useState(false);
+  return <>
+    <Tabs value={tab} onValueChange={v=>{setTab(v); if(v==="labels")setOpened(true)}}>
+      <TabsList>
+        <TabsTrigger value="sales">销售单</TabsTrigger>
+        <TabsTrigger value="labels">商品价格签</TabsTrigger>
+        <TabsTrigger value="history">价签记录</TabsTrigger>
+      </TabsList>
+    </Tabs>
+    <div hidden={tab!=="sales"}><PrintSettingsPanel {...props}/></div>
+    {opened&&<div hidden={tab!=="labels"}><LabelSettings/></div>}
+    {tab==="history"&&<LabelSettings records/>}
+  </>;
 }
 
 function PrintSettingsPanel({ markDirty, onSaved, onError, registerSave }: PanelCallbacks) {

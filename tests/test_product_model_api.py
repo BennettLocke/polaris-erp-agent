@@ -33,6 +33,28 @@ class ProductModelEndpointTest(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.upload.assert_not_called()
 
+    def test_lid_locator_is_read_only_and_rejects_other_colors(self):
+        import base64
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (160, 100)).save(buf, "JPEG")
+        payload = dict(colors=["红色"], jpeg=base64.b64encode(buf.getvalue()).decode())
+        url = "/api/product/models/lid"
+        with patch("src.services.business.gift_vision.ask") as ask:
+            self.permission.return_value = False
+            self.assertEqual(self.client.post(url, json=payload).status_code, 403)
+            self.permission.return_value = True
+            self.assertEqual(self.client.post(url, json={"jpeg":"bad","colors":["红色"]}).status_code,400)
+            ask.assert_not_called()
+            ask.return_value = dict(state="open",color="红色",center=[380,415])
+            self.assertEqual(self.client.post(url,json=payload).get_json()["data"],ask.return_value)
+            ask.return_value = dict(state="open",color="黄色",center=[380,415])
+            self.assertEqual(self.client.post(url,json=payload).get_json()["data"],{"state":"other"})
+            ask.return_value = dict(state="closed",color="红色",center=[1010,300])
+            self.assertEqual(self.client.post(url,json=payload).get_json()["data"],{"state":"other"})
+        self.assertFalse(self.service.mock_calls)
+        self.upload.assert_not_called()
+
     def test_valid_upload_registers_metadata_and_always_removes_local_file(self):
         response = self.post()
         self.assertEqual(response.status_code, 200)

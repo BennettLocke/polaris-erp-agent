@@ -15,6 +15,7 @@ from src.utils import get_logger
 from src.skills.bag_upload.workflow import BAG_TYPES
 from .bag_import_rules import create_editor_preview, make_auto_geometry, outdated_wide_preview, prepared_fingerprint, safe_file, transform_source, validate_source, MAX_WORKING_PIXELS, WIDE_TEMPLATE_VERSION
 from .bag_import_store import BagImportStore, dumps, number_lock, product_fingerprint
+from .listing_terms import apply_bag_terms, check_supplier, sync_bag_binding
 
 logger = get_logger("sjagent.bag_import")
 
@@ -200,6 +201,7 @@ class BagImportService(BagImportStore):
             raise ValueError("宽版模板已更新，请重新生成并检查后入库")
         data["oss_revisions"] = sorted(set(data.get("oss_revisions", []) + [row["revision"]]))
         with self.db.cursor() as cursor:
+            check_supplier(cursor, data.get("supplier"))
             cursor.execute("UPDATE bag_import_item SET data_json=%s WHERE id=%s AND worker_token=%s", (dumps(data), row["id"], row["worker_token"]))
             if not cursor.rowcount:
                 raise ValueError("任务已更新，请核对状态")
@@ -225,6 +227,7 @@ class BagImportService(BagImportStore):
                 code=row["code"], category_id=data["category_id"], main_url=urls["main"], detail_url=urls["detail"],
                 price=data["price"], is_listed=data["is_listed"], _payload_only=True)
         payload["bag_type"] = self.workflow._bag_type_from_title(payload["title"])
+        apply_bag_terms(payload, data)
         if data["is_listed"]:
             payload["status"] = 0
         # Both helpers use the canonical existing product payload and price rules.
@@ -246,10 +249,13 @@ class BagImportService(BagImportStore):
                 cursor.execute("SELECT id FROM product_spu WHERE id=%s FOR UPDATE", (target_row["spu_id"],))
                 if product_fingerprint(cursor, target["id"], lock=True) != data.get("target_fingerprint"):
                     raise ValueError("已有商品在预览后被修改，请重新核对后再更新")
+            supplier = check_supplier(cursor, data.get("supplier"))
             result = self.db.save_product_in_cursor(payload, cursor, operator_user_id=row["owner_id"], bag_import_task_id=row["id"])
             if not isinstance(result, dict) or result.get("code") != 0:
                 raise ValueError((result or {}).get("msg") or "商品保存失败")
             saved = result["data"]
+            if target and supplier:
+                sync_bag_binding(cursor, saved["spu_id"], supplier, row["owner_id"])
             data.update(product_id=saved["id"], spu_id=saved["spu_id"])
             self._persist(cursor, latest, data, status="committed", generated_revision=row["revision"])
             cursor.execute("UPDATE bag_import_item SET reserved_code=NULL WHERE id=%s", (row["id"],))

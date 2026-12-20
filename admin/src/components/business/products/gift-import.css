@@ -1,0 +1,79 @@
+.sj-dialog-content.gi { max-height:94dvh; width:min(820px,96vw); grid-template-columns:minmax(0,1fr); gap:12px; font-size:14px; border-radius:8px; overflow-wrap:anywhere }
+.gi.gi-picker { width:min(440px,94vw) }
+.gi.gi-tasks { width:min(1390px,96vw) }
+.gi .sj-dialog-title { padding-right:36px }
+.gi [role=alert] {color:#b32726;font-weight:500}
+.gi-menu,.gi-batch,.gi-review,.gi-card {display:grid;gap:12px;min-width:0;align-content:start}
+.gi-menu button,.gi-tools label,.gi-tools button:not([data-slot]),.gi-plus {display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--sj-border);background:var(--sj-surface);padding:8px;border-radius:6px;cursor:pointer}
+.gi-menu button {justify-content:flex-start;font-weight:600;padding:16px;gap:14px}
+.gi-menu button svg:last-child {margin-left:auto;color:var(--sj-muted)}
+.gi button:disabled {opacity:.46;cursor:not-allowed}
+.gi-menu button:hover,.gi-tools label:hover,.gi-task:hover,.gi-tools button:not(:disabled):hover,.gi-plus:hover {background:#f2f5f6}
+.gi .gi-tools svg,.gi-menu svg:last-child {width:16px;height:16px}
+.gi-tools,.gi-foot,.gi-checks,.gi-checks label,.gi-auto {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gi-foot {justify-content:space-between}
+.gi-foot span,.gi-drop span,.gi-task small {font-size:13px;color:var(--sj-muted)}
+.gi-drop {display:grid;justify-items:center;gap:10px;padding:26px 10px;background:#f7f9fa;border:1px dashed #bdc6ce;border-radius:8px;text-align:center}
+.gi input[hidden]{display:none}
+.gi fieldset {border:0;min-width:0;padding:0;margin:0}
+.gi-fields {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.gi-fields>label,.gi-card label,.gi-crop>label {display:grid;gap:5px;font-size:13px;color:#565b63;min-width:0}
+.gi input:not([type=range],[type=checkbox],[type=file]),.gi select {display:block;width:100%;min-width:0;height:36px;padding:0 9px;background:white;color:#18191c;border:1px solid #dadddf;border-radius:5px;font:inherit}
+.gi input[type=checkbox] {appearance:auto;accent-color:#18191c;width:16px;height:16px;min-height:0;flex:none;margin:0;padding:0;cursor:pointer}
+.gi-checks {grid-column:1/-1;gap:18px}
+.gi-series {display:flex;align-items:center;white-space:nowrap;min-width:0}
+.gi-series small {font-size:12px;color:var(--sj-muted);overflow:hidden;text-overflow:ellipsis}
+.gi-card fieldset>label:first-child {grid-column:1/-1}
+.gi-fields>label,.gi-card label {align-content:start}
+.gi-fields [role=alert],.gi-card [role=alert] {color:#b42318}
+.gi-review .gi-fields>label:first-child {grid-column:1/-1}
+.gi-batch .gi-foot {padding-top:12px;border-top:1px solid var(--sj-border)}
+.gi-layout {display:grid;grid-template-columns:clamp(230px,22%,300px) minmax(0,1fr);height: min(770px,calc(93dvh - 200px));border-block:1px solid var(--sj-border)}
+.gi-layout aside {display:grid;grid-template-rows:minmax(0,1fr) auto;gap:10px;min-height:0;padding:10px 12px 10px 0;border-right:1px solid var(--sj-border)}
+.gi-layout aside>div {overflow:auto}
+.gi-task,.gi-task button {display:flex;align-items:center;gap:10px;min-width:0}
+.gi-task {padding:10px;border-left:3px solid transparent;border-bottom:1px solid var(--sj-border)}
+.gi-task.active {background:#edf5f4;border-left-color:#15776f}
+.gi-task button,.gi-image,.gi-photos button {border:0;background:none;padding:0;text-align:left;cursor:pointer;color:inherit}
+.gi-task button {flex:1}
+.gi-task img {width:42px;height:54px;object-fit:cover;border-radius:4px}
+.gi-task small {display:block;margin-top:6px}
+.gi-review {overflow:auto;padding:16px 12px 0 18px;grid-template-columns:minmax(0,1fr);gap:18px}
+.gi-warn {background:#fff7e7;color:#89511c;font-size:13px;padding:10px;line-height:1.7;border-radius:5px}
+.gi-cards,.gi-photos {display:grid;grid-template-columns:repeat(auto-fill,minmax(164px,1fr));gap:12px}
+.gi-card {gap:8px;border:1px solid var(--sj-border);padding:8px;border-radius:6px}
+.gi-card fieldset {display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.gi-card .gi-tools {justify-content:space-between;gap:2px}
+.gi-card .gi-tools button {padding:6px}
+.gi-square,.gi-image {position:relative;display:block;width:100%;aspect-ratio:1;overflow:hidden;border-radius:4px}
+.gi-square img {position:absolute;max-width:none;max-height:none;user-select:none}
+.gi-image b,.gi-image svg {position:absolute;top:6px;left:6px;background:#111b;color:white;font-size:12px;padding:4px 6px;border-radius:4px}
+.gi-image svg {left:auto;right:6px;width:26px;height:26px;padding:5px}
+.gi-plus {min-height:100px;border-style:dashed}
+.gi-photos {grid-template-columns:repeat(auto-fill,minmax(94px,1fr));padding-bottom:12px}
+.gi-photos button {display:grid;gap:5px;font-size:12px}
+.gi-photos img {width:100%;height:130px;object-fit:contain;background:#f6f6f6;border-radius:4px}
+.gi-sticky {position:sticky;bottom:0;background:var(--sj-surface);border-top:1px solid var(--sj-border);padding:12px 0}
+.gi-empty {margin:auto;color:var(--sj-muted)}
+.sj-dialog-overlay:has(+ .gi-crop),.sj-dialog-overlay:has(+ .gi-original){z-index:93}
+.gi.gi-original,.gi.gi-crop {z-index:94;box-shadow:0 0 0 150vmax #12151c55,0 16px 50px #0002}
+.gi-pair {display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:center}
+.gi-pair>img,.gi-original>img {display:block;max-height:50vh;max-width:100%;object-fit:contain;margin:auto}
+.gi-original>img {max-height:68vh}
+@media(max-width:760px) {
+  .sj-dialog-content.gi {padding:12px}
+  .gi-layout {display:block;height:auto;border:none}
+  .gi-layout aside {display:flex;flex-direction:column;padding:0;border:0}
+  .gi-layout aside>div {display:flex;overflow-x:auto}
+  .gi-task {min-width:195px}
+  .gi-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .gi.bag-import-new .gi-fields {grid-template-columns:1fr}
+  .gi.bag-import-new .gi-fields>label:first-child {grid-column:auto}
+  .gi-review .gi-fields>label:nth-child(2) {grid-column:1/-1}
+  .gi-review {padding:16px 0 0;overflow:visible}
+  .gi-cards {grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .gi-card {padding:5px}
+  .gi-checks {gap:12px}
+  .gi-sticky {bottom:-12px}
+  .gi-card .gi-tools button {padding:4px}
+}

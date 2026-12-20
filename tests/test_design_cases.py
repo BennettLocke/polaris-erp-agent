@@ -14,6 +14,38 @@ from werkzeug.datastructures import FileStorage
 from src.services.business import design_cases as lib
 
 
+class PublicStartTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import Mock
+        self.cases = lib.DesignCases(Mock())
+        self.cases.public_categories = Mock(return_value=[
+            dict(id=5, parent_id=0, label="泡袋案例", parent_name=None),
+            dict(id=13, parent_id=10, label="肉桂", parent_name="礼盒案例")])
+        self.cases.public_list = Mock(return_value=dict(list=[{"token":"one"}], next_cursor="9:12"))
+        self.cases.db.query.return_value = [dict(id=10, public_id="one", weight=9, title="test")]
+
+    def test_default_and_child(self):
+        result = self.cases.public_start({})
+        self.assertEqual(result["parent_id"], 10)
+        self.assertEqual(result["page"]["next_cursor"], "9:12")
+        self.cases.public_list.assert_called_with(dict(category_id=10, keyword=""))
+        self.cases.public_start(dict(parent_id="10", category_id="13", keyword="茶"))
+        self.cases.public_list.assert_called_with(dict(category_id=13, keyword="茶"))
+        self.cases.public_start(dict(parent_id="5", category_id="13"))
+        self.cases.public_list.assert_called_with(dict(category_id=5, keyword=""))
+
+    def test_version_invalidation(self):
+        args = dict(parent_id="10", version=self.cases.public_start({})["version"])
+        self.assertTrue(self.cases.public_start(args)["unchanged"])
+        self.cases.public_list.assert_called_once()
+        for field, value in [("public_id","two"),("weight",99),("title","new")]:
+            with patch.dict(self.cases.db.query.return_value[0], {field:value}):
+                self.assertIn("page", self.cases.public_start(args))
+        self.cases.db.query.return_value.clear()
+        self.cases.public_categories.return_value.clear()
+        self.assertEqual(self.cases.public_start(args)["page"]["list"], [])
+
+
 def png():
     stream = BytesIO()
     Image.new("RGBA", (920, 460), (255, 0, 0, 180)).save(stream, "PNG")
@@ -187,6 +219,36 @@ class SqlTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/cases", json=body).status_code, 200)
         result = self.client.get("/api/cases/categories").json["data"]
         self.assertEqual(next(r["count"] for r in result["list"] if r["id"] == self.category), 1)
+
+    def test_publication(self):
+        draft = self.upload()
+        item = self.service.save(dict(draft_id=draft["draft_id"], category_id=self.category, title="测试案例"))
+        listing = "/api/mini/cases/list?keyword=" + item["code"]
+        image = self.client.get(listing).json["data"]["list"][0]
+        self.assertNotIn(draft["draft_id"], str(image))
+        self.assertEqual(self.client.get(image["url"]).mimetype, "image/jpeg")
+        self.assertEqual(self.client.get(image["thumbnail_url"]).mimetype, "image/jpeg")
+        categories = "/api/mini/cases/categories"
+        self.assertIn(self.category, [g["id"] for g in self.client.get(categories).json["data"]["list"]])
+        self.service.category({"is_active": False}, self.category)
+        self.assertEqual(self.client.get(image["url"]).status_code, 404)
+        self.assertFalse(self.client.get(listing).json["data"]["list"])
+        self.service.category({"is_active": True}, self.category)
+        self.service.save(dict(draft_id=self.upload()["draft_id"], category_id=self.category, title="新图"), item["id"])
+        self.assertEqual(self.client.get(image["url"]).status_code, 404)
+        self.assertEqual(len(self.client.get(listing).json["data"]["list"]), 1)
+
+    def test_public_pages(self):
+        for n in range(21):
+            item = self.service.save(dict(draft_id=self.upload()["draft_id"], category_id=self.category, title="测试案例"))
+
+        args = dict(category_id=self.category, keyword="测试")
+        page = self.service.public_list(args)
+        self.assertEqual(len(page["list"]), 20)
+        last = self.service.public_list(dict(args, before_id=page["next_cursor"]))
+        self.assertEqual(len(last["list"]), 1)
+        self.assertNotIn(last["list"][0], page["list"])
+        self.assertFalse(last["next_cursor"])
 
     def test_wrong_object_and_tampering_rejected(self):
         from cryptography.exceptions import InvalidTag

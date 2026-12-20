@@ -124,6 +124,17 @@ button.case-thumb {
   padding: 10px;
 }
 
+.case-title-line,
+.case-weight-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.case-title-line strong { min-width: 0; }
+.case-title-line span { white-space: nowrap; font-size: 12px; }
+.case-weight-field .sj-input { width: 88px; color: var(--sj-foreground); }
+
 .case-caption strong {
   font-weight: 600;
 }
@@ -253,17 +264,70 @@ button.case-thumb {
   margin-right: auto;
 }
 
-.case-select.sj-select-trigger,
+.case-select.sj-button,
 .case-upload-bar .sj-field,
 .case-row-fields .sj-input {
   min-width: 0;
 }
 
-.case-options.sj-select-content {
-  max-height: min(360px, var(--radix-select-content-available-height));
-  max-width: calc(100vw - 32px);
-  overflow-wrap: anywhere;
+.case-select.sj-button {
+  width: 100%;
+  justify-content: space-between;
+  font-weight: 400;
 }
+.sj-popover-content.case-picker {
+  z-index: 1500;
+  width: min(480px, calc(100vw - 24px));
+  max-height: min(530px, var(--radix-popover-content-available-height));
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  font-size: 14px;
+}
+.case-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--sj-border);
+  border-radius: 6px;
+  color: var(--sj-muted);
+}
+.case-picker-search:focus-within { border-color: var(--sj-ring); }
+.case-picker-search input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  color: var(--sj-foreground);
+}
+.case-picker-list { overflow: auto; overscroll-behavior: contain; }
+.case-picker-list section + section { margin-top: 12px; border-top: 1px solid var(--sj-border); }
+.case-picker-header { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
+.case-picker-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(104px,1fr)); gap: 6px; }
+.case-picker button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 34px;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: 5px;
+  color: inherit;
+  font: inherit;
+  background: var(--sj-soft);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.case-picker-header button { font-size: 12px; color: var(--sj-muted); background: transparent; }
+.case-picker button:hover { background: #e4e4e7; }
+.case-picker button[aria-pressed=true] { background: var(--sj-foreground); color: white; }
+.case-picker svg { flex-shrink: 0; }
 
 .sj-dialog-content.case-preview {
   width: min(1440px, 96vw);

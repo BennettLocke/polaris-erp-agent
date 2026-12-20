@@ -117,18 +117,39 @@ test('unsaved SKU identity survives rename, delete and reorder while save keys m
   assert.equal(draft.sku_colors.new_1, '#222222');
 });
 
+test('material overrides follow draft keys and are not reused across assets', () => {
+  const {productModelConfigForSave}=page();
+  const draft=selection().withProductModelMaterials(config(), [2,3]);
+  draft.material_colors={'10':{'2':'#DDAA33'},new_1:{'3':'#001122'}};
+  const next=productModelConfigForSave(draft,[{id:'',model_key:'new_1',spec:'Orange'}]);
+  assert.deepEqual(plain(next.material_colors),{new_0:{'3':'#001122'}});
+  assert.equal(editor().replaceProductModelConfig(next,11).material_colors,undefined);
+  assert.deepEqual(plain(selection().withProductModelMaterials(next,[2]).material_colors.new_0),{});
+});
+
 test('product payload includes config-only edits atomically and omits untouched config', () => {
   const ctx = {
-    specs: [], effectiveStockItem: true, modelChanged: false, model: { id: 9 }, modelConfig: config(), modelConfigChanged: true,
+    specs: [], effectiveStockItem: true, proof:undefined, modelChanged: false, model: { id: 9 }, modelConfig: config(), modelConfigChanged: true,
     isCreate: false, productId: 7, title: 'Product', productType: 'gift_box', categoryIds: [1], manufacturerId: '0', status: 0,
     oneCase: false, casePackQty: '', detailImages: [], mainImages: [], detailImagesToHtml: () => '', ...page(),
   };
+  ctx.initialDims = {current: ['', '', '']};
+  ctx.dims = ['35', '22.3', '7.2'];
   const build = () => functions('products-page.tsx', ['buildPayload'], ctx).buildPayload();
+  assert.deepEqual(Array.from(build().dimensions_mm), [350,223,72]);
+  ctx.initialDims.current = [...ctx.dims];
+  assert.equal(Object.hasOwn(build(), 'dimensions_mm'), false);
+  ctx.dims = ['', '', ''];
+  assert.equal(build().dimensions_mm, null);
   const dirty = build();
   assert.ok(Object.hasOwn(dirty, 'model_config'));
   assert.equal(Object.hasOwn(dirty, 'model_asset_id'), false);
   ctx.modelConfigChanged = false;
   assert.equal(Object.hasOwn(build(), 'model_config'), false);
+  ctx.proof = {assetId:9,revision:2,visible:false};
+  assert.deepEqual(build().model_proof,ctx.proof);
+  assert.equal(Object.hasOwn(build(), 'model_config'), false);
+  ctx.proof = undefined;
   ctx.modelConfigChanged = true; ctx.modelChanged = true; ctx.model = null; ctx.modelConfig = null;
   assert.equal(build().model_config, null);
   assert.equal(build().model_asset_id, null);
@@ -138,7 +159,7 @@ test('save rejects incomplete HEX before calling the product API', async () => {
   let saves = 0, message = '';
   const { save } = functions('products-page.tsx', ['save'], {
     ...editor(), modelConfig: config({ sku_colors: { '10': '#12' } }), modelUploading: false, saving: false, loading: false,
-    title: 'Product', categoryIds: [1], setError: (value) => { message = value; },
+    title: 'Product', categoryIds: [1], productType: 'gift_box', dims: ['', '', ''], setError: (value) => { message = value; },
     setSaving: () => {}, api: { saveProduct: async () => { saves++; } }, buildPayload: () => ({}),
     releaseStagedModels: () => {}, model: null, queryClient: { invalidateQueries() {} }, queryKeys: { products: { root: [] } },
     onSaved() {}, onClose() {}, isCreate: false,
@@ -148,13 +169,20 @@ test('save rejects incomplete HEX before calling the product API', async () => {
   assert.ok(message);
 });
 
-function renderEditor(props) {
-  const context = { require, ...selection(), MAX_MODEL_BYTES: 50 * 1024 * 1024, useEffect() {}, useState: (value) => [value, () => {}], useRef: (value) => ({ current: value }) };
+function renderEditor(props, open = true) {
+  let draftHook = true;
+  const context = { require, ...selection(), MAX_MODEL_BYTES: 50 * 1024 * 1024, useEffect() {}, useState(value) {
+    if (value === null && draftHook) {
+      draftHook = false;
+      return [open ? props.config : null, (next) => { if (next) props.onDraft?.(next); }];
+    }
+    return [value, () => {}];
+  }, useRef: (value) => ({ current: value }) };
   let id = 0;
   context.useId = () => `field-${id++}`;
-  for (const name of ['AlertDialog','AlertDialogContent','AlertDialogHeader','AlertDialogTitle','AlertDialogDescription','AlertDialogFooter','AlertDialogCancel','AlertDialogAction','Skeleton', 'Checkbox', 'FieldSet', 'FieldLegend', 'Box', 'Eye', 'Loader2', 'Pipette', 'Trash2', 'Upload', 'X', 'Badge', 'Button', 'Empty', 'EmptyContent', 'EmptyHeader', 'EmptyTitle', 'Field', 'FieldGroup', 'FieldLabel', 'Input', 'Select', 'SelectContent', 'SelectGroup', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Suspense', 'ProductModelPreview']) context[name] = name;
+  for (const name of ['AlertDialog','AlertDialogContent','AlertDialogHeader','AlertDialogTitle','AlertDialogDescription','AlertDialogFooter','AlertDialogCancel','AlertDialogAction','Skeleton', 'Checkbox', 'FieldSet', 'FieldLegend', 'Box', 'Palette', 'Loader2', 'Pipette', 'Trash2', 'Upload', 'X', 'Badge', 'Button', 'Empty', 'EmptyContent', 'EmptyHeader', 'EmptyTitle', 'Field', 'FieldGroup', 'FieldLabel', 'Input', 'Select', 'SelectContent', 'SelectGroup', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Suspense', 'ProductModelPreview']) context[name] = name;
   const loaded = functions('product-model-editor.tsx', [...editorFunctions, 'ModelSkuColor', 'ProductModelEditor'], context);
-  const tree = loaded.ProductModelEditor(props);
+  const tree = loaded.ProductModelEditor({proof:{enabled:false,boards:[]},...props});
   const nodes = [];
   function visit(value) {
     if (Array.isArray(value)) return value.forEach(visit);
@@ -166,6 +194,25 @@ function renderEditor(props) {
   visit(tree);
   return nodes;
 }
+
+test('settings only mount in the preview, and completion applies the draft', () => {
+  const changes = [];
+  const props = {
+    model: {id:9,file_name:'box.glb',byte_size:1024,animation_count:0,materials:[{index:3,name:'Body'}]},
+    config:config(), colors:[{key:'10',name:'红色'}], disabled:false,
+    onCommit:next=>changes.push(next)
+  };
+  const closed = renderEditor(props, false);
+  assert.ok(closed.some(n=>n.type==='Button' && n.props.children.includes('进入工作台')));
+  assert.ok(!closed.some(n=>['Checkbox','ProductModelPreview','Input'].includes(n.type)));
+  const nodes = renderEditor(props);
+  assert.equal(nodes.find(n=>n.type==='ProductModelPreview').props.activeColor,'#AABBCC');
+  nodes.find(n=>n.type==='ProductModelPreview').props.onOpenChange(false);
+  assert.equal(changes.length,0);
+  nodes.find(n=>n.type==='ProductModelPreview').props.onSave(undefined,false);
+  assert.equal(changes.length,1);
+  assert.equal(changes[0],undefined); // Untouched colors must not overwrite a newer change.
+});
 
 test('editor controls keep original material indices and expose associated select labels', () => {
   const nodes = renderEditor({
@@ -195,7 +242,7 @@ test('multi-select stages selection, restores legacy targets and permits clearin
   let emitted;
   const original = config({material_index:4});
   const props = {model:{id:9,file_name:'box.glb',byte_size:1024,animation_count:0,materials:[{index:4,name:'Body'},{index:7,name:'Body'}]},
-    config:original,colors:[],disabled:false,onConfigChange:value=>{emitted=value;},onChange(){},onUploaded(){},onBusyChange(){}};
+    config:original,colors:[],disabled:false,onDraft:value=>{emitted=value;},onChange(){},onUploaded(){},onBusyChange(){}};
   let nodes = renderEditor(props);
   assert.equal(nodes.find(node=>node.type==='Checkbox' && node.props.id.endsWith('-4')).props.checked,true);
   nodes.find(node=>node.type==='Checkbox' && node.props.id.endsWith('-7')).props.onCheckedChange(true);
@@ -222,7 +269,7 @@ test('typing incomplete HEX emits the partial draft and unbinding clears config'
   const nodes = renderEditor({
     model: { id: 9, file_name: 'box.glb', byte_size: 1024, animation_count: 0, materials: [] }, config: config(),
     colors: [{ key: '10', name: '红色' }, { key: 'new_1', name: '蓝色' }], disabled: false,
-    onChange: (value) => { model = value; }, onConfigChange: (value) => { draft = value; }, onUploaded() {}, onBusyChange() {},
+    onChange: (value) => { model = value; }, onDraft: (value) => { draft = value; }, onConfigChange: (value) => { draft = value; }, onUploaded() {}, onBusyChange() {},
   });
   nodes.find((node) => node.props?.['aria-label'] === '红色 HEX 色值').props.onChange({ currentTarget: { value: '#12' } });
   assert.equal(draft.sku_colors['10'], '#12');
@@ -250,13 +297,17 @@ test('applying a different product resets config draft, dirty flag and temporary
     setModelConfig: (value) => events.push(['config', value]), setModelConfigChanged: (value) => events.push(['dirty', value]),
     setSpecs: (value) => events.push(['specs', value]),
   };
-  for (const name of ['setTitle', 'setProductType', 'setCategoryIds', 'setManufacturerId', 'setManufacturerLabel', 'setManufacturerStatus', 'setStatus', 'setCasePackQty', 'setOneCase', 'setStockItem', 'setMainImages', 'setDetailImages', 'setMediaAssets', 'setModel', 'setModelChanged']) ctx[name] = () => {};
+  for (const name of ['setTitle', 'setProductType', 'setCategoryIds', 'setManufacturerId', 'setManufacturerLabel', 'setManufacturerStatus', 'setStatus', 'setCasePackQty', 'setOneCase', 'setStockItem', 'setMainImages', 'setDetailImages', 'setMediaAssets', 'setModel', 'setModelChanged', 'setProof']) ctx[name] = () => {};
+  ctx.initialDims = {current: []};
+  ctx.setDims = value => {ctx.dims = value;};
   const { applyProduct } = functions('products-page.tsx', ['applyProduct'], ctx);
-  applyProduct({ model_config: config() });
+  applyProduct({ model_config: config(), dimensions_mm: [350,223,72] });
+  assert.deepEqual(Array.from(ctx.dims), ['35','22.3','7.2']);
   assert.equal(events.find(([name]) => name === 'dirty')[1], false);
   assert.equal(nextModelSkuKey.current, 2);
   assert.equal(events.find(([name]) => name === 'specs')[1][1].model_key, 'new_1');
   events.length = 0;
   applyProduct({});
+  assert.deepEqual(Array.from(ctx.dims), ['', '', '']);
   assert.equal(events.find(([name]) => name === 'config')[1], null);
 });

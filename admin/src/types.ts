@@ -4,8 +4,10 @@ export type BagImportCrop = { x: number; y: number; width: number; height: numbe
 export type BagImportPoint = { x: number; y: number };
 export type BagImportDimensions = { width: number; height: number };
 export type BagImportLimits = { image_bytes: number; archive_bytes: number; batch_bytes: number; image_pixels: number; max_files: number };
-export type BagImportDefaults = { bag_type: BagType; price: number; is_listed: boolean };
+export type BagImportDefaults = { bag_type: BagType; price: number; is_listed: boolean; supplier?: number; cost_price?: number | null };
 export type BagImportItem = {
+  supplier?: number | null;
+  cost_price?: number | null;
   id: string;
   batch_id: string;
   index: number;
@@ -50,7 +52,7 @@ export type BagImportBatch = {
   defaults: BagImportDefaults;
 };
 export type BagImportPatch = { revision: number } & Partial<Pick<BagImportItem,
-  "title" | "bag_type" | "category_id" | "price" | "is_listed" | "rotation" | "crop" | "quad_points"
+  "title" | "bag_type" | "category_id" | "price" | "cost_price" | "supplier" | "is_listed" | "rotation" | "crop" | "quad_points"
 >> & { dimensions_mm?: BagImportDimensions | null };
 
 export type BagUploadOptions = {
@@ -537,6 +539,8 @@ export type CustomerBalanceActionPayload = {
 };
 
 export type SalesProduct = {
+  search_hit?: boolean;
+  dimensions_mm?: number[] | null;
   model?: ProductModelAsset | null;
   model_config?: ProductModelConfig | null;
   id?: number;
@@ -626,7 +630,9 @@ export type ProductOptions = {
 };
 
 export type ProductSavePayload = {
+  dimensions_mm?: number[] | null;
   model_asset_id?: number | null;
+  model_proof?: import("./components/business/products/workbench-layout").Settings;
   model_config?: ProductModelConfig | null;
   id?: string | number;
   title: string;
@@ -660,6 +666,7 @@ export type ProductSavePayload = {
 export type ProductModelConfig = {
   asset_id: number;
   sku_colors: Record<string, string>;
+  material_colors?: Record<string, Record<string, string>>;
   default_sku_key: string | null;
   camera_direction: [number, number, number] | null;
   default_pose: "open";

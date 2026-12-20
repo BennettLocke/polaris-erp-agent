@@ -36,7 +36,7 @@ def register_design_case_routes(app):
         g.configure_cases = http_api._has_permission("设置", user)
         g.manage_cases = all(http_api._has_permission(p, user) for p in ("图片上传", "图片绑定"))
         if request.method not in {"GET", "HEAD", "OPTIONS"} and request.endpoint != "design_cases.download":
-            if request.endpoint == "design_cases.categories":
+            if request.endpoint in ("design_cases.categories", "design_cases.rules"):
                 if not g.configure_cases:
                     raise CaseError("没有设置分类权限", 403)
             elif not g.manage_cases:
@@ -58,9 +58,14 @@ def register_design_case_routes(app):
     @bp.route("/categories/<int:ident>", methods=["PATCH", "DELETE"])
     def categories(ident=None):
         if request.method in ("GET", "HEAD"):
-            return success(dict(list=g.cases.categories(), can_manage=g.manage_cases, can_configure=g.configure_cases))
+            result = g.cases.category_config() if g.manage_cases or g.configure_cases else dict(list=g.cases.categories())
+            return success(dict(result, can_manage=g.manage_cases, can_configure=g.configure_cases))
         return success(g.cases.category(None if request.method == "DELETE" else payload(),
                                         number(ident) if ident is not None else None))
+
+    @bp.put("/categories/rules")
+    def rules():
+        return success(g.cases.save_rules(payload()))
 
     @bp.post("/drafts")
     def upload():
@@ -90,7 +95,7 @@ def register_design_case_routes(app):
         if ident is not None:
             ident = number(ident)
         if request.method == "DELETE":
-            g.cases.remove(ident)
+            g.cases.remove(ident, request.args.get("eagle_key"))
             return success({"deleted": True})
         return success(g.cases.save(payload(), ident))
 
@@ -118,4 +123,31 @@ def register_design_case_routes(app):
             stream.close()
             raise
 
+    mini = Blueprint("mini_cases", __name__, url_prefix="/api/mini/cases")
+    mini.register_error_handler(Exception, error)
+
+    @mini.after_request
+    def no_store(response):
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @mini.get("/categories")
+    def public_categories():
+        cases = DesignCases(get_native_db_client())
+        if request.args.get("first_page") == "1":
+            return success(cases.public_start(request.args))
+        return success(dict(list=cases.public_categories()))
+
+    @mini.get("/list")
+    def public_list():
+        return success(DesignCases(get_native_db_client()).public_list(request.args))
+
+    @mini.get("/images/<token>/<filename>")
+    def public_image(token, filename):
+        if filename not in ("image.jpg", "thumb.jpg", "cover.jpg") or not re.fullmatch("[a-f0-9]{32}", token):
+            raise CaseError("图片不存在", 404)
+        content = DesignCases(get_native_db_client()).public_image(token, filename)
+        return current_app.response_class(content, mimetype="image/jpeg", headers={"X-Content-Type-Options": "nosniff"})
+
+    app.register_blueprint(mini)
     app.register_blueprint(bp)

@@ -88,6 +88,12 @@ def register_bag_import_routes(app):
                 target.write(chunk)
         return {"filename": name, "path": dest}
 
+    @app.route("/api/product/bag-import/suppliers", methods=["GET"])
+    @guarded
+    def bag_import_suppliers(actor, service):
+        return {"suppliers": [{"id": r["id"], "name": r["name"]}
+                              for r in service.db.product_manufacturers(active_only=True)]}
+
     @app.route("/api/product/bag-import/limits", methods=["GET"])
     @guarded
     def bag_import_limits(actor, service):
@@ -105,6 +111,7 @@ def register_bag_import_routes(app):
         if request.method == "GET":
             return service.list_batches(actor)
         options = parse_bag_upload_options(request.form.get("bag_type"), request.form.get("price"), request.form.get("is_listed"))
+        options.update({k: request.form[k] for k in ("supplier", "cost_price") if k in request.form})
         files = request.files.getlist("files")
         archive = request.files.get("archive")
         if (archive is not None and files) or (archive is None and not files):

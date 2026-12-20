@@ -1,0 +1,199 @@
+"""Opt-in proof templates. Never store a second copy of the GLB or SKU data."""
+from contextlib import nullcontext
+from collections import defaultdict
+from datetime import datetime
+import json
+import math
+
+from . import model_render
+
+PREFIX = "proof_model_v1_"
+SELECT = """SELECT a.id,a.sha256,a.byte_size,a.url,a.materials_json,
+                  b.spu_id,b.model_config,sp.title,sp.status"""
+SOURCE = """ FROM product_model_asset a
+           JOIN product_model_binding b ON b.model_asset_id=a.id
+           JOIN product_spu sp ON sp.id=b.spu_id AND sp.deleted_at IS NULL"""
+BOUND = SELECT + SOURCE
+ACTIVE = " WHERE a.deleted_at IS NULL "
+
+
+def decode(raw, fallback):
+    if not isinstance(raw, str):
+        return raw or fallback
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return fallback
+
+
+def state(row):
+    saved = decode(row.get("setting_value"), {})
+    if (saved and saved.get("sha256") == row["sha256"] and saved.get("spuId") == row["spu_id"]
+            and saved.get("assetId") == row["id"]):
+        return saved
+    return dict(enabled=False, revision=saved.get("revision", 0), assetId=row["id"],
+                sha256=row["sha256"], spuId=row["spu_id"], margins=[0]*4, boards=[], mode="shared")
+
+
+def validate_layout(layout, boards, mode):
+    from shapely.geometry import Polygon, box
+
+    def check(ok):
+        if not ok:
+            raise ValueError("设计面、排除区或画板映射无效")
+
+    def number(n):
+        return type(n) in (float, int) and 0 <= n <= 1000 and math.isfinite(n)
+
+    def rect(v):
+        check(isinstance(v, list) and len(v) == 4 and all(map(number, v)))
+        x, y, w, h = v
+        check(min(w, h) >= 1 and x+w <= width+.0001 and y+h <= height+.0001)
+        return box(x, y, round(x+w, 3), round(y+h, 3))
+
+    def ring(v):
+        check(isinstance(v, list) and 3 <= len(v) <= 4096)
+        for p in v:
+            check(isinstance(p, list) and len(p) == 2 and all(map(number, p))
+                  and p[0] <= width+.0001 and p[1] <= height+.0001)
+        poly = Polygon(v)
+        check(poly.is_valid and poly.area > .001)
+        return poly
+
+    check(isinstance(layout, dict) and layout.get("version") == 2)
+    check(len(json.dumps(layout, separators=(",", ":"))) <= 56000)
+    surfaces = layout.get("surfaces")
+    check(isinstance(surfaces, list) and len(surfaces) == len(boards))
+    sheets, placements = [], []
+    for i, (face, size) in enumerate(zip(surfaces, boards)):
+        width, height = size
+        name = ["front", "back"][i] if i < 2 else "inner" + str(i-1)
+        sheet = "inner1" if mode == "shared" and i >= 2 else name
+        if name == sheet:
+            sheets.append(dict(id=name, size=size))
+        placements.append(dict(face=name, sheet=sheet, matrix=[1, 0, 0, 1, 0, 0]))
+        check(isinstance(face, dict) and face.get("id") == name)
+        cut = face.get("cut")
+        check(isinstance(cut, dict) and cut.get("kind") in ("auto", "rect", "round", "polygon"))
+        check(number(cut.get("radius")) and isinstance(cut.get("points"), list))
+        frame = rect(cut.get("box"))
+        if cut["kind"] == "polygon":
+            check(len(cut["points"]) <= 256)
+            frame = ring(cut["points"])
+        else:
+            check(not cut["points"])
+        holes = face.get("holes")
+        check(isinstance(holes, list) and isinstance(cut.get("holes"), list)
+              and len(holes) == len(cut["holes"]) <= 12)
+        outer = ring(face.get("outline"))
+        check(frame.buffer(.002).covers(outer))
+        exclusions = [rect(r) for r in cut["holes"]]
+        for hole in holes:
+            poly = ring(hole)
+            check(any(poly.equals(r) for r in exclusions))
+        check(Polygon(face["outline"], holes).is_valid)
+        if sheet != name:
+            check(cut == surfaces[2]["cut"] and holes == surfaces[2]["holes"]
+                  and outer.hausdorff_distance(Polygon(surfaces[2]["outline"])) <= .01)
+    check(layout.get("sheets") == sheets and layout.get("placements") == placements)
+    return dict(version=2, surfaces=surfaces, sheets=sheets, placements=placements)
+
+
+def validate(current, body):
+    if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
+        raise ValueError("打样设置无效")
+    if type(body.get("revision")) is not int or any(
+            body.get(k) != current[k] for k in ("revision", "assetId", "sha256", "spuId")):
+        raise model_render.Conflict("商品模型或打样设置已更新，请重新打开")
+    if "visible" in body:
+        if type(body["visible"]) is not bool:
+            raise ValueError("展示状态无效")
+        current = dict(current, visible=body["visible"])
+    if current.get("layout") and all(body.get(k) == current.get(k) for k in ("layout","boards","mode","margins")):
+        return dict(current, enabled=body["enabled"])
+    if not body["enabled"] and "layout" not in body:
+        return dict(current, enabled=False)
+    if "layout" in current and "layout" not in body:
+        raise ValueError("请在新版工作台编辑设计区域")
+    boards, margins, mode = (body.get(k) for k in ("boards", "margins", "mode"))
+
+    def mm(x, low):
+        return type(x) in (int, float) and low <= x <= 1000 and math.isfinite(x)
+
+    if not isinstance(boards, list) or not 2 <= len(boards) <= 14 or not all(
+            isinstance(b, list) and len(b) == 2 and all(mm(n, 1) for n in b)
+            and max(b) <= 20*min(b) for b in boards):
+        raise ValueError("请识别正背面及小盒尺寸")
+    if mode not in ("shared", "individual") or (mode == "shared" and any(b != boards[2] for b in boards[3:])):
+        raise ValueError("不同规格的小盒请使用独立设计")
+    if not isinstance(margins, list) or len(margins) != 4 or not all(
+            mm(n, 0) and abs(n-round(n, 2)) < 1e-8 for n in margins):
+        raise ValueError("留白应为非负毫米数，最多两位小数")
+    t, r, b, l = margins
+    if boards[0][0]-l-r < 1 or boards[0][1]-t-b < 1:
+        raise ValueError("请至少保留 1 毫米设计区域")
+    if "layout" in body:
+        if any(margins):
+            raise ValueError("新版边界不能重复套用旧留白")
+        current = dict(current, layout=validate_layout(body["layout"], boards, mode))
+    return dict(current, enabled=body["enabled"], boards=boards, margins=margins, mode=mode)
+
+
+def settings(db, asset_id, body=None, actor=None, *, cursor=None, spu_id=None):
+    key = PREFIX + str(asset_id)
+    writing = body is not None
+    lock = " FOR UPDATE" if writing else ""
+    with (nullcontext(cursor) if cursor is not None else db.transaction() if writing else db.cursor()) as cur:
+        cur.execute(BOUND + ACTIVE + "AND a.id=%s" + lock, (asset_id,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("请先保存商品的模型绑定")
+        cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s" + lock, (key,))
+        row.update(cur.fetchone() or {})
+        current = state(row)
+        if not writing:
+            return current
+        if cursor is not None:
+            if row["spu_id"] != spu_id:
+                raise ValueError("模型不属于当前商品")
+            if body.get("spuId") == 0 and current["revision"] == 0:
+                body = dict(body, spuId=spu_id)
+        new = validate(current, body)
+        if new == current:
+            return current
+        new["revision"] += 1
+        now = datetime.now()
+        encoded = json.dumps(new, separators=(",", ":"))
+        cur.execute("""INSERT INTO system_setting
+            (setting_key,setting_value,note,updated_by_user_id,created_at,updated_at)
+            VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE
+            setting_value=VALUES(setting_value),updated_by_user_id=VALUES(updated_by_user_id),
+            updated_at=VALUES(updated_at)""", (key, encoded, "Illustrator 设计打样", actor, now, now))
+        cur.execute("""INSERT INTO system_setting_log
+            (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
+                    (key, row.get("setting_value"), encoded, actor, now))
+        return new
+
+
+def catalog(db):
+    rows = db.query(SELECT + ",ss.setting_value" + SOURCE +
+                    " JOIN system_setting ss ON ss.setting_key=CONCAT(%s,a.id)" +
+                    ACTIVE + "AND sp.status='active' ORDER BY sp.title,a.id", (PREFIX,))
+    enabled = [(row, template) for row in rows if (template := state(row))["enabled"]]
+    groups = defaultdict(list)
+    if enabled:
+        ids = tuple(row["spu_id"] for row, _ in enabled)
+        for sku in db.query("""SELECT spu_id,id,sku_no,color FROM product_sku
+                WHERE deleted_at IS NULL AND status='active' AND is_listed=1
+                AND spu_id IN (""" + ",".join(["%s"]*len(ids)) + ") ORDER BY sku_no,id", ids):
+            groups[sku["spu_id"]].append(sku)
+    items = []
+    for row, template in enabled:
+        skus = groups[row["spu_id"]]
+        if not skus:
+            continue
+        items.append(dict(**template, title=row["title"], url=row["url"], bytes=row["byte_size"],
+                          codes=[s["sku_no"] for s in skus], skus=skus,
+                          materials=decode(row["materials_json"], []), config=decode(row["model_config"], {})))
+    render = model_render.read(db)
+    return dict(items=items, profile=render["current"], renderRevision=render["revision"])

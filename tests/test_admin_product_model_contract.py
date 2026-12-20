@@ -19,8 +19,9 @@ class AdminProductModelContractTest(unittest.TestCase):
         self.assertTrue(path.exists(), 'missing model editor')
         source = path.read_text(encoding='utf-8')
         self.assertIn('lazy(', source)
-        self.assertIn('import("./product-model-preview")', source)
-        self.assertIn('previewOpen', source)
+        self.assertIn('import("./product-proof")', source)
+        self.assertIn('draft && settings && model', source)
+        self.assertIn('<ModelViewport', (path.parent / 'product-proof.tsx').read_text(encoding='utf-8'))
         self.assertIn('uploadProductModel', source)
         self.assertNotIn('uploadProductImage', source)
 

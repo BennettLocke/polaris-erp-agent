@@ -79,11 +79,14 @@ class ProductService(BusinessService):
     def info(self, product_id: int, *, listed_only: bool = False) -> dict | None:
         return self.db.product_info(product_id, listed_only=listed_only)
 
+    def model_spu_ids(self, spu_ids: Iterable[int]) -> set[int]:
+        return self.db.product_model_spu_ids(spu_ids)
+
     def options(self, product_id: int | None = None) -> dict:
         return self.db.product_options(product_id)
 
     def save(self, payload: dict, *, operator_user_id: Any = None) -> dict:
-        if "model_asset_id" in payload or "model_config" in payload:
+        if "model_asset_id" in payload or "model_config" in payload or "model_proof" in payload:
             result = self.db.save_product(payload, operator_user_id=operator_user_id)
             cleanup = (result.get("data") or {}).get("model_cleanup")
             if result.get("code") == 0 and cleanup and cleanup.get("asset_ids"):

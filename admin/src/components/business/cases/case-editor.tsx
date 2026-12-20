@@ -12,6 +12,7 @@ import { draftQueue, limit, pickFiles, runBatch } from "./case-helpers";
 type Row = {
   key: number;
   title: string;
+  weight: string;
   typed?: boolean;
   category?: number;
   file?: File;
@@ -19,6 +20,8 @@ type Row = {
   uploading?: boolean;
   error?: string;
 };
+
+const validWeight = (text: string) => /^\d{1,4}$/.test(text);
 
 type Props = {
   item?: CaseItem;
@@ -36,7 +39,7 @@ export function CaseEditor({ item, categories, initialCategory, close, saved, cl
   const mounted = useRef(false);
   const [shared, setShared] = useState(initialCategory);
   const [rows, setRows] = useState<Row[]>(item ? [
-    { key: 0, title: item.title, category: item.category_id, typed: true }
+    { key: 0, title: item.title, weight: String(item.weight), category: item.category_id, typed: true }
   ] : []);
   const [warning, setWarning] = useState("");
   const [drag, setDrag] = useState(false);
@@ -83,7 +86,7 @@ export function CaseEditor({ item, categories, initialCategory, close, saved, cl
     if (!accepted.length) return;
     if (item) queue.remove(rows[0].key);
     const added = accepted.map(file => ({
-      key: ++serial.current, file,
+      key: ++serial.current, file, weight: item ? rows[0].weight : "10",
       title: item ? rows[0].title : file.name.replace(/\.[^.]+$/, ""),
       typed: !!item,
       category: item ? rows[0].category : shared
@@ -105,11 +108,11 @@ export function CaseEditor({ item, categories, initialCategory, close, saved, cl
 
   function remove(row: Row) {
     queue.remove(row.key);
-    if (item) setRows([{ key: 0, title: row.title, typed: true, category: row.category }]);
+    if (item) setRows([{ key: 0, title: row.title, weight: row.weight, typed: true, category: row.category }]);
     else setRows(current => current.filter(r => r.key !== row.key));
   }
 
-  const ready = rows.filter(r => r.title.trim() && r.category != null &&
+  const ready = rows.filter(r => validWeight(r.weight) && r.title.trim() && r.category != null &&
     (r.draft || (item && !r.file)) && categories.some(c => c.id === r.category && (c.is_active || c.id === item?.category_id)));
   const previews = rows.flatMap(row => {
     const source = row.draft ?? (!row.file ? item : undefined);
@@ -126,8 +129,14 @@ export function CaseEditor({ item, categories, initialCategory, close, saved, cl
     const failed = await runBatch(rows, async row => {
       if (!mounted.current) throw new Error("已取消");
       const values = { title: row.title.trim(), category_id: row.category! };
-      if (item) await caseApi.update(item.id, { ...values, draft_id: row.draft?.draft_id });
-      else await caseApi.create({ ...values, draft_id: row.draft!.draft_id });
+      const weight = Number(row.weight);
+      if (!item) {
+        await caseApi.create({ ...values, weight, draft_id: row.draft!.draft_id });
+      } else if (!row.draft && item.title === values.title && item.category_id === values.category_id) {
+        if (weight !== item.weight) await caseApi.update(item.id, { weight });
+      } else {
+        await caseApi.update(item.id, { ...values, weight: weight === item.weight ? undefined : weight, draft_id: row.draft?.draft_id });
+      }
       queue.committed(row.key);
     });
     saving.current = false;
@@ -184,6 +193,12 @@ export function CaseEditor({ item, categories, initialCategory, close, saved, cl
                   <CategorySelect categories={categories} value={row.category} label="案例分类" disabled={busy}
                     onChange={category => change(row.key, { category })} />
                   <div className="case-row-status">
+                    <label className="case-weight-field">权重
+                      <Input type="number" inputMode="numeric" min={0} max={9999} step={1} disabled={busy}
+                        aria-label={"图片权重 " + (index + 1)} aria-invalid={!validWeight(row.weight)}
+                        value={row.weight} onChange={e => change(row.key, { weight: e.target.value })} />
+                    </label>
+                    {!validWeight(row.weight) && <span role="alert" className="case-error">请输入 0 至 9999 的整数</span>}
                     {row.file && <span className="case-truncate" title={row.file.name}>{row.file.name}</span>}
                     {row.error ? <span role="alert" className="case-error">{row.error}</span> :
                       row.draft ? <span>{row.draft.width} × {row.draft.height}</span> :

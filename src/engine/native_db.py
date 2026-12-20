@@ -1412,6 +1412,17 @@ class NativeDBClient:
             return None
         product = self._row_to_product(rows[0])
         product["model"] = self.product_model_for_spu(int(product["spu_id"])) if product.get("spu_id") else None
+        if product["model"] and product["model"].pop("_hide_mini", False) and listed_only:
+            product["model"] = None
+        if product.get("spu_id"):
+            args = (product["spu_id"],)
+            sizes = self.query("SELECT length_mm,width_mm,height_mm FROM product_spu WHERE id=%s", args)
+            dims = [sizes[0].get(k) for k in ("length_mm","width_mm","height_mm")] if sizes else []
+            product["dimensions_mm"] = [float(x) for x in dims] if dims and all(dims) else None
+            images = self.query("SELECT url FROM product_media WHERE spu_id=%s AND sku_id IS NULL "
+                                "AND media_type='main_image' AND is_active=1 ORDER BY sort_order,id", args)
+            if images:
+                product["main_images_list"] = [_normalize_public_image_url(i["url"]) for i in images]
         product["model_config"] = self.product_model_config_for_spu(int(product["spu_id"])) if product.get("model") else None
         if product["model_config"] and product["model_config"].get("asset_id") != product["model"]["id"]:
             product["model_config"] = None
@@ -1608,6 +1619,9 @@ class NativeDBClient:
             params + [page_size, offset],
         )
         spu_ids = [int(row["spu_id"]) for row in group_rows if row.get("spu_id")]
+        return self.grouped_products_by_ids(spu_ids, total, listed_only)
+
+    def grouped_products_by_ids(self, spu_ids, total, listed_only=True):
         if not spu_ids:
             return [], total
         placeholders = ",".join(["%s"] * len(spu_ids))
@@ -2814,14 +2828,42 @@ class NativeDBClient:
         spu_id = self._product_model_positive_id(spu_id, "spu_id")
         rows = self.query(
             """
-            SELECT a.* FROM product_model_asset a
+            SELECT a.*, JSON_UNQUOTE(JSON_EXTRACT(ss.setting_value,'$.visible')) AS mini_visible
+            FROM product_model_asset a
             JOIN product_model_binding b ON b.model_asset_id=a.id
             JOIN product_spu sp ON sp.id=b.spu_id
+            LEFT JOIN system_setting ss ON ss.setting_key=CONCAT('proof_model_v1_',a.id)
+              AND JSON_UNQUOTE(JSON_EXTRACT(ss.setting_value,'$.sha256'))=a.sha256
+              AND JSON_EXTRACT(ss.setting_value,'$.spuId')=sp.id
             WHERE b.spu_id=%s AND a.deleted_at IS NULL AND sp.deleted_at IS NULL LIMIT 1
             """,
             (spu_id,),
         )
-        return self._product_model_asset_dict(rows[0]) if rows else None
+        model = self._product_model_asset_dict(rows[0]) if rows else None
+        if model and rows[0].get("mini_visible") == "false":
+            model["_hide_mini"] = True
+        return model
+
+    def product_model_spu_ids(self, spu_ids: Iterable[int]) -> set[int]:
+        spu_ids = sorted({self._product_model_positive_id(value, "spu_id") for value in spu_ids})
+        if not spu_ids:
+            return set()
+        placeholders = ",".join(["%s"] * len(spu_ids))
+        rows = self.query(
+            f"""
+            SELECT b.spu_id FROM product_model_asset a
+            JOIN product_model_binding b ON b.model_asset_id=a.id
+            JOIN product_spu sp ON sp.id=b.spu_id
+            LEFT JOIN system_setting ss ON ss.setting_key=CONCAT('proof_model_v1_',a.id)
+              AND JSON_UNQUOTE(JSON_EXTRACT(ss.setting_value,'$.sha256'))=a.sha256
+              AND JSON_EXTRACT(ss.setting_value,'$.spuId')=sp.id
+            WHERE b.spu_id IN ({placeholders}) AND a.deleted_at IS NULL AND sp.deleted_at IS NULL
+              AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(ss.setting_value,'$.visible')),'true') <> 'false'
+              AND COALESCE(a.url, '') <> ''
+            """,
+            tuple(spu_ids),
+        )
+        return {int(row["spu_id"]) for row in rows}
 
     def delete_pending_product_model_asset(self, asset_id: int, operator_user_id: Any) -> dict:
         """Claim or retry OSS cleanup without ever restoring a tombstoned upload."""
@@ -2950,7 +2992,10 @@ class NativeDBClient:
         old_id = int(snapshot["model_asset_id"]) if snapshot else None
         assets = {}
         for lock_id in sorted({value for value in (old_id, asset_id) if value is not None}):
-            cursor.execute("SELECT * FROM product_model_asset WHERE id=%s FOR UPDATE", (lock_id,))
+            cursor.execute("""SELECT a.*, EXISTS(
+                SELECT 1 FROM system_setting_log l WHERE l.setting_key=CONCAT('proof_model_v1_',a.id)
+                AND JSON_UNQUOTE(JSON_EXTRACT(l.new_value,'$.enabled'))='true'
+            ) AS proof_history FROM product_model_asset a WHERE id=%s FOR UPDATE""", (lock_id,))
             asset = cursor.fetchone()
             if asset:
                 assets[lock_id] = asset
@@ -3024,6 +3069,8 @@ class NativeDBClient:
         cursor.execute("SELECT spu_id FROM product_model_binding WHERE model_asset_id=%s", (asset_id,))
         if cursor.fetchone():
             raise ValueError("Bound model assets cannot be deleted")
+        if asset.get("proof_history"):
+            return []  # Published Illustrator documents still reference the original GLB.
         now = _now()
         cursor.execute("UPDATE product_model_asset SET deleted_at=%s, updated_at=%s WHERE id=%s",
                        (now, now, asset_id))
@@ -3075,7 +3122,6 @@ class NativeDBClient:
         main_images = payload.get("main_images") or []
         if isinstance(main_images, str):
             main_images = _json_loads(main_images, [main_images]) if main_images.startswith("[") else [main_images]
-        main_image = str(main_images[0]).strip() if main_images else ""
         content_html = payload.get("content") or payload.get("content_html") or ""
         detail_images = _html_image_urls(content_html)
         case_pack_qty = self._parse_case_pack_qty(payload.get("simple_desc") or "")
@@ -3178,6 +3224,12 @@ class NativeDBClient:
                     ),
                 )
 
+            if "dimensions_mm" in payload:
+                from src.services.business.gift_dimensions import validate_dimensions
+                validate_dimensions(payload["dimensions_mm"])
+                dims = payload["dimensions_mm"] or [None] * 3
+                cursor.execute("UPDATE product_spu SET length_mm=%s,width_mm=%s,height_mm=%s WHERE id=%s",
+                               (*dims, spu_id))
             if model_requested:
                 model_cleanup_ids = self._save_product_model_binding(cursor, int(spu_id), model_asset_id, operator_user_id)
 
@@ -3314,6 +3366,12 @@ class NativeDBClient:
                         ),
                     )
                     sku_id = cursor.lastrowid
+                if "min_purchase_qty" in spec_payload:
+                    minimum = int(spec_payload["min_purchase_qty"])
+                    if not 1 <= minimum <= 99999:
+                        raise ValueError("起订数量无效")
+                    cursor.execute("UPDATE product_sku SET min_purchase_qty=%s,min_purchase_unit_id=%s WHERE id=%s",
+                                   (minimum, unit_id, sku_id))
                 saved_ids.append(int(sku_id))
                 if product_key in base:
                     sku_keys[str(product_key)] = str(sku_id)
@@ -3334,7 +3392,7 @@ class NativeDBClient:
                 sku_id=None,
                 spu_id=int(spu_id),
                 media_type="main_image",
-                urls=[main_image] if main_image else [],
+                urls=main_images,
             )
             self._replace_product_media(
                 cursor,
@@ -3348,6 +3406,17 @@ class NativeDBClient:
                 (_json_dumps(colors), now, spu_id),
             )
             self._save_product_model_config(cursor, int(spu_id), payload, sku_keys, model_binding)
+            if "model_proof" in payload:
+                from src.services.business import model_proof, model_render
+                body = payload["model_proof"]
+                if (not model_binding or not isinstance(body, dict) or not operator_user_id
+                        or body.get("assetId") != model_binding["model_asset_id"]):
+                    raise ValueError("打样配置与商品模型不匹配")
+                try:
+                    model_proof.settings(self, body["assetId"], body, operator_user_id,
+                                         cursor=cursor, spu_id=int(spu_id))
+                except model_render.Conflict as exc:
+                    raise ValueError(str(exc)) from exc
         data = {"id": saved_ids[0] if saved_ids else product_id, "sku_ids": saved_ids, "spu_id": spu_id}
         if model_requested:
             data["model_cleanup"] = {"status": "pending" if model_cleanup_ids else "not_required",
@@ -5910,12 +5979,14 @@ class NativeDBClient:
         if customer_id:
             where.append("s.customer_id=%s")
             params.append(int(customer_id))
+        from src.core.sales_search import sales_search
+
+        condition, search_args, matched, match_args = sales_search(keyword)
         join_items = ""
-        if keyword:
-            join_items = " LEFT JOIN sales_order_item si_filter ON si_filter.sales_order_id=s.id"
-            like = f"%{keyword}%"
-            where.append("(s.sales_no LIKE %s OR s.customer_name_snapshot LIKE %s OR si_filter.title_snapshot LIKE %s OR si_filter.sku_no_snapshot LIKE %s OR si_filter.color_snapshot LIKE %s)")
-            params.extend([like, like, like, like, like])
+        if condition:
+            join_items = " LEFT JOIN sales_order_item i ON i.sales_order_id=s.id"
+            where.append(condition)
+            params.extend(search_args)
         where_sql = " AND ".join(where)
         total_rows = self.query(
             f"SELECT COUNT(DISTINCT s.id) AS total FROM sales_order s {join_items} WHERE {where_sql}",
@@ -5946,20 +6017,23 @@ class NativeDBClient:
         items_by_sales: dict[int, list[dict]] = {sid: [] for sid in ids}
         if ids:
             placeholders = ",".join(["%s"] * len(ids))
+            header = "JOIN sales_order s ON s.id=i.sales_order_id" if condition else ""
             item_rows = self.query(
                 f"""
-                SELECT i.*, w.name AS warehouse_name, s.main_image_url
+                SELECT i.*, w.name AS warehouse_name, sku.main_image_url, ({matched}) AS search_hit
                 FROM sales_order_item i
+                {header}
                 LEFT JOIN warehouse w ON w.id=i.warehouse_id
-                LEFT JOIN product_sku s ON s.id=i.sku_id
+                LEFT JOIN product_sku sku ON sku.id=i.sku_id
                 WHERE i.sales_order_id IN ({placeholders})
                 ORDER BY i.sales_order_id ASC, i.line_no ASC
                 """,
-                ids,
+                match_args + ids,
             )
             for item in item_rows:
                 sid = int(item.get("sales_order_id") or 0)
                 items_by_sales.setdefault(sid, []).append({
+                    **({"search_hit": True} if item.get("search_hit") else {}),
                     "product_id": item.get("sku_id"),
                     "title": item.get("title_snapshot") or "商品",
                     "spec": item.get("color_snapshot") or "",

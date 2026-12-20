@@ -30,6 +30,10 @@ test('GLB material indices control every clone without changing lining, maps or 
   assert.equal(controller.apply(0, '#2B67C8'), true);
   assert.equal(shell.color.getHexString(), '2b67c8');
   assert.equal(shellClone.color.getHexString(), '2b67c8');
+  controller.apply([0], '#000000', {'0':'#3300CC'});
+  assert.equal(shell.color.getHexString(), '3300cc');
+  assert.equal(shellClone.color.getHexString(), '3300cc');
+  controller.apply(0, '#2B67C8');
   assert.ok(lining.color.equals(liningOriginal));
   assert.equal(shell.normalMap, shellClone.normalMap);
   assert.equal(shell.roughness, .72);

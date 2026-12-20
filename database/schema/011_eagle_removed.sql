@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS design_case_eagle_removed (
+  eagle_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  removed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;

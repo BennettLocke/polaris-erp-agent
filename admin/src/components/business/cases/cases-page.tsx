@@ -37,7 +37,10 @@ export function CasesPage() {
   const total = result.data?.total ?? 0;
   const size = result.data?.page_size || 30;
   const pages = Math.max(1, Math.ceil(total / size));
-  const groups = categories.data?.list ?? [];
+  const raw = categories.data?.list ?? [];
+  const groups = raw.map(c => ({ ...c, is_active: c.effective_active ?? c.is_active }));
+  const root = groups.find(c => String(c.id) === category)?.parent_id || Number(category);
+  const children = groups.filter(c => root && c.parent_id === root);
   const canManage = categories.data?.can_manage && !categories.error;
   const ids = new Set(selected.map(item => item.id));
   const all = list.length > 0 && list.every(item => ids.has(item.id));
@@ -98,14 +101,22 @@ export function CasesPage() {
         </form>
         {canManage && <Button onClick={() => setEditor("new")}><Plus />新增案例</Button>}
       </div>
-      <Tabs value={category || "all"} onValueChange={v => filter(v === "all" ? "" : v, keyword)}>
+      <Tabs value={root ? String(root) : "all"} onValueChange={v => filter(v === "all" ? "" : v, keyword)}>
         <TabsList aria-label="案例分类">
           <TabsTrigger value="all">全部</TabsTrigger>
-          {groups.map(c => <TabsTrigger key={c.id} value={String(c.id)}>
+          {groups.filter(c => !c.parent_id).map(c => <TabsTrigger key={c.id} value={String(c.id)}>
             {c.name}{!c.is_active && "（已停用）"} · {c.count}
           </TabsTrigger>)}
         </TabsList>
       </Tabs>
+      {children.length > 0 && <Tabs value={category} onValueChange={v => filter(v, keyword)}>
+        <TabsList aria-label="案例子分类">
+          <TabsTrigger value={String(root)}>全部子分类</TabsTrigger>
+          {children.map(c => <TabsTrigger key={c.id} value={String(c.id)}>
+            {c.name}{!c.is_active && "（已停用）"} · {c.count}
+          </TabsTrigger>)}
+        </TabsList>
+      </Tabs>}
       <div className="case-bar">
         <div className="case-tools">
           <label>
@@ -147,7 +158,10 @@ export function CasesPage() {
                 <Checkbox aria-label={"选择 " + item.title} checked={ids.has(item.id)}
                   onCheckedChange={v => select([item], v === true)} />
                 <div>
-                  <strong className="case-truncate" title={item.title}>{item.title}</strong>
+                  <div className="case-title-line">
+                    <strong className="case-truncate" title={item.title}>{item.title}</strong>
+                    <span className="case-muted">权重 {item.weight}</span>
+                  </div>
                   <span className="case-truncate case-muted" title={item.created_at}>{item.code}<span className="case-group-name">{item.category_name}</span></span>
                 </div>
                 {canManage && <div className="case-tile-actions">

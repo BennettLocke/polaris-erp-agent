@@ -4335,6 +4335,22 @@ nav button:hover {
   white-space: nowrap;
 }
 
+@media (max-width: 720px) {
+  .sales-list-page .sales-page-header .sj-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .sales-list-page .sales-page-title-block .sj-card-description {
+    display: none;
+  }
+  .sales-list-page .sales-page-header-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+}
+
 .sales-list-page .sales-page-content {
   display: grid;
   gap: 14px;
@@ -4380,6 +4396,14 @@ nav button:hover {
 
 .sales-list-summary span {
   color: var(--sj-foreground);
+}
+
+.sales-list-summary mark {
+  padding: 1px 3px;
+  border-radius: 3px;
+  color: #704308;
+  background: #fff0bf;
+  box-decoration-break: clone;
 }
 
 .sales-list-summary em {

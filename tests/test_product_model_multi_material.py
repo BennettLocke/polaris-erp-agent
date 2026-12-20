@@ -17,6 +17,18 @@ class MultiMaterialConfigTest(unittest.TestCase):
         self.assertNotIn("material_index", saved)
         self.assertEqual(project_config(saved, ["21"]), saved)
 
+    def test_per_material_mapping_and_visibility(self):
+        asset = {"id": 7, "materials": [{"index": 0}, {"index": 2}]}
+        original = self.config(material_colors={"new_0": {"2": "#aabbcc"}})
+        saved = validate_config(original, asset, {"new_0": "21"})
+        self.assertEqual(saved["material_colors"], {"21": {"2": "#AABBCC"}})
+        self.assertEqual(project_config(saved, ["21"]), saved)
+        self.assertNotIn("material_colors", project_config(saved, []))
+        self.assertNotIn("material_colors", project_config(dict(saved,material_indices=[]), ["21"]))
+        for bad in ({"new_0":{"3":"#123456"}},{"new_0":{"0":"bad"}},{"other":{"2":"#abcdef"}},[],None):
+            with self.assertRaises(ValueError):
+                validate_config(self.config(material_colors=bad), asset, {"new_0": "21"})
+
     def test_invalid_indices_rejected(self):
         for indices in ([0, 0], [True], [-1], [99], [2.0], "0", None):
             with self.subTest(indices=indices), self.assertRaises(ValueError):

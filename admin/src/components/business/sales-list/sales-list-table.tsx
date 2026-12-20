@@ -55,7 +55,9 @@ function SalesListTable({ orders, busySalesId, onOpenDetail, onPrint, onPreview,
                 <TableCell>{order.sales_no || order.id}</TableCell>
                 <TableCell>
                   <div className="sales-list-summary">
-                    {summary.lines.length ? summary.lines.map((line) => <span key={line}>{line}</span>) : <span>{order.product_summary || "没有商品明细"}</span>}
+                    {summary.lines.length ? summary.lines.map(({ text, hit }, i) => (
+                    <span key={i}>{hit ? <mark>{text}</mark> : text}</span>
+                  )) : <span>{order.product_summary || "没有商品明细"}</span>}
                     {summary.extra ? <em>+{summary.extra} 个商品</em> : null}
                   </div>
                 </TableCell>

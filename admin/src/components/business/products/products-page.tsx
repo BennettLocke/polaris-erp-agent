@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent, type WheelEvent } from "react";
-import { ChevronLeft, ChevronRight, Download, ImagePlus, Maximize2, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Trash2, Upload, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ImagePlus, Maximize2, MoreHorizontal, Pencil, Plus, Printer, RefreshCw, Search, Trash2, Upload, X } from "lucide-react";
+import { LabelDialog } from "../price-labels/labels";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   closestCenter,
@@ -83,9 +84,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { queryKeys } from "@/lib/admin-query";
+import type {Settings as ModelProof} from "./workbench-layout";
 import { isProductModelConfigValid, ProductModelEditor, reconcileProductModelConfig } from "./product-model-editor";
 import { queueStagedModelUploads, releaseStagedModelUploads } from "./product-model-staging";
 import { BagImportDialog } from "./bag-import-dialog";
+import { ListingDialog } from "./gift-import";
 import { BagImageExportDialog } from "./bag-image-export-dialog";
 import { BagImageExportBatchDialog } from "./bag-image-export-batch-dialog";
 import { isBagImageProduct } from "./bag-image-export-helpers";
@@ -401,7 +404,8 @@ type ProductSpecForm = {
 };
 
 function productModelColorChoices(specs: ProductSpecForm[]) {
-  return specs.map((spec, index) => ({ key: spec.id ? String(spec.id) : spec.model_key ?? `new_${index}`, name: spec.spec || "默认颜色" }));
+  return specs.map((spec, index) => ({ key: spec.id ? String(spec.id) : spec.model_key ?? `new_${index}`, name: spec.spec || "默认颜色",
+    ...(spec.image ? { image: spec.image } : {}) }));
 }
 
 function productModelConfigForSave(config: ProductModelConfig | null, specs: ProductSpecForm[]): ProductModelConfig | null {
@@ -413,6 +417,8 @@ function productModelConfigForSave(config: ProductModelConfig | null, specs: Pro
   return {
     ...draft,
     sku_colors: Object.fromEntries(Object.entries(draft.sku_colors).map(([key, value]) => [keyMap.get(key)!, value])),
+    ...(draft.material_colors ? {material_colors: Object.fromEntries(Object.entries(draft.material_colors)
+      .map(([key, value]) => [keyMap.get(key)!, value]))} : {}),
     default_sku_key: draft.default_sku_key ? keyMap.get(draft.default_sku_key) ?? null : null,
   };
 }
@@ -1279,6 +1285,8 @@ function ProductEditorDialog({
   const [statuses, setStatuses] = useState<ProductStatusOption[]>([]);
   const [status, setStatus] = useState<string | number>(0);
   const [casePackQty, setCasePackQty] = useState("");
+  const [dims, setDims] = useState(["", "", ""]);
+  const initialDims = useRef(["", "", ""]);
   const [oneCase, setOneCase] = useState(false);
   const [stockItem, setStockItem] = useState(true);
   const [mainImages, setMainImages] = useState<string[]>([]);
@@ -1288,6 +1296,7 @@ function ProductEditorDialog({
   const [mediaAssets, setMediaAssets] = useState<ProductMediaAsset[]>([]);
   const [model, setModel] = useState<ProductModelAsset | null>(null);
   const [modelChanged, setModelChanged] = useState(false);
+  const [proof,setProof]=useState<ModelProof>();
   const [modelConfig, setModelConfig] = useState<ProductModelConfig | null>(null);
   const [modelConfigChanged, setModelConfigChanged] = useState(false);
   const nextModelSkuKey = useRef(0);
@@ -1320,6 +1329,8 @@ function ProductEditorDialog({
     setManufacturerStatus(productData.default_supplier_status || "");
     setStatus(productData.status_text === "停用" ? 1 : 0);
     setCasePackQty(casePackQtyFromProduct(productData));
+    initialDims.current = productData.dimensions_mm?.map(n => String(Number((n / 10).toFixed(3)))) ?? ["", "", ""];
+    setDims(initialDims.current);
     setOneCase((productData.purchase_policy || (Number(productData.is_one_case_purchase || 0) ? "one_case" : "order_qty")) === "one_case");
     setStockItem(Number(productData.is_stock_item ?? 1) !== 0);
     setMainImages(productData.main_images_list?.length ? productData.main_images_list : productImageUrl(productData) ? [productImageUrl(productData)] : []);
@@ -1328,6 +1339,7 @@ function ProductEditorDialog({
     nextModelSkuKey.current = nextSpecs.length;
     setSpecs(nextSpecs);
     setMediaAssets(Array.isArray(productData.media_assets) ? productData.media_assets : []);
+    setProof(undefined);
     setModel(productData.model || null);
     setModelChanged(false);
     setModelConfig(reconcileProductModelConfig(productData.model_config ?? null, productModelColorChoices(nextSpecs)));
@@ -1421,7 +1433,7 @@ function ProductEditorDialog({
 
   function applySelectedImage(target: ImagePickerTarget, url: string) {
     if (target.type === "main") {
-      setMainImages(url ? [url] : []);
+      setMainImages(old => url ? [url, ...old.slice(1).filter(x => x !== url)] : old);
     } else if (target.type === "detail") {
       setDetailImages((prev) => url && !prev.includes(url) ? prev.concat(url) : prev);
     } else {
@@ -1504,6 +1516,7 @@ function ProductEditorDialog({
     });
     return {
       ...(modelChanged ? { model_asset_id: model?.id ?? null } : {}),
+      ...(proof?{model_proof:proof}:{}),
       ...(modelConfigChanged ? { model_config: productModelConfigForSave(modelConfig, specs) } : {}),
       id: isCreate ? undefined : productId || undefined,
       title: title.trim(),
@@ -1513,37 +1526,49 @@ function ProductEditorDialog({
       status,
       purchase_policy: oneCase ? "one_case" : "order_qty",
       simple_desc: casePackQty ? `规格${casePackQty}套/件` : "",
+      ...(productType === "gift_box" && dims.some((v, i) => v !== initialDims.current[i])
+        ? { dimensions_mm: dims.some(Boolean) ? dims.map(v => Math.round(Number(v) * 1000) / 100) : null } : {}),
       content: detailImagesToHtml(detailImages),
       main_images: mainImages,
       base
     };
   }
 
-  async function save() {
+  async function save(work?:{config?:ProductModelConfig;proof?:ModelProof}) {
+    function problem(msg:string){setError(msg);if(work)throw Error(msg);}
     if (modelUploading || saving || loading) return;
-    if (!isProductModelConfigValid(modelConfig)) {
-      setError("请完善模型颜色的 HEX 值并选择换色材质");
+    if (productType === "gift_box" && dims.some(Boolean) && dims.some(x => !(Number(x) >= .001 && Number(x) <= 10000))) {
+      problem("请完整填写长、宽、高（厘米），或全部留空");
+      return;
+    }
+    if (!isProductModelConfigValid(work?.config??modelConfig)) {
+      problem("请完善模型颜色的 HEX 值并选择换色材质");
       return;
     }
     if (!title.trim()) {
-      setError("请输入商品名称");
+      problem("请输入商品名称");
       return;
     }
     if (!categoryIds.length) {
-      setError("请选择分类");
+      problem("请选择分类");
       return;
     }
     setSaving(true);
     setError("");
     try {
-      const saved = await api.saveProduct(buildPayload());
+      const payload=buildPayload();
+      if(work){
+        if(work.config)payload.model_config=productModelConfigForSave(work.config,specs);
+        if(work.proof)payload.model_proof=work.proof;
+      }
+      const saved = await api.saveProduct(payload);
       void releaseStagedModels(model?.id);
       queryClient.removeQueries({ queryKey: queryKeys.products.options(productId || undefined), exact: true });
       queryClient.invalidateQueries({ queryKey: queryKeys.products.root });
       onSaved({ created: isCreate, title: title.trim(), result: saved });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "商品保存失败");
+      problem(err instanceof Error ? err.message : "商品保存失败");
     } finally {
       setSaving(false);
     }
@@ -1661,6 +1686,12 @@ function ProductEditorDialog({
                           </SelectContent>
                         </Select>
                       </Field>
+                      {productType === "gift_box" && <Field>
+                        <FieldLabel>长 × 宽 × 高（厘米）</FieldLabel>
+                        <div style={{display:"flex", gap:6}}>{["长","宽","高"].map((label,i) =>
+                          <Input key={label} type="number" min=".001" step=".1" placeholder={label} aria-label={label}
+                            value={dims[i]} onWheel={inputNoWheel} onChange={e => setDims(dims.map((v,j) => i===j ? e.target.value : v))} />)}</div>
+                      </Field>}
                       <Field>
                         <FieldLabel htmlFor="product-case-pack">件规</FieldLabel>
                         <Input
@@ -1822,7 +1853,7 @@ function ProductEditorDialog({
                   <CardContent>
                     <div className="edit-image-row">
                       {mainImages.map((url) => (
-                        <ImageTile key={url} url={url} onRemove={() => setMainImages([])} />
+                        <ImageTile key={url} url={url} onRemove={() => setMainImages(old => old.filter(x => x !== url))} />
                       ))}
                       <Button variant="outline" className="edit-upload-tile" onClick={() => setPickerTarget({ type: "main" })}>
                         <ImagePlus data-icon="inline-start" />
@@ -1866,12 +1897,18 @@ function ProductEditorDialog({
 
               <TabsContent value="model" forceMount className="product-editor-tab-panel product-model-tab">
                 <ProductModelEditor
-                  model={model}
+                  model={model} proof={proof} staged={modelChanged} title={title}
+                  onCommit={async(config,data,now)=>{
+                    if(now){await save({config,proof:data});return;}
+                    if(data)setProof(data);
+                    if(config){setModelConfig(config);setModelConfigChanged(true);}
+                  }}
                   loading={loading && !!productId}
                   config={modelConfig}
                   colors={productModelColorChoices(specs)}
+                  detailImages={detailImages}
                   disabled={loading || saving}
-                  onChange={(nextModel) => { setModel(nextModel); setModelChanged(true); }}
+                  onChange={(nextModel) => { setProof(undefined);setModel(nextModel); setModelChanged(true); }}
                   onConfigChange={(nextConfig) => { setModelConfig(nextConfig); setModelConfigChanged(true); }}
                   onUploaded={(asset) => stagedModels.current.add(asset.id)}
                   onBusyChange={setModelUploading}
@@ -1928,7 +1965,7 @@ function ProductEditorDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" disabled={saving || modelUploading} onClick={onClose}>取消</Button>
-            <Button type="button" disabled={saving || loading || modelUploading || !isProductModelConfigValid(modelConfig)} onClick={save}>{saving ? "保存中" : "保存商品"}</Button>
+            <Button type="button" disabled={saving || loading || modelUploading || !isProductModelConfigValid(modelConfig)} onClick={()=>void save()}>{saving ? "保存中" : "保存商品"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1970,8 +2007,8 @@ function ProductToolbar({
   onSearch,
   onReset,
   onCreate,
-  onAddBag,
   onBatchBagExport,
+  onLabels,
   onBagTasks
 }: {
   keyword: string;
@@ -1984,8 +2021,8 @@ function ProductToolbar({
   onSearch: () => void;
   onReset: () => void;
   onCreate: () => void;
-  onAddBag: () => void;
   onBatchBagExport: () => void;
+  onLabels?: () => void;
   onBagTasks: () => void;
 }) {
   return (
@@ -2012,11 +2049,11 @@ function ProductToolbar({
         </Button>
         <Button type="button" disabled={loading} onClick={onCreate}>
           <Plus data-icon="inline-start" />
-          新增商品
+          添加商品
         </Button>
-        <Button type="button" variant="outline" onClick={onAddBag}><ImagePlus data-icon="inline-start" />添加泡袋</Button>
         <Button type="button" variant="outline" disabled={loading} onClick={onBatchBagExport}><Download data-icon="inline-start" />批量导出泡袋</Button>
-        <Button type="button" variant="outline" onClick={onBagTasks}><RefreshCw data-icon="inline-start" />泡袋任务</Button>
+        {onLabels && <Button type="button" variant="outline" onClick={onLabels}><Printer data-icon="inline-start" />批量打印价签</Button>}
+        <Button type="button" variant="outline" onClick={onBagTasks}><RefreshCw data-icon="inline-start" />上架任务</Button>
       </form>
     </div>
   );
@@ -2130,6 +2167,7 @@ function ProductCategoryFilter({
 }
 
 type ProductCardProps = {
+  onLabels?: (id:number) => void;
   product: ProductItem;
   actionBusy: boolean;
   onEdit: (product: ProductItem) => void;
@@ -2387,7 +2425,7 @@ function expiredTaobaoTask(task: TaobaoExportTask): TaobaoExportTask {
   };
 }
 
-function ProductCard({ product, actionBusy, onEdit, onPrepareEdit, onToggleShelves, onExportTaobaoDetail, onExportBagImages, onDelete }: ProductCardProps) {
+function ProductCard({ product, actionBusy, onEdit, onPrepareEdit, onToggleShelves, onExportTaobaoDetail, onExportBagImages, onDelete, onLabels }: ProductCardProps) {
   const image = productImageUrl(product);
   const colors = productColorNames(product);
   const isListed = Number(product.system_goods_is_shelves ?? product.is_listed ?? 0) === 1;
@@ -2455,6 +2493,9 @@ function ProductCard({ product, actionBusy, onEdit, onPrepareEdit, onToggleShelv
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuGroup>
+              {onLabels && product.spu_id ? <DropdownMenuItem onSelect={() => onLabels(Number(product.spu_id))}>
+                <Printer data-icon="inline-start" />打印价签
+              </DropdownMenuItem> : null}
               {isBagImageProduct(product) ? <DropdownMenuItem onSelect={() => {
                 onExportBagImages(product);
               }}>
@@ -2822,9 +2863,11 @@ function ProductCardGrid({
   onToggleShelves,
   onExportTaobaoDetail,
   onExportBagImages,
+  onLabels,
   onDelete
 }: {
   items: ProductItem[];
+  onLabels?: (id:number) => void;
   loading: boolean;
   actionProductId: number;
   gridRef?: (node: HTMLDivElement | null) => void;
@@ -2850,6 +2893,7 @@ function ProductCardGrid({
           onToggleShelves={onToggleShelves}
           onExportTaobaoDetail={onExportTaobaoDetail}
           onExportBagImages={onExportBagImages}
+          onLabels={onLabels}
           onDelete={onDelete}
         />
       ))}
@@ -2891,9 +2935,11 @@ function ProductPager({
   );
 }
 
-export function ProductsPage() {
+export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
+  const [labelSpu,setLabelSpu] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const [bagImportMode, setBagImportMode] = useState<"new" | "tasks" | null>(null);
+  const [listing, setListing] = useState<"new" | "tasks" | null>(null);
   const [keyword, setKeyword] = useState("");
   const [productType, setProductType] = useState("");
   const [categoryId, setCategoryId] = useState<string | number>("");
@@ -3190,18 +3236,15 @@ export function ProductsPage() {
         total={total}
         loading={loading}
         onKeywordChange={setKeyword}
+        onLabels={printAccount ? () => setLabelSpu(0) : undefined}
         onBatchBagExport={() => setBatchBagProducts(Array.from(new Map(items.filter(isBagImageProduct).map((product) => {
           const id = Number(product.id || product.product_id || productSkuIds(product)[0] || 0);
           return [id, { id, title: String(product.title || product.name || "泡袋") }] as const;
         })).values()).filter((product) => Number.isInteger(product.id) && product.id > 0))}
         onSearch={() => void loadProducts(1, keyword, categoryId, productType, listedState, stockMode, quality)}
         onReset={resetFilters}
-        onAddBag={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.products.root }); void loadProducts(); setBagImportMode("new"); }}
-        onBagTasks={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.products.root }); void loadProducts(); setBagImportMode("tasks"); }}
-        onCreate={() => {
-          setNotice("");
-          setEditingProduct(createProductDraft(categories, productType, categoryId));
-        }}
+        onBagTasks={() => setListing("tasks")}
+        onCreate={() => setListing("new")}
       />
       <ProductCategoryTabs
         categories={categories}
@@ -3242,7 +3285,9 @@ export function ProductsPage() {
       <ProductSummaryStrip total={total} items={items} loading={loading} />
       <ProductNotice message={error} tone="error" />
       <ProductNotice message={notice} tone="success" />
+      {!!printAccount && labelSpu !== null && <LabelDialog spu={labelSpu} account={printAccount} close={()=>setLabelSpu(null)} />}
       <ProductCardGrid
+        onLabels={printAccount ? setLabelSpu : undefined}
         items={items}
         loading={loading}
         actionProductId={actionProductId}
@@ -3289,7 +3334,14 @@ export function ProductsPage() {
         onClose={() => setEditingProduct(null)}
         onSaved={afterProductSaved}
       />
-      {bagImportMode ? <BagImportDialog mode={bagImportMode} categories={categories} onClose={() => {
+      {listing && <ListingDialog mode={listing} onClose={() => setListing(null)}
+        onManual={() => { setNotice(""); setEditingProduct(createProductDraft(categories, productType, categoryId)); }}
+        onBag={() => setBagImportMode(listing)}
+        onRefresh={() => { void queryClient.invalidateQueries({ queryKey: queryKeys.products.root }); void loadProducts(); }} />}
+      {bagImportMode ? <BagImportDialog mode={bagImportMode} categories={categories} onBack={() => {
+        setListing(bagImportMode);
+        setBagImportMode(null);
+      }} onClose={() => {
         setBagImportMode(null);
         void queryClient.invalidateQueries({ queryKey: queryKeys.products.root });
         void loadProducts();

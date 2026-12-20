@@ -168,7 +168,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     credentials: "include",
     headers: {
@@ -192,7 +192,7 @@ function withRequestOptions(init?: RequestInit, options?: ApiRequestOptions): Re
   };
 }
 
-async function requestForm<T>(path: string, form: FormData): Promise<T> {
+export async function requestForm<T>(path: string, form: FormData): Promise<T> {
   const response = await fetch(path, {
     method: "POST",
     credentials: "include",
@@ -277,8 +277,8 @@ function listParams(options: InventoryListQuery = {}) {
   return params.toString();
 }
 
-export type CaseCategoryInput = { name: string; sort_order: number; is_active: boolean };
-export type CaseCategory = CaseCategoryInput & { id: number; count: number };
+export type CaseCategoryInput = { name: string; sort_order: number; is_active: boolean; parent_id?: number };
+export type CaseCategory = CaseCategoryInput & { id: number; count: number; effective_active?: boolean };
 export type CaseDraft = {
   draft_id: string;
   title: string;
@@ -287,9 +287,10 @@ export type CaseDraft = {
   width: number;
   height: number;
 };
-export type CaseInput = { title: string; category_id: number; draft_id?: string };
+export type CaseInput = { title: string; category_id: number; draft_id?: string; weight?: number };
 export type CaseItem = {
   id: number;
+  weight: number;
   code: string;
   title: string;
   category_id: number;
@@ -300,8 +301,14 @@ export type CaseItem = {
 };
 
 const casesPath = "/api/cases";
+export type CaseRules = {
+  version: number; updated_at: string;
+  keys: Record<string, string[]>; defaults: Record<string, number>;
+};
 export const caseApi = {
-  categories: () => request<{ list: CaseCategory[]; can_manage: boolean; can_configure: boolean }>(casesPath + "/categories"),
+  categories: () => request<{ list: CaseCategory[]; can_manage: boolean; can_configure: boolean; rules?: CaseRules }>(casesPath + "/categories"),
+  saveRules: (input: { version: number; parent_id: number; keys: CaseRules["keys"]; default_id: number | null }) =>
+    request<CaseRules>(casesPath + "/categories/rules", { method: "PUT", body: JSON.stringify(input) }),
   saveCategory: (input: CaseCategoryInput, id?: number) =>
     request<unknown>(casesPath + "/categories" + (id == null ? "" : "/" + id), {
       method: id == null ? "POST" : "PATCH", body: JSON.stringify(input)
@@ -317,8 +324,8 @@ export const caseApi = {
     return requestForm<CaseDraft>(casesPath + "/drafts", form);
   },
   discard: (id: string) => request<unknown>(casesPath + "/drafts/" + encodeURIComponent(id), { method: "DELETE" }),
-  create: (input: Required<CaseInput>) => request<CaseItem>(casesPath, { method: "POST", body: JSON.stringify(input) }),
-  update: (id: number, input: CaseInput | Pick<CaseInput, "category_id">) =>
+  create: (input: CaseInput & { draft_id: string }) => request<CaseItem>(casesPath, { method: "POST", body: JSON.stringify(input) }),
+  update: (id: number, input: CaseInput | Pick<CaseInput, "category_id"> | { weight: number }) =>
     request<CaseItem>(casesPath + "/" + id, { method: "PATCH", body: JSON.stringify(input) }),
   delete: (id: number) => request<{ deleted: true }>(casesPath + "/" + id, { method: "DELETE" }),
   download: async (ids: number[]) => {
@@ -335,6 +342,7 @@ export const caseApi = {
 };
 
 export const api = {
+  bagImportSuppliers: () => request<{suppliers: {id: number; name: string}[]}>("/api/product/bag-import/suppliers"),
   bagImportLimits: (options?: ApiRequestOptions) =>
     request<BagImportLimits>("/api/product/bag-import/limits", withRequestOptions(undefined, options)),
   bagImportBatches: (options?: ApiRequestOptions) =>
@@ -347,6 +355,8 @@ export const api = {
     form.append("request_id", options.request_id);
     form.append("bag_type", options.bag_type);
     form.append("price", String(options.price));
+    if (options.supplier) form.append("supplier", String(options.supplier));
+    if (options.cost_price != null) form.append("cost_price", String(options.cost_price));
     form.append("is_listed", options.is_listed ? "1" : "0");
     return requestForm<BagImportBatch>("/api/product/bag-import/batches", form);
   },
@@ -699,12 +709,19 @@ export const api = {
         output_size: payload.outputSize || 1200
       })
     }),
-  miniappImageConfig: () => request<MiniappImageConfig>("/api/miniapp/image-config"),
+  setCategoryCycle: (enabled: boolean) => request<{ enabled: boolean }>("/api/miniapp/image-config", {
+    method: "PATCH", body: JSON.stringify({ target_type: "category_cycle", enabled })
+  }),
+  miniappImageConfig: () => request<MiniappImageConfig & { category_cycle: boolean }>("/api/miniapp/image-config"),
   uploadMiniappImage: (file: File) => {
     const form = new FormData();
     form.append("image", file, file.name || `miniapp_${Date.now()}.jpg`);
     return requestForm<ProductUploadResult>("/api/miniapp/image-config/upload", form);
   },
+  setCasesTab: (id: number, enabled: boolean) =>
+    request<{ enabled: boolean }>("/api/miniapp/image-config", {
+      method: "PATCH", body: JSON.stringify({ target_type: "cases_tab", id, enabled })
+    }),
   updateMiniappImage: (payload: MiniappImageUpdatePayload) =>
     request<{ id: number; affected?: number }>("/api/miniapp/image-config", {
       method: "PATCH",

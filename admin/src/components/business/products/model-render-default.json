@@ -1,0 +1,66 @@
+{
+  "version": 2,
+  "frontAxis": "-Z",
+  "engine": {
+    "name": "three",
+    "version": "0.186.1"
+  },
+  "settings": {
+    "environment": {
+      "type": "SoftStudio",
+      "sigma": 0.04
+    },
+    "fillSky": "#ffffff",
+    "fillGround": "#d4dce0",
+    "exposure": 0.7,
+    "toneMapping": "ACESFilmic",
+    "outputColorSpace": "srgb",
+    "background": "#edf0f2",
+    "shadows": {
+      "enabled": false,
+      "opacity": 0.11,
+      "type": "PCF",
+      "mapSize": 2048,
+      "normalBias": 0.03,
+      "bias": -0.0001,
+      "radius": 4
+    },
+    "view": {
+      "front": 180,
+      "yaw": -25.3846,
+      "pitch": 25.8462
+    },
+    "lights": [
+      {
+        "azimuth": 154.5005,
+        "elevation": 38,
+        "intensity": 1.35,
+        "color": "#ffffff",
+        "distance": 7
+      },
+      {
+        "azimuth": -118,
+        "elevation": -40,
+        "intensity": 0.65,
+        "color": "#e6efff",
+        "distance": 7
+      },
+      {
+        "azimuth": -30,
+        "elevation": 42,
+        "intensity": 1.15,
+        "color": "#fff0dc",
+        "distance": 7
+      }
+    ],
+    "reflection": {
+      "enabled": true,
+      "intensity": 0.8,
+      "yaw": 180
+    },
+    "fill": {
+      "enabled": true,
+      "intensity": 0.32
+    }
+  }
+}

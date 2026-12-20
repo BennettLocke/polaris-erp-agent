@@ -1,3 +1,4 @@
+import { validCost, type Supplier } from "./listing-cost";
 import { useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { ImagePlus, Maximize2, RotateCcw, RotateCw, Save, Sparkles } from "lucide-react";
 import { api } from "@/api";
@@ -27,13 +28,15 @@ export function BagImportTemplateSelect({ value, disabled, onChange, label = "�
   </Select>;
 }
 type Mutate = <T extends BagImportItem | BagImportBatch>(operation: () => Promise<T>) => Promise<T | null>;
-type Draft = Pick<BagImportItem, "revision" | "title" | "bag_type" | "category_id" | "is_listed" | "rotation" | "crop"> & { price: string; quad_points: NonNullable<BagImportItem["quad_points"]> | null; dimensions: ReturnType<typeof bagDimensionsDraft> };
+type Draft = Pick<BagImportItem, "revision" | "title" | "bag_type" | "category_id" | "is_listed" | "rotation" | "crop"> & { price: string; cost_price: string; supplier: number; quad_points: NonNullable<BagImportItem["quad_points"]> | null; dimensions: ReturnType<typeof bagDimensionsDraft> };
 function draftFrom(item: BagImportItem): Draft {
   return { revision: item.revision, title: item.title, bag_type: item.bag_type, category_id: item.category_id,
-    is_listed: item.is_listed, rotation: item.rotation, crop: item.crop, quad_points: item.quad_points || null, price: String(item.price), dimensions: bagDimensionsDraft(item) };
+    is_listed: item.is_listed, rotation: item.rotation, crop: item.crop, quad_points: item.quad_points || null, price: String(item.price),
+    supplier: item.supplier || 0, cost_price: String(item.cost_price ?? ""), dimensions: bagDimensionsDraft(item) };
 }
 export type BagImportEditorHandle = { save: () => Promise<boolean>; discard: () => void };
-export function BagImportEditor({ item, categories, busy, mutate, onDirty, onError, uploadLimits, editorRef, onSaveAvailable }: {
+export function BagImportEditor({ item, suppliers, categories, busy, mutate, onDirty, onError, uploadLimits, editorRef, onSaveAvailable }: {
+  suppliers: Supplier[];
   item: BagImportItem; categories: ProductCategory[]; busy: boolean; mutate: Mutate;
   onDirty: (dirty: boolean) => void; onError: (error: string) => void;
   uploadLimits: BagImportUploadLimits | null;
@@ -61,7 +64,7 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
   const stale = item.preview_stale || item.generated_revision !== item.revision || dirty;
   const geometryValid = !geometryChanged || (validBagGeometry(draft.crop, draft.quad_points) && (locationMode !== "quad" || draft.quad_points?.length === 4));
   const dimensions = parseBagDimensions(draft.dimensions.width, draft.dimensions.height);
-  const valid = draft.title.trim().length > 0 && isValidBagPrice(draft.price) && geometryValid && !!dimensions;
+  const valid = draft.title.trim().length > 0 && isValidBagPrice(draft.price) && validCost(draft.cost_price) && geometryValid && !!dimensions;
   useEffect(() => {
     if (!dirty) {
       setDraft(draftFrom(item)); setGeometryChanged(false);
@@ -94,6 +97,9 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
     if (payload.quad_points) payload.crop = null;
     if (payload.crop) payload.quad_points = null;
     if (Number(draft.price) !== item.price) payload.price = Number(draft.price);
+    if (draft.supplier !== (item.supplier || 0)) payload.supplier = draft.supplier;
+    const cost = draft.cost_price ? Number(draft.cost_price) : null;
+    if (cost !== (item.cost_price ?? null)) payload.cost_price = cost;
     if (JSON.stringify(draft.dimensions) !== JSON.stringify(bagDimensionsDraft(item))) {
       payload.dimensions_mm = draft.dimensions.custom ? dimensions! : null;
     }
@@ -205,7 +211,23 @@ export function BagImportEditor({ item, categories, busy, mutate, onDirty, onErr
         }}><RotateCcw /></BagImportIconButton></div><Input id="bag-item-height" type="text" inputMode="decimal" value={draft.dimensions.height} disabled={disabled} aria-invalid={!dimensions}
         onChange={(event) => change({ dimensions: { ...draft.dimensions, height: event.target.value, custom: true } })} /></Field>
       {!dimensions ? <p className="form-error bag-import-dimension-error" role="alert">宽度需为 10–300mm，高度需为 30–500mm，最多两位小数；高宽比需在 0.5–10 之间。</p> : null}
-      <Field data-invalid={!isValidBagPrice(draft.price)}><FieldLabel htmlFor="bag-item-price">价格（元/捆）</FieldLabel><Input id="bag-item-price" type="text" inputMode="decimal" value={draft.price} disabled={disabled} aria-invalid={!isValidBagPrice(draft.price)} onChange={(event) => change({ price: event.target.value })} /></Field>
+      <Field data-invalid={!isValidBagPrice(draft.price)}><FieldLabel htmlFor="bag-item-price">售价（元/捆）</FieldLabel><Input id="bag-item-price" type="text" inputMode="decimal" value={draft.price} disabled={disabled} aria-invalid={!isValidBagPrice(draft.price)} onChange={(event) => change({ price: event.target.value })} /></Field>
+      <Field data-invalid={!validCost(draft.cost_price)}>
+        <FieldLabel htmlFor="bag-item-cost">进货价（元/捆）</FieldLabel>
+        <Input id="bag-item-cost" inputMode="decimal" value={draft.cost_price} disabled={disabled} placeholder={item.target_product ? "保留原进货价" : "选填"}
+          aria-invalid={!validCost(draft.cost_price)} onChange={e=>change({cost_price:e.target.value})}/>
+        {!validCost(draft.cost_price) && <span role="alert">请输入正数，最多两位小数</span>}
+      </Field>
+      <Field><FieldLabel>供货商</FieldLabel>
+        <Select value={String(draft.supplier)} disabled={disabled || !suppliers.length} onValueChange={v=>change({supplier:Number(v)})}>
+          <SelectTrigger aria-label="供货商"><SelectValue/></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="0">{item.target_product ? "保留原供货商" : "未指定"}</SelectItem>
+            {!!draft.supplier && !suppliers.some(s=>s.id===draft.supplier) && <SelectItem disabled value={String(draft.supplier)}>供货商不可用</SelectItem>}
+            {suppliers.map(s=><SelectItem key={s.id} value={String(s.id)}>{s.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </Field>
       <Field orientation="horizontal"><Checkbox className="bag-import-checkbox" id="bag-item-listed" checked={draft.is_listed} disabled={disabled} onCheckedChange={(value) => change({ is_listed: value === true })} /><FieldLabel htmlFor="bag-item-listed">上架</FieldLabel></Field>
     </FieldGroup>
     <div className="bag-import-editor-actions">

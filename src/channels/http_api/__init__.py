@@ -131,6 +131,8 @@ class WorkbenchUploadRequest(Request):
     @property
     def max_content_length(self):
         # Flask 3.0 has no per-request limit setter. Leave other routes unchanged.
+        if self.path == "/api/product/gift-import":
+            return 91 * 1024 * 1024
         if self.path == "/api/cases/drafts":
             return 51 * 1024 * 1024
         if self.path == "/api/product/models/upload":
@@ -157,6 +159,8 @@ def _request_size_guard():
 @app.errorhandler(413)
 def _upload_too_large(error):
     image_mb = MAX_IMAGE_UPLOAD_BYTES / (1024 * 1024)
+    if request.path == "/api/product/gift-import":
+        return jsonify({"code": 413, "msg": "礼盒图片或 ZIP 每批最多 90MB"}), 413
     if request.path == "/api/cases/drafts":
         message = "单个案例文件不能超过 50MB"
     elif request.path == "/api/images/upload-batch":
@@ -439,6 +443,7 @@ API_PERMISSION_RULES = [
     ({"POST", "DELETE"}, re.compile(r"^/api/product/models/(upload|\d+/pending)$"), "设置"),
     ({"POST"}, re.compile(r"^/api/settings/number/sku$"), "设置"),
     ({"GET", "POST"}, re.compile(r"^/api/settings/system/"), "设置"),
+    ({"GET", "POST"}, re.compile(r"^/api/settings/gift-dimensions$"), "设置"),
     ({"GET", "POST"}, re.compile(r"^/api/settings/manufacturers$"), "设置"),
     ({"POST"}, re.compile(r"^/api/settings/manufacturers/\d+/status$"), "设置"),
     ({"POST"}, re.compile(r"^/api/settings/print/sales$"), "设置"),
@@ -498,15 +503,18 @@ def _miniapp_path_is_public(path: str) -> bool:
     public_mini_paths = {
         "/api/miniapp/config",
         "/api/mini/home",
+        "/api/mini/cases/categories",
+        "/api/mini/cases/list",
         "/api/mini/analytics/hot-products",
         "/api/mini/goods/category",
         "/api/mini/goods/detail",
         "/api/mini/search/index",
         "/api/mini/search/datalist",
+        "/api/mini/category-exposure",
         "/api/mini/disabled",
         "/api/mini/cart/empty",
     }
-    return path in public_mini_paths
+    return path in public_mini_paths or bool(re.fullmatch(r"/api/mini/cases/images/[a-f0-9]{32}/(?:image|thumb|cover)\.jpg", path))
 
 
 def _miniapp_path_requires_auth(path: str) -> bool:
@@ -1252,6 +1260,8 @@ def _mini_product_params(product: dict) -> list[dict]:
         _mini_param("商品编号", product.get("sku_no") or product.get("coding") or product.get("product_code")),
         _mini_param("系列", product.get("series")),
         _mini_param("规格", product.get("size_label")),
+        _mini_param("尺寸", " × ".join(f"{n/10:g}" for n in product["dimensions_mm"]) + " cm"
+                    if product.get("dimensions_mm") else ""),
         _mini_param("颜色", product.get("color") or product.get("spec")),
         _mini_param("分类", product.get("product_category_text")),
         _mini_param("单位", product.get("unit_name")),
@@ -1346,7 +1356,9 @@ def _mini_product_payload(product: dict, *, list_item: bool = False) -> dict:
         if isinstance(item.get(field), list):
             item[field] = [{k: v for k, v in row.items() if k not in {"model", "model_config"}}
                            for row in item[field] if isinstance(row, dict)]
-    if not list_item:
+    if list_item:
+        item["has_model"] = bool(product.get("has_model"))
+    else:
         from src.engine.product_model_config import project_config
         public_model = None
         if isinstance(model, dict) and model.get("url"):
@@ -1403,7 +1415,15 @@ def _mini_empty_cart_total() -> dict:
 
 def _mini_product_page_data(items: list[dict], total: int, page: int, page_size: int) -> dict:
     page_total = max(1, (int(total or 0) + page_size - 1) // page_size) if total else 0
-    goods = [_mini_product_payload(item, list_item=True) for item in items]
+    page_spu_ids = {_mini_int(item.get("spu_id"), 0) for item in items}
+    spu_ids = sorted(spu_id for spu_id in page_spu_ids if spu_id > 0)
+    model_spu_ids = get_product_service().model_spu_ids(spu_ids) if spu_ids else set()
+    goods = [
+        _mini_product_payload(
+            {**item, "has_model": _mini_int(item.get("spu_id"), 0) in model_spu_ids}, list_item=True,
+        )
+        for item in items
+    ]
     return {
         "current_page": page,
         "per_page": page_size,
@@ -3392,7 +3412,7 @@ def sales_cards():
     caller = get_tool_caller()
     page = request.args.get("page", 1, type=int)
     page_size = request.args.get("page_size", 10, type=int)
-    keyword = _normalize_inventory_keyword((request.args.get("keyword", "") or "").strip())
+    keyword = (request.args.get("keyword", "") or "").strip()
     status_arg = request.args.get("status", "")
     pay_status = (request.args.get("pay_status", "") or "").strip()
     date_from = (request.args.get("date_from", "") or "").strip()
@@ -3504,6 +3524,42 @@ def sku_number_settings_save_api():
         return jsonify({"code": 500, "msg": str(e)}), 500
 
 
+@app.route("/api/product/models/render-profile", methods=["GET", "POST"])
+def model_render_profile_api():
+    from src.services.business import model_render
+    user = _current_web_user()
+    if not user:
+        return _web_auth_required_response()
+    can_edit = _has_permission("设置", user)
+    if request.method == "POST" and not can_edit:
+        return _permission_denied("设置")
+    try:
+        if request.method == "GET":
+            state = model_render.read(get_settings_service().db)
+            if not can_edit:
+                state.pop("previous", None)
+            data = {**state, "can_edit": can_edit}
+        else:
+            if not request.is_json or not request.content_length or request.content_length > 98304:
+                raise ValueError("请提交小于 96 KB 的 JSON 方案")
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                raise ValueError("方案格式不正确")
+            if payload.get("action") == "preview":
+                data = model_render.normalize(payload.get("profile"))
+            else:
+                operator = user.get("native_user_id") or user.get("id")
+                data = {**model_render.publish(get_settings_service().db, payload, operator), "can_edit": True}
+        return jsonify({"code": 0, "data": data}), 200, {"Cache-Control": "no-store"}
+    except model_render.Conflict as exc:
+        return jsonify({"code": 409, "msg": str(exc)}), 409
+    except ValueError as exc:
+        return jsonify({"code": 400, "msg": str(exc)}), 400
+    except Exception:
+        logger.exception("Global model render settings unavailable")
+        return jsonify({"code": 500, "msg": "无法读写全局渲染方案"}), 500
+
+
 @app.route("/api/settings/system/<setting_key>", methods=["GET", "POST"])
 def system_setting_api(setting_key: str):
     """Native system settings: product, inventory, payment, image, permission rules."""
@@ -3521,6 +3577,23 @@ def system_setting_api(setting_key: str):
     except Exception as e:
         logger.error(f"system setting failed: key={clean_key}, error={e}")
         return jsonify({"code": 500, "msg": str(e)}), 500
+
+
+@app.route("/api/settings/gift-dimensions", methods=["GET", "POST"])
+def gift_dimensions_api():
+    from src.services.business.gift_dimensions import list_gift_dimensions, save_gift_dimensions
+    try:
+        if request.method == "GET":
+            result = list_gift_dimensions(_native_db())
+        else:
+            body = request.get_json(silent=True)
+            result = save_gift_dimensions(_native_db(), body.get("changes") if isinstance(body, dict) else None)
+        return jsonify(code=0, data=result)
+    except ValueError as exc:
+        return jsonify(code=400, msg=str(exc)), 400
+    except Exception:
+        logger.exception("礼盒规格读写失败")
+        return jsonify(code=500, msg="礼盒规格暂时无法读写，请稍后重试"), 500
 
 
 @app.route("/api/settings/manufacturers", methods=["GET"])
@@ -4649,6 +4722,15 @@ def mini_search_index_api():
         return _api_exception_response(e)
 
 
+@app.route("/api/mini/category-exposure", methods=["POST"])
+def mini_category_exposure_api():
+    from src.services.business.category_cycle import record
+    payload = _mini_request_payload()
+    ok = record(_native_db(), _mini_category_id(payload) or 0, _mini_int(payload.get("cycle_slot"), 0),
+                payload.get("visitor"), payload.get("events"))
+    return jsonify({"code": 0 if ok else 400, "data": {"accepted": ok}})
+
+
 @app.route("/api/mini/search/datalist", methods=["GET", "POST"])
 def mini_search_datalist_api():
     """ShopXO uni-app compatible product list backed by sjagent_core."""
@@ -4663,6 +4745,16 @@ def mini_search_datalist_api():
     sort = str(_mini_value(payload, "sort", "order_by", default="")).strip()
 
     try:
+        if (payload.get("category_cycle") is True and category_id and category_id > 0
+                and not category_ids and sort == "sales" and not keyword
+                and not any(payload.get(k) for k in ("wd", "keyword", "keywords", "q"))):
+            from src.services.business.category_cycle import category_page
+            cycle = category_page(_native_db(), category_id, page, page_size,
+                                  _mini_int(payload.get("cycle_slot"), 0),
+                                  _mini_int(payload.get("cycle_cursor"), 0))
+            if cycle is not None:
+                items, total, meta = cycle
+                return jsonify({"code": 0, "data": {**_mini_product_page_data(items, total, page, page_size), **meta}})
         items, total = _db_product_list(
             keyword,
             page,
@@ -4693,6 +4785,12 @@ def mini_goods_detail_api():
         if not product:
             return jsonify({"code": 404, "msg": "商品已下架或不存在"}), 404
         goods = _mini_product_payload(product, list_item=False)
+        if goods.get("has_model"):
+            try:
+                from src.services.business.model_render import read
+                goods["render_profile"] = read(get_settings_service().db)["current"]
+            except Exception:
+                logger.warning("Using built-in model lighting", exc_info=True)
         return jsonify({
             "code": 0,
             "data": {
@@ -5207,7 +5305,14 @@ def product_save_api():
         if body is None:
             body = request.form.to_dict(flat=True)
         payload = body or {}
-        if "model_asset_id" in payload or "model_config" in payload:
+        if "model_proof" in payload:
+            user = _current_web_user()
+            if not user or not user.get("id"):
+                return jsonify(code=401, msg="请先登录北极星"), 401
+            for permission in ("设置", "图片上传"):
+                if not _has_permission(permission):
+                    return _permission_denied(permission)
+        if "model_asset_id" in payload or "model_config" in payload or "model_proof" in payload:
             from src.engine.native_db import current_native_operator_user_id
             result = get_product_service().save(payload, operator_user_id=current_native_operator_user_id())
         else:
@@ -5355,6 +5460,16 @@ from .product_models import register_product_model_routes
 register_product_model_routes(app)
 from .bag_import import register_bag_import_routes
 register_bag_import_routes(app)
+from .gift_import import register_gift_import_routes
+register_gift_import_routes(app)
+from .supplier_accounts import register_supplier_accounts
+register_supplier_accounts(app)
+
+from .tea_packing import register_tea_packing
+register_tea_packing(app)
+
+from .price_labels import register_price_labels
+register_price_labels(app)
 
 from .design_cases import register_design_case_routes
 register_design_case_routes(app)

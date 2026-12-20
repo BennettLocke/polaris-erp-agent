@@ -59,6 +59,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TeaOrders } from "./tea-orders-page";
 import {
   Table,
   TableBody,
@@ -1139,6 +1140,23 @@ function OrderDeleteDialog({
 }
 
 function OrdersPage() {
+  return (
+    <Tabs defaultValue="gift" className="tea-workspace">
+      <TabsList aria-label="工单类型">
+        <TabsTrigger value="gift">礼盒制作</TabsTrigger>
+        <TabsTrigger value="tea">包茶工单</TabsTrigger>
+      </TabsList>
+      <TabsContent value="gift" forceMount>
+        <GiftOrders />
+      </TabsContent>
+      <TabsContent value="tea">
+        <TeaOrders />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function GiftOrders() {
   const queryClient = useQueryClient();
   const [orders, setOrders] = useState<ProcessOrder[]>([]);
   const [total, setTotal] = useState(0);

@@ -38,7 +38,10 @@ function productLine(product: SalesProduct) {
 
 function productSummary(order: SalesCard, limit = 2) {
   const products = order.products || [];
-  const lines = products.slice(0, limit).map(productLine);
+  const ordered = products.some(p => p.search_hit)
+    ? [...products.filter(p => p.search_hit), ...products.filter(p => !p.search_hit)]
+    : products;
+  const lines = ordered.slice(0, limit).map(p => ({ text: productLine(p), hit: p.search_hit }));
   const extra = Math.max(0, products.length - limit);
   return { lines, extra };
 }

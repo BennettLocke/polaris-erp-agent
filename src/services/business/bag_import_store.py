@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from src.skills.bag_upload.workflow import BAG_TYPES, BagUploadWorkflow, parse_bag_upload_options
+from .listing_terms import check_supplier, cost_value, supplier_id
 from scripts.bag_template.bag_dimensions import resolve_bag_dimensions
 from .base import BusinessService
 from .products import ProductService
@@ -76,7 +77,7 @@ class BagImportStore(BusinessService):
         data = json.loads(row["data_json"])
         expired = row["expires_at"] <= datetime.now() and row["status"] not in {"committed", "removed", "committing"}
         result = {key: data.get(key) for key in ("filename", "title", "bag_type", "category_id", "category_name",
-            "price", "is_listed", "rotation", "crop", "quad_points", "target_product", "product_id", "spu_id")}
+            "price", "cost_price", "supplier", "is_listed", "rotation", "crop", "quad_points", "target_product", "product_id", "spu_id")}
         result["auto_quad_points"], result["auto_quad_error"] = automatic_quad(data)
         result["dimensions_mm"] = resolve_bag_dimensions(data["bag_type"], data.get("dimensions_mm"))
         result["dimensions_custom"] = data.get("dimensions_mm") is not None
@@ -138,7 +139,9 @@ class BagImportStore(BusinessService):
     def create_batch(self, owner, request_id, defaults, files):
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", str(request_id or "")):
             raise ValueError("缺少有效批次防重复标识")
+        cost, supplier = cost_value(defaults.get("cost_price")), supplier_id(defaults.get("supplier"))
         defaults = parse_bag_upload_options(defaults.get("bag_type"), defaults.get("price"), defaults.get("is_listed"))
+        defaults.update(cost_price=cost, supplier=supplier)
         if not 1 <= len(files) <= 100:
             raise ValueError("每批支持1至100张PNG")
         # Legacy sequence setup can issue DDL: never run it inside a draft transaction.
@@ -152,6 +155,7 @@ class BagImportStore(BusinessService):
                 prior = cursor.fetchone()
                 if prior:
                     return self.get_batch(owner, prior["id"])
+                check_supplier(cursor, supplier)
                 cursor.execute("UPDATE bag_import_item SET reserved_code=NULL WHERE expires_at<=NOW() AND status<>'committing' AND reserved_code IS NOT NULL")
                 cursor.execute("INSERT INTO bag_import_batch (id,owner_id,request_id,defaults_json,created_at,updated_at,expires_at) VALUES (%s,%s,%s,%s,NOW(),NOW(),DATE_ADD(NOW(),INTERVAL 24 HOUR))", (batch_id, owner, request_id, dumps(defaults)))
                 existing_codes = set()
@@ -219,6 +223,8 @@ class BagImportStore(BusinessService):
             data = json.loads(row["data_json"])
             remember_prepared(row, data)
             updated, render_changed = edit_item(data, changes)
+            if "supplier" in changes:
+                check_supplier(cursor, updated["supplier"])
             if "category_id" in changes:
                 cursor.execute("SELECT id,name FROM product_category WHERE id=%s AND is_enabled=1", (updated["category_id"],))
                 category = cursor.fetchone()

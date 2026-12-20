@@ -1,0 +1,73 @@
+.sj-dialog-content.product-model-preview-dialog.wb {
+  width:calc(100vw - 28px);height:calc(100dvh - 28px);max-height:none;display:grid;
+  --line:var(--sj-border);--accent:#08685a;--soft:#e4f4ef;font-size:13px;font-variant-numeric:tabular-nums;
+}
+.wb header {padding:12px 56px 12px 18px;border-bottom:1px solid var(--line)}
+.wb header>span {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--sj-muted)}
+.wb-row {display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.wb-layout {display:grid;grid-template-columns:76px minmax(0,1fr) clamp(330px,26%,416px);min-height:0;min-width:0}
+.wb nav,.wb aside {display:flex;flex-direction:column;gap:14px;min-height:0;min-width:0;overflow:auto;padding:18px;border-left:1px solid var(--line);overflow-wrap:anywhere}
+.wb aside>*,.wb nav>* {flex-shrink:0}
+.wb aside h3 {padding:0 0 12px;font-size:15px;border-bottom:1px solid var(--line);margin:0}
+.wb aside>span,.wb aside small {color:var(--sj-muted)}
+.wb nav {gap:5px;padding:8px;border:0;border-right:1px solid var(--line)}
+.wb :is(nav,.wb-seg,.wb-faces,.wb-floating) button {
+  font:inherit;background:transparent;color:inherit;cursor:pointer;border-radius:5px;border:0;display:flex;align-items:center;justify-content:center;
+  padding:8px;gap:5px;min-width:0
+}
+.wb :is(nav,.wb-faces) button {flex-direction:column}
+.wb nav button {min-height:65px}
+.wb nav button svg {width:21px;height:21px}
+.wb :is(nav,.wb-seg,.wb-faces,.wb-floating) button:hover {background:#f1f3f4}
+.wb :is(nav,.wb-seg,.wb-faces,.wb-floating) button[aria-pressed=true] {color:var(--accent);background:var(--soft);font-weight:600}
+.wb button:disabled {opacity:.48;cursor:default}
+.wb-seg,.wb-fields,.wb-faces {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.wb-seg {display:flex;background:#f5f6f7;padding:3px;border-radius:6px;gap:2px}
+.wb-seg button {flex:1}
+.wb .wb-faces button {border:1px solid var(--line);gap:2px}
+.wb .wb-faces button[aria-pressed=true] {border-color:var(--accent)}
+.wb-fields label,.wb-points label {display:flex;align-items:center;gap:6px;min-width:0}
+.wb aside input[type=number] {flex:1;width:60px;min-width:0;border:1px solid var(--line);height:32px;border-radius:5px;padding:4px 6px;color:inherit;background:none}
+.wb input[type=checkbox] {accent-color:var(--accent)}
+.wb .product-model-config {padding:0;overflow:visible}
+.wb .product-model-color-row {grid-template-columns:minmax(65px,1fr) minmax(165px,2fr);gap:6px}
+.wb .product-model-color-inputs {gap:4px}
+.wb .product-model-preview-toolbar {overflow:auto;min-height:52px}
+.wb-chips {display:flex;gap:8px;padding:5px;margin-left:auto}
+.wb-chips button {border:1px solid #0002;border-radius:50%;width:22px;height:22px;min-height:22px;padding:0;cursor:pointer}
+.wb-chips button[aria-pressed=true] {outline:2px solid #253833;outline-offset:2px}
+.wb-boundary {position:absolute;inset:0}
+.wb-boundary>svg {width:100%;height:100%;touch-action:none;outline-offset:-3px}
+.wb-boundary [data-handle] {cursor:move}
+.wb-boundary svg[data-pan=true] * {cursor:grab!important}
+.wb-floating {position:absolute;left:50%;transform:translateX(-50%);bottom:6px;display:flex;gap:2px;background:white;border-radius:6px;padding:3px;box-shadow:0 2px 10px #152a301c}
+.wb-floating svg,.wb-seg svg {width:16px;height:16px}
+.wb [data-compare=false].product-model-preview-body :is(.mc-bar,.mc-photo,.mc-swatches){display:none}
+.wb [data-compare=false].product-model-preview-body :is(.mc-workspace,.mc-stage){grid-template: minmax(0,1fr)/minmax(0,1fr)}
+@media(max-width:860px){
+  .sj-dialog-content.product-model-preview-dialog.wb {width:100vw;height:100dvh;border-radius:0}
+  .wb-layout {grid-template-columns:100%;grid-template-rows:auto minmax(0,1.45fr) minmax(0,1fr)}
+  .wb nav {flex-direction:row;gap:2px;padding:4px}
+  .wb nav button {flex:1;flex-direction:row;padding:5px 2px;min-height:34px;font-size:12px}
+  .wb nav button svg {display:none}
+  .wb header {gap:3px;padding:8px 48px 8px 6px}
+  .wb header>span,.wb .product-model-preview-pose {display:none}
+  .wb header .sj-dialog-title {font-size:13px;margin-right:auto}
+  .wb aside {border:0;border-top:1px solid var(--line);padding:12px}
+  .wb .global-render-controls {max-height:62px;overflow:auto;font-size:11px}
+  .wb .product-model-preview-range {min-width:70px;flex:1}
+  .wb .mc-bar,.wb .mc-swatches {overflow:auto;max-height:56px}
+}
+@media(max-width:420px){.wb header .sj-dialog-title{position:absolute;clip-path:inset(100%)}}
+.wb .product-model-material-row[data-current=true] {background:var(--soft);color:var(--accent)}
+.wb .product-model-config :is(.product-model-materials,.product-model-skus) {gap:5px}
+.wb .product-model-color-row {padding:4px;border-radius:4px}
+.wb .product-model-color-name {gap:4px;font-size:12px;padding:1px 0}
+.wb .product-model-hex {padding-inline:6px}
+.wb .product-model-config .sj-field-legend {margin-bottom:6px}
+.wb .product-model-config {gap:14px}
+.wb .wb-chips button {height:22px;min-height:22px;flex:0 0 22px}
+.wb .wb-fields label {white-space:nowrap}
+.wb .wb-row label {display:flex;gap:6px;align-items:center}
+.wb .wb-row label input {margin:0}
+.wb .wb-faces small {font-size:12px}

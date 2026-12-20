@@ -94,7 +94,7 @@ class ProductModelConfigSaveTest(unittest.TestCase):
 
     def test_detail_does_not_pair_config_with_a_different_asset_during_replacement(self):
         self.client._row_to_product = lambda row: dict(row)
-        self.client.query = Mock(return_value=[{"id": 20, "spu_id": 10}])
+        self.client.query = Mock(side_effect=lambda sql, *args: [] if "SELECT url FROM product_media" in sql else [{"id": 20, "spu_id": 10}])
         self.client.product_model_for_spu = Mock(return_value={"id": 1})
         self.client.product_model_config_for_spu = Mock(return_value=config(2))
         self.assertIsNone(self.client.product_info(20)["model_config"])

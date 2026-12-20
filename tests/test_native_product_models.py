@@ -715,7 +715,7 @@ class NativeProductModelsTest(unittest.TestCase):
 
     def test_product_info_has_model_but_search_has_no_model_queries(self):
         row = {"id": 20, "spu_id": 10}
-        self.client.query = Mock(return_value=[row])
+        self.client.query = Mock(side_effect=lambda sql, *args: [] if "SELECT url FROM product_media" in sql else [row])
         self.client._row_to_product = lambda item: dict(item)
         self.client.product_model_for_spu = Mock(return_value={"id": 5, "materials": []})
         product = self.client.product_info(20)
@@ -731,7 +731,7 @@ class NativeProductModelsTest(unittest.TestCase):
 
     def test_product_options_group_inherits_detail_model(self):
         row = {"id": 20, "spu_id": 10, "color": "Red"}
-        self.client.query = Mock(return_value=[row])
+        self.client.query = Mock(side_effect=lambda sql, *args: [] if "SELECT url FROM product_media" in sql else [row])
         self.client._row_to_product = lambda item: dict(item)
         self.client.product_model_for_spu = Mock(return_value={"id": 5, "materials": []})
         self.client.product_categories = lambda: []

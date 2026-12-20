@@ -23,7 +23,7 @@ function SalesListToolbar({ filters, onFiltersChange, onSearch, onReset }: Sales
     >
       <Input
         value={filters.keyword}
-        placeholder="搜索客户、商品、单号"
+        placeholder="搜索客户、商品、规格、颜色、单号"
         onChange={(event) => onFiltersChange({ ...filters, keyword: event.target.value })}
       />
       <Select

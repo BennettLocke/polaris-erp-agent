@@ -47,6 +47,7 @@ DEFAULT_BOTTOM_TABS = [
         "link_type": "page",
         "link_value": "/pages/category/index",
     },
+    {"title": "案例", "link_type": "page", "link_value": "/pages/cases/index"},
     {
         "title": "订单列表",
         "icon_url": "https://img.513sjbz.com/static/upload/images/app_center_nav/2026/03/30/1774869699858406.png",
@@ -244,6 +245,7 @@ class MiniAppService(BusinessService):
         return rows if isinstance(rows, list) else []
 
     def image_config_payload(self) -> dict:
+        from src.services.business.category_cycle import enabled
         assets = []
         for scene in ("home_banner", "bottom_tab"):
             for index, item in enumerate(self._safe_rows("miniapp_assets", scene, True)):
@@ -264,6 +266,7 @@ class MiniAppService(BusinessService):
         ]
         return {
             "assets": assets,
+            "category_cycle": enabled(self.db),
             "categories": categories,
         }
 
@@ -276,8 +279,24 @@ class MiniAppService(BusinessService):
             target_id = int(data.get("id") or 0)
         except Exception:
             target_id = 0
+        if target_type == "category_cycle":
+            enabled = data.get("enabled")
+            if type(enabled) is not bool:
+                return {"code": 400, "msg": "请选择分类轮换状态"}
+            self.db.execute("UPDATE mini_category_cycle_config SET enabled=%s WHERE id=1", (int(enabled),))
+            return {"code": 0, "data": {"enabled": enabled}}
         if target_id <= 0:
             return {"code": 400, "msg": "缺少图片配置ID"}
+        if target_type == "cases_tab":
+            enabled = data.get("enabled")
+            if type(enabled) is not bool:
+                return {"code": 400, "msg": "请选择案例入口状态"}
+            where = " WHERE id=%s AND scene='bottom_tab' AND link_value='/pages/cases/index'"
+            if not self.db.query("SELECT id FROM miniapp_asset" + where, (target_id,)):
+                return {"code": 404, "msg": "案例导航不存在"}
+            self.db.execute("UPDATE miniapp_asset SET enabled=%s,updated_at=NOW()" + where,
+                            (int(enabled), target_id))
+            return {"code": 0, "data": {"enabled": enabled}}
         if target_type == "miniapp_asset":
             if not hasattr(self.db, "update_miniapp_asset_image"):
                 return {"code": 500, "msg": "数据库服务未实现小程序图片更新"}
@@ -381,6 +400,7 @@ class MiniAppService(BusinessService):
             "home_categories": categories,
             "nav_items": nav_items,
             "bottom_tabs": bottom_tabs,
+            "cases_tab_enabled": any(t["page_path"] == "/pages/cases/index" for t in bottom_tabs),
             "tabbar": {
                 "items": [
                     {

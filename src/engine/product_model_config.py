@@ -10,6 +10,30 @@ FIELDS = {"version", "asset_id", "material_index", "sku_colors", "default_sku_ke
 MULTI_FIELDS = (FIELDS - {"material_index"}) | {"material_indices"}
 
 
+def _material_colors(config, colors, keys=None):
+    """Sparse overrides; unlisted materials follow the primary SKU color."""
+    selected = {str(index) for index in config.get("material_indices", [])}
+    overrides = config.get("material_colors", {})
+    if not isinstance(overrides, dict):
+        if keys is not None:
+            raise ValueError("model_config.material_colors must be an object")
+        return {}
+    result = {}
+    for key, values in overrides.items():
+        mapped = keys.get(key) if keys is not None else key
+        if mapped not in colors or not isinstance(values, dict):
+            if keys is not None:
+                raise ValueError("model_config.material_colors requires a configured SKU")
+            continue
+        for index, color in values.items():
+            if index not in selected or not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                if keys is not None:
+                    raise ValueError("model_config.material_colors requires selected indices and #RRGGBB")
+                continue
+            result.setdefault(mapped, {})[index] = color.upper()
+    return {"material_colors": result} if result else {}
+
+
 def project_config(config: dict | None, sku_ids: list[str]) -> dict | None:
     if config is None:
         return None
@@ -18,7 +42,8 @@ def project_config(config: dict | None, sku_ids: list[str]) -> dict | None:
               if isinstance(colors.get(key), str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", colors[key])}
     default = config.get("default_sku_key")
     fields = MULTI_FIELDS if config.get("version") == 2 else FIELDS
-    return {key: config.get(key) for key in fields} | {
+    overrides = _material_colors(config, colors) if config.get("version") == 2 else {}
+    return {key: config.get(key) for key in fields} | overrides | {
         "sku_colors": colors,
         "default_sku_key": default if default in colors else next(iter(colors), None),
     }
@@ -30,7 +55,8 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
     version = config.get("version")
     if type(version) is not int or version not in (1, 2):
         raise ValueError("model_config.version must be 1 or 2")
-    if set(config) != (FIELDS if version == 1 else MULTI_FIELDS):
+    required = FIELDS if version == 1 else MULTI_FIELDS
+    if set(config) != required and not (version == 2 and set(config) == required | {"material_colors"}):
         raise ValueError("model_config must contain exactly its version's fields")
     if type(config["asset_id"]) is not int or config["asset_id"] != asset["id"]:
         raise ValueError("model_config.asset_id must match the bound asset")
@@ -74,5 +100,8 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
         vector = [v / length for v in vector]
     if config["default_pose"] != "open":
         raise ValueError("model_config.default_pose must be open")
-    return {**config, "sku_colors": mapped, "default_sku_key": sku_keys.get(default),
+    values = {key: config[key] for key in required}
+    if version == 2:
+        values.update(_material_colors(config, mapped, sku_keys))
+    return {**values, "sku_colors": mapped, "default_sku_key": sku_keys.get(default),
             "camera_direction": vector}
