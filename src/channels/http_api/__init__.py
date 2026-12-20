@@ -5353,6 +5353,8 @@ def _product_crop_number(body: dict, snake_key: str, camel_key: str, default: fl
 
 from .ai_models import register_ai_model_routes
 register_ai_model_routes(app)
+from .design_ocr import register_design_ocr
+register_design_ocr(app)
 
 
 def _open_product_crop_image(source_url: str):
