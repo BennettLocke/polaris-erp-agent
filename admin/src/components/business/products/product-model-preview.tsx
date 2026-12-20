@@ -154,7 +154,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       const modelColors = colorHelpers.createModelColorController(gltf.scene, gltf.parser.associations, gltf.parser.json);
       const animation = helpers.createBoxAnimation(gltf.scene, gltf.animations);
       disposers.push(() => animation?.dispose());
-      const result=toolsRef.current?scanModel(gltf.scene,animation):undefined;
+      const result=toolsRef.current?scanModel(gltf.scene,animation,toolsRef.current.layout):undefined;
       if(result)toolsRef.current?.inspect(result.scan);
       const bounds = helpers.animationEnvelope(gltf.scene, gltf.animations, animation);
       const size = bounds.getSize(new THREE.Vector3());
@@ -374,7 +374,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       disposers.push(() => canvas.removeEventListener("webglcontextlost", onContextLost));
       syncAnimation();
       let previousTime: number | null = null;
-      const work=result?sceneTools(gltf,result.parts,camera,controls,animation,syncAnimation,()=>toolsRef.current):undefined;
+      const work=result?sceneTools(gltf,result,camera,controls,animation,syncAnimation,()=>toolsRef.current):undefined;
       disposers.push(()=>work?.dispose());
       function render(time: number) {
         if (cancelled) return;

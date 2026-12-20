@@ -1,6 +1,6 @@
 import "./product-proof.css";
 import {useMemo,useRef,useState,type ReactNode} from "react";
-import {Box,Palette,ScanLine,Layers,View,Undo2,Redo2,Save,Sun} from "lucide-react";
+import {Box,Palette,ScanLine,Layers,View,Undo2,Redo2,Save,Sun,Plus,Trash2,MousePointer2,ArrowUp,ArrowDown,RotateCw,X} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {Switch} from "@/components/ui/switch";
 import {Dialog,DialogContent,DialogTitle} from "@/components/ui/dialog";
@@ -9,7 +9,7 @@ import {sameBoard} from "./proof-geometry/proof-material.js";
 import {ModelViewport} from "./product-model-preview";
 import type {Comparison} from "./product-model-compare";
 import {Boundary,Edges,startView} from "./workbench-boundary";
-import {bounds,clip,defaultCut,faceLabel,layout,type Cut,type Settings,type Pattern} from "./workbench-layout";
+import {bounds,clip,defaultCut,layout,matchesSheet,type Face,type Cut,type Settings,type Pattern} from "./workbench-layout";
 import type {Scan} from "./workbench-scene";
 
 const tabs=[["模型",Box],["配色",Palette],["区域",ScanLine],["打样",Layers],["预览",View],["灯光",Sun]] as const;
@@ -20,43 +20,92 @@ type Props={
   onOpenChange:(open:boolean)=>void;onSave:(settings:Settings|undefined,now:boolean)=>Promise<void>;
   onColor:(key:string)=>void;onPick:(i:number)=>void;
 };
-type Draft={cuts:Cut[];mode:Settings["mode"];visible:boolean;enabled:boolean};
+type Draft={faces:Face[];links:string[];cuts:Cut[];mode:Settings["mode"];visible:boolean;enabled:boolean};
 export default function Workbench({settings:s,model,config,activeColor,comparison,children,progress,title,file,colorDirty,busy,invalid,onOpenChange,onSave,onColor,onPick}:Props){
-  const [tab,go]=useState(0),[index,select]=useState(0),[pattern,test]=useState<Pattern>("edge");
+  const [tab,go]=useState(0),[selected,select]=useState(0),[pattern,test]=useState<Pattern>("edge");
   const [scan,inspect]=useState<Scan>(),[view,setView]=useState(startView);
   const [edit,setEdit]=useState<Draft>(),[error,fail]=useState(""),[pick,show]=useState("");
   const [history]=useState(()=>({past:[] as Draft[],future:[] as Draft[],group:""}));
   const saving=useRef(false);
-  const faces=scan?.faces??[],face=faces[index];
-  const compatible=faces.slice(3).every(f=>sameBoard(faces[2],f));
+  const [adding,add]=useState("");
+  const faces=edit?.faces??scan?.faces??[],index=Math.min(selected,Math.max(0,faces.length-1)),face=faces[index];
+  const compatible=useMemo(()=>!scan||scan.faces.slice(3).every(f=>sameBoard(scan.faces[2],f)),[scan]);
   const initial=useMemo<Draft>(()=>({
+    faces:scan?.faces??[],
+    links:(scan?.faces??[]).map((f,i)=>s.layout?.placements.find(p=>p.face===f.key)?.sheet??(s.mode==="shared"&&compatible&&i>=2?"inner1":f.key)),
     cuts:(scan?.faces??[]).map((f,i)=>s.layout?.surfaces.find(r=>r.id===f.key)?.cut??defaultCut(f,i?undefined:s.margins)),
-    mode:compatible?s.mode:"individual",visible:s.visible!==false,enabled:s.enabled
+    mode:!scan?.faces.length||s.mode==="mapped"?"mapped":compatible?s.mode:"individual",visible:s.visible!==false,enabled:s.enabled
   }),[s,scan,compatible]);
   const draft=edit??initial,cut=draft.cuts[index];
   const dirty=JSON.stringify(draft)!==JSON.stringify(initial);
-  const previewLocked=busy&&tab===1;
+  const previewLocked=busy;
   const check=useMemo(()=>{
     if(!face||!cut)return {};
     try{return {mask:clip(face,cut)};}catch(e){return {issue:(e as Error).message};}
   },[face,cut]);
   const {mask,issue}=check;
+  const mapped=draft.mode==="mapped";
+  const links=mapped?draft.links:faces.map((f,i)=>i>=2&&draft.mode==="shared"?"inner1":f.key);
+  const own=faces.filter((f,i)=>links[i]===f.key);
+  const masks=useMemo(()=>tab===3&&mapped?faces.map((f,i)=>{
+    try{return clip(f,draft.cuts[i]);}catch{return undefined;}
+  }):[],[faces,draft.cuts,tab,mapped]);
+  function compatibleWith(i:number,j:number){
+    const a=masks[i],b=masks[j];
+    return !!a&&!!b&&matchesSheet(faces[i],a,faces[j],b);
+  }
   function update(fields:Partial<Draft>,group=""){
     if(!group||group!==history.group)history.past=[...history.past.slice(-59),draft];
     history.group=group;history.future=[];setEdit({...draft,...fields});fail("");
   }
   function change(value:Cut,group?:string){
-    update({cuts:draft.cuts.map((v,i)=>i===index||i>=2&&index>=2&&draft.mode==="shared"?value:v)},group);
+    update({cuts:draft.cuts.map((v,i)=>links[i]===links[index]?value:v)},group);
   }
   function travel(back:boolean){
     const [from,to]=back?[history.past,history.future]:[history.future,history.past];
     if(!from.length)return;
-    history.group="";to.push(draft);setEdit(from.pop());fail("");
+    history.group="";to.push(draft);setEdit(from.pop());fail("");add("");select(0);
   }
   function shared(){
     const different=draft.cuts.slice(3).some(c=>JSON.stringify(c)!==JSON.stringify(draft.cuts[2]));
     if(different&&!window.confirm("将所有小盒同步为小盒 1 的设计区域？"))return;
     update({mode:"shared",cuts:draft.cuts.map((c,i)=>i>2?draft.cuts[2]:c)});
+  }
+  function choose(f?:Face,why?:string){
+    if(!f)return fail(why||"未识别到平面");
+    if(faces.length>=24)return fail("最多支持 24 个设计面");
+    let n=1;
+    while(faces.some(v=>v.key==="panel"+n))n++;
+    const key="panel"+n;
+    const label=adding==="自定义"?"设计面 "+n:faces.some(v=>v.label===adding)?adding+" "+n:adding;
+    update({faces:[...faces,{...f,key,label}],cuts:[...draft.cuts,defaultCut(f)],mode:"mapped",links:[...links,key]});
+    select(faces.length);add("");setView(startView);go(2);
+  }
+  function move(i:number,offset:number|null){
+    if(offset===null&&!window.confirm("移除「"+faces[i].label+"」及其边界？"))return;
+    const order=faces.map((_,j)=>j);
+    order.splice(i,1);
+    if(offset!==null)order.splice(i+offset,0,i);
+    const next=order.map(j=>faces[j]);
+    update({faces:next,cuts:order.map(j=>draft.cuts[j]),
+      links:order.map(j=>faces[order.find(k=>links[k]===links[j])!].key)});
+    select(Math.max(0,Math.min(next.length-1,i+(offset||0))));
+  }
+  function mapSheet(i:number,key:string){
+    const owner=links[i]===faces[i].key;
+    update({links:links.map((v,j)=>j===i||owner&&v===links[i]?key:v)});
+  }
+  function rename(i:number,fields:Partial<Face>){
+    update({faces:faces.map((f,k)=>i===k?{...f,...fields}:f)},fields.label!==undefined?"name"+i:"");
+  }
+  function rotate(i:number){
+    if(!scan?.turn)return;
+    if(JSON.stringify(defaultCut(faces[i]))!==JSON.stringify(draft.cuts[i])&&!window.confirm("旋转会重置该面的边界，继续？"))return;
+    try{
+      const next=scan.turn(faces[i]);
+      update({faces:faces.map((f,k)=>i===k?next:f),cuts:draft.cuts.map((c,k)=>i===k?defaultCut(next):c)});
+      select(i);go(2);setView(startView);
+    }catch(e){fail((e as Error).message);}
   }
   async function save(now:boolean){
     if(saving.current||busy)return;
@@ -65,8 +114,9 @@ export default function Workbench({settings:s,model,config,activeColor,compariso
       let data:Settings|undefined;
       if(dirty){
         data={...s,visible:draft.visible,enabled:draft.enabled};
-        if(faces.length&&(draft.enabled&&!s.enabled||draft.mode!==initial.mode||JSON.stringify(draft.cuts)!==JSON.stringify(initial.cuts))){
-          data={...data,mode:draft.mode,boards:faces.map(f=>f.board),margins:[0,0,0,0],layout:layout(faces,draft.cuts,draft.mode)};
+        if(mapped&&!faces.length&&draft.enabled)throw Error("请先选择设计面");
+        if(faces.length&&(mapped||draft.enabled&&!s.enabled||draft.mode!==initial.mode||JSON.stringify(draft.cuts)!==JSON.stringify(initial.cuts))){
+          data={...data,mode:draft.mode,boards:faces.map(f=>f.board),margins:[0,0,0,0],layout:layout(faces,draft.cuts,draft.mode,links)};
         }else if(draft.enabled&&!s.enabled)throw Error("请先识别设计面");
       }
       await onSave(data,now);
@@ -75,13 +125,13 @@ export default function Workbench({settings:s,model,config,activeColor,compariso
   function close(){if(!busy&&(!(dirty||colorDirty)||window.confirm("放弃工作台内未暂存的修改？")))onOpenChange(false);}
   const rows=faces.map((f,i)=><button type="button" key={f.key} aria-pressed={index===i}
     onClick={()=>{select(i);setView({...view,zoom:1,dx:0,dy:0});}}>
-    {faceLabel(f.key)}<small>{f.board.join(" × ")}</small></button>);
-  const sheets=faces.length>2&&draft.mode==="shared"?3:faces.length;
-  const mode=faces.length>2&&<div className="wb-seg">
+    {f.label}<small>{f.board.join(" × ")}</small></button>);
+  const sheets=own.length;
+  const mode=!mapped&&faces.length>2&&<div className="wb-seg">
     <button type="button" disabled={!compatible} aria-pressed={draft.mode==="shared"} onClick={shared}>统一设计</button>
     <button type="button" aria-pressed={draft.mode==="individual"} onClick={()=>update({mode:"individual"})}>独立设计</button>
   </div>;
-  const visibility=<div className="wb-row"><strong>小程序展示 3D</strong><Switch aria-label="小程序展示 3D" checked={draft.visible} onCheckedChange={visible=>update({visible})}/></div>;
+  const visibility=<div className="wb-row"><strong>小程序展示 3D</strong><Switch aria-label="小程序展示 3D" checked={draft.visible} disabled={!scan||busy} onCheckedChange={visible=>update({visible})}/></div>;
   return <Dialog open onOpenChange={open=>{if(!open)close();}}>
     <DialogContent className="product-model-preview-dialog wb" aria-describedby={undefined} onInteractOutside={e=>e.preventDefault()}>
       <header className="wb-row">
@@ -92,10 +142,11 @@ export default function Workbench({settings:s,model,config,activeColor,compariso
         <Button size="sm" disabled={busy||invalid||!!issue} onClick={()=>void save(true)}><Save/>保存商品</Button>
       </header>
       <div className="wb-layout">
-        <nav>{tabs.map(([label,Icon],i)=><button type="button" key={label} disabled={previewLocked} aria-pressed={tab===i} onClick={()=>go(i)}><Icon/>{label}</button>)}</nav>
+        <nav>{tabs.map(([label,Icon],i)=><button type="button" key={label} disabled={previewLocked} aria-pressed={tab===i} onClick={()=>{go(i);add("");fail("");}}><Icon/>{label}</button>)}</nav>
         <ModelViewport model={model} config={config} file={file} digest={model.sha256} activeColor={activeColor}
           comparison={comparison} compare={tab===1} globalEdit={tab===5}
-          tools={{inspect,focus:tab===2?face?.key:undefined,viewport:view,key:face?.key,mask,pattern:tab===4?pattern:"off",
+          tools={{inspect,layout:s.layout,choose:tab===3&&adding&&!busy?choose:undefined,occupied:faces.map(f=>f.sourceKey),open:face?.pose==="open",
+            focus:tab===2?face?.sourceKey:undefined,viewport:view,key:face?.sourceKey,mask,pattern:tab===4?pattern:"off",
             pick:tab!==1||busy?undefined:(i,n)=>{show("材质 #"+i+" · "+n+" 个部件共用");onPick(i);}}}
           overlay={tab===2&&face&&cut&&<Boundary face={face} cut={cut} change={change} mask={mask} view={view} setView={setView}/>}
           extra={<div className="wb-chips">{comparison.colors.map(c=>config.sku_colors[c.key]&&<button type="button" aria-label={c.name} title={c.name} key={c.key}
@@ -110,25 +161,60 @@ export default function Workbench({settings:s,model,config,activeColor,compariso
             <div className="wb-row">模型闭盒尺寸<b>{scan?scan.dimensions.join(" × ")+" mm":"识别中"}</b></div>
             {visibility}
             <div className="wb-row">已配色<b>{Object.keys(config.sku_colors).length} / {comparison.colors.length}</b></div>
-            <div className="wb-row">设计面<b>{faces.length} 个 · 小盒 {Math.max(0,faces.length-2)} 个</b></div>
+            <div className="wb-row">设计面<b>{faces.length} 个 · 画板 {sheets} 张</b></div>
             <div className="wb-row">打样<b>{draft.enabled?"已开启":"未开启"}</b></div>
             <Button variant="outline" onClick={()=>go(1)}><Palette/>检查配色</Button>
-            <Button variant="outline" onClick={()=>go(2)} disabled={!face}><ScanLine/>编辑设计区域</Button>
+            <Button variant="outline" onClick={()=>go(face?2:3)}><ScanLine/>{face?"编辑设计区域":"选择设计面"}</Button>
           </>}
           {tab===1&&<>{pick&&<strong role="status">{pick}</strong>}{children}</>}
-          {tab!==1&&tab!==5&&scan?.error&&<div className="form-error">{scan.error}</div>}
+          {tab!==1&&tab!==5&&!faces.length&&scan?.error&&<div className="form-error">{scan.error}。可在打样中手动选面。</div>}
+          {tab===2&&!face&&<Button onClick={()=>go(3)}><Plus/>添加设计面</Button>}
           {(tab===2||tab===4)&&face&&<>
             <div className="wb-faces">{rows}</div>
-            {tab===2&&<>{mode}<Edges key={face.key} face={face} cut={cut} change={change} mask={mask}/>
+            {tab===2&&<>{mode}
+              {mapped&&<div className="wb-row"><Button variant="outline" onClick={()=>go(3)}><Layers/>画板映射</Button>
+                <span>画板 {own.findIndex(f=>f.key===links[index])+1} · {links.filter(l=>l===links[index]).length} 面联动</span></div>}
+              <Edges key={face.key} face={face} cut={cut} change={change} mask={mask}/>
               <Button onClick={()=>go(4)} disabled={!mask}><View/>检查贴合</Button></>}
             {tab===4&&<><div className="wb-faces">{patterns.map(([key,label])=><button type="button" key={key} aria-pressed={pattern===key} onClick={()=>test(key)}>{label}</button>)}</div>
               {mask&&<span>有效尺寸 {bounds(mask.outline).slice(2).join(" × ")} mm</span>}
               <Button variant="outline" onClick={()=>go(2)}>调整区域</Button></>}
           </>}
           {tab===3&&<>
-            <div className="wb-row"><strong>加入网站打样库</strong><Switch aria-label="加入网站打样库" checked={draft.enabled} disabled={!face&&!draft.enabled} onCheckedChange={enabled=>update({enabled})}/></div>
+            <div className="wb-row"><strong>加入网站打样库</strong><Switch aria-label="加入网站打样库" checked={draft.enabled} disabled={busy||!scan||!face&&!draft.enabled} onCheckedChange={enabled=>update({enabled})}/></div>
             {mode}<span>{sheets} 张画板 · {faces.length} 个设计面 · 版本 {s.revision}</span>
-            {faces.map((f,i)=><div className="wb-row" key={f.key}>{faceLabel(f.key)}<b>{f.board.join(" × ")} mm</b><span>画板 {draft.mode==="shared"&&i>=2?3:i+1}</span></div>)}
+            {!mapped&&<Button variant="outline" disabled={!scan} onClick={()=>update({mode:"mapped",links})}><Layers/>自定义设计面与画板</Button>}
+            {mapped&&scan&&<>
+              <div className="wb-seg">{["上盖","下盖","自定义"].map(name=><button type="button" key={name} disabled={busy||faces.length>=24}
+                aria-pressed={adding===name} onClick={()=>{add(adding===name?"":name);fail("");}}><Plus/>{name}</button>)}</div>
+              {adding&&<div className="wb-row wb-pick" role="status"><MousePointer2 size={16}/>点选{adding}平面
+                <Button variant="ghost" size="icon-xs" title="取消选面" onClick={()=>add("")}><X/></Button></div>}
+              <div className="wb-plates">{faces.map((f,i)=>{
+                const shared=links.filter(l=>l===links[i]).length>1;
+                return <div className="wb-plate" key={f.key}>
+                <div className="wb-row">
+                  <input aria-label={"面名称 "+(i+1)} maxLength={24} value={f.label} onChange={e=>rename(i,{label:e.target.value})}/>
+                  <Button variant="ghost" size="icon-xs" title="上移" disabled={!i} onClick={()=>move(i,-1)}><ArrowUp/></Button>
+                  <Button variant="ghost" size="icon-xs" title="下移" disabled={i===faces.length-1} onClick={()=>move(i,1)}><ArrowDown/></Button>
+                  <Button variant="ghost" size="icon-xs" title="移除设计面" disabled={faces.length===1} onClick={()=>move(i,null)}><Trash2/></Button>
+                </div>
+                <div className="wb-row">
+                  <small>{f.board.join(" × ")} mm</small>
+                  <select aria-label={f.label+"查看状态"} value={f.pose} onChange={e=>rename(i,{pose:e.target.value as Face["pose"]})}>
+                    <option value="closed">闭盒</option><option value="open">开盒</option></select>
+                  {"mesh" in f.binding&&<Button variant="ghost" size="icon-xs" title={shared?"请先改为独立画板":"画板转向 90°"} disabled={shared} onClick={()=>rotate(i)}><RotateCw/></Button>}
+                </div>
+                <div className="wb-row">
+                  <select aria-label={f.label+"画板"} value={links[i]} onChange={e=>mapSheet(i,e.target.value)}>
+                    <option value={f.key}>独立画板{links[i]===f.key?" "+(own.indexOf(f)+1):""}</option>
+                    {faces.slice(0,i).map((g,j)=>links[j]===g.key&&<option key={g.key} value={g.key} disabled={!compatibleWith(i,j)}>
+                      共用 {own.indexOf(g)+1} · {g.label}{compatibleWith(i,j)?"":"（边界不同）"}</option>)}
+                  </select>
+                  <Button size="sm" variant="outline" onClick={()=>{select(i);go(2);add("");setView(startView);}}><ScanLine/>区域</Button>
+                </div>
+              </div>;})}</div>
+            </>}
+            {!mapped&&faces.map((f,i)=><div className="wb-row" key={f.key}>{f.label}<b>{f.board.join(" × ")} mm</b><span>画板 {draft.mode==="shared"&&i>=2?3:i+1}</span></div>)}
             {visibility}
           </>}
           {tab===5&&<><strong>网站模型、小程序与打样库共用</strong><span>全局方案单独生效，不随商品暂存或撤销。</span></>}

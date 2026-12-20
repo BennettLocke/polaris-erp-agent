@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {website} from '../scripts/proof-website.mjs';
+import {modelLibrary} from '../scripts/proof-models.mjs';
+import {withoutGuides} from './proof-fixture.mjs';
+
+async function setup(t){
+  const root=await mkdtemp(join(tmpdir(),'sj-proof-site-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const library=modelLibrary(root);
+  const glb=withoutGuides(await readFile(new URL('../public/models/xiyue-half.glb',import.meta.url)));
+  const item={title:'测试半斤',assetId:22,spuId:1,revision:1,enabled:true,
+    boards:[[350,223],[350,223]],mode:'shared',margins:[0,0,0,0],
+    sha256:createHash('sha256').update(glb).digest('hex'),bytes:glb.length,
+    url:'https://img.513sjbz.com/product_models/test/test.glb',codes:['SJ1045'],
+    config:{asset_id:22,version:2,material_indices:[1,3],sku_colors:{10:'#c11515'}},
+    materials:[{index:1},{index:3}],skus:[{id:10,color:'红色'}]};
+  const listing={items:[item],profile:{engine:{version:'0.186.1'},settings:{exposure:.7}}};
+  let downloads=0;
+  const site=website(root,library,async(url,options)=>{
+    if(url===item.url){
+      assert.equal(options.headers,undefined);
+      downloads++;
+      return new Response(glb);
+    }
+    if(url.endsWith('/login')) return Response.json({code:0},{headers:{'Set-Cookie':'session=stub; HttpOnly'}});
+    assert.equal(options.headers.Cookie,'session=stub');
+    return Response.json({code:0,data:listing});
+  });
+  const login=()=>site.command({action:'login',username:'test',password:'fixture'});
+  const use=(selected=item)=>site.command({action:'import',...selected});
+  return {item,site,library,listing,downloads:()=>downloads,login,use};
+}
+test('V3 website bindings preserve order and model identity; old revisions stay available',async t=>{
+  const {item,library,login,use}=await setup(t);
+  await login();
+  const first=await library.get((await use()).id);
+  item.revision++;item.mode='mapped';
+  const surfaces=first.regions.slice().reverse().map((r,i)=>({
+    id:r.key,target:{binding:{auto:r.key},pose:'closed',label:['下盖','上盖'][i]},
+    outline:r.outline,holes:[]
+  }));
+  item.layout={version:3,surfaces,
+    sheets:surfaces.map(f=>({id:f.id,size:item.boards[0]})),
+    placements:surfaces.map(f=>({face:f.id,sheet:f.id,matrix:[1,0,0,1,0,0]}))};
+  const next=await library.get((await use()).id);
+  assert.deepEqual(next.regions.map(r=>[r.label,r.sheet,r.binding.auto]),[['下盖','sheet1','back'],['上盖','sheet2','front']]);
+  assert.deepEqual(await library.get(first.id),first);
+  item.layout.placements[0].sheet='missing';
+  await assert.rejects(use(),/画板/);
+});
+
+test('Website selection rechecks binding, preserves old revisions and caches the GLB by verified content',async t=>{
+  const {item,site,library,listing,downloads,login,use}=await setup(t);
+  await assert.rejects(use(),/登录/);
+  const {items}=await login();
+  assert.equal(items[0].url,undefined);
+  const first=await use();
+  const firstModel=await library.get(first.id);
+  assert.deepEqual(await library.list(),[firstModel]);
+  await assert.rejects(library.adjust(first.id,[0,0,0,0]),/网站/);
+  assert.deepEqual(firstModel.regions[0].size,[326,199]);
+  assert.equal((await use()).id,first.id);
+  assert.equal(downloads(),1);
+  item.config.sku_colors[10]='#999999';
+  await site.command({action:'list'});
+  assert.equal((await site.resolve(firstModel)).palette.colors[0].hex,'#999999');
+  item.revision++;
+  item.margins=[15,15,15,15];
+  await assert.rejects(use(items[0]),/变更/);
+  const second=await use();
+  assert.notEqual(second.id,first.id);
+  assert.deepEqual((await library.get(second.id)).regions[0].size,[320,193]);
+  assert.equal(downloads(),1);
+  listing.items=[];
+  await assert.rejects(use(),/变更/);
+  await site.command({action:'logout'});
+  assert.deepEqual(await library.get(first.id),firstModel);
+  assert.equal((await site.resolve(firstModel)).profile.exposure,.7);
+});
+test('Invalid origins, stale hashes and mismatched board dimensions never publish a website template',async t=>{
+  const {item,library,login,use}=await setup(t);
+  await login();
+  const {url,sha256}=item;
+  item.url='https://example.net/product_models/not-allowed.glb';
+  await assert.rejects(use(),/无效/);
+  item.url=url;
+  item.sha256='0'.repeat(64);
+  await assert.rejects(use(),/校验/);
+  item.sha256=sha256;
+  item.boards[0][0]=200;
+  await assert.rejects(use(),/画板/);
+  assert.ok((await library.list()).every(m=>!m.site));
+});
+test('Website V2 surfaces and cutouts survive import without changing old documents',async t=>{
+  const {item,library,login,use}=await setup(t);
+  await login();
+  const old=await use();
+  const before=await library.get(old.id);
+  item.revision++;
+  const holes=[[[30,30],[45,30],[45,55],[30,55]]];
+  item.layout={version:2,surfaces:before.regions.map((r,i)=>({
+    id:r.key,outline:i===0?[[20,20],[305,20],[305,200],[20,200]]:r.outline,holes:i===0?holes:[]
+  }))};
+  const next=await library.get((await use()).id);
+  assert.deepEqual(next.regions[0].holes,holes);
+  assert.deepEqual(next.regions[0].size,[285,180]);
+  assert.deepEqual(next.regions[1].outline,before.regions[1].outline);
+  assert.deepEqual(await library.get(old.id),before);
+  item.revision++;
+  item.layout.surfaces[0].outline[0][0]=-2;
+  await assert.rejects(use(),/设计区域/);
+});

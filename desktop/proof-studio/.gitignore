@@ -1,0 +1,12 @@
+/node_modules/
+/dist/
+/.tmp/
+/.xr-lab/
+/.rnd
+/public/
+/profiles/
+*.glb
+*.ai
+*.zxp
+*.p12
+*.exe

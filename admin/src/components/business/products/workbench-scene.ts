@@ -1,19 +1,21 @@
 import * as T from "three";
 import {proofFaces, type BoxFace} from "./proof-geometry/proof-material.js";
-import {pathData,type Face,type Mask,type Pattern} from "./workbench-layout";
+import {modelMeshes,pickedFace} from "./proof-geometry/mapped-faces.js";
+import {faceLabel,pathData,type Layout,type Binding,type Face,type Mask,type Pattern} from "./workbench-layout";
 import type {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import type {GLTF} from "three/addons/loaders/GLTFLoader.js";
 import type {createBoxAnimation} from "./product-model-preview.helpers";
 
 export type Viewport={w:number;h:number;zoom:number;dx:number;dy:number};
-export type Scan={faces:Face[];dimensions:number[];error?:string};
+export type Scan={turn?:(face:Face)=>Face;faces:Face[];dimensions:number[];error?:string};
 export type SceneTools={
   inspect:(scan:Scan)=>void; pick?:(index:number,count:number)=>void;
+  occupied?:string[];layout?:Layout; choose?:(f?:Face,error?:string)=>void; open?:boolean;
   focus?:string; viewport?:Viewport; pattern:Pattern; mask?:Mask; key?:string;
 };
 type Motion=ReturnType<typeof createBoxAnimation>;
 
-export function scanModel(root:T.Object3D,anim:Motion){
+export function scanModel(root:T.Object3D,anim:Motion,layout?:Layout){
   const pose=anim?.getState();
   if(anim&&pose)anim.sample(pose.duration);
   root.updateMatrixWorld(true);
@@ -21,12 +23,43 @@ export function scanModel(root:T.Object3D,anim:Motion){
   const dimensions=[size.x,size.z,size.y].map(v=>Math.round(v*10000)/10);
   let parts:Record<string,BoxFace>={};
   const scan:Scan={dimensions,faces:[]};
+  const meshes=modelMeshes(root);
+  function resolve(binding:Binding){
+    if("auto" in binding)return binding.auto;
+    const id=[binding.mesh,binding.triangle,binding.turn].join(":");
+    if(!parts[id]){
+      const part=meshes[binding.mesh];
+      if(!part||!part.visible||part.getWorldScale(new T.Vector3()).toArray().some(n=>Math.abs(n/root.getWorldScale(new T.Vector3()).x-1)>.0001))
+        throw Error("请选择已应用缩放的实体面");
+      parts[id]=pickedFace(part,binding);
+    }
+    return id;
+  }
   try{
-    parts=proofFaces(root,true);
-    scan.faces=Object.entries(parts).map(([key,{region:{board,outline,size,source}}])=>({key,board,outline,size,source}));
+    const mapped=layout?.version===3?layout.surfaces:undefined;
+    if(!mapped || mapped.some(r=>r.target && "auto" in r.target.binding))parts=proofFaces(root,true);
+    scan.faces=(mapped??Object.keys(parts).map(id=>({id,target:undefined}))).map(({id:key,target})=>{
+      const binding=target?.binding??{auto:key};
+      const sourceKey=resolve(binding);
+      const {board,outline,size,source}=parts[sourceKey].region;
+      return {key,sourceKey,binding,label:target?.label??faceLabel(key),
+        pose:target?.pose??(key.startsWith("inner")?"open":"closed"),board,outline,size,source};
+    });
   }catch(e){scan.error=(e as Error).message;}
   finally{if(anim&&pose)anim.sample(pose.time);}
-  return {parts,scan};
+  scan.turn=face=>{
+    if("auto" in face.binding)throw Error("自动识别面请保持原朝向");
+    const state=anim?.getState();
+    try{
+      if(state)anim?.sample(state.duration);
+      root.updateWorldMatrix(true,true);
+      const binding={...face.binding,turn:(face.binding.turn+1)%4};
+      const sourceKey=resolve(binding);
+      const {board,outline,size}=parts[sourceKey].region;
+      return {...face,binding,sourceKey,board,outline,size};
+    }finally{if(state)anim?.sample(state.time);}
+  };
+  return {parts,scan,meshes,resolve};
 }
 
 function testMesh(f:BoxFace,area:Mask,pattern:Pattern){
@@ -68,11 +101,12 @@ function testMesh(f:BoxFace,area:Mask,pattern:Pattern){
   return ()=>{mesh.removeFromParent();geometry.dispose();material.dispose();map.dispose();};
 }
 
-export function sceneTools(gltf:GLTF,parts:Record<string,BoxFace>,camera:T.PerspectiveCamera,controls:OrbitControls,
+export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof scanModel>,camera:T.PerspectiveCamera,controls:OrbitControls,
   animation:Motion,sync:()=>void,get:()=>SceneTools|undefined){
   const ortho=new T.OrthographicCamera(-1,1,1,-1,.01,200);
   ortho.layers.set(2);
   let preview:string|undefined;
+  let opened:boolean|undefined;
   let saved:{position:T.Vector3;target:T.Vector3;time?:number}|undefined;
   let active:BoxFace|undefined, prior:number|undefined, cleanup:(()=>void)|undefined;
   let current:Mask|undefined, test:Pattern="off",testKey:string|undefined;
@@ -82,12 +116,29 @@ export function sceneTools(gltf:GLTF,parts:Record<string,BoxFace>,camera:T.Persp
   let clear=()=>{};
   function down(e:PointerEvent){start=e.button===0&&e.isPrimary?e:undefined;}
   function up(e:PointerEvent){
-    const handler=get()?.pick;
-    if(!handler||!start||start.pointerId!==e.pointerId||Math.hypot(start.clientX-e.clientX,start.clientY-e.clientY)>4)return;
+    const {pick:handler,choose}=get()??{};
+    if(!(handler||choose)||!start||start.pointerId!==e.pointerId||Math.hypot(start.clientX-e.clientX,start.clientY-e.clientY)>4)return;
     start=undefined;
     const r=canvas.getBoundingClientRect();
     ray.setFromCamera(new T.Vector2(2*(e.clientX-r.left)/r.width-1,1-2*(e.clientY-r.top)/r.height),camera);
     const hit=ray.intersectObject(gltf.scene,true).find(v=>v.object.visible && (v.object as T.Mesh).isMesh);
+    if(choose){
+      if(!hit||hit.faceIndex==null)return choose(undefined,"请点选模型的平整表面");
+      const mesh=meshes.indexOf(hit.object as T.Mesh);
+      const binding={mesh,triangle:hit.faceIndex,turn:0};
+      const pose=animation?.getState();
+      try{
+        if(pose)animation?.sample(pose.duration);
+        gltf.scene.updateWorldMatrix(true,true);
+        const used=get()?.occupied?.find(k=>parts[k]?.part===hit.object && parts[k].region.triangles.has(binding.triangle*3));
+        if(used)throw Error("该面已添加，请在设计面列表中编辑");
+        const sourceKey=resolve(binding);
+        const {board,outline,size,source}=parts[sourceKey].region;
+        choose({key:"",sourceKey,binding,label:"",pose:pose&&pose.openness>.5?"open":"closed",board,outline,size,source});
+      }catch(e){choose(undefined,(e as Error).message);}
+      finally{if(pose)animation?.sample(pose.time);}
+      return;
+    }
     if(!hit)return;
     const material=(hit.object as T.Mesh).material;
     const id=(m:T.Material)=>gltf.parser.associations.get(m)?.materials;
@@ -104,7 +155,7 @@ export function sceneTools(gltf:GLTF,parts:Record<string,BoxFace>,camera:T.Persp
       }
     });
     clear=()=>originals.forEach((color,mat)=>mat.emissive.copy(color));
-    timer=window.setTimeout(clear,480);handler(i,count);
+    timer=window.setTimeout(clear,480);handler?.(i,count);
   }
   canvas.addEventListener("pointerdown",down);canvas.addEventListener("pointerup",up);
   return {
@@ -112,25 +163,25 @@ export function sceneTools(gltf:GLTF,parts:Record<string,BoxFace>,camera:T.Persp
       const tools=get();
       const face=tools?.focus?parts[tools.focus]:undefined;
       const next=tools?.pattern!=="off"?tools?.key:undefined;
-      if(preview!==next && saved){
+      if((preview!==next||opened!==tools?.open) && saved){
         camera.position.copy(saved.position);controls.target.copy(saved.target);controls.update(0);
         if(saved.time!==undefined){animation?.seek(saved.time);sync();}
         saved=undefined;
       }
-      if(active!==face){
+      if(active!==face||active&&opened!==tools?.open){
         if(active)active.part.layers.disable(2);
         if(!active)prior=animation?.getState().time;
         active=face;controls.enabled=!face;
         if(face)face.part.layers.enable(2);
         if(animation){
           const pose=animation.getState();
-          animation.seek(face?(tools!.focus!.startsWith("inner")?0:pose.duration):(prior??pose.time));
+          animation.seek(face?(tools!.open?0:pose.duration):(prior??pose.time));
           sync();
         }
       }
-      if(preview!==next&&next&&parts[next]){
+      if((preview!==next||opened!==tools?.open)&&next&&parts[next]){
         saved={position:camera.position.clone(),target:controls.target.clone(),time:animation?.getState().time};
-        if(animation){animation.seek(next.startsWith("inner")?0:animation.getState().duration);sync();}
+        if(animation){animation.seek(tools?.open?0:animation.getState().duration);sync();}
         const {part,center,z,y,x,width,height}=parts[next];
         part.updateWorldMatrix(true,false);
         const m=part.matrixWorld;
@@ -141,7 +192,7 @@ export function sceneTools(gltf:GLTF,parts:Record<string,BoxFace>,camera:T.Persp
         camera.position.copy(controls.target).addScaledVector(dir,distance);
         controls.update(0);
       }
-      preview=next;
+      preview=next;opened=tools?.open;
       const pattern=tools?.pattern??"off";
       if(pattern!==test||testKey!==tools?.key||current!==tools?.mask){
         cleanup?.();cleanup=undefined;test=pattern;testKey=tools?.key;current=tools?.mask;

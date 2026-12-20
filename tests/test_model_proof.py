@@ -54,6 +54,44 @@ class TestModelProof(unittest.TestCase):
                 proof.validate(self.state,dict(body,layout=dict(layout,surfaces=[
                     dict(layout["surfaces"][0],**invalid),layout["surfaces"][1]])))
 
+    def test_mapped_dual_lid_and_shared_sheet(self):
+        from copy import deepcopy
+        dims = [220, 100]
+        ring = [[220, 100], [220, 0], [0, 0], [0, 100]]
+        cut = dict(kind="auto", box=[0, 0, *dims], radius=4, points=[], holes=[])
+        faces = [dict(id=f"panel{i}", cut=cut, outline=ring, holes=[],
+                      target=dict(binding=dict(mesh=0, triangle=tri, turn=0), pose="closed", label=label))
+                 for i, (tri, label) in enumerate([(16, "上盖"), (5, "下盖")], 1)]
+        sheets = [dict(id=f["id"], size=dims) for f in faces]
+        refs = [dict(face=f["id"], sheet=f["id"], matrix=[1, 0, 0, 1, 0, 0]) for f in faces]
+        layout = dict(version=3, surfaces=faces, sheets=sheets, placements=refs)
+        body = dict(self.body, boards=[dims, dims], layout=layout, mode="mapped", margins=[0]*4)
+        self.assertEqual(proof.validate(self.state, body), body)
+        refs[1]["sheet"] = "panel1"
+        sheets.pop()
+        self.assertEqual(proof.validate(self.state, body), body)
+        for name, change in [
+            ("duplicate", lambda m: m["surfaces"][1]["target"]["binding"].update(triangle=16)),
+            ("bad orientation", lambda m: m["surfaces"][0]["target"]["binding"].update(turn=4)),
+            ("unbound", lambda m: m["placements"][1].update(sheet="panel8")),
+            ("stretch", lambda m: m["placements"][0].update(matrix=[2,0,0,2,0,0])),
+            ("duplicate name", lambda m: m["surfaces"][1]["target"].update(label="上盖")),
+            ("different mask", lambda m: m["surfaces"][1].update(outline=[[1,1],[220,1],[220,100]])),
+        ]:
+            bad = deepcopy(layout)
+            change(bad)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                proof.validate(self.state, dict(body, layout=bad))
+
+    def test_old_plugins_never_receive_mapped_templates(self):
+        url = "/api/product/models/proof-library"
+        items = [{}, {"layout":{"version":2}}, {"layout":{"version":3}}]
+        with patch.object(http_api, "_current_web_user", return_value={"id":7,"role":"staff"}), \
+             patch.object(proof, "catalog", side_effect=lambda db: {"items":items}):
+            for version in (1, 2, 3):
+                response = self.client.get(url+"?layout="+str(version))
+                self.assertEqual(response.get_json()["data"]["items"], items[:version])
+
     def test_roles(self):
         url = "/api/product/models/proof-library"
         with patch.object(http_api, "_current_web_user", return_value=None):

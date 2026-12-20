@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import datetime
 import json
 import math
+import re
 
 from . import model_render
 
@@ -60,7 +61,13 @@ def validate_layout(layout, boards, mode):
         check(poly.is_valid and poly.area > .001)
         return poly
 
-    check(isinstance(layout, dict) and layout.get("version") == 2)
+    mapped = mode == "mapped"
+    check(isinstance(layout, dict) and layout.get("version") == (3 if mapped else 2))
+    if mapped:
+        check(set(layout) == {"version", "surfaces", "sheets", "placements"})
+        refs = layout["placements"]
+        check(isinstance(refs, list) and len(refs) == len(boards))
+        labels, targets, owners = set(), set(), {}
     check(len(json.dumps(layout, separators=(",", ":"))) <= 56000)
     surfaces = layout.get("surfaces")
     check(isinstance(surfaces, list) and len(surfaces) == len(boards))
@@ -69,6 +76,33 @@ def validate_layout(layout, boards, mode):
         width, height = size
         name = ["front", "back"][i] if i < 2 else "inner" + str(i-1)
         sheet = "inner1" if mode == "shared" and i >= 2 else name
+        if mapped:
+            check(isinstance(face, dict) and set(face) == {"id", "outline", "holes", "cut", "target"})
+            name, target = face["id"], face["target"]
+            check(isinstance(name, str) and re.fullmatch(r"front|back|(?:inner|panel)[1-9]\d{0,2}", name))
+            check(isinstance(target, dict) and set(target) == {"label", "binding", "pose"})
+            label, binding = target["label"], target["binding"]
+            check(isinstance(label, str) and label.strip() == label and 1 <= len(label) <= 24
+                  and not re.search(r"[\x00-\x1f|/\\]", label) and label not in labels)
+            labels.add(label)
+            check(target["pose"] in ("open", "closed") and isinstance(binding, dict))
+            if "auto" in binding:
+                token = binding["auto"]
+                check(len(binding) == 1 and isinstance(token, str)
+                      and re.fullmatch(r"front|back|inner(?:[1-9]|1[0-2])", token))
+            else:
+                check(set(binding) == {"mesh", "triangle", "turn"})
+                check(all(type(v) is int and 0 <= v < 2**31 for v in binding.values())
+                      and binding["turn"] <= 3)
+                token = binding["mesh"], binding["triangle"]
+            check(token not in targets and name not in {p["face"] for p in placements})
+            targets.add(token)
+            check(isinstance(refs[i], dict) and isinstance(refs[i].get("sheet"), str))
+            sheet = refs[i]["sheet"]
+            if name != sheet:
+                check(sheet in owners and boards[owners[sheet]] == size)
+            else:
+                owners[name] = i
         if name == sheet:
             sheets.append(dict(id=name, size=size))
         placements.append(dict(face=name, sheet=sheet, matrix=[1, 0, 0, 1, 0, 0]))
@@ -93,10 +127,11 @@ def validate_layout(layout, boards, mode):
             check(any(poly.equals(r) for r in exclusions))
         check(Polygon(face["outline"], holes).is_valid)
         if sheet != name:
-            check(cut == surfaces[2]["cut"] and holes == surfaces[2]["holes"]
-                  and outer.hausdorff_distance(Polygon(surfaces[2]["outline"])) <= .01)
+            owner = surfaces[owners[sheet] if mapped else 2]
+            check((mapped or cut == owner["cut"]) and holes == owner["holes"]
+                  and outer.hausdorff_distance(Polygon(owner["outline"])) <= .01)
     check(layout.get("sheets") == sheets and layout.get("placements") == placements)
-    return dict(version=2, surfaces=surfaces, sheets=sheets, placements=placements)
+    return dict(version=layout["version"], surfaces=surfaces, sheets=sheets, placements=placements)
 
 
 def validate(current, body):
@@ -120,11 +155,14 @@ def validate(current, body):
     def mm(x, low):
         return type(x) in (int, float) and low <= x <= 1000 and math.isfinite(x)
 
-    if not isinstance(boards, list) or not 2 <= len(boards) <= 14 or not all(
+    if mode == "mapped" and "layout" not in body:
+        raise ValueError("请先配置设计面与画板")
+    minimum, maximum = (1, 24) if mode == "mapped" else (2, 14)
+    if not isinstance(boards, list) or not minimum <= len(boards) <= maximum or not all(
             isinstance(b, list) and len(b) == 2 and all(mm(n, 1) for n in b)
             and max(b) <= 20*min(b) for b in boards):
-        raise ValueError("请识别正背面及小盒尺寸")
-    if mode not in ("shared", "individual") or (mode == "shared" and any(b != boards[2] for b in boards[3:])):
+        raise ValueError("请检查设计面数量和尺寸")
+    if mode not in ("shared", "individual", "mapped") or (mode == "shared" and any(b != boards[2] for b in boards[3:])):
         raise ValueError("不同规格的小盒请使用独立设计")
     if not isinstance(margins, list) or len(margins) != 4 or not all(
             mm(n, 0) and abs(n-round(n, 2)) < 1e-8 for n in margins):

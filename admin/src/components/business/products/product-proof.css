@@ -1,3 +1,8 @@
+.wb-plate {display:grid;gap:8px;border-top:1px solid var(--line);padding:12px 0}
+.wb-plate input,.wb-plate select {font:inherit;min-width:0;height:32px;border:1px solid var(--line);border-radius:5px;padding:4px 7px;background:var(--sj-card,white);color:inherit}
+.wb-plate input,.wb-plate .wb-row:last-child select {flex:1;width:0}
+.wb-plate small {margin-right:auto}
+.wb .wb-pick {padding:6px 10px;background:var(--soft);color:var(--accent);border-radius:5px}
 .sj-dialog-content.product-model-preview-dialog.wb {
   width:calc(100vw - 28px);height:calc(100dvh - 28px);max-height:none;display:grid;
   --line:var(--sj-border);--accent:#08685a;--soft:#e4f4ef;font-size:13px;font-variant-numeric:tabular-nums;

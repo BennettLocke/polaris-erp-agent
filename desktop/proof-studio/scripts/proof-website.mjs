@@ -1,0 +1,161 @@
+import {createHash,randomBytes} from 'node:crypto';
+import {mkdir,writeFile,rename,unlink,readFile,lstat} from 'node:fs/promises';
+import {join} from 'node:path';
+import {normalizePalette} from './proof-palette.mjs';
+import {modelId} from './proof-models.mjs';
+
+const api='https://ai.513sjbz.com/api/';
+const asset=/^https:\/\/img\.513sjbz\.com\/product_models\/[\w/-]+\.glb$/i;
+const clean=s=>String(s).replace(/[\x00-\x1f|/\\]/g,' ').trim().slice(0,58);
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+
+async function regular(path) {
+  if((await lstat(path)).isSymbolicLink()) throw Error('本地缓存路径无效');
+  return readFile(path);
+}
+async function replace(path,data){
+  const tmp=path+'.'+randomBytes(12).toString('hex')+'.tmp';
+  try{
+    await writeFile(tmp,data,{flag:'wx',mode:0o600});
+    await rename(tmp,path);
+  } finally {await unlink(tmp).catch(()=>{});}
+}
+
+export function website(root,library,request=fetch){
+  let session='',expires=0,cache,until=0,pending;
+  function clear(){session='';cache=null;expires=until=0;pending=null;}
+  async function call(path,body,cookie=session){
+    const headers={'Content-Type':'application/json',Accept:'application/json'};
+    if(cookie) headers.Cookie=cookie;
+    const r=await request(api+path,{method:body?'POST':'GET',headers,
+      body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(12000)});
+    if(r.status===401 || r.status===403){
+      if(session===cookie) clear();
+      throw Error(r.status===403?'本账号无后台权限':path.endsWith('/login')?'账号或密码不正确':'请重新登录北极星');
+    }
+    const result=await r.json().catch(()=>null);
+    if(!r.ok || result?.code!==0) throw Error(path.endsWith('/login')?'北极星登录失败，请检查账号密码':'网站暂时无法读取');
+    const next=r.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
+    if(next && cookie===session) session=next;
+    return result.data;
+  }
+  async function catalog(force=false){
+    if(!session || Date.now()>expires) {clear();throw Error('请登录北极星');}
+    if(!force && Date.now()<until && cache) return cache;
+    if(!pending) pending=call('product/models/proof-library?layout=3').then(data=>{
+      if(!session || !Array.isArray(data?.items) || data.profile?.engine?.version!=='0.186.1')
+        throw Error('请更新本地预览服务');
+      until=Date.now()+30000;
+      return cache=data;
+    }).finally(()=>{pending=null;});
+    return pending;
+  }
+  function snapshot(item,listing){
+    const palette=normalizePalette({product_code:item.codes[0],model:{id:item.assetId,materials:item.materials},
+      model_config:item.config,product_group_data:item.skus.map(s=>({...s,native_status:'active',is_listed:1,status:0}))});
+    return {palette,profile:listing.profile.settings,renderRevision:listing.renderRevision};
+  }
+  function matches(item,site,sha){
+    return item.enabled && item.assetId===site.assetId && item.revision===site.revision &&
+      item.spuId===site.spuId && item.sha256===sha;
+  }
+  async function resolve(model){
+    const path=join(root,'models',model.id+'.site.json');
+    let saved;
+    try{saved=JSON.parse((await regular(path)).toString());}catch{}
+    if(session){
+      const listing=await catalog().catch(()=>null);
+      const item=listing?.items.find(i=>matches(i,model.site,model.original));
+      if(item){
+        const next=snapshot(item,listing);
+        if(JSON.stringify(saved)!==JSON.stringify(next)) await replace(path,JSON.stringify(next));
+        return next;
+      }
+    }
+    if(saved) return saved;
+    throw Error('请重新从网站选用此模型');
+  }
+  async function bytes(item){
+    if(!modelId.test(item.sha256)||!asset.test(item.url)||!Number.isSafeInteger(item.bytes) ||
+       item.bytes<20||item.bytes>128*1024*1024) throw Error('网站模型信息无效');
+    const dir=join(root,'models');
+    try{
+      if((await lstat(dir)).isSymbolicLink()) throw Error('模型目录无效');
+      const local=await regular(join(dir,item.sha256+'.glb'));
+      if(local.length===item.bytes && hash(local)===item.sha256) return local;
+      throw Error('本地模型副本损坏，请检查模型库');
+    }catch(e){if(e.code!=='ENOENT') throw e;}
+    const builtin=await readFile(new URL('../public/models/xiyue-half.glb',import.meta.url)).catch(()=>null);
+    if(builtin?.length===item.bytes && hash(builtin)===item.sha256) return builtin;
+    const res=await request(item.url,{redirect:'error',signal:AbortSignal.timeout(90000)});
+    if(!res.ok) throw Error('网站模型下载失败，请重试');
+    const chunks=[];
+    let total=0;
+    for await(const part of res.body){
+      total+=part.length;
+      if(total>item.bytes) throw Error('模型大小异常');
+      chunks.push(part);
+    }
+    const data=Buffer.concat(chunks);
+    if(total!==item.bytes || hash(data)!==item.sha256) throw Error('模型文件校验失败，请重新选择');
+    return data;
+  }
+  async function command({action,username,password,assetId,revision,sha256,spuId}){
+    if(action==='logout'){
+      const old=session;
+      clear();
+      if(old) await call('web-auth/logout',{},old).catch(()=>{});
+      return {};
+    }
+    if(action==='login'){
+      clear();
+      if(!username || !password) throw Error('请输入账号和密码');
+      await call('web-auth/login',{username,password});
+      expires=Date.now()+8*3600000;
+    }
+    if(!['login','list','import'].includes(action)) throw Error('操作无效');
+    if(!session && action==='list') return {login:true};
+    const listing=await catalog(true);
+    if(action!=='import') return {items:listing.items.map(({assetId,spuId,title,revision,codes,boards,mode,sha256,layout})=>
+      ({assetId,spuId,title,revision,codes,boards,mode,sha256,sheets:layout?.sheets?.length}))};
+    const item=listing.items.find(i=>matches(i,{assetId,spuId,revision},sha256));
+    if(!item) throw Error('网站模板已变更，请刷新重选');
+    const data=await bytes(item);
+    const title=clean(item.title),codes=item.codes.map(clean);
+    const model=await library.importWebsite(data,{...item,title,codes});
+    await replace(join(root,'models',model.id+'.site.json'),JSON.stringify(snapshot(item,listing)));
+    return {id:model.id,mode:item.mode,name:model.name};
+  }
+  async function initialize(){
+    await mkdir(root,{recursive:true});
+    if((await lstat(root)).isSymbolicLink()) throw Error('本地目录无效');
+    const key=randomBytes(32).toString('hex');
+    await replace(join(root,'website-key.txt'),key);
+    return key;
+  }
+  let keyPromise,working=false;
+  async function serve(req,res){
+    const reply=(code,data)=>{res.statusCode=code;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));};
+    if(req.method!=='POST'||!['null','file://'].includes(req.headers.origin)) return reply(403,{});
+    res.setHeader('Access-Control-Allow-Origin',req.headers.origin);
+    res.setHeader('Cross-Origin-Resource-Policy','cross-origin');
+    const key=await (keyPromise??=initialize());
+    const chunks=[];
+    let size=0;
+    for await(const part of req){
+      size+=part.length;
+      if(size>4096) return reply(413,{});
+      chunks.push(part);
+    }
+    const body=JSON.parse(Buffer.concat(chunks).toString());
+    if(body?.action==='ready') return reply(200,{ready:true});
+    if(body?.key!==key) return reply(403,{error:'面板连接已过期，请重试'});
+    if(working) return reply(409,{error:'正在读取网站，请稍后再试'});
+    working=true;
+    try{return reply(200,await command(body));}
+    catch(e){
+      return reply(400,{login:!session,error:e.code||e.name!=='Error'?'网站连接失败，请检查网络':e.message});
+    } finally {working=false;}
+  }
+  return {serve,resolve,command};
+}

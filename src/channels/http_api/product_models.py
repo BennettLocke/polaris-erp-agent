@@ -31,7 +31,7 @@ def register_product_model_routes(app):
         from src.services.business import model_proof, model_render
         body = None
         if request.method == "POST":
-            if not request.content_length or request.content_length > 8192 or not request.is_json:
+            if not request.content_length or request.content_length > 65536 or not request.is_json:
                 return jsonify(code=400, msg="打样设置格式无效"), 400
             body = request.get_json(silent=True) or {}
         try:
@@ -51,8 +51,9 @@ def register_product_model_routes(app):
             return jsonify(code=403, msg="本账号没有后台访问权限"), 403
         from src.services.business import model_proof
         data = model_proof.catalog(get_product_service().db)
-        if request.args.get("layout") != "2":
-            data["items"] = [row for row in data["items"] if "layout" not in row]
+        supported = {"2": 2, "3": 3}.get(request.args.get("layout"), 1)
+        data["items"] = [row for row in data["items"]
+                         if row.get("layout", {}).get("version", 1) <= supported]
         return jsonify(code=0, data=data), 200, {"Cache-Control": "no-store"}
 
     @app.post("/api/product/models/lid")

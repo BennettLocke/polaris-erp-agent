@@ -88,7 +88,7 @@ function traceBorder(component,points) {
 
 // Weld in millimetres rather than by vertex ID: GLB seams duplicate vertices
 // wherever UV islands or surface normals change.
-export function designRegion(face,helper) {
+export function designRegion(face,helper,hit) {
   const {part,center,x,y,z,width,height}=face;
   let transform;
   if(helper){
@@ -99,7 +99,8 @@ export function designRegion(face,helper) {
   const {index,attributes:{position,normal}}=(helper??part).geometry;
   const ids=[], points=[], weld=new Map(), p=new Vector3();
   const round=n=>Math.round(n*1000)/1000;
-  const w=round(width*1000), h=round(height*1000);
+  const custom=hit!==undefined;
+  const w=custom?0:round(width*1000), h=custom?0:round(height*1000);
   for(let i=0;i<position.count;i++){
     p.fromBufferAttribute(position,i);
     if(transform) p.applyMatrix4(transform);
@@ -114,11 +115,11 @@ export function designRegion(face,helper) {
       ids.push(-1);
       continue;
     }
-    if(u<-.001 || u>w+.001 || v<-.001 || v>h+.001) throw Error('辅助面超出画板');
+    if(!custom && (u<-.001 || u>w+.001 || v<-.001 || v>h+.001)) throw Error('辅助面超出画板');
     const key=u+':'+v;
     if(!weld.has(key)){
       weld.set(key,points.length);
-      points.push([Math.max(0,Math.min(w,u)),Math.max(0,Math.min(h,v))]);
+      points.push(custom?[u,v]:[Math.max(0,Math.min(w,u)),Math.max(0,Math.min(h,v))]);
     }
     ids.push(weld.get(key));
   }
@@ -152,12 +153,20 @@ export function designRegion(face,helper) {
     groups.push({list,area});
   }
   groups.sort((a,b)=>b.area-a.area);
-  const main=groups[0];
+  const main=custom?groups.find(g=>g.list.some(t=>t.start===hit)):groups[0];
   if(!main || (helper && groups.length!==1) || (!helper && main.area<w*h*.45))
     throw Error('没有识别到可靠的设计范围，请提供单一平面辅助区域');
   const outline=traceBorder(main.list,points);
   const bounds=[0,1].map(i=>outline.map(p=>p[i]));
   const size=bounds.map(coords=>round(Math.max(...coords)-Math.min(...coords)));
+  if(custom){
+    const [u,v]=bounds.map(coords=>Math.min(...coords));
+    if(size.some(n=>n<1||n>1000)||Math.max(...size)>20*Math.min(...size)||outline.length>4096)
+      throw Error('请选取 1 至 1000 mm 的平整设计面');
+    center.addScaledVector(x,(u+size[0]/2)/1000).addScaledVector(y,-(v+size[1]/2)/1000);
+    return {source:'picked',board:size,size,outline:outline.map(([a,b])=>[round(a-u),round(b-v)]),
+      triangles:new Set(main.list.map(t=>t.start))};
+  }
   const trianglesOnSurface=new Set(main.list.map(t=>t.start));
   if(helper){
     // A hollow box can have another upward-facing panel behind its lid.

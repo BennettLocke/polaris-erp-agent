@@ -3,15 +3,17 @@ import type {Region} from "./proof-geometry/proof-material.js";
 
 export type Point=[number,number];
 export type Box=[number,number,number,number];
-export type Face=Region & {key:string};
+export type Binding={auto:string}|{mesh:number;triangle:number;turn:number};
+export type Face=Region & {key:string;binding:Binding;label:string;pose:"open"|"closed";sourceKey:string};
+export type Mapping={label:string;binding:Binding;pose:Face["pose"]};
 export type Cut={kind:"auto"|"rect"|"round"|"polygon";box:Box;radius:number;points:Point[];holes:Box[]};
 export type Mask={outline:Point[];holes:Point[][]};
-export type Surface=Mask & {id:string;cut:Cut};
+export type Surface=Mask & {id:string;cut:Cut;target?:Mapping};
 export type Sheet={id:string;size:number[]};
 export type Placement={face:string;sheet:string;matrix:number[]};
-export type Layout={version:2;surfaces:Surface[];sheets:Sheet[];placements:Placement[]};
+export type Layout={version:2|3;surfaces:Surface[];sheets:Sheet[];placements:Placement[]};
 export type Settings={assetId:number;sha256:string;spuId:number;enabled:boolean;revision:number;
-  mode:"shared"|"individual";margins:number[];boards:number[][];visible?:boolean;layout?:Layout};
+  mode:"shared"|"individual"|"mapped";margins:number[];boards:number[][];visible?:boolean;layout?:Layout};
 export type Pattern="off"|"solid"|"checker"|"grid"|"edge"|"text";
 export const faceLabel=(key:string)=>key==="front"?"正面":key==="back"?"背面":"小盒 "+key.slice(5);
 export const round=(x:number)=>Math.round(x*1000)/1000;
@@ -61,7 +63,27 @@ export function clip(face:Face,cut:Cut):Mask{
   if(rings.some(r=>r.length<3)||bounds(rings[0]).slice(2).some(x=>x<1))throw Error("可设计区域过小");
   return {outline:rings[0],holes:rings.slice(1)};
 }
-export function layout(faces:Face[],cuts:Cut[],mode:Settings["mode"]):Layout{
+export function layout(faces:Face[],cuts:Cut[],mode:Settings["mode"],links:string[]=[]):Layout{
+  if(mode==="mapped"){
+    if(!faces.length||faces.length>24)throw Error("请保留 1 至 24 个设计面");
+    const labels=new Set<string>();
+    const surfaces=faces.map(({key:id,binding,label,pose},i)=>{
+      label=label.trim();
+      if(!label||labels.has(label)||/[|\\/\x00-\x1f]/.test(label)||label.length>24)
+        throw Error("设计面名称请保持唯一，最多 24 个字，不能含斜线或竖线");
+      labels.add(label);
+      return {id,cut:cuts[i],target:{binding,label,pose},...clip(faces[i],cuts[i])};
+    });
+    const sheets:Sheet[]=[], placements:Placement[]=[];
+    for(const [i,f] of faces.entries()){
+      const sheet=links[i],j=faces.findIndex(v=>v.key===sheet);
+      if(j<0||j>i||links[j]!==sheet)throw Error("请重新选择画板");
+      if(j===i)sheets.push({id:sheet,size:f.board});
+      else if(!matchesSheet(f,surfaces[i],faces[j],surfaces[j]))throw Error("共用画板的尺寸、边界和排除区必须一致");
+      placements.push({face:f.key,sheet,matrix:[1,0,0,1,0,0]});
+    }
+    return {version:3,surfaces,sheets,placements};
+  }
   const surfaces=faces.map((f,i)=>({id:f.key,cut:cuts[i],...clip(f,cuts[i])}));
   const sheets:Sheet[]=[], placements:Placement[]=[];
   for(const [i,f] of faces.entries()){
@@ -73,4 +95,12 @@ export function layout(faces:Face[],cuts:Cut[],mode:Settings["mode"]):Layout{
 }
 export function pathData({outline,holes}:Mask){
   return [outline,...holes].map(r=>"M"+r.map(p=>p.join(" ")).join("L")+"Z").join("");
+}
+export function matchesSheet(a:Face,m:Mask,b:Face,n:Mask){
+  if(String(a.board)!==String(b.board)||JSON.stringify(m.holes)!==JSON.stringify(n.holes))return false;
+  const [p,q]=[m.outline,n.outline],len=p.length;
+  return len===q.length&&q.some((_,j)=>[1,-1].some(dir=>p.every(([x,y],i)=>{
+    const [u,v]=q[(j+dir*i+len)%len];
+    return Math.hypot(x-u,y-v)<.01;
+  })));
 }
