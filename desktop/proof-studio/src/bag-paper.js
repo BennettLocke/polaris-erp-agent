@@ -67,6 +67,8 @@ export function bagPaper(source, finish) {
     roughness: finish.roughness ?? .79, metalness: finish.metalness ?? 0,
     bumpMap: paperGrain(), bumpScale: .022,
   });
+  // GLB vertex tints belong to the lid mesh, not the generated paper panels.
+  paper.vertexColors = false;
   paper.side = FrontSide;
   const fold = paper.clone();
   fold.side = DoubleSide;

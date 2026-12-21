@@ -7,6 +7,27 @@ import {findSurfaces, applyPlacement, placement} from '../src/artwork-surface.js
 import {createPrint, removePrint} from '../src/artwork-paint.js';
 import {proofFaces,proofGeometry} from '../src/proof-material.js';
 import {frontWindow} from '../src/design-region.js';
+import {bagPaper} from '../src/bag-paper.js';
+
+test('Print subdivision keeps normalized GLB vertex tint; generated bag does not borrow vertex data',()=>{
+  const part=new Mesh(new PlaneGeometry(.02,.02));
+  const rgba=new Uint8Array([0,0,0,255,255,0,0,255,0,0,0,255,255,0,0,255]);
+  part.geometry.setAttribute('color',new BufferAttribute(rgba,4,true));
+  part.material.vertexColors=true;
+  const {attributes:{color,position}}=proofGeometry({part,region:{},center:new Vector3(),
+    x:new Vector3(1,0,0),y:new Vector3(0,1,0),z:new Vector3(0,0,1),width:.02,height:.02});
+  assert.ok(position.count>4);
+  assert.equal(color.count,position.count);
+  assert.equal(color.itemSize,4);
+  for(let i=0;i<color.count;i++){
+    assert.ok(Math.abs(color.getX(i)-(.5+position.getX(i)/.02))<.00001);
+    assert.equal(color.getW(i),1);
+  }
+  const {paper,fold}=bagPaper({cover:part.material},{mode:'cover'});
+  assert.ok(part.material.vertexColors);
+  assert.equal(paper.vertexColors,false);
+  assert.equal(fold.vertexColors,false);
+});
 
 function guidedBox(){
   const root=new Group();

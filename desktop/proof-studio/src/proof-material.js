@@ -95,7 +95,8 @@ export function proofFaces(root,strict=false,issues) {
 // Project the artboard onto the actual outside skin. The lip, side walls
 // and underside keep the original material in a separate draw group.
 export function proofGeometry(face,others) {
-  const {index,attributes:{position,normal,uv}}=face.part.geometry;
+  const {index,attributes:{position,normal,uv,color}}=face.part.geometry;
+  const colors=[];
   const vertices=[], normals=[], art=[], paper=[], triangles=[], remainder=[];
   const point=new T.Vector3();
   for(let i=0;i<position.count;i++){
@@ -105,6 +106,7 @@ export function proofGeometry(face,others) {
     art.push(.5+point.dot(face.x)/face.width,.5+point.dot(face.y)/face.height);
     normals.push(normal.getX(i),normal.getY(i),normal.getZ(i));
     paper.push(uv?.getX(i)??0,uv?.getY(i)??0);
+    if(color)for(let c=0;c<color.itemSize;c++)colors.push(color.getComponent(i,c));
   }
   // Large flat lid triangles need extra vertices for localized UV displacement.
   // The narrow embossed triangles already describe the three recessed rings.
@@ -114,13 +116,15 @@ export function proofGeometry(face,others) {
     const key=edgeKey(a,b);
     if(midpoints.has(key)) return midpoints.get(key);
     const id=vertices.length/3;
-    for(const data of [vertices,normals,art,paper]){
-      const stride=data===art || data===paper ? 2 : 3;
+    for(const data of attributes){
+      const stride=data===colors?color.itemSize:data===art || data===paper ? 2 : 3;
       for(let i=0;i<stride;i++) data.push((data[a*stride+i]+data[b*stride+i])*.5);
     }
     midpoints.set(key,id);
     return id;
   }
+  const attributes=[vertices,normals,art,paper];
+  if(color)attributes.push(colors);
   function split(a,b,c,area){
     if(area<=.00000135) {triangles.push(a,b,c);return;}
     const ab=midpoint(a,b),bc=midpoint(b,c),ca=midpoint(c,a);
@@ -160,6 +164,7 @@ export function proofGeometry(face,others) {
     .setAttribute('normal',new T.Float32BufferAttribute(normals,3))
     .setAttribute('uv',new T.Float32BufferAttribute(paper,2))
     .setAttribute('uv1',new T.Float32BufferAttribute(art,2));
+  if(color)geometry.setAttribute('color',new T.Float32BufferAttribute(colors,color.itemSize));
   geometry.addGroup(0,stitched.length,0);
   geometry.addGroup(stitched.length,remainder.length,1);
   return geometry;
