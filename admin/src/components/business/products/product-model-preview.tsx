@@ -1,4 +1,5 @@
 import {scanModel,sceneTools,type SceneTools} from "./workbench-scene";
+import {bagPreview} from "./carry-bag/preview";
 import { useEffect, useId, useRef, useState, type ReactNode, type ComponentProps } from "react";
 import { AlertCircle, Loader2, Package, PackageOpen, RefreshCw, RotateCcw } from "lucide-react";
 
@@ -219,7 +220,9 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       let environment: import("three").WebGLRenderTarget | undefined;
       let environmentType = "";
       let yaw = 0, pitch = 0;
-      const fit = () => studio.frameBounds(fitBounds, camera.aspect, pitch);
+      const bag = result?.closed ? bagPreview(result.closed,normalized,fitBounds,scene,camera,controls) : undefined;
+      disposers.push(() => bag?.release());
+      const fit = () => bag?.active ? bag.fit() : studio.frameBounds(fitBounds, camera.aspect, pitch);
       function orient() {
         lights?.orient(THREE.MathUtils.radToDeg(controls.getAzimuthalAngle()), 90 - THREE.MathUtils.radToDeg(controls.getPolarAngle()));
       }
@@ -232,6 +235,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         environment?.dispose();
       });
       function applyProfile(value: Profile) {
+        bag?.leave(pitch);
         const s = value.settings;
         if (environmentType !== s.environment.type) {
           const pmrem = new THREE.PMREMGenerator(renderer);
@@ -269,6 +273,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       }
 
       function reset() {
+        if (bag?.active) return bag.reset();
         // Clear pending orbit/pan damping before establishing the new reset position.
         controls.enableDamping = false;
         controls.update(0);
@@ -337,23 +342,29 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
           renderer.render(scene,camera);
         }
       }
+      function applyColor(index: number[], hex?: string) {
+        modelColors.apply(index, hex, overridesRef.current);
+        const cover = result?.closed?.cover;
+        if (cover) toolsRef.current?.onCoverColor?.("#" + cover.color.getHexString());
+        bag?.paint();
+      }
       commands.current = {
         match,
         reset,
         toggle: () => { animation?.toggle(); syncAnimation(); },
         seek: (openness) => { if (animation) animation.seek(animation.getState().duration * (1 - openness)); syncAnimation(); },
-        color: (index, hex) => modelColors.apply(index, hex, overridesRef.current),
+        color: applyColor,
         profile: value => {
           try { applyProfile(value); } catch (reason) { fail(reason); }
         }
       };
-      modelColors.apply(productModelMaterialIndices(configRef.current), colorRef.current, overridesRef.current);
+      applyColor(productModelMaterialIndices(configRef.current), colorRef.current);
 
       function onKeyDown(event: KeyboardEvent) {
         if (event.altKey || event.ctrlKey || event.metaKey) return;
         if (event.key.toLowerCase() === "r" || event.key === "Home") {
           event.preventDefault(); reset();
-        } else if ((event.key === " " || event.key === "Enter") && animation) {
+        } else if ((event.key === " " || event.key === "Enter") && animation && toolsRef.current?.bag?.view !== "bag") {
           event.preventDefault(); commands.current?.toggle();
         } else if (event.key === "+" || event.key === "=" || event.key === "-") {
           event.preventDefault();
@@ -383,7 +394,11 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
           previousTime = time;
           if (animation?.update(delta)) syncAnimation();
           controls.update(delta);
-          renderer.render(scene, work?.view()??camera);
+          const settings = toolsRef.current?.bag;
+          if (!settings && bag?.active) bag.leave(pitch);
+          const view = work?.view() ?? camera;
+          if (settings) bag?.show(settings);
+          renderer.render(scene, view);
           frame = requestAnimationFrame(render);
         } catch (reason) { fail(reason); }
       }
@@ -417,7 +432,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         </PhotoCompare>
         <div className="product-model-preview-toolbar">
           <PreviewIconButton label="重置视角" disabled={phase !== "ready"||!!tools?.focus} onClick={() => commands.current?.reset()}><RotateCcw /></PreviewIconButton>
-          {phase === "ready" && animationState && !tools?.focus ? <>
+          {phase === "ready" && animationState && !tools?.focus && tools?.bag?.view !== "bag" ? <>
             <PreviewIconButton label={toggleLabel} aria-pressed={animationState.openness > 0.5} onClick={() => commands.current?.toggle()}>
               {animationState.nextAction === "close" ? <Package /> : <PackageOpen />}
             </PreviewIconButton>

@@ -1,0 +1,112 @@
+import { Box3, Group, MathUtils, PerspectiveCamera, Scene, Vector3 } from "three";
+import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { createModelResources } from "../product-model-preview.helpers";
+import { frameBounds } from "../studio-render";
+import { bagDimensions, createPaperBag, type BagSettings, type ClosedBox } from "./paper-bag.js";
+
+export function bagPreview(source: ClosedBox, model: Group, bounds: Box3, scene: Scene,
+  camera: PerspectiveCamera, controls: OrbitControls) {
+  const scale = model.scale.x / 1000;
+  let bag: ReturnType<typeof createPaperBag> | undefined;
+  let previous: BagSettings | undefined;
+  let saved: { position: Vector3; target: Vector3; aspect: number } | undefined;
+  let envelope = bounds;
+  let yaw = 0, pitch = 0;
+  const fit = () => frameBounds(envelope, camera.aspect, pitch);
+
+  function release() {
+    if (!bag) return;
+    bag.group.removeFromParent();
+    const resources = createModelResources(bag.borrowed);
+    resources.track(bag.group);
+    resources.dispose();
+    bag = undefined;
+  }
+
+  function setCamera(position: Vector3, target: Vector3, frame: ReturnType<typeof fit>) {
+    controls.enableDamping = false;
+    controls.update(0);
+    camera.near = frame.near;
+    camera.far = frame.far;
+    camera.updateProjectionMatrix();
+    controls.maxDistance = frame.distance * 8;
+    controls.target.copy(target);
+    camera.position.copy(position);
+    controls.update(0);
+    controls.enableDamping = true;
+  }
+
+  function reset() {
+    const frame = fit();
+    setCamera(new Vector3().setFromSphericalCoords(frame.distance, Math.PI / 2 - pitch, yaw), new Vector3(), frame);
+  }
+
+  function leave(boxPitch: number) {
+    if (!saved) return;
+    release();
+    model.visible = true;
+    model.position.set(0, 0, 0);
+    const frame = frameBounds(bounds, camera.aspect, boxPitch);
+    const ratio = frame.distance / frameBounds(bounds, saved.aspect, boxPitch).distance;
+    setCamera(saved.position.sub(saved.target).multiplyScalar(ratio).add(saved.target), saved.target, frame);
+    saved = previous = undefined;
+  }
+
+  function paint() {
+    if (!bag || !previous) return;
+    const { finish, strap, body } = previous;
+    const custom = finish.mode === "custom" || !source.cover;
+    const ink = custom ? body : source.cover?.color;
+    bag.color(ink ?? "#af0007", strap.color, strap.metal);
+    if (custom) {
+      bag.paper.roughness = bag.fold.roughness = finish.roughness;
+      bag.paper.metalness = bag.fold.metalness = finish.metalness;
+    }
+  }
+
+  function show(settings: BagSettings) {
+    if (previous === settings) return;
+    const { view, extra, strap } = settings;
+    const finish = source.cover ? settings.finish : { ...settings.finish, mode: "custom" as const };
+    const single = view === "bag";
+    const dimensions = bagDimensions(source.size, extra);
+    const old = previous;
+    const before = fit().distance;
+    saved ??= { position: camera.position.clone(), target: controls.target.clone(), aspect: camera.aspect };
+    if (old?.extra !== extra || old.strap.type !== strap.type || old.strap.width !== strap.width ||
+        old.strap.length !== strap.length || old.finish.mode !== settings.finish.mode) release();
+    const reframe = !bag || old?.view !== view;
+    if (!bag) {
+      bag = createPaperBag(dimensions, extra, { source, strap, finish });
+      scene.add(bag.group);
+    }
+    previous = settings;
+    paint();
+    if (!reframe) return;
+
+    // Keep the entire animated lid envelope clear and both bases on the same plane.
+    const { group } = bag;
+    group.scale.setScalar(scale);
+    group.rotation.y = single ? 0 : Math.PI / 10;
+    group.position.set(0, bounds.min.y, 0);
+    if (!single) {
+      const span = dimensions.width * Math.cos(group.rotation.y) + dimensions.depth * Math.sin(group.rotation.y);
+      group.position.x = bounds.max.x + (span / 2 + source.size.length * .16) * scale;
+      group.position.z = bounds.max.z * .78;
+    }
+    model.visible = !single;
+    envelope = new Box3().setFromObject(group);
+    if (!single) envelope.union(bounds);
+    const offset = envelope.getCenter(new Vector3()).negate();
+    group.position.add(offset);
+    model.position.copy(offset);
+    envelope.translate(offset);
+    yaw = MathUtils.degToRad(single ? 149 : 161);
+    pitch = MathUtils.degToRad(single ? 13 : 18);
+    if (old?.view !== view) return reset();
+    const next = fit();
+    const position = camera.position.clone().sub(controls.target).multiplyScalar(next.distance / before).add(controls.target);
+    setCamera(position, controls.target.clone(), next);
+  }
+  return { show, paint, reset, leave, release, fit, get active() { return !!previous; } };
+}

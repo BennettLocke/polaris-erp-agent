@@ -304,6 +304,22 @@ test("disposes shared geometry/material/texture/bitmap once and late resources i
   assert.equal(counts.bitmap, 2);
 });
 
+test("rebuilding a bag releases the weave but not the lid texture borrowed from the GLB", () => {
+  const { createModelResources } = helpers();
+  const released = [];
+  const lid = new THREE.Texture({ close: () => released.push("lid") });
+  const weave = new THREE.Texture({ close: () => released.push("weave") });
+  const resources = createModelResources(new Set([lid]));
+  resources.track([new THREE.MeshStandardMaterial({ map: lid }),
+    new THREE.MeshStandardMaterial({ map: weave, bumpMap: weave })]);
+  resources.dispose();
+  assert.deepEqual(released, ["weave"]);
+  const owner = createModelResources();
+  owner.track(lid);
+  owner.dispose();
+  assert.deepEqual(released, ["weave", "lid"]);
+});
+
 test("partial parser geometry and nested shader textures are released without a completed scene", () => {
   const resources = helpers().createModelResources();
   let geometries = 0;

@@ -1,6 +1,7 @@
 import "./product-proof.css";
+import {BagPanel,defaultBag} from "./carry-bag/panel";
 import {useMemo,useRef,useState,type ReactNode} from "react";
-import {Box,Palette,ScanLine,Layers,View,Undo2,Redo2,Save,Sun,Plus,Trash2,MousePointer2,ArrowUp,ArrowDown,RotateCw,X} from "lucide-react";
+import {Box,Palette,ScanLine,Layers,View,Undo2,Redo2,Save,Sun,Plus,Trash2,MousePointer2,ArrowUp,ArrowDown,RotateCw,X,ShoppingBag} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {Switch} from "@/components/ui/switch";
 import {Dialog,DialogContent,DialogTitle} from "@/components/ui/dialog";
@@ -12,7 +13,7 @@ import {Boundary,Edges,startView} from "./workbench-boundary";
 import {bounds,clip,defaultCut,layout,matchesSheet,type Face,type Cut,type Settings,type Pattern} from "./workbench-layout";
 import type {Scan} from "./workbench-scene";
 
-const tabs=[["模型",Box],["配色",Palette],["区域",ScanLine],["打样",Layers],["预览",View],["灯光",Sun]] as const;
+const tabs=[["模型",Box],["配色",Palette],["区域",ScanLine],["打样",Layers],["预览",View],["灯光",Sun],["提袋",ShoppingBag]] as const;
 const patterns=[["off","原模型"],["solid","满版"],["checker","棋盘格"],["grid","毫米网格"],["edge","描边"],["text","文字"]] as const;
 type Props={
   model:ProductModelAsset;config:ProductModelConfig;activeColor?:string;comparison:Comparison;children:ReactNode;
@@ -24,6 +25,7 @@ type Draft={faces:Face[];links:string[];cuts:Cut[];mode:Settings["mode"];visible
 export default function Workbench({settings:s,model,config,activeColor,comparison,children,progress,title,file,colorDirty,busy,invalid,onOpenChange,onSave,onColor,onPick}:Props){
   const [tab,go]=useState(0),[selected,select]=useState(0),[pattern,test]=useState<Pattern>("edge");
   const [scan,inspect]=useState<Scan>(),[view,setView]=useState(startView);
+  const [bag,setBag]=useState(defaultBag),[cover,setCover]=useState("#af0007");
   const [edit,setEdit]=useState<Draft>(),[error,fail]=useState(""),[pick,show]=useState("");
   const [history]=useState(()=>({past:[] as Draft[],future:[] as Draft[],group:""}));
   const saving=useRef(false);
@@ -146,13 +148,15 @@ export default function Workbench({settings:s,model,config,activeColor,compariso
         <ModelViewport model={model} config={config} file={file} digest={model.sha256} activeColor={activeColor}
           comparison={comparison} compare={tab===1} globalEdit={tab===5}
           tools={{inspect,layout:s.layout,choose:tab===3&&adding&&!busy?choose:undefined,occupied:faces.map(f=>f.sourceKey),open:face?.pose==="open",
+            bag:tab===6?bag:undefined,onCoverColor:setCover,
             focus:tab===2?face?.sourceKey:undefined,viewport:view,key:face?.sourceKey,mask,pattern:tab===4?pattern:"off",
             pick:tab!==1||busy?undefined:(i,n)=>{show("材质 #"+i+" · "+n+" 个部件共用");onPick(i);}}}
           overlay={tab===2&&face&&cut&&<Boundary face={face} cut={cut} change={change} mask={mask} view={view} setView={setView}/>}
           extra={<div className="wb-chips">{comparison.colors.map(c=>config.sku_colors[c.key]&&<button type="button" aria-label={c.name} title={c.name} key={c.key}
             disabled={busy} aria-pressed={comparison.selectedKey===c.key} onClick={()=>onColor(c.key)} style={{backgroundColor:config.sku_colors[c.key]}}/>)}</div>}/>
         <aside key={tab}>
-          <h3>{["模型信息","材质与配色","设计区域","Illustrator 打样","贴合检查","全局灯光"][tab]}</h3>
+          <h3>{["模型信息","材质与配色","设计区域","Illustrator 打样","贴合检查","全局灯光","提袋预览"][tab]}</h3>
+          {tab===6&&<BagPanel scan={scan} cover={cover} value={bag} change={setBag}/>}
           {progress}
           {(issue||error||invalid)&&<div role="alert" className="form-error">{issue||error||"请检查配色参数"}</div>}
           {tab===0&&<>
@@ -164,10 +168,11 @@ export default function Workbench({settings:s,model,config,activeColor,compariso
             <div className="wb-row">设计面<b>{faces.length} 个 · 画板 {sheets} 张</b></div>
             <div className="wb-row">打样<b>{draft.enabled?"已开启":"未开启"}</b></div>
             <Button variant="outline" onClick={()=>go(1)}><Palette/>检查配色</Button>
+            <Button type="button" variant="outline" disabled={busy||!scan?.box} onClick={()=>go(6)}><ShoppingBag/>预览配套提袋</Button>
             <Button variant="outline" onClick={()=>go(face?2:3)}><ScanLine/>{face?"编辑设计区域":"选择设计面"}</Button>
           </>}
           {tab===1&&<>{pick&&<strong role="status">{pick}</strong>}{children}</>}
-          {tab!==1&&tab!==5&&!faces.length&&scan?.error&&<div className="form-error">{scan.error}。可在打样中手动选面。</div>}
+          {tab!==1&&tab!==5&&tab!==6&&!faces.length&&scan?.error&&<div className="form-error">{scan.error}。可在打样中手动选面。</div>}
           {tab===2&&!face&&<Button onClick={()=>go(3)}><Plus/>添加设计面</Button>}
           {(tab===2||tab===4)&&face&&<>
             <div className="wb-faces">{rows}</div>

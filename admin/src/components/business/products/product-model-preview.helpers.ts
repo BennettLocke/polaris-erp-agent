@@ -181,7 +181,7 @@ export function validateEmbeddedGlb(buffer: ArrayBuffer) {
   inspect(json);
 }
 
-export function createModelResources() {
+export function createModelResources(borrowed?: ReadonlySet<Texture>) {
   let released = false;
   const known = new WeakSet<object>();
   const pending = new Set<() => void>();
@@ -199,6 +199,7 @@ export function createModelResources() {
     }
   }
   function trackTexture(texture: Texture) {
+    if (borrowed?.has(texture)) return;
     own(texture, () => { closeImages(texture.source?.data); texture.dispose(); });
   }
   function findTextures(value: unknown, visited = new WeakSet<object>()) {

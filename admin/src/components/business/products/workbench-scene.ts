@@ -1,4 +1,5 @@
 import * as T from "three";
+import {measureClosedBox,type BagSettings,type ClosedBox} from "./carry-bag/paper-bag.js";
 import {proofFaces, type BoxFace} from "./proof-geometry/proof-material.js";
 import {modelMeshes,pickedFace} from "./proof-geometry/mapped-faces.js";
 import {faceLabel,pathData,type Layout,type Binding,type Face,type Mask,type Pattern} from "./workbench-layout";
@@ -7,8 +8,9 @@ import type {GLTF} from "three/addons/loaders/GLTFLoader.js";
 import type {createBoxAnimation} from "./product-model-preview.helpers";
 
 export type Viewport={w:number;h:number;zoom:number;dx:number;dy:number};
-export type Scan={turn?:(face:Face)=>Face;faces:Face[];dimensions:number[];error?:string};
+export type Scan={turn?:(face:Face)=>Face;faces:Face[];dimensions:number[];error?:string;box?:ClosedBox["size"];hasCover?:boolean};
 export type SceneTools={
+  bag?:BagSettings; onCoverColor?:(hex:string)=>void;
   inspect:(scan:Scan)=>void; pick?:(index:number,count:number)=>void;
   occupied?:string[];layout?:Layout; choose?:(f?:Face,error?:string)=>void; open?:boolean;
   focus?:string; viewport?:Viewport; pattern:Pattern; mask?:Mask; key?:string;
@@ -23,6 +25,7 @@ export function scanModel(root:T.Object3D,anim:Motion,layout?:Layout){
   const dimensions=[size.x,size.z,size.y].map(v=>Math.round(v*10000)/10);
   let parts:Record<string,BoxFace>={};
   const scan:Scan={dimensions,faces:[]};
+  let closed:ClosedBox|null=null;
   const meshes=modelMeshes(root);
   function resolve(binding:Binding){
     if("auto" in binding)return binding.auto;
@@ -46,7 +49,14 @@ export function scanModel(root:T.Object3D,anim:Motion,layout?:Layout){
         pose:target?.pose??(key.startsWith("inner")?"open":"closed"),board,outline,size,source};
     });
   }catch(e){scan.error=(e as Error).message;}
-  finally{if(anim&&pose)anim.sample(pose.time);}
+  finally{
+    try{
+      closed=measureClosedBox(root);
+      scan.box=closed?.size;
+      scan.hasCover=!!closed?.cover;
+    }catch{ /* A non-standard mesh must not prevent normal product editing. */ }
+    if(anim&&pose)anim.sample(pose.time);
+  }
   scan.turn=face=>{
     if("auto" in face.binding)throw Error("自动识别面请保持原朝向");
     const state=anim?.getState();
@@ -59,7 +69,7 @@ export function scanModel(root:T.Object3D,anim:Motion,layout?:Layout){
       return {...face,binding,sourceKey,board,outline,size};
     }finally{if(state)anim?.sample(state.time);}
   };
-  return {parts,scan,meshes,resolve};
+  return {parts,scan,meshes,resolve,closed};
 }
 
 function testMesh(f:BoxFace,area:Mask,pattern:Pattern){
@@ -161,6 +171,7 @@ export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof sc
   return {
     view(){
       const tools=get();
+      if(tools?.bag && timer!==undefined){window.clearTimeout(timer);clear();timer=undefined;}
       const face=tools?.focus?parts[tools.focus]:undefined;
       const next=tools?.pattern!=="off"?tools?.key:undefined;
       if((preview!==next||opened!==tools?.open) && saved){

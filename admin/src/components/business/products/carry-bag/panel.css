@@ -1,0 +1,12 @@
+.wb-bag {display:grid;gap:10px}
+.wb-bag .wb-row:has(strong),.wb-bag>strong,.wb-bag details {border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
+.wb-bag-size {display:grid;grid-template-columns:repeat(3,1fr);text-align:center}
+.wb-bag-size>div+div {border-left:1px solid var(--line)}
+.wb-bag-size b {display:block;font-size:20px;color:var(--accent);line-height:1.5}
+.wb-bag select,.wb-bag input[type=color] {border:1px solid var(--line);background:transparent;border-radius:5px;padding:5px;min-height:32px;color:inherit}
+.wb-bag input[type=color],.wb-bag summary,.wb-bag input[type=range] {cursor:pointer}
+.wb-bag output {margin-left:auto;color:var(--sj-muted);font-size:12px}
+.wb aside .wb-bag-slider input[type=number] {flex:none;margin-left:auto;width:76px;text-align:right}
+.wb-bag-slider input[type=range] {width:100%;display:block;accent-color:var(--accent);margin:5px 0 0}
+.wb-bag details .wb-bag-slider {margin-top:10px}
+.wb-bag summary {font-weight:600}
