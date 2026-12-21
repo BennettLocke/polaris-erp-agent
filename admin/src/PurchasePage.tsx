@@ -275,7 +275,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
       <div className={data?.paused ? "pk-warn" : "pk-hint"}>
         {data?.paused
           ? "已暂停新任务。已获提交许可的消息可能仍会发出。"
-          : "进货限三个测试群。新群默认只观察，可在「群聊监控」中单独开启下班回复。"}{" "}
+          : "进货限三个测试群。其余新确认的群聊自动纳入下班值班，私聊不打开。"}{" "}
         发送间隔至少 30 秒，30 分钟后未发任务过期。
       </div>
       {data?.center.trial.ref && <div className="pk-warn pk-between">
@@ -671,7 +671,7 @@ function Internal({data,busy,run,reload,ask}:{
   const [proof,show]=useState<Proof>();
   const dirty=JSON.stringify(r)!==JSON.stringify(rules);
   const locked=busy||!!trial.ref;
-  const ready=data.device.version==="0.25.0" && !!data.device.at && data.now-data.device.at<22;
+  const ready=data.device.version==="0.25.1" && !!data.device.at && data.now-data.device.at<22;
   const rows=["厂家：鑫创艺，送至百鑫","商品：刻度半斤红色3件"];
   if(r.style==="商品优先") rows.reverse();
   const body={vendor:Number(vendor),revision:rules.revision};
@@ -734,7 +734,7 @@ function Manual({data,busy,run,ask,go}:ToolsProps) {
   const [fields,edit]=useState({title:"刻度半斤",color:"红色",qty:"3",unit:"件",warehouse:"百鑫",note:""});
   const [plan,show]=useState<ManualProof>();
   useEffect(()=>{show(undefined)},[data.paused,data.center.rules.revision]);
-  const offline=data.device.version!=="0.25.0"||!data.device.at||data.now-data.device.at>=22;
+  const offline=data.device.version!=="0.25.1"||!data.device.at||data.now-data.device.at>=22;
   const locked=busy||!!data.center.trial.ref;
   const target=mode==="search"?room:mode==="custom"?data.rooms.find(x=>x.name===data.parallel.routes[vendor]?.group)?.room||0:4;
   const body={mode,count,gap,reason,vendor:+vendor,room:target,...fields};
@@ -822,12 +822,12 @@ function Faults({data,busy,run,ask,go}:ToolsProps) {
 }
 
 type DutyConfig={revision:number;enabled:boolean;start:string;end:string;style:string;rooms:number[];skip:string[];trial:number;testRoom?:number};
-type Shift={config:DutyConfig;templates:Record<string,Record<string,string>>;active:boolean;trial:boolean;phase:string;
+type Shift={config:DutyConfig;rooms:number[];templates:Record<string,Record<string,string>>;active:boolean;trial:boolean;phase:string;
   rows:Record<string,{state:string;due:number;alertRef?:string;replyRef?:string}>;desktop:{status?:string;room?:number;at?:number}};
 const deskStates:Record<string,string>={
   locked:"桌面已锁定，解锁后自动恢复",background:"企微在后台，等待空闲恢复",missing:"请登录并打开企微",
   minimized:"企微已最小化",restoring:"正在恢复企微",multiple:"请只保留一个企微主窗口",scale:"请使用 100% 缩放",
-  busy:"请检查草稿或输入框",title:"请打开许可群",layout:"等待窗口稳定",ready:"企微正在观察",input:"等待空闲",
+  busy:"请检查草稿或输入框",title:"等待识别群聊，请保持企微在已确认的群聊",layout:"等待窗口稳定",ready:"企微正在观察",input:"等待空闲",
   draft:"输入框有草稿",stopped:"B 已停止",blocked:"请检查 B 提示",waiting:"正在复核",scroll:"请回到聊天底部",unknown:"等待桌面状态",
 };
 function dutyDesk(d:Data){
@@ -867,7 +867,7 @@ function DutyPanel({data,busy,ask,go}:ToolsProps){
         <h4>自动回复预览</h4>
         {Object.entries({night:"晚上",dawn:"凌晨",morning:"早上 06:00 起"}).map(([k,text])=>
           <div key={k} className="pk-entry"><b>{text}</b><p>{duty.templates[form.style][k]}</p></div>)}
-        <p>上方勾选项仅控制原三个测试群。新增客户群请在「群聊监控」单独开启。仅新客户文字触发。等待 5 分钟后，先向北极星通知中心提醒，回读成功再复核原群。人工接手、身份不明或超时就停止。无自动对话或群指令。</p>
+        <p>上方勾选项仅控制原三个测试群。其余已确认群聊自动按客户群值班，通知中心只接收提醒。仅新客户文字触发。等待 5 分钟后，先向北极星通知中心提醒，回读成功再复核原群。人工接手、身份不明或超时就停止。无自动对话或群指令。</p>
       </div>
     </div>
     {data.rooms.map(r=>{
@@ -904,24 +904,24 @@ function Monitor25({data,ask,busy,go}:ToolsProps){
     <div className="pk-between"><h3>群聊监控</h3><button onClick={()=>go(10)}>值班时间与话术</button></div>
     <div className="p25-stats">{[
       ["确认群聊",groups.length],["仍有未读标记",groups.filter(g=>g.unread).length],
-      ["新群只观察",groups.filter(g=>g.mode==="只观察").length],["最近扫描",when25(scan.at)]
+      ["自动识别客户群",groups.filter(g=>g.room>4).length],["最近扫描",when25(scan.at)]
     ].map(([label,n])=><div key={label}><small>{label}</small><strong>{n}</strong></div>)}</div>
     <p className={live&&!scan.full?"pk-hint":"pk-warn"}>
       {data.paused?"队列暂停":live?"扫描中":"等待 B 更新"}　{dutyDesk(data)}　{scan.total?"企微有总未读标记":"未检测到总红点"}
       {!!scan.other&&"　当前页另有 "+scan.other+" 个未归属红点"}{scan.full&&"　已达到群容量上限"}
     </p>
-    <p>新群先观察，打开会话会标为已读。要允许回复，选择客户群并单独勾选值班。私聊不打开。未读统计按群计算，红点消失不代表有人接手。</p>
+    <p>除原三个测试群和通知中心外，确认的群聊自动按客户群值班，无需填写群名。打开群聊会标为已读。私聊不打开。</p>
     <div className="pk-row">
       <input value={text} onChange={e=>{query(e.target.value);ask(null)}} placeholder="按群名搜索" aria-label="按群名搜索"/>
       <select aria-label="群聊筛选" value={filter} onChange={e=>{pick(e.target.value);ask(null)}}>
-        {["全部","未读","只观察","已开值班","客户群","供应商群","内部群","忽略","原有规则"].map(x=><option key={x}>{x}</option>)}
+        {["全部","未读","已开值班","客户群","原有规则"].map(x=><option key={x}>{x}</option>)}
       </select>
     </div>
     {!shown.length&&<p>暂无匹配群。请确认 B 已入群，企微可看到完整群名。</p>}
     {shown.map(g=><section className="p25-room" key={g.room}>
-      <div className="pk-between"><div><b>{g.name}</b>　{g.unread&&<span className="pk-chip">未读</span>} {g.mode}　
-        {g.room===4?"仅通知":(g.duty||g.room<=3&&data.duty.config.rooms.includes(g.room))?(data.duty.config.enabled?"已开值班":"已选中，值班总开关关闭"):"不回复"}</div>
-        {g.room>4&&<button disabled={busy} onClick={()=>{ask(null);choose(active===g.room?0:g.room)}}>{active===g.room?"收起":"管理此群"}</button>}</div>
+      <div className="pk-between"><div><b>{g.name}</b>　{g.unread&&<span className="pk-chip">未读</span>} {g.room>4?"自动识别 · 客户群":g.mode}　
+        {g.room===4?"仅通知":(g.duty||g.room<=3&&data.duty.config.rooms.includes(g.room))?(data.duty.config.enabled?(data.paused?"队列暂停":data.duty.active&&data.duty.rooms.includes(g.room)?"值班中":"按时段值班"):"值班总开关关闭"):"不回复"}</div>
+        {g.room>4&&<button disabled={busy} onClick={()=>{ask(null);choose(active===g.room?0:g.room)}}>{active===g.room?"收起":"员工昵称"}</button>}</div>
       <p>上次查看　{when25(g.checked)}　　上次未读　{when25(g.badge)}　　{g.status||"等待检查"}
         {data.duty.rows[g.room]&&"　·　"+data.duty.rows[g.room].state}</p>
       {active===g.room&&<GroupForm25 key={g.revision} row={g} ask={ask} busy={busy}/>}
@@ -929,18 +929,14 @@ function Monitor25({data,ask,busy,go}:ToolsProps){
   </article>
 }
 function GroupForm25({row,ask,busy}:{row:Seen25;ask:ToolsProps["ask"];busy:boolean}){
-  const [mode,category]=useState(row.mode),[enabled,toggle]=useState(row.duty),[staff,setNames]=useState(row.staff.join("\n"))
+  const [staff,setNames]=useState(row.staff.join("\n"))
   const names=staff.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
-  const body={op:"group25",room:row.room,name:row.name,revision:row.revision,mode,duty:enabled,staff:names}
-  const dirty=mode!==row.mode||enabled!==row.duty||JSON.stringify(names)!==JSON.stringify(row.staff)
+  const body={op:"group25",room:row.room,name:row.name,revision:row.revision,staff:names}
+  const dirty=JSON.stringify(names)!==JSON.stringify(row.staff)
   return <div className="p25-form">
-    <div>首次确认　{when25(row.first)}　·　{row.proof}　·　开启前请核实完整群名，避免同名群。</div>
-    <div className="pk-row"><label>群分类　<select aria-label="群分类" value={mode} onChange={e=>{ask(null);category(e.target.value);toggle(false)}}>
-      {["只观察","客户群","供应商群","内部群","忽略"].map(x=><option key={x}>{x}</option>)}</select></label>
-      <label><input type="checkbox" checked={enabled} disabled={mode!=="客户群"} onChange={e=>{ask(null);toggle(e.target.checked)}}/> 允许本群下班回复</label></div>
+    <div>首次确认　{when25(row.first)}　·　{row.proof}　·　无需手动开启值班</div>
     <label>本群员工昵称（每行一个）<textarea value={staff} rows={3} onChange={e=>{ask(null);setNames(e.target.value)}}/></label>
-    <p>{mode==="忽略"?"停止自动打开此群。":"B 右侧发言或上方名单内员工发言视为人工接手。分类不会绑定进货通知。"} </p>
-    <button className="pk-primary" disabled={!dirty||busy} onClick={()=>ask({label:"保存「"+row.name+"」的设置？"+
-      (enabled?"值班期间无人接手 5 分钟，将向通知中心和本群实际发送。":"此群不会收到下班回复。"),body})}>保存此群</button>
+    <p>员工昵称可留空。B 本机发言或名单内员工发言视为人工接手。保存后会重新核对本群待处理消息。</p>
+    <button className="pk-primary" disabled={!dirty||busy} onClick={()=>ask({label:"保存「"+row.name+"」的员工昵称？不改变值班范围。",body})}>保存员工昵称</button>
   </div>
 }
