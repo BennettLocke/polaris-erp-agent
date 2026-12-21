@@ -14,7 +14,7 @@ type Template = {
 type SKU = {id:number; spu:number; title:string; color:string; colors:string[]; size:string; pack:string; category:string; code:string; spec:string; price:string; unit:string; listed:boolean}
 import type { Directory } from "../print-terminals"
 type Status = {terminals:Directory;templates:Template[]; revision:number; online:boolean; device:string; paired:boolean; token?:string}
-type Catalog = Status & { items:SKU[] }
+type Catalog = Status & { items:SKU[]; preferred_label_id?:number|null }
 type Line = {id:number; sku:SKU; copies:number; state:string; message:string}
 type Batch = {id:string; created_at:string; device:string; operator_name:string; purpose:string; template:Template; lines:Line[]; reason:string}
 type Counts = Record<number,number>
@@ -81,12 +81,22 @@ function useCatalog(){
 }
 
 export function LabelDialog({spu,account,close}:{spu:number;account:number;close:()=>void}){
-  const {data,error,setError}=useCatalog()
+  const {data,setData,error,setError}=useCatalog()
   const [list,setList]=useState(false)
   const [done,setDone]=useState("")
   const [retry,setRetry]=useState<Retry>()
   const [busy,setBusy]=useState(false)
-  return <Dialog open onOpenChange={v=>{if(!v&&!busy)close()}}>
+  const [savingTarget,setSavingTarget]=useState(false)
+  async function remember(id:number){
+    if(savingTarget||busy)return
+    setSavingTarget(true);setError("")
+    try {
+      await api("remember",{terminal_id:id})
+      setData(old=>old?{...old,preferred_label_id:id}:old)
+    }catch(e){setError("终端未保存："+empty(e))}
+    finally{setSavingTarget(false)}
+  }
+  return <Dialog open onOpenChange={v=>{if(!v&&!busy&&!savingTarget)close()}}>
     <DialogContent className="pl-dialog" aria-describedby={undefined}>
       <DialogHeader><DialogTitle>{retry?"补打价签":"打印商品价签"}</DialogTitle>
         <Button size="sm" variant="outline" disabled={busy} onClick={()=>{setList(!list);setError("");setDone("")}}>{list?"返回选款":"打印记录"}</Button>
@@ -95,7 +105,7 @@ export function LabelDialog({spu,account,close}:{spu:number;account:number;close
       {done&&<div className="pl-success">{done}</div>}
       {list&&<Records retry={value=>{setRetry(value);setList(false);setDone("");setError("")}}/>}
       {data?<div className="pl-work" hidden={list}>
-        <Picker key={retry?.line.id||0} {...{data,spu,account,setError,retry,busy,setBusy}}
+        <Picker key={retry?.line.id||0} {...{data,spu,account,setError,retry,busy,setBusy,remember,savingTarget}}
           cancelRetry={()=>{setRetry(undefined);setError("")}}
           done={msg=>{setDone(msg);setList(true);setRetry(undefined)}}/>
       </div>:!error&&<p>正在读取商品…</p>}
@@ -103,7 +113,8 @@ export function LabelDialog({spu,account,close}:{spu:number;account:number;close
   </Dialog>
 }
 
-function Picker({data,spu,account,setError,retry,busy,setBusy,cancelRetry,done}:{
+function Picker({data,spu,account,setError,retry,busy,setBusy,cancelRetry,done,remember,savingTarget}:{
+  remember:(id:number)=>Promise<void>; savingTarget:boolean
   data:Catalog;spu:number;account:number;setError:(s:string)=>void;retry?:Retry;busy:boolean;setBusy:(v:boolean)=>void
   cancelRetry:()=>void;done:(s:string)=>void
 }){
@@ -153,10 +164,10 @@ function Picker({data,spu,account,setError,retry,busy,setBusy,cancelRetry,done}:
   const visible=[...groups].slice(current*perPage,(current+1)*perPage)
   const invalid=rows.find(i=>!(Number(i.price)>0)||!i.unit||!Number.isInteger(counts[i.id])||counts[i.id]<1||counts[i.id]>99)
   const warning=rows.length!==selected.length?"有商品已停用，请清空后重新选择":invalid?invalid.title+" "+invalid.color+" 的售价、单位或张数无效":total>500?"超过 500 张，请分批打印":""
-  const [target,chooseTarget]=useState(data.terminals.label_id)
+  const target=data.preferred_label_id??data.terminals.label_id
   const terminal=station.terminals.items.find(t=>t.id===target&&t.paired)
   const device=terminal?.label||""
-  const stationOk=!!device&&(target!==1||station.online)&&station.revision===data.revision
+  const stationOk=!savingTarget&&!!device&&(target!==1||station.online)&&station.revision===data.revision
   useEffect(()=>{
     if(!retry)try{sessionStorage.setItem(cache,JSON.stringify(counts));sessionStorage.setItem(cache+":order",JSON.stringify(order))}catch{}
   },[counts,cache,retry,order])
@@ -272,14 +283,15 @@ function Picker({data,spu,account,setError,retry,busy,setBusy,cancelRetry,done}:
           {focus?focus.title+" "+focus.color:"未选择"}
           <Button variant="outline" size="icon-sm" title="下一规格" disabled={focusPos+1>=rows.length} onClick={()=>setActive(rows[focusPos+1].id)}><ChevronRight/></Button>
         </div>
-        <label>价签打印终端
-          <select value={target} onChange={e=>chooseTarget(Number(e.target.value))}>
+        <label>价签打印终端{savingTarget?" · 保存中…":""}
+          <select value={target} disabled={savingTarget} onChange={e=>void remember(Number(e.target.value))}>
             {!terminal&&<option value={target}>请选择可用终端</option>}
             {station.terminals.items.filter(t=>t.paired&&(t.label||t.id===target)).map(t=><option key={t.id} value={t.id}>
-              {t.name} · {t.label||"未设置或已暂停"}{t.id===station.terminals.label_id?"（默认）":""}{t.label_online?"":" · 离线"}</option>)}
+              {t.name} · {t.label||"未设置或已暂停"}{t.id===target?(data.preferred_label_id?"（已记住）":"（默认）"):""}{t.label_online?"":" · 离线"}</option>)}
           </select>
         </label>
         {device&&!terminal?.label_online&&<small>终端离线，任务将等待上线</small>}
+        {terminal&&!device&&<small>已选终端未启用标签机，请检查设备或重新选择</small>}
         {station.revision!==data.revision&&<p role="alert">模板或配对已变更，请重新打开</p>}
       </aside>
     </fieldset>

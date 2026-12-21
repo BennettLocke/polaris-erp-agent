@@ -63,6 +63,7 @@ type Props = {
 };
 const stamp = (s: number) =>
   new Date(s * 1000).toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
+const standard = "商品：{商品}\n颜色：{颜色}\n进货：{进货量}\n备注：送至{仓库}";
 const modes: Record<string, string> = {
   off: "关闭自动跟踪",
   observe: "只记录，不发送",
@@ -364,26 +365,25 @@ export default function Parallel({ data, tab, request, refresh, states, toJobs }
               <label>
                 通知正文
                 <textarea
-                  rows={2}
+                  rows={4}
                   value={recipe.template}
                   disabled={form.inherit}
-                  placeholder="{商品明细}送{仓库}"
+                  placeholder={standard}
                   onChange={(e) => change({ template: e.target.value })}
                 />
               </label>
               {!form.inherit && (
                 <div className="pk-row pn-tokens">
-                  {cfg.fields.map((x) => (
+                  {cfg.fields.filter((x) => form.template.includes("\n") ? ["进货备注","到货时间"].includes(x) : x !== "进货量").map((x) => (
                     <button key={x} onClick={() => change({ template: form.template + "{" + x + "}" })}>
                       {"{" + x + "}"}
                     </button>
                   ))}
-                  <button onClick={() => change({ template: "{商品明细}送{仓库}" })}>恢复标准格式</button>
+                  <button onClick={() => change({ template: standard })}>恢复标准格式</button>
                 </div>
               )}
               <small>
-                商品明细含商品名、颜色、数量、单位及可换算的整件数。模板需包含仓库。编号、款号和“请勿备货”固定。为便于逐字回读，每条一行，最多
-                39 字。
+                标准格式分四行。整件进货按件显示，零散进货保留原数量和单位。备注自动填入仓库，试发时附测试编号和“请勿备货”。
               </small>
               {!form.inherit && (
                 <div className="pn-pair">
@@ -410,7 +410,7 @@ export default function Parallel({ data, tab, request, refresh, states, toJobs }
               <small>备注和时间只取此处设置的固定短语。不要填写客户资料。预览使用模拟商品，不发送。</small>
               {draft && (
                 <div className="pn-body">
-                  <small>示例 · {draft.length} / 39</small>
+                  <small>试发示例 · 一条消息</small>
                   <br />
                   {draft}
                 </div>
@@ -488,7 +488,7 @@ export default function Parallel({ data, tab, request, refresh, states, toJobs }
                     <small>
                       第 {h.revision} 版 · {stamp(h.created)}
                     </small>
-                    <p>{h.body.template}</p>
+                    <p className="pn-recipe">{h.body.template}</p>
                     <button
                       onClick={() =>
                         change({
@@ -551,7 +551,7 @@ export default function Parallel({ data, tab, request, refresh, states, toJobs }
             {plan &&
               plan.parts.map((x) => (
                 <div className="pn-body" key={x.text}>
-                  {data.rooms[x.room - 1].name}　{x.text}
+                  <small>{data.rooms[x.room - 1].name}</small><br />{x.text}
                 </div>
               ))}
             <div className="pk-row">

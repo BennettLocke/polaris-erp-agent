@@ -4,6 +4,11 @@
   color: #9b4a02;
   background: #fff0d6;
 }
+.pn .pn-recipe,
+.pn .pn-body {
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
 .pn .pn-body {
   margin: 10px 0;
   background: #f6f9fc;
