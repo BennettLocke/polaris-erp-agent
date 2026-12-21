@@ -7,12 +7,33 @@
   let busy=false,doc='',modified=false,opened=false;
   const builtin={id:'xiyue',name:'喜悦 · 半斤',count:0,board:'350 × 223',shared:true};
   let models=[builtin],design='shared';
+  const empty={id:'',name:'请选择网站盒型'};
+  function options(){
+    const select=$('box');
+    select.options.length=0;
+    for(const m of models){
+      if(m.site || m.id===docModel)select.add(new Option(m.name,m.id));
+    }
+    if(!select.options.length)select.add(new Option(empty.name,''));
+  }
   let docBag='',docDesign='';
   const bagMode=$('bag-mode');
   bagMode.onchange=()=>selectModel(boxId,design);
   function selectModel(id,mode){
-    const model=models.find(m=>m.id===id)||builtin;
+    const model=models.find(m=>m.id===id && (m.site||m.id===docModel))||
+      models.find(m=>m.site)||models.find(m=>m.id===docModel)||empty;
     $('box').value=model.id;
+    for(const el of document.querySelectorAll('[data-action=new],[data-action=sample]'))el.disabled=busy||!model.site;
+    $('box').disabled=busy||!model.id;
+    $('bag-row').hidden=!model.id;
+    if(!model.id){
+      boxId=sku='';palette=loading=null;requestId++;
+      $('color').value='';$('box').title='';
+      $('design').hidden=$('bag-size').hidden=true;
+      $('dimensions').textContent='';
+      displayPalette('请从网站选盒');
+      return;
+    }
     if(boxId!==model.id){
       bagMode.value=model.id===docModel?docBag:'';
       boxId=model.id;
@@ -54,7 +75,7 @@
       const {items,errors}=result;
       const warning=$('catalog-error');
       warning.hidden=!errors.length;
-      warning.textContent=errors.length?'模型库：'+errors.slice(0,2).join('；')+(errors.length>2?' 等 '+errors.length+' 项':''):'';
+      warning.textContent=errors.length?'画板缓存：'+errors.slice(0,2).join('；')+(errors.length>2?' 等 '+errors.length+' 项':''):'';
       warning.title=errors.join('\n');
       if(errors.length && !items.length) return;
       const byId=new Map(items.map(item=>[item.id,item]));
@@ -62,19 +83,13 @@
       const next=[builtin,...custom];
       if(JSON.stringify(next)===JSON.stringify(models)) return;
       const previous=$('box').value;
-      if(previous!=='xiyue' && !byId.has(previous)){
+      if(previous && previous!=='xiyue' && !byId.has(previous)){
         warning.hidden=false;
         warning.textContent='原选盒型不可用，请重新选择。'+warning.textContent;
       }
       models=next;
-      const labels=new Set(),duplicates=new Set();
-      for(const {name} of models){
-        if(labels.has(name)) duplicates.add(name);
-        labels.add(name);
-      }
-      $('box').options.length=0;
-      for(const m of models) $('box').add(new Option(m.name+(duplicates.has(m.name)?' · '+m.id.slice(0,6):''),m.id));
-      selectModel(previous,design);
+      options();
+      selectModel(previous,previous&&byId.has(previous)?design:undefined);
     }).finally(()=>{refreshing=null;});
     return refreshing;
   }
@@ -83,11 +98,6 @@
     if(doc && docModel===boxId){modified=false;run('status');}
   };
   for(const button of document.querySelectorAll('[data-design]')) button.onclick=()=>selectModel($('box').value,button.dataset.design);
-  $('library').onclick=()=>{
-    const link=url+'&models=1';
-    if(window.cep?.util?.openURLInDefaultBrowser) window.cep.util.openURLInDefaultBrowser(link);
-    else message(link,true);
-  };
   function tone(){
     const color=$('color').value.trim().toUpperCase();
     const choices=palette?.colors||[];
@@ -126,6 +136,7 @@
     tone();
   }
   function loadPalette(){
+    if(!boxId)return;
     const id=boxId,seq=++requestId;
     const controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),18000);
@@ -138,7 +149,9 @@
         palette=data;
         displayPalette();
       }).catch(()=>{
-        if(seq===requestId) displayPalette(palette?'后台暂不可用 · 沿用上次配色':'未连接配色服务，请启动本地预览',true);
+        if(seq!==requestId)return;
+        website.offline();
+        displayPalette(palette?'暂用上次配色 · 请重新连接网站':'配色不可用，请点击上方「连接网站」',true);
       }).finally(()=>{clearTimeout(timer);if(seq===requestId) loading=null;});
   }
   function message(text,error=false){
@@ -183,6 +196,8 @@
     if(busy) return;
     if(!cep) return message('请在 Illustrator 中打开面板',true);
     const creating=action==='new'||action==='sample';
+    if(creating && !models.some(m=>m.id===boxId && m.site))return message('请从网站选盒',true);
+    if(action==='preview'&&!doc)return message('请先新建或打开打样稿',true);
     if(doc && docModel!==boxId && !creating && !['open','status'].includes(action)) return message('已切换盒型，请新建或切回当前稿件的盒型',true);
     const requested=$('box').value;
     lock(true);
@@ -191,7 +206,11 @@
       if(action==='status'||action==='open') await refreshModels();
       else if(refreshing) await refreshing;
       if((action==='new'||action==='sample') && requested!==$('box').value) return message('盒型已变化，请重新选择',true);
-      if(creating && loading && !$('color').value) await loading;
+      if(action==='preview' || creating){
+        await website.ensure();
+        if(!loading&&!palette)loadPalette();
+        if(loading&&!$('color').value)await loading;
+      }
       if(!['open','mark','status','boundary'].includes(action) && !/^#[0-9a-f]{6}$/i.test($('color').value.trim())) return message('请输入盒色，例如 #C11515',true);
       if(action!=='status') message(['preview','sample','new','open'].includes(action)?'正在同步画板…':'正在处理…');
       const result=await invoke(action,mode);
@@ -199,8 +218,10 @@
       const [code,color,grain,gloss,msg,rev,name,token,height,modelId,layout,key,bag]=result.split('|');
       if(code!=='OK'){
         if(action==='status'){
-          $('doc').textContent='未连接打样文档';
+          $('doc').textContent='未打开打样稿';
+          const previous=boxId;
           doc='';docModel='';docBag='';docDesign=''; modified=false;
+          options();selectModel(previous,models.some(m=>m.id===previous&&m.site)?design:undefined);
           if(code!=='ERR') return message('脚本未连接，请重开面板',true);
           if(/模型|模板|轮廓|画板/.test(color)) return message(color,true);
           return message('新建或打开礼盒打样');
@@ -214,10 +235,12 @@
       }
       if(action==='status' && token===doc && (modified || boxId!==docModel)) return;
       const switched=token!==doc;
-      if(switched || ['open','new','sample','preview'].includes(action)) selectModel(modelId,layout);
       docModel=modelId||'xiyue';
       docBag=bag||'';
       docDesign=layout;
+      if(switched || ['open','new','sample','preview'].includes(action)){
+        options();selectModel(docModel,layout);
+      }
       if(switched||creating||action==='appendBag'||action==='open')bagMode.value=docBag;
       if(!['mark','boundary'].includes(action) || token!==doc){
         useDefault=false;sku=key||'';
@@ -241,17 +264,22 @@
   }
   $('color').oninput=()=>{modified=true;useDefault=false;sku='';tone();};
   $('color').onkeydown=e=>{if(e.key==='Enter' && doc) run('apply');};
-  $('browser').onclick=showPreview;
+  $('browser').onclick=async()=>{
+    lock(true);
+    try{await website.ensure();loadPalette();showPreview();}
+    catch(e){message(e.message,true);}
+    finally{lock(false);}
+  };
   const website=proofWebsite(cep,async ({id,mode,name})=>{
     if(refreshing) await refreshing;
     await refreshModels(true);
-    if(!models.some(m=>m.id===id)) throw Error('本地画板读取失败，请刷新模型库');
+    if(!models.some(m=>m.id===id&&m.site)) throw Error('网站画板读取失败，请重新选盒');
     const same=boxId===id;
     selectModel(id,mode);
     if(same) loadPalette();
     if(loading) await loading;
     message(name+' · 已选用');
-  },lock);
+  },lock,loadPalette);
   if($('show-publish')&&typeof website==='function'){
     const checkBridge=()=>website({action:'capabilities'}).then(r=>{$('show-publish').hidden=!r.designTest;}).catch(()=>{});
     checkBridge();
@@ -347,7 +375,7 @@
       message('已发布 '+result.orderNo+' · V'+result.versionNo);
     });
   }
-  const refresh=()=>{if(!busy && !loading) loadPalette();run('status');};
+  const refresh=()=>{if(!busy&&!loading)loadPalette();run('status');};
   window.addEventListener('focus',refresh);
   document.querySelector('[data-action=status]').onclick=refresh;
   if(cep){
@@ -358,6 +386,6 @@
     },2500);
     window.addEventListener('unload',()=>clearInterval(timer));
   }
-  selectModel('xiyue');
+  selectModel('');
   run('status');
 })();

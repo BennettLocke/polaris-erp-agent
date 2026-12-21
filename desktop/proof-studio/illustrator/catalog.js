@@ -23,10 +23,10 @@ function proofCatalog(cep) {
         if(force || !cache.has(id)){
           const file=fs.readFile(path+'/'+id+'.txt');
           if(file.err) throw Error('模板读取失败 ('+file.err+')');
-          const {name,shared,clips,regions,mapped,faceCount,bag}=sjParseTemplate(file.data);
+          const {name,shared,clips,regions,mapped,faceCount,bag,site}=sjParseTemplate(file.data);
           const mode=file.data.split('\n',1)[0].split('|')[8];
           cache.set(id,{id,name,shared,clips,...(mode==='individual'?{mode}:{}),count:mapped?0:regions.length-2,...(mapped?{mode,faceCount,total:regions.length}:{}),
-            bag,board:regions[0].board.join(' × '),small:regions[2]?.board.join(' × ')||''});
+            site,bag,board:regions[0].board.join(' × '),small:regions[2]?.board.join(' × ')||''});
         }
         items.push(cache.get(id));
       } catch(e){
@@ -50,10 +50,10 @@ function proofCatalog(cep) {
           else if(!rows[0] || !idPattern.test(rows[0].split('|')[0])) throw Error('脚本未返回列表，请重开面板');
           for(const row of rows){
             if(!row) continue;
-            const [id,name,count,shared,board,small,clips,faces,total,bag]=row.split('|');
+            const [id,name,count,shared,board,small,clips,faces,total,bag,origin]=row.split('|');
             if(id==='ERR'){errors.push(decodeURIComponent(name));continue;}
             if(!idPattern.test(id) || !board || !name) throw Error('脚本返回的模板无效');
-            items.push({id,name:decodeURIComponent(name),bag,count:Number(count),shared:shared==='1',board,small,clips:Number(clips),...(Number(faces)?{mode:"mapped",faceCount:Number(faces),total:Number(total)}:{})});
+            items.push({id,name:decodeURIComponent(name),site:origin==='site',bag,count:Number(count),shared:shared==='1',board,small,clips:Number(clips),...(Number(faces)?{mode:"mapped",faceCount:Number(faces),total:Number(total)}:{})});
           }
           resolve({items,errors});
         }catch(e){reject(e);}
@@ -79,10 +79,10 @@ function proofCatalog(cep) {
       const backup=await host();
       if(backup.items.length) direct.errors.delete('directory');
       for(const item of backup.items) direct.errors.delete(item.id);
-      if(!backup.errors.length && !backup.items.length && direct.key===''){
+      if(!backup.errors.length && !backup.items.length){
         nextRetry=0;
         signature='';
-        direct.errors.set('empty','未找到已导入的盒型');
+        direct.errors.delete('directory');
       }
       return {items:backup.items.concat(direct.items),errors:[...new Set([...direct.errors.values(),...backup.errors])]};
     } catch(e){

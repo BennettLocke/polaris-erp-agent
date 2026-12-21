@@ -18,7 +18,7 @@ var SJBZProof = (function () {
             check(/^[0-9a-f]{64}$/.test(id),"模型编号无效");
             var dir=modelFolder(), file=new File(dir.fsName+"/"+id+".txt");
             var model=new File(dir.fsName+"/"+id+".glb");
-            check(dir.exists && model.exists && file.exists,"模型已缺失："+id.substring(0,6)+"，请检查本地模型库");
+            check(dir.exists && model.exists && file.exists,"模型已缺失："+id.substring(0,6)+"，请从网站重新选盒或恢复原稿缓存");
             check(!dir.alias && !model.alias && !file.alias,"模型库不支持快捷方式");
             check(file.length<4000000,"模型模板过大");
             file.encoding="UTF-8";
@@ -72,7 +72,7 @@ var SJBZProof = (function () {
             }
         }
         return {id:id,mode:mode,shared:shared,name:name,clips:clips,count:count,faceCount:mapped?parsed.faceCount:0,boards:boards,keys:keys,labels:labels,regions:regions,
-            bagStart:bagStart,bag:bag,bagRaw:parsed && parsed.bag,bagSuffix:bag?"|bag:"+bag:"",
+            site:parsed && parsed.site,bagStart:bagStart,bag:bag,bagRaw:parsed && parsed.bag,bagSuffix:bag?"|bag:"+bag:"",
             suffix:id==="xiyue"?"":"|"+id+"|"+mode};
     }
     function models(report){
@@ -87,6 +87,7 @@ var SJBZProof = (function () {
                 var row=[id,encodeURIComponent(t.name),t.count,Number(t.shared),t.regions[0].board.join(" × "),t.count?t.regions[2].board.join(" × "):"",t.clips];
                 if(t.faceCount || t.bagRaw)row.push(t.faceCount,t.boards.length);
                 if(t.bagRaw)row.push(t.bagRaw);
+                if(report && t.site) row[10]="site";
                 items.push(row.join("|"));
             } catch(e){
                 if(report) items.push("ERR|"+encodeURIComponent(id.substring(0,6)+"："+e.message));

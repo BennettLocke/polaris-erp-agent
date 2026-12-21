@@ -4,6 +4,12 @@ header,section,footer {padding:10px 14px}
 [hidden] {display:none!important}
 #site-toggle {color:#9de4d2;border-color:#568073}
 #site-toggle[aria-expanded=true] {background:#34574e}
+#connect[data-state="online"] {background:#34574e;color:#bff6e6;border:1px solid #568073}
+#connect[data-state="connecting"] {opacity:1}
+#site-user,#site-password {min-width:0}
+#box {width:100%;text-overflow:ellipsis}
+#dimensions:empty,#swatches:empty {display:none}
+#palette-info:not(:empty) {display:block;margin-top:6px}
 #site {margin-top:9px;padding:10px 0 0;border-top:1px solid #484848}
 #site-auth {display:grid;gap:7px}
 #site input {width:100%;padding:0 8px;user-select:text}
@@ -59,7 +65,7 @@ output {text-align:right;font-variant-numeric:tabular-nums}
 .primary {background:#87dac3;color:#142f29;border:0;font-weight:600}
 .primary:hover {background:#a7e4d4}
 footer button {height:35px}
-body.busy .primary svg {animation:spin 1.3s linear infinite}
+body.busy [data-action=preview] svg {animation:spin 1.3s linear infinite}
 @keyframes spin {to {transform:rotate(360deg)}}
 #publish-pane {display:grid;gap:9px;max-height:calc(100vh - 96px);overflow:auto}
 #publish-pane input {padding:0 6px;min-width:0;user-select:text}

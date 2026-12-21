@@ -1,7 +1,16 @@
-function proofWebsite(cep,choose,lock){
+function proofWebsite(cep,choose,lock,refreshPalette){
   const $=id=>document.getElementById(id);
   const url='http://127.0.0.1:5188/__proof/website';
-  let items=[];
+  const launcher=null;
+  const connect=$('connect');
+  let items=[],working=false;
+  function status(state){
+    connect.dataset.state=state;
+    connect.querySelector('span').textContent=({
+      connecting:'连接中…',online:'已连接',login:'登录网站',offline:'连接网站'
+    })[state];
+    connect.title=state==='online'?'重新连接并刷新网站配色':'连接网站并刷新配色';
+  }
   function info(text,error=false){
     $('site-info').textContent=text;
     $('site-info').className=error?'error':'';
@@ -12,10 +21,35 @@ function proofWebsite(cep,choose,lock){
     $('site-password').value='';
   }
   async function send(body){
-    // A local capability is read through CEP, never a URL or browser storage.
-    const res=await fetch(url,{method:'POST',body:JSON.stringify(body),cache:'no-store',redirect:'error'});
-    if(res.status>=500 || res.status===404) throw Error('请启动新版本地预览服务');
-    return res.json();
+    const controller=new AbortController();
+    const timer=body.action==='ready'?setTimeout(()=>controller.abort(),1800):undefined;
+    try {
+      const res=await fetch(url,{method:'POST',body:JSON.stringify(body),cache:'no-store',
+        redirect:'error',signal:controller.signal});
+      if(res.status>=500 || res.status===404) throw Error('预览服务版本不匹配');
+      return await res.json();
+    }finally{clearTimeout(timer);}
+  }
+  async function bridge(start){
+    let ready;
+    try{ready=await send({action:'ready'});}
+    catch(e){
+      if(!start || !(e instanceof TypeError))throw e;
+      if(!launcher || !window.cep?.process?.createProcess)throw Error('请先启动配套预览服务，再点连接网站');
+      info('正在启动预览服务…');
+      const process=window.cep.process.createProcess(...launcher);
+      if(process.err || process.data<=0)throw Error('无法启动预览服务，请检查插件安装');
+      const deadline=Date.now()+11000;
+      while(!ready&&Date.now()<deadline){
+        await new Promise(resolve=>setTimeout(resolve,300));
+        try{ready=await send({action:'ready'});}catch(error){if(!(error instanceof TypeError||error.name==='AbortError'))throw error;}
+      }
+      if(!ready)throw Error('启动超时，请检查本机 '+new URL(url).port+' 端口后重试');
+    }
+    if(ready?.ready!==true || !!ready.designTest!==(new URL(url).port==='5298'))
+      throw Error('预览服务与当前面板不匹配，未连接');
+    $('show-publish').hidden=!ready.designTest;
+    return ready;
   }
   function render(){
     const text=$('site-query').value.trim().toLowerCase();
@@ -35,54 +69,62 @@ function proofWebsite(cep,choose,lock){
     }
     info(list.children.length?'':text?'没有匹配的盒型':'暂无已启用的打样模型');
   }
-  async function request(body){
+  async function request(body,start=false){
     if(!cep?.getSystemPath || !window.cep?.fs?.readFile) throw Error('请在 Illustrator 面板中使用网站选盒');
-    const ready=await send({action:'ready'});
+    const ready=await bridge(start);
     if(body.action==='capabilities')return ready;
     const root=decodeURI(cep.getSystemPath('userData')).replace(/^file:\/\/\//i,'').replace(/\\/g,'/').replace(/\/$/,'');
     const file=window.cep.fs.readFile(root+'/SJBZ-Proof/website-key.txt');
     if(file.err || !/^[a-f0-9]{64}$/.test(file.data)) throw Error('本地服务未连接，请重试');
     const data=await send({...body,key:file.data});
-    if(data.error)throw Error(data.error);
+    if(data.login)status('login');
+    if(data.error && !(data.login && start))throw Error(data.error);
     return data;
   }
   async function run(action,item){
+    if(working)return;
+    working=true;
     lock(true);
+    status('connecting');
     info(action==='import'?'正在校验模型和画板…':'正在连接北极星…');
     try{
-      if(!cep?.getSystemPath || !window.cep?.fs?.readFile) throw Error('请在 Illustrator 面板中使用网站选盒');
-      await send({action:'ready'});
-      const root=decodeURI(cep.getSystemPath('userData')).replace(/^file:\/\/\//i,'').replace(/\\/g,'/').replace(/\/$/,'');
-      const file=window.cep.fs.readFile(root+'/SJBZ-Proof/website-key.txt');
-      if(file.err || !/^[a-f0-9]{64}$/.test(file.data)) throw Error('本地服务未连接，请重试');
-      const body={action,key:file.data};
+      const body={action};
       if(action==='login'){
         body.username=$('site-user').value.trim();
         body.password=$('site-password').value;
       }
       if(item) Object.assign(body,{assetId:item.assetId,spuId:item.spuId,sha256:item.sha256,revision:item.revision});
       $('site-password').value='';
-      const data=await send(body);
+      const data=await request(body,true);
       if(action==='logout'||data.login){
+        status('login');
         $('site-auth').hidden=false;
         $('site-search').hidden=true;
         items=[]; $('site-list').textContent=''; $('site-query').value='';
-        info('');
+        info(data.error||'',!!data.error);
+        if(action==='list') refreshPalette();
+        return;
       }
-      if(data.error) throw Error(data.error);
       if(data.id){
+        status('online');
         await choose(data);
         expand(false);
       } else if(data.items){
+        status('online');
         $('site-auth').hidden=true;
         $('site-search').hidden=false;
         items=data.items;
         render();
+        refreshPalette();
+      }else{
+        throw Error('网站未返回盒型列表，请重试');
       }
     }catch(error){
-      info(error instanceof TypeError?'请确认本地预览服务已启动':error.message,true);
-    }finally{$('site-password').value='';lock(false);}
+      status('offline');
+      info(error instanceof TypeError?'预览服务未连接，请重试':error.message,true);
+    }finally{$('site-password').value='';working=false;lock(false);}
   }
+  connect.onclick=()=>{expand(true);run('list');};
   $('site-toggle').onclick=()=>{
     expand($('site').hidden);
     if(!$('site').hidden) run('list');
@@ -91,6 +133,8 @@ function proofWebsite(cep,choose,lock){
   $('site-reload').onclick=()=>run('list');
   $('site-logout').onclick=()=>run('logout');
   $('site-login').onclick=()=>run('login');
-  $('site-password').onkeydown=e=>{if(e.key==='Enter') run('login');};
+  $('site-password').onkeydown=e=>{if(e.key==='Enter'&&!$('site-login').disabled) run('login');};
+  request.ensure=()=>bridge(true);
+  request.offline=()=>{if(!working)status('offline');};
   return request;
 }

@@ -58,7 +58,8 @@ function sjParseTemplate(text) {
         }
         regions.push(region);
     }
-    return {mapped:mapped,faceCount:rows.length,name:name,clips:Number(head[2]),shared:head[3]==="1",regions:regions,bag:head[10]};
+    var site=/^[1-9]\d*$/.test(head[6]) && /^(shared|individual|mapped)$/.test(head[8]);
+    return {site:site,mapped:mapped,faceCount:rows.length,name:name,clips:Number(head[2]),shared:head[3]==="1",regions:regions,bag:head[10]};
 }
 
 // Kept ES3-compatible: the CEP panel and the Illustrator host use identical millimetres.

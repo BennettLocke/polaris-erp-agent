@@ -137,7 +137,7 @@ export function bindProofLibrary(icons){
     }catch(error){report(error.message,true);}
     finally{add.disabled=false;}
   };
-  byId('models').onclick=open;
+  // Compatibility for bookmarks to the standalone import tool.
   icons();
   if(params.has('models')) void open();
 }

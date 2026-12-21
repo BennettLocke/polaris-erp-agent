@@ -1,7 +1,7 @@
 import { writeFile,copyFile } from 'node:fs/promises';
-import { FolderOpen, Save, Plus, PanelsTopLeft, Eraser, Waves, Layers, RefreshCw, ExternalLink, Scan } from 'lucide';
+import { Plug, FolderOpen, Save, Plus, PanelsTopLeft, Eraser, Waves, Layers, RefreshCw, ExternalLink, Scan } from 'lucide';
 
-const icons={scan:Scan,'folder-open':FolderOpen,save:Save,plus:Plus,'panels-top-left':PanelsTopLeft,eraser:Eraser,waves:Waves,layers:Layers,'refresh-cw':RefreshCw,'external-link':ExternalLink};
+const icons={plug:Plug,scan:Scan,'folder-open':FolderOpen,save:Save,plus:Plus,'panels-top-left':PanelsTopLeft,eraser:Eraser,waves:Waves,layers:Layers,'refresh-cw':RefreshCw,'external-link':ExternalLink};
 function generate(icons) {
   const ns='http://www.w3.org/2000/svg';
   for(const el of document.querySelectorAll('[data-icon]')) {

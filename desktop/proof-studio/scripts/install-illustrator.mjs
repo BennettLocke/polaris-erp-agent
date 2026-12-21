@@ -15,18 +15,25 @@ if(update && (!process.argv.includes('--upgrade') || lstatSync(folder).isSymboli
 execFileSync(process.execPath,['scripts/proof-regions.mjs','--check']);
 const signer=resolve('.tmp','ZXPSignCmd.exe');
 const dir=mkdtempSync(join(tmpdir(),'sj-proof-'));
-const source=test?mkdtempSync(resolve('.tmp','design-test-')):resolve('illustrator');
+const source=mkdtempSync(resolve('.tmp','proof-panel-'));
+cpSync(resolve('illustrator'),source,{recursive:true});
 if(test){
-  cpSync(resolve('illustrator'),source,{recursive:true});
   for(const name of ['CSXS/manifest.xml','index.html','panel.js','website.js','catalog.js','host.jsx']){
     const path=join(source,name);
     const data=readFileSync(path,'utf8').replaceAll('com.sjbz.proof',bundle).replaceAll('5188','5298')
       .replaceAll('/SJBZ-Proof','/Adobe/SJBZ-Proof-Test').replaceAll('SJBZProof','SJBZTestProof')
-      .replaceAll('肆计包装','肆计打样测试').replaceAll('2.1.0','2.2.0')
+      .replaceAll('肆计包装','肆计打样测试').replaceAll('2.1.1','2.2.1')
       .replaceAll('北极星','测试站').replace('礼盒打样 <small>','打样测试 <small>');
     writeFileSync(path,data);
   }
 }
+// Only the installer supplies executable paths; no document or network input.
+const bridge=join(source,'website.js');
+const launcher=[process.execPath,resolve('scripts/start-proof.mjs'),'--check'];
+if(test) launcher.push('--design-test');
+const code=readFileSync(bridge,'utf8');
+if(!code.includes('const launcher=null;')) throw Error('缺少连接入口');
+writeFileSync(bridge,code.replace('const launcher=null;',()=>'const launcher='+JSON.stringify(launcher)+';'));
 const key=join(dir,'signer.p12');
 const pass=randomBytes(22).toString('hex');
 const out=resolve('.tmp','SJBZ-Proof-'+Date.now()+'.zxp');

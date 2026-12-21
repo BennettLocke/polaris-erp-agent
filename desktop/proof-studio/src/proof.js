@@ -19,11 +19,11 @@ export function initProof(icons) {
   viewer.classList.add('proof');
   viewer.insertAdjacentHTML('afterbegin',`
     <header id="proof-bar">
-      <button id="models" title="本地模型库"><i data-lucide="folders"></i>模型库</button>
+      <span aria-hidden="true"></span>
       <div class="proof-switch"></div>
       <span role="status" id="proof-status">连接中…</span>
     </header>`);
-  bindProofLibrary(icons);
+  if(new URLSearchParams(location.search).has('models')) bindProofLibrary(icons);
   document.querySelector('.view-tools').insertAdjacentHTML('afterbegin',
     '<button id="edit-front" hidden title="设置正面设计区域" aria-label="设置正面设计区域" aria-pressed="false"><i data-lucide="crop"></i></button>'+
     '<button id="proof-outline" disabled title="显示或隐藏设计边界" aria-label="设计边界" aria-pressed="false"><i data-lucide="scan"></i></button>');
@@ -237,7 +237,7 @@ export function connectProof({model,parser,focus,source,faces,bagContext}) {
       }
       status.textContent=value?'设置正面':previousStatus;
       showOutline(value||previousOutline);
-      for(const id of ['proof-outline','rotate','reset','models']) byId(id).disabled=value;
+      for(const id of ['proof-outline','rotate','reset']) byId(id).disabled=value;
       for(const key of sides) byId('proof-'+key).disabled=value;
       select('front');
       if(value){
