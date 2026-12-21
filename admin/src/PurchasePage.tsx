@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { PackagePlus, RefreshCw, Users, ClipboardList, Pause, Play, Check } from "lucide-react";
+import Parallel, { type Pilot } from "./PurchaseParallel";
 import "./purchase.css";
 
 type Room = {
@@ -26,6 +27,7 @@ type Job = {
   reason: string;
 };
 type Data = {
+  parallel: Pilot;
   rooms: Room[];
   vendors: Record<number, string>;
   base: number;
@@ -61,7 +63,7 @@ const states: Record<string, string> = {
   expired: "已过期",
 };
 const stamp = (s: number) => new Date(s * 1000).toLocaleString("zh-CN", { hour12: false });
-const tabs = ["通知记录", "新建通知", "群管理"];
+const tabs = ["通知记录", "新建通知", "群管理", "进货模板", "进货对照", "测试日报", "群权限"];
 async function request<T>(body?: object): Promise<T> {
   const payload = body ? JSON.stringify(body) : undefined;
   if (payload && new TextEncoder().encode(payload).length > 8050) throw Error("选择过多，请精简后重试");
@@ -259,7 +261,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
           <button
             aria-pressed={tab === i}
             key={i}
-            disabled={busy}
+            disabled={busy || (dirty && i !== 6)}
             onClick={() => {
               view(i);
               ask(null);
@@ -381,7 +383,10 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
       )}
       {data && tab === 1 && (
         <article>
-          <h3>核对本次进货需求</h3>
+          <h3>手动按销售单补充测试</h3>
+          <div className="pk-hint">
+            此入口独立于进货流水，沿用款号和数量短格式。查看按厂家模板生成的进货请到「进货对照」。请勿对同一业务重复操作。
+          </div>
           <div className="pk-row">
             <input
               value={number}
@@ -511,10 +516,21 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
           )}
         </article>
       )}
-      {data && tab === 2 && (
+      {data && tab >= 2 && tab <= 5 && (
+        <Parallel
+          key={tab <= 3 ? "editor" : tab}
+          tab={tab}
+          data={data}
+          request={request}
+          refresh={() => load(true)}
+          states={states}
+          toJobs={() => view(0)}
+        />
+      )}
+      {data && tab === 6 && (
         <article>
           <div className="pk-between">
-            <h3>群管理</h3>
+            <h3>群权限与手动单设置</h3>
             <div className="pk-row">
               <button disabled={busy} onClick={() => void run(() => load(true))}>
                 重新载入
@@ -570,7 +586,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
                   </select>
                 </label>
                 <label>
-                  通知模板
+                  手动销售单格式
                   <select value={r.format} onChange={(e) => patch(i, { format: e.target.value })}>
                     <option>简短</option>
                     <option>核对</option>
