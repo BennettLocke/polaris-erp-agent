@@ -40,6 +40,9 @@ function feedbackForTask(task: SalesPrintTask): PrintFeedbackState | null {
       task
     };
   }
+  if (status === "unknown") {
+    return {kind:"timeout", title:"打印结果待核对",message:"回执超时，请检查目标电脑的打印队列和实际出纸，勿重复提交。",task};
+  }
   if (status === "failed") {
     return {
       kind: "failed",
@@ -91,12 +94,12 @@ function useSalesPrintFeedback() {
     setFeedback({
       kind: "timeout",
       title: "本地打印程序暂未接收",
-      message: "任务已创建，但还没有变成已打印。请确认 sjAutoPrint 已启动。",
+      message: initialTask.terminal_name ? initialTask.terminal_name+" 尚未回报，请勿重复提交。" : "任务已创建，但还没有变成已打印。请确认 sjAutoPrint 已启动。",
       task: initialTask
     });
   }, []);
 
-  const printSales = useCallback(async (salesId: number) => {
+  const printSales = useCallback(async (salesId: number, terminal?: number) => {
     if (!salesId) return null;
     const runId = runIdRef.current + 1;
     runIdRef.current = runId;
@@ -107,13 +110,13 @@ function useSalesPrintFeedback() {
       message: "正在创建打印任务，稍后会自动检查本地打印程序是否接收。"
     });
     try {
-      const task = await api.createSalesPrintTask(salesId);
+      const task = await api.createSalesPrintTask(salesId,terminal);
       const taskId = printTaskId(task);
       setFeedback({
         kind: "pending",
         title: "打印任务已提交",
         message: taskId
-          ? "任务已进入队列，等待本地打印程序处理。"
+          ? task.terminal_name ? task.terminal_name + (task.offline ? " 已离线，任务等待上线。" : " · 等待终端接收。") : "任务已进入队列，等待本地打印程序处理。"
           : "任务已提交，但没有返回任务编号，请查看销售单打印状态。",
         task
       });

@@ -91,6 +91,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LabelSettings } from "../price-labels/labels";
+import { TerminalSettings } from "../print-terminals";
 import type {
   AuthUser,
   CustomerItem,
@@ -2741,15 +2742,17 @@ function PrintSections(props: PanelCallbacks) {
   const [opened, setOpened] = useState(false);
   return <>
     <Tabs value={tab} onValueChange={v=>{setTab(v); if(v==="labels")setOpened(true)}}>
-      <TabsList>
+      <TabsList className="pt-tabs">
         <TabsTrigger value="sales">销售单</TabsTrigger>
         <TabsTrigger value="labels">商品价格签</TabsTrigger>
         <TabsTrigger value="history">价签记录</TabsTrigger>
+        <TabsTrigger value="terminals">打印终端</TabsTrigger>
       </TabsList>
     </Tabs>
     <div hidden={tab!=="sales"}><PrintSettingsPanel {...props}/></div>
     {opened&&<div hidden={tab!=="labels"}><LabelSettings/></div>}
     {tab==="history"&&<LabelSettings records/>}
+    {tab==="terminals"&&<TerminalSettings/>}
   </>;
 }
 

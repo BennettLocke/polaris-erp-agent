@@ -21,7 +21,7 @@ export type SalesListToolbarProps = {
 export type SalesListActions = {
   busySalesId: number | null;
   onOpenDetail: (id: number) => void;
-  onPrint: (id: number) => void;
+  onPrint: (id: number, terminal?:number) => void;
   onPreview: (id: number) => void;
   onDelete: (order: SalesCard | SalesDetail) => void;
 };

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { SalesDestination } from "../print-terminals";
 import { Eye, Pencil, Printer, Trash2 } from "lucide-react";
 
 import { api } from "@/api";
@@ -330,12 +331,12 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
     }
   }
 
-  async function printSales(id: number) {
+  async function printSales(id: number,terminal?:number) {
     if (!id) return;
     setError("");
     setNotice("");
     try {
-      await printFeedback.printSales(id);
+      await printFeedback.printSales(id,terminal);
     } catch (err) {
       setError(err instanceof Error ? err.message : "打印任务创建失败");
     }
@@ -542,6 +543,7 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
                           >
                             <Printer />
                           </Button>
+                          <SalesDestination disabled={activeBusySalesId === Number(order.id || 0)} send={terminal=>printSales(order.id,terminal)}/>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -759,7 +761,7 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
           order={detail}
           busySalesId={activeBusySalesId}
           onClose={() => setDetail(null)}
-          onPrint={(id) => void printSales(id)}
+          onPrint={(id,terminal) => void printSales(id,terminal)}
           onPreview={previewSales}
           onUpdatePayment={updateSalesPayment}
           onUpdatePrices={updateSalesPrices}

@@ -147,8 +147,11 @@ def check_lines(body):
 
 
 def check_snapshot(cur, body, counts, lock=False):
+    from .print_terminals import destination
     data = info(station(cur, lock))
-    if not data["online"] or not data["device"] or data["device"] != body.get("device"):
+    target = destination(cur, "label", body.get("terminal_id"), lock)
+    device = target["label"] if target else data["device"]
+    if not device or device != body.get("device") or (not target and not data["online"]):
         raise ValueError("标签打印机未绑定、已离线或已变更，请检查打印中心")
     template = body.get("template")
     if data["revision"] != body.get("revision") or (not body.get("original") and template not in data["templates"]):
@@ -160,7 +163,7 @@ def check_snapshot(cur, body, counts, lock=False):
             raise ValueError("商品资料或价格有变化，请重新核对：" + str(s.get("title", ""))[:80])
         if not s["unit"] or float(s["price"]) <= 0:
             raise ValueError(f'{s["title"]} {s["color"]} 缺少售价或单位')
-    return found
+    return found, target
 
 
 def submit(db, uid, name, body):
@@ -193,7 +196,7 @@ def submit(db, uid, name, body):
             if body.get("original") and (json.loads(old["sku_json"]) != body["items"][0]["sku"] or
                                           json.loads(old["template_json"]) != body.get("template")):
                 raise ValueError("原价签资料不符")
-        found = check_snapshot(cur, body, counts)
+        found, original_target = check_snapshot(cur, body, counts)
     # Render before locking, then compare catalog & template again under the locks.
     if body.get("original"):
         images = {old["sku_id"]: old["image"]}
@@ -204,7 +207,9 @@ def submit(db, uid, name, body):
         station(cur, True)
         if exists(cur, True):
             return {"id": batch}
-        check_snapshot(cur, body, counts, True)
+        _, target = check_snapshot(cur, body, counts, True)
+        if (target or {}).get("id") != (original_target or {}).get("id"):
+            raise ValueError("默认终端已更换，请重新确认")
         purpose = "reprint" if source else "test" if body.get("test") else "batch"
         cur.execute("""INSERT INTO price_label_batch
             (id,operator_id,operator_name,created_at,device,template_json,purpose,request_hash,source_line,reason)
@@ -213,10 +218,15 @@ def submit(db, uid, name, body):
         for sid, count in counts.items():
             cur.execute("""INSERT INTO price_label_line(batch_id,sku_id,sku_json,copies,image)
                         VALUES (%s,%s,%s,%s,%s)""", (batch, sid, dump(found[sid]), count, images[sid]))
+            if target:
+                from .print_terminals import enqueue
+                enqueue(cur, target, "label", uid, label_line=cur.lastrowid)
     return {"id": batch}
 
 
 def expire(cur):
+    from .print_terminals import expire as expire_dispatch
+    expire_dispatch(cur)
     cur.execute("""UPDATE price_label_line SET state='unknown',message='回报超时，请核对实物和打印队列'
                    WHERE state='sending' AND claimed_at<%s""", (int(time.time()) - 180,))
 
@@ -231,6 +241,10 @@ def history(db, batch=None):
         for row in batches:
             row["created_at"] = str(row["created_at"])
             row["template"] = json.loads(row.pop("template_json"))
+            route = one(cur, """SELECT d.terminal_name FROM print_dispatch d JOIN price_label_line l
+                         ON l.id=d.label_line WHERE l.batch_id=%s LIMIT 1""", (row["id"],))
+            if route:
+                row["device"] = route["terminal_name"] + " · " + row["device"]
             cur.execute("""SELECT id,sku_json,copies,state,message FROM price_label_line
                            WHERE batch_id=%s ORDER BY id""", (row["id"],))
             row["lines"] = cur.fetchall()
@@ -245,6 +259,9 @@ def cancel(db, batch, uid, admin):
         record = one(cur, "SELECT operator_id FROM price_label_batch WHERE id=%s FOR UPDATE", (batch,))
         if not record or not (admin or record["operator_id"] == uid):
             raise ValueError("只能取消本人未发送的任务")
+        cur.execute("""UPDATE print_dispatch SET state='cancelled',finished_at=%s,message=%s
+                     WHERE state='pending' AND label_line IN (SELECT id FROM price_label_line WHERE batch_id=%s)""",
+                    (now(),"由用户 "+str(uid)+" 取消",batch))
         cur.execute("""UPDATE price_label_line SET state='cancelled',finished_at=%s
                      WHERE batch_id=%s AND state='pending'""", (now(), batch))
         if cur.rowcount:
@@ -262,7 +279,8 @@ def agent(db, secret, body):
             status = body.get("state")
             if status not in ("sent", "failed", "unknown"):
                 raise ValueError("回报状态无效")
-            line = one(cur, """SELECT state FROM price_label_line WHERE id=%s AND claim_id=%s FOR UPDATE""",
+            line = one(cur, """SELECT state FROM price_label_line WHERE id=%s AND claim_id=%s
+                       AND NOT EXISTS (SELECT 1 FROM print_dispatch d WHERE d.label_line=price_label_line.id) FOR UPDATE""",
                        (body.get("id"), body.get("claim")))
             if not line:
                 raise ValueError("打印回执不匹配")
@@ -279,7 +297,9 @@ def agent(db, secret, body):
             return {}
         task = one(cur, """SELECT l.id,l.image,l.copies,b.template_json FROM price_label_line l
                         JOIN price_label_batch b ON b.id=l.batch_id
-                        WHERE l.state='pending' AND b.device=%s ORDER BY l.id LIMIT 1 FOR UPDATE""", (device,))
+                        WHERE l.state='pending' AND b.device=%s
+                        AND NOT EXISTS (SELECT 1 FROM print_dispatch d WHERE d.label_line=l.id)
+                        ORDER BY l.id LIMIT 1 FOR UPDATE""", (device,))
         if not task:
             return {}
         claim = str(uuid.uuid4())

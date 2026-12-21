@@ -12,7 +12,8 @@ type Template = {
   zeros:boolean; bold:boolean; code:boolean; store:string; note:string; rotate:boolean; order:string[]
 }
 type SKU = {id:number; spu:number; title:string; color:string; colors:string[]; size:string; pack:string; category:string; code:string; spec:string; price:string; unit:string; listed:boolean}
-type Status = {templates:Template[]; revision:number; online:boolean; device:string; paired:boolean; token?:string}
+import type { Directory } from "../print-terminals"
+type Status = {terminals:Directory;templates:Template[]; revision:number; online:boolean; device:string; paired:boolean; token?:string}
 type Catalog = Status & { items:SKU[] }
 type Line = {id:number; sku:SKU; copies:number; state:string; message:string}
 type Batch = {id:string; created_at:string; device:string; operator_name:string; purpose:string; template:Template; lines:Line[]; reason:string}
@@ -152,7 +153,10 @@ function Picker({data,spu,account,setError,retry,busy,setBusy,cancelRetry,done}:
   const visible=[...groups].slice(current*perPage,(current+1)*perPage)
   const invalid=rows.find(i=>!(Number(i.price)>0)||!i.unit||!Number.isInteger(counts[i.id])||counts[i.id]<1||counts[i.id]>99)
   const warning=rows.length!==selected.length?"有商品已停用，请清空后重新选择":invalid?invalid.title+" "+invalid.color+" 的售价、单位或张数无效":total>500?"超过 500 张，请分批打印":""
-  const stationOk=station.online&&station.device&&station.revision===data.revision
+  const [target,chooseTarget]=useState(data.terminals.label_id)
+  const terminal=station.terminals.items.find(t=>t.id===target&&t.paired)
+  const device=terminal?.label||""
+  const stationOk=!!device&&(target!==1||station.online)&&station.revision===data.revision
   useEffect(()=>{
     if(!retry)try{sessionStorage.setItem(cache,JSON.stringify(counts));sessionStorage.setItem(cache+":order",JSON.stringify(order))}catch{}
   },[counts,cache,retry,order])
@@ -186,10 +190,10 @@ function Picker({data,spu,account,setError,retry,busy,setBusy,cancelRetry,done}:
     const selectedRows=test||original?[focus]:rows
     const n=test?1:total
     if(!n||(!test&&warning))return
-    if(!confirm((test?"试打当前价签":retry?"补打商品价签":"提交价签")+" · "+n+" 张\n"+station.device+" · "+template.width+" × "+template.height+" mm"))return
+    if(!confirm((test?"试打当前价签":retry?"补打商品价签":"提交价签")+" · "+n+" 张\n"+(terminal?.label_online?"":"离线，等待上线 · ")+terminal?.name+" · "+device+" · "+template.width+" × "+template.height+" mm"))return
     if(n>100&&!confirm("本批超过 100 张，确认打印 "+n+" 张？"))return
     lock.current=true;setBusy(true);setError("")
-    const body={original,current:original?rows[0]:undefined,items:selectedRows.map(sku=>({sku,count:test?1:counts[sku.id]})),template,revision:data.revision,device:station.device,test,large:n>100,reason,source:retry?.line.id}
+    const body={original,current:original?rows[0]:undefined,items:selectedRows.map(sku=>({sku,count:test?1:counts[sku.id]})),template,revision:data.revision,terminal_id:target,device,test,large:n>100,reason,source:retry?.line.id}
     try{
       const fingerprint=JSON.stringify(body)
       const pending=JSON.parse(sessionStorage.getItem(pendingKey)||"null")
@@ -268,13 +272,20 @@ function Picker({data,spu,account,setError,retry,busy,setBusy,cancelRetry,done}:
           {focus?focus.title+" "+focus.color:"未选择"}
           <Button variant="outline" size="icon-sm" title="下一规格" disabled={focusPos+1>=rows.length} onClick={()=>setActive(rows[focusPos+1].id)}><ChevronRight/></Button>
         </div>
-        <div className="pl-bar"><Printer size={17}/>{!station.paired?"等待打印中心配对":!station.online?"打印中心离线":!station.device?"标签机未绑定或已暂停":station.device}</div>
+        <label>价签打印终端
+          <select value={target} onChange={e=>chooseTarget(Number(e.target.value))}>
+            {!terminal&&<option value={target}>请选择可用终端</option>}
+            {station.terminals.items.filter(t=>t.paired&&(t.label||t.id===target)).map(t=><option key={t.id} value={t.id}>
+              {t.name} · {t.label||"未设置或已暂停"}{t.id===station.terminals.label_id?"（默认）":""}{t.label_online?"":" · 离线"}</option>)}
+          </select>
+        </label>
+        {device&&!terminal?.label_online&&<small>终端离线，任务将等待上线</small>}
         {station.revision!==data.revision&&<p role="alert">模板或配对已变更，请重新打开</p>}
       </aside>
     </fieldset>
     <div className="pl-bottom"><div><strong>{new Set(rows.map(s=>s.spu)).size} 款 · {rows.length} 个规格 · {total} 张</strong>
       {warning&&<div role="alert">{warning}</div>}</div>
-      {!retry&&<Button variant="outline" disabled={!stationOk||busy||!focus||!Number(focus.price)} onClick={()=>void send(true)}>试打一张</Button>}
+      {!retry&&<Button variant="outline" disabled={!stationOk||!terminal?.label_online||busy||!focus||!Number(focus.price)} onClick={()=>void send(true)}>试打一张</Button>}
       <Button disabled={!stationOk||busy||!rows.length||!!warning||!!retry&&!reason.trim()} onClick={()=>void send()}><Printer/>{busy?"提交中…":retry?"确认补打":"确认打印"}</Button>
     </div>
   </>
@@ -337,8 +348,8 @@ function Templates(){
       <aside className="pl-side">
         <select aria-label="预览商品" value={sku?.id??""} onChange={e=>pick(+e.target.value)}>{data.items.map(i=><option key={i.id} value={i.id}>{i.title} {i.color} · {i.code}</option>)}</select>
         <Preview sku={sku} template={t}/>
-        <div className="pl-bar"><Printer size={16}/>{data.online?data.device||"未绑定标签机":data.paired?"打印中心离线":"未配对"}
-          <Button variant="outline" size="sm" onClick={()=>void save(true)}>{data.paired?"重新配对":"生成配对码"}</Button>
+        <div className="pl-bar"><Printer size={16}/>原版打印中心 · {data.online?data.device||"未绑定标签机":data.paired?"打印中心离线":"未配对"}
+          <Button variant="outline" size="sm" onClick={()=>void save(true)}>{data.paired?"重配旧版":"旧版配对"}</Button>
         </div>
         {data.token&&<label>打印中心配对码<input readOnly value={data.token} onFocus={e=>e.target.select()}/></label>}
       </aside>

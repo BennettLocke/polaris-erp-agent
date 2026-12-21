@@ -806,10 +806,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload)
     }),
-  createSalesPrintTask: (id: number) =>
+  createSalesPrintTask: (id: number, terminal_id?: number) =>
     request<SalesPrintTask>(`/api/sales/${id}/print-task`, {
       method: "POST",
-      body: JSON.stringify({})
+      body: JSON.stringify({terminal_id})
     }),
   salesPrintTaskStatus: (id: number) =>
     request<SalesPrintTask>(`/api/sales/print-tasks/${id}`),

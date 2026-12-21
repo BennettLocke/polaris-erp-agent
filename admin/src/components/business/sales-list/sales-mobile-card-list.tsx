@@ -1,3 +1,4 @@
+import { SalesDestination } from "../print-terminals";
 import { Eye, MoreHorizontal, Printer, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +48,7 @@ function SalesMobileCardList({ orders, busySalesId, onOpenDetail, onPrint, onPre
               <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => onPrint(order.id)}>
                 <Printer data-icon="inline-start" /> {busy ? "提交中" : "打印"}
               </Button>
+              <SalesDestination disabled={busy} send={terminal=>onPrint(order.id,terminal)}/>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button type="button" variant="ghost" size="sm">

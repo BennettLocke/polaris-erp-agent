@@ -427,11 +427,13 @@ class SalesService(BusinessService):
         *,
         template_id: int | None = None,
         operator_user_id: Any = None,
+        terminal_id: int | None = None,
     ) -> dict:
         return self.db.create_sales_print_task(
             sales_id=sales_id,
             template_id=template_id,
             operator_user_id=operator_user_id,
+            terminal_id=terminal_id,
         )
 
     def print_task_list(self, *, page: int = 1, page_size: int = 50) -> dict:
@@ -443,7 +445,7 @@ class SalesService(BusinessService):
             SELECT j.*, s.sales_no, s.customer_name_snapshot
             FROM print_job j
             LEFT JOIN sales_order s ON s.id=j.document_id
-            WHERE j.id=%s AND j.document_type='sales_order'
+            WHERE j.id=%s AND j.document_type IN ('sales_order','terminal_sales')
             LIMIT 1
             """,
             (int(task_id),),

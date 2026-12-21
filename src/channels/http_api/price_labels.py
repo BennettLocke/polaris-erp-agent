@@ -28,6 +28,8 @@ def register_price_labels(app):
                 if action in ("catalog", "status"):
                     with db.transaction() as cur:
                         data = labels.info(labels.station(cur))
+                        from src.services.business.print_terminals import listing
+                        data["terminals"] = listing(cur)
                         if action == "catalog":
                             data["items"] = labels.catalog(cur)
                 elif action == "configure":

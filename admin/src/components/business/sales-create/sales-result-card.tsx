@@ -1,3 +1,4 @@
+import { SalesDestination } from "../print-terminals";
 import { Eye, Printer, RotateCcw, UserPlus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,7 @@ import { salesResultId } from "./utils";
 type SalesResultCardProps = {
   result: SalesResultLite;
   loading: SalesLoadingKey;
-  onPrint: () => void;
+  onPrint: (terminal?:number) => void;
   onOpenDetail: () => void;
   onPreview: () => void;
   onContinueSameCustomer: () => void;
@@ -36,9 +37,10 @@ function SalesResultCard({
         <Button variant="outline" size="sm" type="button" onClick={onOpenDetail} disabled={!id || loading === "detail-last"}>
           <Eye data-icon="inline-start" /> 详情
         </Button>
-        <Button variant="outline" size="sm" type="button" onClick={onPrint} disabled={!id || loading === "print-last"}>
+        <Button variant="outline" size="sm" type="button" onClick={() => onPrint()} disabled={!id || loading === "print-last"}>
           <Printer data-icon="inline-start" /> 打印
         </Button>
+        <SalesDestination disabled={!id || loading === "print-last"} send={terminal=>onPrint(terminal)}/>
         <Button variant="outline" size="sm" type="button" onClick={onPreview} disabled={!id}>
           <Eye data-icon="inline-start" /> 预览
         </Button>

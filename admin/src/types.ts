@@ -829,6 +829,8 @@ export type SalesMergeCandidates = {
 };
 
 export type SalesPrintTask = {
+  terminal_name?: string;
+  offline?: boolean;
   id?: number;
   task_id?: number;
   job_no?: string;

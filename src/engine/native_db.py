@@ -7426,7 +7426,9 @@ class NativeDBClient:
 </html>"""
         return html
 
-    def create_sales_print_task(self, sales_id: int, template_id: int | None = None, operator_user_id: Any = None) -> dict:
+    def create_sales_print_task(self, sales_id: int, template_id: int | None = None, operator_user_id: Any = None,
+                                terminal_id: int | None = None) -> dict:
+        from src.services.business.print_terminals import clock, destination, enqueue
         self._ensure_print_tables()
         operator_user_id = self._operator_user_id(operator_user_id)
         template = self._default_sales_print_template()
@@ -7440,15 +7442,23 @@ class NativeDBClient:
         job_no = self._ledger_no("PJ")
         print_url = f"/api/sales/{int(sales_id)}/print-html?auto=1"
         with self.transaction() as cursor:
+            try:
+                target = destination(cursor, "sales", terminal_id)
+            except pymysql.err.ProgrammingError as exc:
+                # Pre-migration installations can only address the original queue.
+                if exc.args[0] != 1146 or terminal_id not in (None, 1) or "print_preferences" not in str(exc):
+                    raise
+                target = None
             cursor.execute(
                 """
                 INSERT INTO print_job
                     (job_no, document_type, document_id, template_id, status, print_url, copies,
                      created_by_user_id, created_at, updated_at)
-                VALUES (%s, 'sales_order', %s, %s, 'pending', %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, 'pending', %s, %s, %s, %s, %s)
                 """,
                 (
                     job_no,
+                    "terminal_sales" if target else "sales_order",
                     int(sales_id),
                     template_id,
                     print_url,
@@ -7459,6 +7469,8 @@ class NativeDBClient:
                 ),
             )
             job_id = cursor.lastrowid
+            if target:
+                enqueue(cursor, target, "sales", operator_user_id, sales_job=job_id)
             cursor.execute("UPDATE sales_order SET print_status='pending', updated_at=%s WHERE id=%s", (now, int(sales_id)))
         return {
             "code": 0,
@@ -7466,6 +7478,8 @@ class NativeDBClient:
                 "id": job_id,
                 "task_id": job_id,
                 "job_no": job_no,
+                "terminal_name": target["name"] if target else "",
+                "offline": bool(target and target["heartbeat"] < clock() - 55),
                 "sales_id": int(sales_id),
                 "print_url": print_url,
                 "copies": int(template.get("copies") or 1),
@@ -7514,7 +7528,7 @@ class NativeDBClient:
         operator_user_id = self._operator_user_id(operator_user_id)
         now = _now()
         with self.transaction() as cursor:
-            cursor.execute("SELECT * FROM print_job WHERE id=%s FOR UPDATE", (int(task_id),))
+            cursor.execute("SELECT * FROM print_job WHERE id=%s AND document_type='sales_order' FOR UPDATE", (int(task_id),))
             job = cursor.fetchone()
             if not job:
                 return {"code": 404, "msg": "打印任务不存在"}

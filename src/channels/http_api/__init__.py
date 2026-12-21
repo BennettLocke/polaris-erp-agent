@@ -899,7 +899,8 @@ def _print_agent_required_response():
 
 
 def _print_job_row(task_id: int) -> dict | None:
-    return get_sales_service().print_task_row(task_id)
+    row = get_sales_service().print_task_row(task_id)
+    return row if row and row.get("document_type") == "sales_order" else None
 
 
 def _like_keyword(keyword: str) -> str:
@@ -3662,6 +3663,7 @@ def sales_print_task_api(sales_id: int):
             sales_id=sales_id,
             template_id=payload.get("template_id"),
             operator_user_id=operator_user_id,
+            terminal_id=payload.get("terminal_id"),
         )
         if isinstance(result, dict):
             if result.get("error"):
@@ -3717,6 +3719,9 @@ def print_agent_sales_task_list_api():
         page = max(1, int(request.args.get("page", 1) or 1))
         page_size = max(1, min(int(request.args.get("page_size", 50) or 50), 200))
         result = get_sales_service().print_task_list(page=page, page_size=page_size)
+        # Original sjAutoPrint installations may not send an explicit token header.
+        from src.services.business.print_terminals import legacy_seen
+        legacy_seen(_native_db())
         data = result.get("data") if isinstance(result, dict) else {}
         rows = data.get("list") if isinstance(data, dict) else []
         for row in rows or []:
@@ -5475,6 +5480,8 @@ register_tea_packing(app)
 
 from .price_labels import register_price_labels
 register_price_labels(app)
+from .print_terminals import register_print_terminals
+register_print_terminals(app)
 
 from .design_cases import register_design_case_routes
 register_design_case_routes(app)

@@ -1,3 +1,4 @@
+import { SalesDestination } from "../print-terminals";
 import { Copy, Eye, MoreHorizontal, Printer, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -72,6 +73,7 @@ function SalesListTable({ orders, busySalesId, onOpenDetail, onPrint, onPreview,
                     <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => onPrint(order.id)}>
                       <Printer data-icon="inline-start" /> {busy ? "提交中" : "打印"}
                     </Button>
+                    <SalesDestination disabled={busy} send={terminal=>onPrint(order.id,terminal)}/>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button type="button" variant="ghost" size="icon-sm" aria-label="更多操作">

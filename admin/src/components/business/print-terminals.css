@@ -1,0 +1,17 @@
+.pt-settings { padding:16px 0; min-width:0; font-size:14px; }
+.pt-settings fieldset { border:0; min-width:0; padding:0; margin:0; }
+.pt-settings h3 { font-size:16px; margin:14px 0; }
+.pt-settings small { display:block; font-size:13px; color:var(--muted-foreground,#667085); margin:4px 0; }
+.pt-settings .pt-online { color:#09745d; }
+.pt-settings strong,.pt-bar,.pt-defaults { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.pt-defaults { align-items:end; margin:8px 0 18px; }
+.pt-defaults label { display:grid; gap:6px; flex:1 1 230px; min-width:0; }
+.pt-settings input,.pt-settings select { font:inherit; background:var(--background,white); color:inherit; height:36px; border:1px solid var(--border,#ddd); padding:0 10px; border-radius:6px; max-width:100%; min-width:0; }
+.pt-settings code {font-size:18px; user-select:all}
+.pt-settings .pt-bar { margin:8px 0; }
+.pt-row {display:grid; grid-template-columns:1fr 1fr 1fr 100px; align-items:center; gap:14px; border-bottom:1px solid var(--border,#ddd); padding:12px 0; overflow-wrap:anywhere}
+.pt-arrow {flex:none; width:26px;}
+.sj-tabs-list.pt-tabs { max-width:100%; flex-wrap:wrap; }
+.pt-tabs .sj-tabs-trigger { white-space:nowrap; }
+.pl-side label:has(select) select { display:block; width:100%; margin-top:6px; }
+@media(max-width:860px){.pt-row{grid-template-columns:1fr 1fr}.pt-defaults label{flex-basis:100%}}

@@ -876,19 +876,19 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
     }
   }
 
-  async function printSalesById(id: number) {
+  async function printSalesById(id: number, terminal?:number) {
     if (!id) return;
     setError("");
     setNotice("");
     try {
-      await printFeedback.printSales(id);
+      await printFeedback.printSales(id,terminal);
     } catch (err) {
       setError(err instanceof Error ? err.message : "打印任务创建失败");
     }
   }
 
-  async function printLastSales() {
-    await printSalesById(salesResultId(lastResult));
+  async function printLastSales(terminal?:number) {
+    await printSalesById(salesResultId(lastResult),terminal);
   }
 
   function previewLastSales() {
@@ -1092,7 +1092,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
         <SalesResultCard
           result={lastResult}
           loading={printFeedback.busySalesId ? "print-last" : loading}
-          onPrint={() => void printLastSales()}
+          onPrint={terminal => void printLastSales(terminal)}
           onOpenDetail={() => void openLastSalesDetail()}
           onPreview={previewLastSales}
           onContinueSameCustomer={continueSameCustomer}
@@ -1121,7 +1121,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
           || Boolean(printFeedback.busySalesId && printFeedback.busySalesId === Number(detailOrder?.id || detailOrder?.sales_id || 0))
         }
         onClose={() => setDetailOrder(null)}
-        onPrint={(id) => void printSalesById(id)}
+        onPrint={(id,terminal) => void printSalesById(id,terminal)}
         onDelete={(order) => void deleteDetailSales(order)}
       />
       <AlertDialog open={active && Boolean(stockShortage)} onOpenChange={(open) => {
@@ -1278,12 +1278,12 @@ function SalesPage({ onCreate }: { onCreate: () => void }) {
     }
   }
 
-  async function handlePrint(id: number) {
+  async function handlePrint(id: number, terminal?:number) {
     if (!id) return;
     setError("");
     setNotice("");
     try {
-      await printFeedback.printSales(id);
+      await printFeedback.printSales(id,terminal);
     } catch (err) {
       setError(err instanceof Error ? err.message : "打印任务创建失败");
     }
@@ -1451,7 +1451,7 @@ function SalesPage({ onCreate }: { onCreate: () => void }) {
             orders={items}
             busySalesId={activeBusySalesId}
             onOpenDetail={(id) => void openDetail(id)}
-            onPrint={(id) => void handlePrint(id)}
+            onPrint={(id,terminal) => void handlePrint(id,terminal)}
             onPreview={handlePreview}
             onDelete={handleDelete}
           />
@@ -1459,7 +1459,7 @@ function SalesPage({ onCreate }: { onCreate: () => void }) {
             orders={items}
             busySalesId={activeBusySalesId}
             onOpenDetail={(id) => void openDetail(id)}
-            onPrint={(id) => void handlePrint(id)}
+            onPrint={(id,terminal) => void handlePrint(id,terminal)}
             onPreview={handlePreview}
             onDelete={handleDelete}
           />

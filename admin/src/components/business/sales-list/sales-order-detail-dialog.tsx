@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SalesDestination } from "../print-terminals";
 import { CircleDollarSign, Eye, Files, Pencil, Printer, Trash2, WalletCards } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -551,6 +552,7 @@ function SalesOrderDetailDialog({
             <Button size="sm" type="button" disabled={!orderId || busy} onClick={() => onPrint(orderId)}>
               <Printer data-icon="inline-start" /> {busy ? "提交中" : "打印"}
             </Button>
+            <SalesDestination disabled={!orderId || busy} send={terminal=>onPrint(orderId,terminal)}/>
             {order ? (
               <Button variant="destructive" size="sm" type="button" disabled={!orderId || busy} onClick={() => onDelete(order)}>
                 <Trash2 data-icon="inline-start" /> 删除

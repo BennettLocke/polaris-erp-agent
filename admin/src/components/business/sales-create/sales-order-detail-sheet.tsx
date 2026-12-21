@@ -1,3 +1,4 @@
+import { SalesDestination } from "../print-terminals";
 import { Printer, Trash2 } from "lucide-react";
 
 import {
@@ -36,7 +37,7 @@ type SalesOrderDetailSheetProps = {
   order: SalesDetail | null;
   busy?: boolean;
   onClose: () => void;
-  onPrint: (id: number) => void;
+  onPrint: (id: number, terminal?:number) => void;
   onDelete?: (order: SalesDetail) => void;
 };
 
@@ -96,6 +97,7 @@ function SalesOrderDetailSheet({ order, busy = false, onClose, onPrint, onDelete
           <Button size="sm" type="button" disabled={!orderId || busy} onClick={() => onPrint(orderId)}>
             <Printer data-icon="inline-start" /> {busy ? "提交中" : "打印"}
           </Button>
+          <SalesDestination disabled={!orderId || busy} send={terminal=>onPrint(orderId,terminal)}/>
           {order && onDelete ? (
             <AlertDialog>
               <AlertDialogTrigger asChild>
