@@ -15,9 +15,10 @@
 <main hidden>
   <section class="tools"><h1>设计单 <span id="count"></span></h1>
     <form id="filter"><label><i data-lucide="search"></i><input type="search" placeholder="搜索客户、单号、设计名或盒型" id="query"></label>
+    <select id="status" aria-label="设计单状态"><option value="all">全部状态</option><option value="published">已发布</option><option value="disabled">已停用</option></select>
     <select id="designer" aria-label="筛选设计师"></select><button title="刷新列表"><i data-lucide="refresh-cw"></i></button></form>
   </section>
-  <div class="table"><table><thead><tr><th>设计稿 / 单号</th><th>客户</th><th>盒型 / 颜色</th><th>设计师</th><th>版本</th><th>更新时间</th><th></th></tr></thead>
+  <div class="table"><table><thead><tr><th>设计稿 / 单号</th><th>客户</th><th>盒型 / 颜色</th><th>设计师</th><th>版本</th><th>状态</th><th>更新时间</th><th></th></tr></thead>
   <tbody></tbody></table></div>
   <p id="empty" hidden>没有匹配的设计单</p>
   <nav><button id="prev" title="上一页"><i data-lucide="chevron-left"></i></button><span id="page"></span><button id="next" title="下一页"><i data-lucide="chevron-right"></i></button></nav>

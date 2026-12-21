@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS design_order (
   owner TEXT NOT NULL,
   current_version TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'published' CHECK(status IN ('published','disabled')),
   FOREIGN KEY(id,current_version) REFERENCES design_version(order_id,id) DEFERRABLE INITIALLY DEFERRED
 );
 CREATE INDEX IF NOT EXISTS design_latest ON design_order(updated_at DESC,id);
@@ -76,5 +77,4 @@ CREATE TABLE IF NOT EXISTS design_share_event (
   actor_digest BLOB, occurred_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS design_share_history ON design_share_event(share_id,occurred_at);
-PRAGMA user_version=2;
 COMMIT;

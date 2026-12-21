@@ -140,6 +140,13 @@ class Archive:
         self.db = self.root / "archive.sqlite3"
         with self.connection() as c:
             c.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf8"))
+        # CREATE TABLE IF NOT EXISTS doesn't add columns to the phase-two archive.
+        with self.connection(True) as c:
+            if not any(row["name"] == "status" for row in c.execute("PRAGMA table_info(design_order)")):
+                c.execute("""ALTER TABLE design_order ADD COLUMN status TEXT NOT NULL
+                             DEFAULT 'published' CHECK(status IN ('published','disabled'))""")
+            if c.execute("PRAGMA user_version").fetchone()[0] < 3:
+                c.execute("PRAGMA user_version=3")
 
     @contextmanager
     def connection(self, write=False):
@@ -260,7 +267,7 @@ class Archive:
             else:
                 oid,seq = opaque(),1
                 number = "DS"+now[:10].replace("-","")+oid[:10].upper()
-                c.execute("INSERT INTO design_order VALUES(?,?,?,?,?,?)",
+                c.execute("INSERT INTO design_order(id,number,customer,owner,current_version,updated_at) VALUES(?,?,?,?,?,?)",
                           (oid,number,text(body["customer"]),actor,vid,now))
             result = dict(orderId=oid,orderNo=number,versionId=vid,versionNo=seq,publishedAt=now)
             manifest.update(versionId=vid, versionNo=seq, publishedAt=now)
@@ -289,7 +296,7 @@ class Archive:
                     internalName=row["internal_name"],title=row["title"],boxLabel=row["box_label"],
                     productCode=row["product_code"],color=row["color_label"],updatedAt=row["updated_at"],
                     versionId=row["current_version"],versionNo=row["seq"],thumbnail="frontFlat",
-                    shareStatus="disabled",actions=["preview","history"])
+                    status=row["status"],shareStatus="disabled",actions=["preview","history"])
 
     def listing(self, body):
         page,size = body.get("page",1),body.get("pageSize",20)
@@ -297,6 +304,9 @@ class Archive:
         require(body.get("status") in (None,"","all","published","disabled"))
         keyword = str(body.get("keyword","")).strip()[:100]
         filters,params = [],[]
+        if body.get("status") in ("published", "disabled"):
+            filters.append("o.status=?")
+            params.append(body["status"])
         if keyword:
             cols = ["number","customer","designer","title","internal_name","product_code","box_label","color_label"]
             filters.append("("+ " OR ".join("instr(lower("+k+"),lower(?))" for k in cols)+")")

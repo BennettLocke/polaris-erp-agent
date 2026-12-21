@@ -35,7 +35,7 @@ aside{padding:20px;overflow:auto}dl{display:grid;grid-template-columns:64px minm
 #versions .active small{color:#d8efe9}
 #restore{margin-top:12px;width:100%}
 @media(max-width:760px){
-main{margin-top:17px}#filter{width:100%;gap:6px}#query{width:100%}select{max-width:112px}#filter label{min-width:0}
+main{margin-top:17px}#filter{width:100%;gap:6px;display:grid;grid-template-columns:1fr 1fr auto}#query{width:100%}#filter select{width:100%}#filter label{min-width:0;grid-column:1/-1}
 td,th{padding:10px;font-size:13px}td:first-child{max-width:215px}td img{width:52px;height:44px}
 .split{display:block;height:auto}.viewer{height:53dvh;padding:8px;gap:6px}.bar{padding:8px 12px}
 .tabs button{padding:0 9px}.bar{position:sticky;top:0;background:#fff;z-index:1}

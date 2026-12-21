@@ -39,7 +39,7 @@ function guard(fn){
 async function list(){
   const token=++rows;
   const designer=$('#designer').value;
-  const result=await api('design/list',{page,pageSize:12,keyword:$('#query').value,designer});
+  const result=await api('design/list',{page,pageSize:12,keyword:$('#query').value,designer,status:$('#status').value});
   if(rows!==token)return;
   login(false);
   $('#designer').replaceChildren(new Option('全部设计师',''),...result.designers.map(v=>new Option(v,v)));
@@ -55,6 +55,7 @@ async function list(){
     node(node(row,'td',o.boxLabel+' · '+o.color),'small',o.productCode);
     node(row,'td',o.designer);
     node(row,'td','V'+o.versionNo);
+    node(row,'td',o.status==='disabled'?'已停用':'已发布');
     node(row,'td',date(o.updatedAt));
     const open=guard(()=>show(o.orderId));
     node(node(row,'td'),'button','查看').onclick=open;
@@ -124,7 +125,7 @@ $('#login').onsubmit=guard(async e=>{
   await api('web-auth/login',{username:$('#username').value,password});await list();
 });
 $('#filter').onsubmit=guard(e=>{e.preventDefault();page=1;return list();});
-$('#designer').onchange=()=>$('#filter').requestSubmit();
+$('#status').onchange=$('#designer').onchange=()=>$('#filter').requestSubmit();
 $('#prev').onclick=guard(()=>{page--;return list();});
 $('#next').onclick=guard(()=>{page++;return list();});
 $('#logout').onclick=guard(async()=>{await api('web-auth/logout');login(true);});

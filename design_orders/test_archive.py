@@ -91,6 +91,44 @@ def test_archive_revalidates_and_freezes(tmp_path):
     assert a.listing({})["total"]==1
 
 
+def test_status_applies_before_paging_and_is_not_share_status(tmp_path):
+    archive, body, png = setup(tmp_path)
+    batch = archive.start("staff", body)
+    archive.upload("staff", batch["batchId"], "frontArt", png)
+    first = archive.publish("staff", "甲", batch)
+    second = archive.publish("staff", "乙", archive.start("staff", dict(body, requestId="two")))
+    assert archive.listing({"status": "disabled"})["total"] == 0
+    with archive.connection(True) as db:
+        db.execute("UPDATE design_order SET status='disabled' WHERE id=?", (second["orderId"],))
+    for status in ("all", None, ""):
+        assert archive.listing(dict(status=status))["total"] == 2
+    published = archive.listing(dict(status="published", pageSize=1))
+    assert published["total"] == 1 and published["items"][0]["orderId"] == first["orderId"]
+    assert published["items"][0]["status"] == "published"
+    assert published["items"][0]["shareStatus"] == "disabled"
+    assert archive.listing(dict(status="published", pageSize=1, page=2))["items"] == []
+    assert archive.listing(dict(status="disabled", designer="甲"))["total"] == 0
+    assert archive.listing(dict(status="disabled", keyword=second["orderNo"]))["total"] == 1
+    assert archive.detail(second)["order"]["status"] == "disabled"
+    with pytest.raises(Rejected):
+        archive.listing(dict(status="deleted"))
+
+
+def test_status_upgrade_preserves_existing_order_and_history(tmp_path):
+    archive, body, png = setup(tmp_path)
+    batch = archive.start("staff", body)
+    archive.upload("staff", batch["batchId"], "frontArt", png)
+    first = archive.publish("staff", "甲", batch)
+    before = archive.detail(first)
+    with archive.connection(True) as db:
+        db.execute("ALTER TABLE design_order DROP COLUMN status")
+        db.execute("PRAGMA user_version=2")
+    for _ in range(2):
+        reopened = Archive(tmp_path)
+        assert reopened.detail(first) == before
+        assert reopened.listing({"status": "published"})["total"] == 1
+
+
 def test_employee_only(tmp_path):
     a,b,png=setup(tmp_path)
     provision(tmp_path,"proof-admin:测试设计师:"+sha(b"test")+":"+sha(b"employee"))
@@ -112,6 +150,11 @@ def test_employee_only(tmp_path):
     headers={"X-SJ-Client":"miniapp","X-SJ-Token":"employee"}
     assert other.get(url,headers=headers).data==png
     assert other.post("/api/mini/design/list",json={},headers=headers).json["data"]["total"]==1
+    for status, total in [("disabled", 0), ("published", 1), ("all", 1)]:
+        data = other.post("/api/mini/design/list", json={"status": status}, headers=headers).json["data"]
+        assert data["total"] == total == len(data["items"])
+        if total:
+            assert data["items"][0]["status"] == "published"
     assert other.post("/api/mini/design/restore",json={},headers=headers).status_code==404
     assert other.post(base+"commit",json=x,headers=headers).status_code==401
     assert other.post("/api/mini/design/share",json={},headers=headers).status_code==404
