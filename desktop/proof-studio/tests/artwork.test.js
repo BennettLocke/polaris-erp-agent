@@ -5,9 +5,25 @@ import {BufferGeometry, BufferAttribute, Group, Mesh, Vector3, PlaneGeometry} fr
 import {createMaterialColors} from '../src/material-colors.js';
 import {findSurfaces, applyPlacement, placement} from '../src/artwork-surface.js';
 import {createPrint, removePrint} from '../src/artwork-paint.js';
-import {proofFaces,proofGeometry} from '../src/proof-material.js';
+import {proofFaces,proofGeometry,isolateInsert} from '../src/proof-material.js';
 import {frontWindow} from '../src/design-region.js';
 import {bagPaper} from '../src/bag-paper.js';
+
+test('Side-insert inspection presents print upright and restores the assembly',()=>{
+  const wrapper=new Group(),root=new Group(),part=new Mesh(),other=new Mesh(),guide=new Mesh(),liner=new Mesh();
+  wrapper.add(root);root.add(part,other,guide);part.add(liner);
+  part.rotation.z=-Math.PI/2;
+  guide.visible=false;
+  const face={part,x:new Vector3(-1,0,0),z:new Vector3(0,1,0)};
+  const restore=isolateInsert(wrapper,face);
+  wrapper.updateMatrixWorld(true);
+  assert.ok(face.z.clone().transformDirection(part.matrixWorld).y>.999);
+  assert.ok(face.x.clone().transformDirection(part.matrixWorld).x<-.999);
+  assert.ok(!other.visible&&part.visible&&liner.visible);
+  restore();
+  assert.ok(other.visible&&!guide.visible&&wrapper.quaternion.w===1);
+  assert.equal(part.rotation.z,-Math.PI/2);
+});
 
 test('Print subdivision keeps normalized GLB vertex tint; generated bag does not borrow vertex data',()=>{
   const part=new Mesh(new PlaneGeometry(.02,.02));

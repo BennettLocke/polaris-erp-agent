@@ -127,15 +127,22 @@ async function side(key){
   view=current;
   $('#controls').hidden=false;$('#toggle').textContent='打开礼盒';
   $('#composition').hidden=!m.carryBag?.enabled;
+  const inserts=$('#inserts');
+  const inner=m.layout.surfaces.filter(s=>/^inner\d+$/.test(s.id));
+  inserts.replaceChildren(new Option('整盒','box'),...inner.map(({id})=>new Option('小盒 '+id.slice(5),id)));
+  inserts.hidden=!inner.length;
   display('box');
 }
 function display(mode){
-  $('#toggle').hidden=mode==='bag';
-  $('#flip').hidden=mode==='both';
+  const insert=mode.startsWith('inner');
+  $('#inserts').value=insert?mode:'box';
+  $('#toggle').hidden=mode==='bag'||insert;
+  $('#flip').hidden=mode==='both'||insert;
   $('#flip').textContent=mode==='bag'?'查看背面':'翻面';
   for(const b of document.querySelectorAll('[data-mode]'))b.classList.toggle('active',b.dataset.mode===mode);
   view.display(mode);
 }
+$('#inserts').onchange=e=>display(e.target.value);
 for(const b of document.querySelectorAll('[data-mode]'))b.onclick=()=>display(b.dataset.mode);
 $('#sheets').onchange=guard(e=>side(e.target.value));
 $('#restore').onclick=guard(async()=>{

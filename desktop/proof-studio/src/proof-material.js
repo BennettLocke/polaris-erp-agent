@@ -92,6 +92,30 @@ export function proofFaces(root,strict=false,issues) {
   return resolveRegions(root,faces,helpers);
 }
 
+// Stand a single insert in reading direction, leaving its animation tracks intact.
+// The scene wrapper is unrotated on entry. Only hide siblings, never the insert liner.
+export function isolateInsert(wrapper,face){
+  const hidden=[];
+  for(let node=face.part;node!==wrapper;node=node.parent){
+    for(const sibling of node.parent.children){
+      if(sibling!==node && sibling.visible)hidden.push(sibling);
+    }
+  }
+  wrapper.updateWorldMatrix(true,true);
+  const normal=face.z.clone().transformDirection(face.part.matrixWorld);
+  const right=face.x.clone().transformDirection(face.part.matrixWorld);
+  const up=new T.Vector3().crossVectors(normal,right);
+  const basis=new T.Matrix4().makeBasis(right,up,normal);
+  const flat=new T.Matrix4().makeBasis(new T.Vector3(-1,0,0),new T.Vector3(0,0,1),new T.Vector3(0,1,0));
+  const original=wrapper.quaternion.clone();
+  wrapper.setRotationFromMatrix(flat.multiply(basis.invert()));
+  for(const node of hidden)node.visible=false;
+  return ()=>{
+    wrapper.quaternion.copy(original);
+    for(const node of hidden)node.visible=true;
+  };
+}
+
 // Project the artboard onto the actual outside skin. The lip, side walls
 // and underside keep the original material in a separate draw group.
 export function proofGeometry(face,others) {

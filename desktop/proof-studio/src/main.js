@@ -22,7 +22,7 @@ import './artwork.css';
 import { connectProof, initProof } from './proof.js';
 import { proofSource, studioModels } from './proof-library.js';
 import { bindFaces } from './mapped-faces.js';
-import { proofFaces } from './proof-material.js';
+import { proofFaces, isolateInsert } from './proof-material.js';
 import { namedRegions } from './design-region.js';
 const proofMode = new URLSearchParams(location.search).get('panel')==='proof';
 let disconnectProof;
@@ -404,9 +404,11 @@ async function loadModel(buffer, filename, version, defaultPose = 'closed', lega
     controls.autoRotate=false;
     cameraRig.setPrinting(true);
     panels.open('');
+    let restoreInsert;
     const bagContext={closed,model,scene,cameraRig,bounds,disposeModel,
       setGround(box){ground.position.y=box.min.y-.025;grid.position.y=ground.position.y+.005;},
       prepare(){
+        restoreInsert?.();restoreInsert=null;
         artView=null;controls.autoRotate=false;profile.motion.spin=false;
         $('rotate').setAttribute('aria-pressed','false');
         updateAnimationControls();
@@ -418,6 +420,7 @@ async function loadModel(buffer, filename, version, defaultPose = 'closed', lega
         cameraRig.setView(profile.view,modelRadius,bounds,null);
       }};
     disconnectProof=connectProof({model,parser:gltf.parser,source:proofModel,faces,bagContext,focus(face,side,keepPose,editing){
+      restoreInsert?.();restoreInsert=null;
       artView=null;
       profile.motion.spin=false;
       controls.autoRotate=false;
@@ -428,6 +431,11 @@ async function loadModel(buffer, filename, version, defaultPose = 'closed', lega
       if(keepPose) boxAnimation?.sample(pose.duration);
       else boxAnimation?.seek(inner?0:pose.duration);
       model.rotation.set(back?Math.PI:0,0,0);
+      if(inner && !mapped){
+        model.updateMatrixWorld(true);
+        const normal=face.z.clone().transformDirection(face.part.matrixWorld);
+        if(normal.y<.99)restoreInsert=isolateInsert(model,face);
+      }
       if(mapped){
         model.updateMatrixWorld(true);
         const normal=face.z.clone().transformDirection(face.part.matrixWorld);

@@ -2,7 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {registerDesignManifest} from '../src/guide-axes.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {proofFaces,proofGeometry,makePlate} from '../src/proof-material.js';
+import {proofFaces,proofGeometry,makePlate,isolateInsert} from '../src/proof-material.js';
 import {proofColors} from '../src/proof-colors.js';
 import {createBoxAnimation} from '../src/box-animation.js';
 import {createRig} from '../src/rig.js';
@@ -127,7 +127,7 @@ export async function mount(stage,m,active){
     controls.enablePan=true;controls.minDistance=.4;controls.maxDistance=65;
     const bounds=new T.Box3().setFromObject(gltf.scene,true);
     model.scale.setScalar(3.4/bounds.getSize(new T.Vector3()).length());
-    let open=false,back=false,last=0,mode='box';
+    let open=false,back=false,last=0,mode='box',restoreInsert;
     function extent(root){
       const box=new T.Box3();
       root.updateWorldMatrix(true,true);
@@ -147,7 +147,7 @@ export async function mount(stage,m,active){
       const box=extent(gltf.scene);
       if(bag){
         const group=bag.group;
-        group.visible=mode!=='box';
+        group.visible=mode==='bag'||mode==='both';
         group.rotation.y=mode==='both'?Math.PI/10:0;
         group.position.set(0,0,0);
         if(mode==='both'){
@@ -159,8 +159,8 @@ export async function mount(stage,m,active){
       }
       box.getCenter(pivot.position).negate();
       controls.target.set(0,0,0);
-      const pitch=T.MathUtils.degToRad(mode==='bag'?10:mode==='both'?22:settings.view.pitch);
-      const yaw=T.MathUtils.degToRad(mode==='bag'?(back?-15:165):mode==='both'?161:settings.view.front+settings.view.yaw);
+      const pitch=T.MathUtils.degToRad(restoreInsert?78:mode==='bag'?10:mode==='both'?22:settings.view.pitch);
+      const yaw=T.MathUtils.degToRad(restoreInsert?180:mode==='bag'?(back?-15:165):mode==='both'?161:settings.view.front+settings.view.yaw);
       camera.position.setFromSphericalCoords(1,Math.PI/2-pitch,yaw);
       camera.lookAt(0,0,0);
       const q=camera.quaternion.clone().invert(),angle=Math.tan(T.MathUtils.degToRad(camera.fov/2));
@@ -182,7 +182,16 @@ export async function mount(stage,m,active){
     }
     controls.addEventListener('change',draw);
     observer=new ResizeObserver(fit);observer.observe(stage);fit();
-    return {dispose,reset:fit,display(next){mode=next;back=false;model.rotation.x=0;fit();},
+    return {dispose,reset:fit,display(next){
+        restoreInsert?.();restoreInsert=null;
+        mode=next;back=false;model.rotation.set(0,0,0);
+        if(next.startsWith('inner')){
+          cancelAnimationFrame(frame);
+          if(animation)animation.seek(open?0:animation.getState().duration);
+          restoreInsert=isolateInsert(model,faces[next]);
+        }
+        fit();
+      },
       flip(){back=!back;model.rotation.x=back&&mode==='box'?Math.PI:0;fit();return back;},
       toggle(){
         if(!animation)return false;
