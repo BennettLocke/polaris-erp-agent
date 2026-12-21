@@ -1238,12 +1238,8 @@ button {
 .brand-mark {
   width: 40px;
   height: 40px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  color: #ffffff;
-  background: #18181b;
-  font-weight: 800;
+  flex-shrink: 0;
+  background: url("./polaris.svg?no-inline") center / 120% no-repeat;
 }
 
 .login-panel h1,
@@ -5609,9 +5605,12 @@ nav button:hover {
 .sidebar-user-button .user-avatar {
   width: 32px;
   height: 32px;
+  flex: 0 0 auto;
+}
+
+.sidebar-user-button .user-avatar {
   border-radius: 8px;
   display: grid;
-  flex: 0 0 auto;
   place-items: center;
   color: var(--sj-button-primary-foreground);
   background: var(--sj-button-primary);

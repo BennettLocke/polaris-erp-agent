@@ -45,11 +45,11 @@ function AppSidebar<Route extends string>({
       <SidebarHeader>
         <SidebarMenu className="sidebar-workspace-menu">
           <SidebarMenuItem>
-            <SidebarMenuButton className="sidebar-workspace-button" title="肆计包装">
-              <div className="brand-mark">北</div>
+            <SidebarMenuButton className="sidebar-workspace-button" title="北极星系统 · 肆计包装">
+              <div className="brand-mark" aria-hidden="true" />
               <div className="brand-copy">
-                <strong>肆计包装</strong>
-                <span>北极星后台</span>
+                <strong>北极星系统</strong>
+                <span>肆计包装</span>
               </div>
               <ChevronsUpDown />
             </SidebarMenuButton>

@@ -208,9 +208,9 @@ function LoginView({ onLogin }: { onLogin: (user: AuthUser) => void }) {
   return (
     <main className="login-shell">
       <section className="login-panel">
-        <div className="brand-mark">北</div>
-        <h1>北极星后台</h1>
-        <p>使用北极星账号登录新的 React 后台。</p>
+        <div className="brand-mark" aria-hidden="true" />
+        <h1>北极星系统</h1>
+        <p>肆计包装</p>
         <form onSubmit={submit} className="login-form">
           <label>
             账号
@@ -1681,7 +1681,7 @@ function AppContent() {
   }
 
   if (loading) {
-    return <div className="loading-screen">北极星后台加载中</div>;
+    return <div className="loading-screen">北极星系统加载中</div>;
   }
 
   if (needsLogin || !user) {
