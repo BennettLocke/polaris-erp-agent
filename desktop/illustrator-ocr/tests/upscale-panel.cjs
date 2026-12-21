@@ -29,8 +29,9 @@ const assert=require('node:assert/strict');
         const fs={
           statSync:()=>({size:125}),
           readFileSync(){
-            if(fixture && !window.alpha) return bytes(fixture);
-            const c=document.createElement('canvas');c.width=400;c.height=300;
+            if(fixture && !window.alpha && !window.dimensions) return bytes(fixture);
+            const c=document.createElement('canvas');
+            [c.width,c.height]=window.dimensions || [400,300];
             const ctx=c.getContext('2d');
             ctx.fillStyle='#fb6868';ctx.fillRect(10,10,360,270);
             ctx.fillStyle='white';ctx.font='50px sans-serif';ctx.fillText('测试',100,128);
@@ -67,7 +68,27 @@ const assert=require('node:assert/strict');
       const snap=async id=>{if(process.env.OCR_SHOTS)await p.screenshot({path:join(process.env.OCR_SHOTS,'hd-'+width+'-'+id+'.png')});};
       const status=async t=>p.locator('#status').filter({hasText:t}).waitFor();
       await click('hdMode');await click('scan');await status('尚未上传');
+      const scale=n=>p.locator('[data-factor="'+n+'"]');
+      assert.equal(await scale(6).getAttribute('aria-pressed'),'true');
+      assert.equal(await scale(8).isEnabled(),true);
+      if (process.argv[2]) {
+        assert.match(await scale(6).textContent(),/4800×4800/);
+        assert.match(await scale(8).textContent(),/6400×6400/);
+        assert.match(await scale('custom').textContent(),/10\.24/);
+      }
       await snap('before');
+      await scale('custom').click();
+      const field=p.locator('#hdFactor');
+      await field.fill(await field.getAttribute('max'));
+      assert.equal(await p.locator('#hdRun').isEnabled(),true);
+      for (const bad of ['','0','1','2.001','2e0','30.01','-1',String(Number(await field.getAttribute('max'))+0.01)]) {
+        await field.fill(bad);
+        assert.equal(await p.locator('#hdRun').isDisabled(),true,bad);
+      }
+      await field.fill('3.25');
+      if (process.argv[2]) assert.match(await p.locator('#hdEstimate').innerText(),/2600×2600/);
+      await snap('custom');
+      await field.fill('2');
       await click('hdRun');await p.fill('#name','tester');await p.fill('#password','private');
       await click('accept');await status('登录成功');
       assert.equal(await p.evaluate(()=>posts.length),0);
@@ -77,6 +98,9 @@ const assert=require('node:assert/strict');
       const head=await p.evaluate(()=>posts[0]);
       assert.equal(head['X-SJ-Multiple'],'2');assert.equal(head['X-SJ-Upscale'],'confirm');
       assert.equal(head.Cookie,'s=example');
+      assert.equal(await field.isDisabled(),true);
+      await scale('custom').click();await click('cancel');
+      assert.equal(await p.locator('#hdApply').isVisible(),true);
       await snap('after');
       assert.ok(await p.evaluate(()=>document.body.scrollWidth<=innerWidth && document.querySelector('main').scrollWidth<=innerWidth));
       await p.locator('#hdSplit').fill('73');
@@ -104,20 +128,40 @@ const assert=require('node:assert/strict');
       assert.equal(await p.evaluate(()=>posts.length),1);
       await p.evaluate(()=>{window.alpha=true;window.wrong=true;});
       await click('scan');await status('尚未上传');
-      await p.locator('[data-factor="4"]').click();await click('hdRun');await status('尺寸不符');
+      await click('hdRun');await status('尺寸不符');
+      assert.equal(await p.evaluate(()=>posts.at(-1)['X-SJ-Multiple']),'6');
       assert.equal(await p.locator('#hdApply').isVisible(),false);
       await p.evaluate(()=>{window.wrong=false;});
+      await scale(8).click();
       await click('hdRun');await status('放大完成');
-      assert.equal(await p.evaluate(()=>posts.at(-1)['X-SJ-Multiple']),'4');
+      assert.equal(await p.evaluate(()=>posts.at(-1)['X-SJ-Multiple']),'8');
       assert.deepEqual(await p.evaluate(()=>{
         const im=document.querySelector('#hdAfter'),c=document.createElement('canvas');
         c.width=im.naturalWidth;c.height=im.naturalHeight;
         const ctx=c.getContext('2d');ctx.drawImage(im,0,0);
         return [c.width,c.height,ctx.getImageData(0,0,1,1).data[3],ctx.getImageData(100,100,1,1).data[3]];
-      }),[1600,1200,0,255]);
+      }),[3200,2400,0,255]);
       await click('hdKeep');await click('hdApply');await click('cancel');
       await click('hdApply');await click('accept');await status('未保留');
       assert.equal(await p.evaluate(()=>operations.at(-1)[2]),'replace');
+      for (const [w,h,max,initial] of [[2048,2048,'4','4'],[100,2160,'2.84','2']]) {
+        await p.evaluate(d=>{window.dimensions=d;},[w,h]);
+        await click('scan');await status('尚未上传');
+        assert.ok(await scale(6).isDisabled() && await scale(8).isDisabled());
+        assert.equal(await field.getAttribute('max'),max);
+        assert.equal(await field.inputValue(),initial);
+        await field.fill(String(Number(max)+0.01));
+        assert.ok(await p.locator('#hdRun').isDisabled());
+      }
+      await p.evaluate(()=>{window.dimensions=[361,301];});
+      await click('scan');await status('尚未上传');
+      await scale('custom').click();await field.fill('2.5');
+      await click('hdRun');await status('放大完成');
+      assert.equal(await p.evaluate(()=>posts.at(-1)['X-SJ-Multiple']),'2.5');
+      await scale('custom').click();await click('accept');
+      assert.equal(await field.isEnabled(),true);
+      assert.equal(await p.locator('#hdApply').isVisible(),false);
+      assert.equal(await p.evaluate(()=>posts.length),4);
       await click('textMode');await p.locator('#empty').waitFor();
       assert.deepEqual(errors,[]);
       console.log('OK',width);await p.close();

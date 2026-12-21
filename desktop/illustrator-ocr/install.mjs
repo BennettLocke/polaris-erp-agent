@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const source = fileURLToPath(new URL('./panel', import.meta.url));
 const bundle = 'com.sjbz.ocr';
-const filename = 'SJBZ-OCR-1.2.0.zxp';
+const filename = 'SJBZ-OCR-1.3.0.zxp';
 const out = join(homedir(), 'Downloads', filename);
 const signer = process.env.ZXPSIGNCMD || join(homedir(), 'Downloads', 'glb-preview', '.tmp', 'ZXPSignCmd.exe');
 function sign(...args) {

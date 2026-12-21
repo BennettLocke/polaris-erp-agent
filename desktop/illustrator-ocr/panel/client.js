@@ -30,7 +30,7 @@
             const chunks=[];
             res.on('data', chunk=>{
               size+=chunk.length;
-              if (size>96*1024*1024) return req.destroy(new Error('response size'));
+              if (size>272*1024*1024) return req.destroy(new Error('response size'));
               chunks.push(chunk);
             });
             res.on('end', ()=>{
@@ -86,7 +86,8 @@
       },
       enlarge(bytes, multiple) {
         if (!active()) throw Error('请先登录北极星');
-        if (![2,4].includes(multiple)) throw Error('请选择放大倍率');
+        if (!Number.isFinite(multiple) || multiple<=1 || multiple>30 || Number(multiple.toFixed(2))!==multiple)
+          throw Error('请输入有效倍率，最多两位小数');
         return request('design/upscale','POST',bytes,true,multiple);
       },
       recognize(bytes) {

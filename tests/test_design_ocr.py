@@ -204,10 +204,10 @@ def fake_result(monkeypatch, blob):
     return get
 
 
-@pytest.mark.parametrize("factor", [2, 4])
+@pytest.mark.parametrize("factor", [2, 4, 6, 8, 3.25])
 def test_upscale_download(bridge, monkeypatch, factor):
     c, post, put = bridge
-    result = png(360 * factor, 300 * factor)
+    result = png(round(360 * factor), round(300 * factor))
     post.side_effect = [reply(SLOT), reply({"image_url": CDN})]
     get = fake_result(monkeypatch, result)
     response = upscale(c, str(factor))
@@ -225,12 +225,73 @@ def test_upscale_download(bridge, monkeypatch, factor):
     assert put.call_count == 1
 
 
+@pytest.mark.parametrize(
+    "shape,code",
+    [((902, 753), 200), ((903, 752), 200), ((904, 753), 502), ((902, 751), 502)],
+)
+def test_fractional_pixel_rounding(bridge, monkeypatch, shape, code):
+    c, post, _ = bridge
+    post.side_effect = [reply(SLOT), reply({"image_url": CDN})]
+    fake_result(monkeypatch, png(*shape))
+    assert upscale(c, "2.50", png(361, 301)).status_code == code
+    assert post.call_args.kwargs["json"]["multiple"] == 2.5
+
+
+@pytest.mark.parametrize(
+    "factor", ["", "0", "1", "-2", "NaN", "inf", "02", "2e0", "2.001", "30.01", "31"]
+)
+def test_invalid_factors_never_upload(bridge, factor):
+    c, post, put = bridge
+    assert upscale(c, factor).status_code == 400
+    post.assert_not_called()
+    put.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "w,h,limit,mode",
+    [
+        (800, 800, 10.24, "professional"),
+        (1024, 1024, 8, "professional"),
+        (2048, 256, 5, "professional"),
+        (256, 256, 30, "professional"),
+        (360, 200, 8, "standard"),
+        (100, 2160, 2.84, "standard"),
+    ],
+)
+def test_maximum_upscale(w, h, limit, mode):
+    assert scale.options(w, h, limit)["tool_version"] == mode
+    with pytest.raises(ValueError):
+        scale.options(w, h, round(limit + 0.01, 2))
+
+
+def test_upscale_large_result_cleanup(bridge, monkeypatch):
+    c, post, _ = bridge
+    post.side_effect = [reply(SLOT), reply({"image_url": CDN})]
+    spool = scale.SpooledTemporaryFile
+    files = []
+
+    def track(**kwargs):
+        files.append(spool(**kwargs))
+        return files[-1]
+
+    monkeypatch.setattr(scale, "SpooledTemporaryFile", track)
+    output = io.BytesIO()
+    Image.new("RGB", (2160, 1800)).save(output, "PNG", compress_level=0)
+    result = output.getvalue()
+    assert len(result) > 8 * 1024 * 1024
+    fake_result(monkeypatch, result)
+    with upscale(c, "6") as response:
+        assert response.status_code == 200 and response.data == result
+    assert len(files) == 1 and files[0].closed
+
+
 def test_upscale_input_checks(bridge, monkeypatch):
     c, post, _ = bridge
     assert scale.options(200, 360, 4)["tool_version"] == "standard"
-    assert upscale(c, "3").status_code == 400
+    assert scale.options(800, 800, 3)["multiple"] == 3
     assert upscale(c, "2", png(15, 300)).status_code == 400
-    assert upscale(c, "4", png(1300, 1300)).status_code == 400
+    assert upscale(c, "8", png(1300, 1300)).status_code == 400
+    assert upscale(c, "6", png(1500, 1500)).status_code == 400
     assert upscale(c, "4", png(2000, 80)).status_code == 400
     assert upscale(c, "2", b"broken").status_code == 400
     assert (

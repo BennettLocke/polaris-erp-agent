@@ -46,14 +46,14 @@ def register_design_ocr(app):
         user_id = int(user.get("native_user_id") or user["id"])
         try:
             if upscale:
-                factor = request.headers.get("X-SJ-Multiple")
-                if factor not in ("2", "4"):
-                    return reply(400, "请选择 2 倍或 4 倍")
+                factor = design_upscale.parse_multiple(
+                    request.headers.get("X-SJ-Multiple")
+                )
                 image = design_upscale.enlarge(
                     get_native_db_client(),
                     request.get_data(cache=False),
                     user_id,
-                    int(factor),
+                    factor,
                 )
                 response = send_file(
                     image, mimetype="image/png", conditional=False, etag=False

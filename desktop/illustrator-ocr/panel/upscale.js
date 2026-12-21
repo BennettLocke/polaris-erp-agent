@@ -4,15 +4,30 @@
     const fs=node.require('fs'), Buffer=node.require('buffer').Buffer;
     const before=$('hdBefore'), after=$('hdAfter'), view=$('hdView'), picture=$('hdPicture');
     const notice='仅确认后上传预览中的图片至火山引擎 MediaKit，按实际用量计费。';
-    let source=null, result=null, multiple=2, zoom=1;
+    const input=$('hdFactor');
+    let source=null, result=null, mode='6', zoom=1;
     const size=(w,h)=>w+' × '+h;
-    function choice(n) {
-      if (!source) return '';
-      const {w,h}=source, long=Math.max(w,h), short=Math.min(w,h);
-      if (w*h*n*n>24000000) return '';
-      if (short>=256 && long<=2048) return '专业版 · 保真优先';
-      if (short>=16 && short<=1440 && long<=2160 && long*n<=6144) return '标准版';
-      return '';
+    function limits(w,h) {
+      const long=Math.max(w,h), short=Math.min(w,h);
+      const pro=short>=256 && long<=2048;
+      if (!pro && (short<16 || short>1440 || long>2160))
+        throw Error('当前图片尺寸不支持放大，请选用长边不超过 2048 px 的图片');
+      // Match the API's worst-case rounding on both edges, in hundredths of a step.
+      let low=100, high=Math.min(pro?3000:800,Math.floor((pro?10240:6144)*100/long));
+      while (low<high) {
+        const mid=Math.ceil((low+high)/2);
+        if (Math.ceil(w*mid/100)*Math.ceil(h*mid/100)<=8192*8192) low=mid;
+        else high=mid-1;
+      }
+      return {max:low/100,tool:pro?'专业版 · 保真优先':'标准版'};
+    }
+    function factor() {
+      const raw=mode==='custom'?input.value:mode;
+      return /^[1-9][0-9]?(?:\.[0-9]{1,2})?$/.test(raw)?Number(raw):0;
+    }
+    function estimate(n) {
+      const k=Math.round(n*100);
+      return Math.round(source.w*k/100)+'×'+Math.round(source.h*k/100);
     }
     function render(active,busy) {
       $('hd').hidden=!active;
@@ -26,16 +41,23 @@
       $('hdPreview').hidden=!ready;
       $('hdSize').textContent=ready?size(source.w,source.h)+' px':'';
       after.hidden=$('hdCompare').hidden=$('hdDivider').hidden=!result;
-      $('hdTool').textContent=choice(multiple);
+      $('hdTool').textContent=ready?source.tool:'';
+      const multiple=factor(), valid=ready && multiple>1 && multiple<=source.max;
       for (const b of $('hdScale').children) {
-        const n=Number(b.dataset.factor);
-        b.setAttribute('aria-pressed',String(n===multiple));
-        b.disabled=busy || !ready || !choice(n) || (!!result && n===multiple);
-        b.querySelector('span').textContent=ready?(choice(n)?size(n*source.w,n*source.h)+' px':'尺寸超限'):'';
+        const key=b.dataset.factor, n=Number(key), custom=key==='custom';
+        b.setAttribute('aria-pressed',String(key===mode));
+        b.disabled=busy || !ready || (!custom && (n>source.max || (!!result && key===mode)));
+        b.querySelector('span').textContent=!ready?'':custom?'最高 '+source.max+' 倍':
+          n<=source.max?estimate(n):'尺寸超限';
       }
+      $('hdCustom').hidden=!ready || mode!=='custom';
+      input.disabled=busy || !!result;
+      input.setAttribute('aria-invalid',String(!valid));
+      $('hdEstimate').textContent=!ready?'':valid?'预计 '+estimate(multiple)+' px':
+        multiple>source.max?'最高 '+source.max+' 倍':'大于 1，最多两位小数';
       $('hdNotice').textContent=result?'请核对文字、边缘和颜色。结果以 RGB 位图嵌入，不改动链接源文件。':notice;
       $('hdKeep').disabled=busy;
-      $('hdRun').disabled=busy || !ready || !choice(multiple);
+      $('hdRun').disabled=busy || !valid || !!result;
       $('hdApply').disabled=busy || !result;
     }
     function drop(img) {
@@ -45,7 +67,7 @@
     function clear() {
       source=result=null;
       drop(before);drop(after);
-      zoom=1;multiple=2;
+      zoom=1;mode='6';input.value='2';
       $('hdKeep').checked=true;
       $('hdSplit').value=50;
       picture.style.setProperty('--split','50%');
@@ -81,14 +103,20 @@
     }
     picture.onpointerdown=e=>{if(result){picture.setPointerCapture(e.pointerId);drag(e);}};
     picture.onpointermove=e=>{if (picture.hasPointerCapture(e.pointerId)) drag(e);};
-    function setFactor(n) {
+    function setFactor(key) {
       if (result) {drop(after);result=null;split(50);}
-      multiple=n;
+      mode=key;
       render(true,false);
-      status('预计输出 '+size(source.w*n,source.h*n)+' px，尚未上传');
+      if (mode==='custom') {input.focus();input.select();}
+      status('本地预览，尚未上传');
     }
+    input.oninput=()=>{
+      if (input.disabled || mode!=='custom') return;
+      render(true,false);
+      status('本地预览，尚未上传');
+    };
     for (const b of $('hdScale').children) b.onclick=()=>{
-      const n=Number(b.dataset.factor);
+      const n=b.dataset.factor;
       if (!source) return;
       if (!result) return setFactor(n);
       open('更改放大倍率？','更改倍率','当前高清结果将被清除。重新生成将另行计费。',()=>{close();setFactor(n);});
@@ -96,7 +124,7 @@
 
     async function decode(img,data) {
       drop(img);
-      img.src=URL.createObjectURL(new Blob([new Uint8Array(data)]));
+      img.src=URL.createObjectURL(new Blob([new Uint8Array(data.buffer,data.byteOffset,data.byteLength)]));
       try { await img.decode(); }
       catch (_) { drop(img); throw Error('无法解码图片，请检查文件或更换图片'); }
     }
@@ -123,9 +151,12 @@
         await decode(before,data);
         const w=before.naturalWidth,h=before.naturalHeight;
         if (Math.min(w,h)<16 || Math.max(w,h)>2160) throw Error('图片短边至少 16 px，长边最多 2160 px');
-        source={id,w,h,path:decodeURIComponent(out),linked:kind==='linked'};
-        if (!choice(2)) throw Error('当前图片尺寸不支持放大，请选用长边不超过 2048 px 的图片');
-        if (!choice(multiple)) multiple=2;
+        source={id,w,h,path:decodeURIComponent(out),linked:kind==='linked',...limits(w,h)};
+        input.max=String(source.max);
+        if (source.max<6) {
+          mode='custom';
+          input.value=source.max>=4?'4':'2';
+        }
         const canvas=canvasFor(before), ctx=canvas.getContext('2d');
         const pixels=ctx.getImageData(0,0,w,h).data;
         source.alpha=false;
@@ -143,7 +174,8 @@
       } catch(e) {clear();throw e;}
     }
     $('hdRun').onclick=()=>{
-      if (!source || result) return;
+      const multiple=factor();
+      if (!source || result || multiple<=1 || multiple>source.max) return;
       if (!client.active()) return login();
       task(async()=>{
         await host('verify',source.id);
@@ -151,7 +183,8 @@
         try {
           const data=await client.enlarge(source.png,multiple);
           await decode(after,data);
-          if(after.naturalWidth!==source.w*multiple || after.naturalHeight!==source.h*multiple)
+          const k=Math.round(multiple*100);
+          if(Math.abs(after.naturalWidth*100-source.w*k)>=100 || Math.abs(after.naturalHeight*100-source.h*k)>=100)
             throw Error('返回的图片尺寸不符，未替换原图');
           if (source.alpha) {
             const c=canvasFor(after),ctx=c.getContext('2d');

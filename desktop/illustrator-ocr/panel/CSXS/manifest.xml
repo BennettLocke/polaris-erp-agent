@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.sjbz.ocr" ExtensionBundleVersion="1.2.0" ExtensionBundleName="肆计设计助手">
-  <ExtensionList><Extension Id="com.sjbz.ocr.panel" Version="1.2.0"/></ExtensionList>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.sjbz.ocr" ExtensionBundleVersion="1.3.0" ExtensionBundleName="肆计设计助手">
+  <ExtensionList><Extension Id="com.sjbz.ocr.panel" Version="1.3.0"/></ExtensionList>
   <ExecutionEnvironment>
     <HostList><Host Name="ILST" Version="[30.0,30.99]"/></HostList>
     <LocaleList><Locale Code="All"/></LocaleList>

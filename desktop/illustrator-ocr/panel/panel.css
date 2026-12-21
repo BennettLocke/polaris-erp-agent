@@ -96,9 +96,15 @@ nav button[aria-pressed=true]{background:#313134;color:#fff;border-bottom-color:
 #hdCompare{font-size:12px;gap:10px;padding:10px 0 2px}
 #hdSplit{flex:1;accent-color:var(--accent);cursor:ew-resize;padding:0}
 #hdZoom,#hdTool{margin-left:auto;color:var(--muted);font-size:12px}
-#hdScale{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#hdScale{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
 #hdScale button{flex-direction:column;gap:1px;padding:6px 2px;font-weight:600}
-#hdScale span{font:12px/1.4 "Microsoft YaHei UI",sans-serif;color:var(--muted)}
+#hdScale span{font:12px/1.4 "Microsoft YaHei UI",sans-serif;color:var(--muted);font-variant-numeric:tabular-nums}
+#hdCustom{margin-top:8px}
+#hdFactor{width:76px;font-variant-numeric:tabular-nums}
+#hdEstimate{margin-left:auto;color:var(--muted);font-size:12px}
+#hdFactor[aria-invalid=true]{border-color:#ffca80}
+#hdFactor[aria-invalid=true]+#hdEstimate{color:#ffca80}
+@media(max-width:309px){#hdScale span,#hdEstimate{font-size:11px}}
 #hdScale button[aria-pressed=true]{background:#354953;border-color:#6db6ef;color:#d8f1ff;opacity:1}
 #hdKeepRow{padding:1px 0 7px}
 @media(max-height:610px){
