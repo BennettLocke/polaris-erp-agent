@@ -1,8 +1,10 @@
-import {scanModel,sceneTools,type SceneTools} from "./workbench-scene";
+import {registerDesignManifest} from "./proof-geometry/guide-axes.js";
+import {scanFile,scanModel,sceneTools,type SceneTools} from "./workbench-scene";
 import {bagPreview} from "./carry-bag/preview";
 import { useEffect, useId, useRef, useState, type ReactNode, type ComponentProps } from "react";
 import { AlertCircle, Loader2, Package, PackageOpen, RefreshCw, RotateCcw } from "lucide-react";
 
+import {publishPreview} from "./model-analysis";
 import { useGlobalRender, type Profile } from "./global-render-controls";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -147,16 +149,21 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         });
         return { name: "SJ_product_model_resources" };
       });
-      const gltf = await loader.parseAsync(buffer, "");
+      const scan=file && toolsRef.current && !toolsRef.current.layout && file.size<=20*1024*1024
+        ? scanFile(file,abort.signal):undefined;
+      const gltf = registerDesignManifest(await loader.parseAsync(buffer, ""));
       resources.track(gltf.scenes);
       if (cancelled) { resources.dispose(); return; }
       if (resourceFailed) throw new Error("模型内嵌资源读取失败，请重新导出 GLB 文件。");
       const modelColors = colorHelpers.createModelColorController(gltf.scene, gltf.parser.associations, gltf.parser.json);
       const animation = helpers.createBoxAnimation(gltf.scene, gltf.animations);
       disposers.push(() => animation?.dispose());
-      const result=toolsRef.current?scanModel(gltf.scene,animation,toolsRef.current.layout):undefined;
+      const geometry=await scan;
+      if(cancelled)return;
+      const result=toolsRef.current?scanModel(gltf.scene,animation,toolsRef.current.layout,geometry):undefined;
       if(result)toolsRef.current?.inspect(result.scan);
       const bounds = helpers.animationEnvelope(gltf.scene, gltf.animations, animation);
+      if(digest)disposers.push(publishPreview(digest,gltf,bounds));
       const size = bounds.getSize(new THREE.Vector3());
       const largest = Math.max(size.x, size.y, size.z);
       if (bounds.isEmpty() || ![...bounds.min.toArray(), ...bounds.max.toArray(), largest].every(Number.isFinite) || largest <= 0) {
@@ -380,7 +387,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
 
     void start().catch((reason: unknown) => { if (!cancelled) fail(reason); });
     return () => { cancelled = true; abort.abort(); disposeViewer(); };
-  }, [model.url, attempt]);
+  }, [file??model.url, attempt]);
 
   const toggleLabel = animationState?.nextAction === "close" ? "合上礼盒" : "打开礼盒";
   const poseLabel = animationState ? ({ open: "已打开", closed: "已合上", opening: "正在打开", closing: "正在合上", paused: "已暂停" }[animationState.pose]) : "";

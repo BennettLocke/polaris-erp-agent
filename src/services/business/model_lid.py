@@ -34,7 +34,7 @@ def locate(body):
 避开铰链、边线、文字、烫金、内衬、茶袋、盒侧和背景。以图片左上角为原点，分别按整图宽高归一到0到1000。
 颜色优先看该图单款标注并与实际外观核对。多色拼图、局部特写、无完整盒盖、颜色不明确都返回other。
 颜色列表：""" + json.dumps(names, ensure_ascii=False)
-    result = ask(buffer.getvalue(), prompt)
+    result = ask(buffer.getvalue(), prompt, locate_only=True)
     xy = result.get("center")
     if (result.get("state") not in ("open", "closed") or result.get("color") not in names
             or not isinstance(xy, list) or len(xy) != 2

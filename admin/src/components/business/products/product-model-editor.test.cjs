@@ -95,12 +95,21 @@ test('finishing an upload preserves the latest SKU draft rather than the upload-
     ...editor(), file: undefined, disabled: false, uploadLock: { current: false }, active: { current: true },
     MAX_MODEL_BYTES: 50 * 1024 * 1024, config: config(), colors: [{ key: '10', name: 'Old' }, { key: 'new_1', name: 'Deleted' }],
     latestDraft: { current: { config: current, colors: [{ key: '10', name: 'Renamed' }] } },
+    preflight:{current:null}, AbortController, analyzer:()=>undefined, setPreview(){},
+    openLocal(){}, task:{current:null}, setPending(){},setDraft(){},setStatus(){},
+    chooseMaterials:()=>[],preview:null,local:null,setUploadError(){},
     onBusyChange() {}, setUploading() {}, setProgress() {}, setError() {}, onUploaded() {}, onChange() {},
     onConfigChange: (value) => { emitted = value; }, api: { uploadProductModel: async () => ({ id: 22 }) },
   });
   await upload({ name: 'replacement.glb', size: 1024 });
   assert.deepEqual(plain(emitted.sku_colors), { '10': '#12' });
   assert.deepEqual(plain(emitted.material_indices), []);
+});
+
+test('regions, gold, linings and stitches are excluded from the Yanwei finish',()=>{
+  const {chooseMaterials}=functions("product-model-material-selection.ts",["chooseMaterials"]);
+  const names=["盒身 · 内盒包纸","盒盖 · 哑光布纹","侧面 · 三角凹凸压纹","黑卡 · 哑光内衬","内托 · 香槟金卡","小盒内衬 · 柔金卡","标志 · 亮金烫箔","烫印底 · 铜金","小盒面纸 · 布纹外套","盒盖设计区域","侧面缝线"];
+  assert.deepEqual(plain(chooseMaterials(names.map((name,index)=>({name,index})))),[0,1,2,8]);
 });
 
 test('HEX validation accepts only complete six-digit colors, with no color guessing', () => {

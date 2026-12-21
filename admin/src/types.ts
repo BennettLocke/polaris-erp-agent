@@ -673,6 +673,7 @@ export type ModelSample = {
   value: string;
   material: number;
   lighting: string;
+  state?: "matched" | "review" | "limit" | "confirmed" | "manual";
 };
 export type ModelSamples = Record<string, Partial<Record<LidPose, ModelSample>>>;
 

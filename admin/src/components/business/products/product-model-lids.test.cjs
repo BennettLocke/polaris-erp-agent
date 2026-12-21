@@ -24,20 +24,31 @@ test("automatic calibration skips open shots even when they are the only orange 
   const data=new Uint8ClampedArray(bitmap.width*bitmap.height*4);
   for(let i=0;i<data.length;i+=4)data.set([253,96,30,255],i);
   const context={drawImage(){},getImageData(){return {...bitmap,data}}};
+  let requests=0;
   const {readLids}=load("product-model-lids",{
+    crypto:require("node:crypto").webcrypto,TextEncoder,
     location:{href:"https://test.invalid/"},URL,AbortSignal,
     fetch:async src=>({ok:true,blob:async()=>src.pathname}),
     createImageBitmap:async name=>({...bitmap,name}),
     document:{createElement:()=>{let path;return {
       getContext:()=>({...context,drawImage:im=>{path=im.name;}}),toDataURL:()=>"data:,"+path
     };}},
-    request:async(_,options)=>({state:JSON.parse(options.body).jpeg==="/closed"?"closed":"open",color:"橙色",center:[500,500]})
+    request:async(_,options)=>{
+      requests++;
+      const path=JSON.parse(options.body).jpeg;
+      return {state:path==="/open"?"open":"closed",color:"橙色",center:path==="/edge"?[951,500]:[500,500]};
+    }
   });
   const run=details=>readLids([orange],details,new AbortController().signal,()=>{});
   assert.equal((await run(["/open"])).size,0);
   const sample=(await run(["/open","/closed"])).get("o");
   assert.equal(sample.image,photoId("/closed"));
   assert.equal(sample.target,"#FD601E");
+  await run(["/closed"]);
+  assert.equal(requests,2);
+  assert.equal((await run(["/edge"])).size,0);
+  await readLids([orange],["/closed"],new AbortController().signal,()=>{},[orange,yellow]);
+  assert.equal(requests,4);
 });
 
 test("the thumbnail follows the actual saved image, not SKU order or a fallback photo",()=>{

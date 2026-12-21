@@ -51,17 +51,28 @@ export function sampleLid({data,width:w,height:h}:ImageData, lid:Pick<Lid,"cente
     center,radius:radiusPerMille};
 }
 
-export async function photo(url:string, signal:AbortSignal, needJpeg=false) {
+type Processor = NonNullable<ReturnType<typeof import("./model-analysis").analyzer>>;
+export async function photo(url:string, signal:AbortSignal, needJpeg=false, worker?:Processor, name?:string) {
   const source=new URL(url,location.href);
-  if (source.origin==="https://img.513sjbz.com" && !source.search) source.searchParams.set("sj-palette","1");
+  const cdn=source.origin==="https://img.513sjbz.com" && !source.search;
+  if(cdn)source.search="?x-oss-process=image/resize,m_lfit,w_960,h_960/quality,q_98";
   let r:Response;
-  try { r=await fetch(source,{signal,credentials:"same-origin",redirect:"error"}); }
+  try {
+    r=await fetch(source,{signal,credentials:"same-origin",redirect:"error"});
+    if(!r.ok)throw Error("读取图片失败");
+  }
   catch {
     signal.throwIfAborted();
+    if(cdn)source.search="?sj-palette=1";
     r=await fetch(source,{signal,credentials:"same-origin",redirect:"error"});
   }
   if(!r.ok)throw Error("读取图片失败");
   const blob=await r.blob();
+  if(worker){
+    const decoded=await worker.photo(blob,name);
+    signal.throwIfAborted();
+    if(decoded)return {...decoded,blob};
+  }
   const im=await createImageBitmap(blob);
   try {
     const canvas=document.createElement("canvas");
@@ -69,7 +80,7 @@ export async function photo(url:string, signal:AbortSignal, needJpeg=false) {
     const w=canvas.width=Math.round(im.width*factor), h=canvas.height=Math.round(im.height*factor);
     const ctx=canvas.getContext("2d")!;
     ctx.drawImage(im,0,0,w,h);
-    return {data:ctx.getImageData(0,0,w,h),blob,jpeg:needJpeg?canvas.toDataURL("image/jpeg",.88).split(",")[1]:undefined};
+    return {tone:undefined,data:ctx.getImageData(0,0,w,h),blob,jpeg:needJpeg?canvas.toDataURL("image/jpeg",.88).split(",")[1]:undefined};
   } finally { im.close(); }
 }
 
@@ -104,7 +115,33 @@ function layout({data,width,height}:ImageData) {
   return result;
 }
 
-export async function readLids(rows:Row[],details:string[],signal:AbortSignal,progress:(s:string)=>void,palette=rows) {
+// Cache coordinates only. Image content and the complete palette must both match.
+const locations=new Map<string,{lid:Lid;expires:number}>();
+async function locate(colors:string[],jpeg:string,signal:AbortSignal) {
+  const key=typeof crypto!=="undefined" && crypto.subtle
+    ? JSON.stringify([colors,Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(jpeg))))])
+    : "";
+  const cached=locations.get(key);
+  if(cached && cached.expires>Date.now())return cached.lid;
+  for(let retry=0;;retry++){
+    try{
+      const lid=await request<Lid|{state:"other"}>("/api/product/models/lid",{
+        method:"POST",signal,body:JSON.stringify({colors,jpeg})});
+      if(key && lid.state!=="other"){
+        if(locations.size>=128)locations.delete(locations.keys().next().value!);
+        locations.set(key,{lid,expires:Date.now()+1800000});
+      }
+      return lid;
+    }catch(e){
+      if((e as {status?:number}).status!==429 || retry>=3)throw e;
+      await new Promise(resolve=>setTimeout(resolve,600*2**retry));
+      signal.throwIfAborted();
+    }
+  }
+}
+
+export async function readLids(rows:Row[],details:string[],signal:AbortSignal,progress:(s:string)=>void,palette=rows,
+  create?:typeof import("./model-analysis").analyzer, found?:(row:Row,sample:Sample)=>void) {
   const result=new Map<string,Sample>();
   const unique=palette.filter(r=>r.name && r.name!=="默认颜色" && palette.filter(s=>s.name===r.name).length===1);
   const colors=unique.map(r=>r.name);
@@ -112,47 +149,58 @@ export async function readLids(rows:Row[],details:string[],signal:AbortSignal,pr
   const total=queue.length;
   const guides:Guide[]=[];
   const refs=unique.filter(row=>row.image&&!palette.some(r=>r.key!==row.key&&r.image===row.image));
-  async function guideWorker(){
+  async function guideWorker(worker?:Processor){
     while(refs.length && !signal.aborted){
       const row=refs.shift()!;
       try {
-        const {data}=await photo(row.image!,AbortSignal.any([signal,AbortSignal.timeout(12000)]));
-        const sampled=extract(data,row.name);
+        const {data,tone}=await photo(row.image!,AbortSignal.any([signal,AbortSignal.timeout(12000)]),false,worker,row.name);
+        const sampled=tone??extract(data,row.name);
         if(!sampled.uncertain && plausibleTone(sampled.main,row.name))guides.push({row,tone:sampled.main});
       } catch { signal.throwIfAborted(); }
     }
   }
   if(!total)throw Error("缺少商品详情实拍图");
   progress("核对商品颜色");
-  await Promise.all([guideWorker(),guideWorker()]);
+  async function processQueue(fn:(worker?:Processor)=>Promise<void>){
+    const processor=create?.(signal);
+    try {await fn(processor);} finally {processor?.close();}
+  }
+  const guidesReady=Promise.all([processQueue(guideWorker),processQueue(guideWorker)]);
   type Shot={sample:Sample;row:Row;outline:number[]};
   const shots:Shot[]=[];
   const missed:string[]=[];
   let done=0;
-  async function worker(){
+  async function worker(processor?:Processor){
     while(queue.length && colors.length && !signal.aborted){
+      if(rows.every(r=>shots.some(s=>s.row.key===r.key && s.sample.quality>.7 &&
+        s.sample.center.every(v=>Math.abs(v-500)<100))))break;
       const url=queue.shift()!;
       try {
-        const timed=AbortSignal.any([signal,AbortSignal.timeout(30000)]);
-        const {data,jpeg}=await photo(url,timed,true);
-        const lid=await request<Lid|{state:"other"}>("/api/product/models/lid",{
-          method:"POST",signal:timed,body:JSON.stringify({colors,jpeg})});
-        if (lid.state==="other") {missed.push(url);continue;}
+        const timed=AbortSignal.any([signal,AbortSignal.timeout(50000)]);
+        const {data,jpeg}=await photo(url,timed,true,processor);
+        const lid=await locate(colors,jpeg!,timed);
+        if (lid.state==="other" || lid.center.some(v=>v<radiusPerMille || v>1000-radiusPerMille)) {missed.push(url);continue;}
         if (lid.state!=="closed") continue;
         const sample=sampleLid(data,lid,photoId(url));
         if(!sample)continue;
+        await guidesReady;
         const row=identify(sample.target,unique.find(r=>r.name===lid.color),guides);
-        if(row)shots.push({row,sample,outline:layout(data)});
+        if(row){
+          if(rows.some(r=>r.key===row.key) && !shots.some(s=>s.row.key===row.key))found?.(row,sample);
+          shots.push({row,sample,outline:layout(data)});
+        }
       } catch { signal.throwIfAborted(); }
       finally { if(!signal.aborted)progress("定位实拍盒盖 "+(++done)+" / "+total); }
     }
   }
   progress("定位实拍盒盖 0 / "+total);
-  await Promise.all([worker(),worker()]);
+  await Promise.all([guidesReady,...Array.from({length:Math.min(total,3)},()=>processQueue(worker))]);
   function put({row,sample}:Omit<Shot,"outline">){
     if(!result.has(row.key))result.set(row.key,sample);
   }
-  shots.sort((a,b)=>b.sample.quality-a.sample.quality || a.sample.image.localeCompare(b.sample.image)).forEach(put);
+  // Prefer the main centered product shot over the top lid of a stacked group.
+  const score=({quality,center:[x,y]}:Sample)=>quality/(1+Math.hypot(x-500,y-500)/300);
+  shots.sort((a,b)=>score(b.sample)-score(a.sample) || a.sample.image.localeCompare(b.sample.image)).forEach(put);
   // A missed label needs two independently located closed lids with the same composition.
   for(const url of missed) {
     if(shots.length<2 || !guides.length || rows.every(r=>result.has(r.key))) break;

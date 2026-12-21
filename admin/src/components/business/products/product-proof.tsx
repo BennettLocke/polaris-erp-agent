@@ -19,14 +19,14 @@ const tabs=[["模型",Box],["配色",Palette],["区域",ScanLine],["打样",Laye
 const patterns=[["off","原模型"],["solid","满版"],["checker","棋盘格"],["grid","毫米网格"],["edge","描边"],["text","文字"]] as const;
 type Props={
   model:ProductModelAsset;config:ProductModelConfig;activeColor?:string;comparison:Comparison;children:ReactNode;
-  settings:Settings;colorDirty:boolean;busy:boolean;invalid:boolean;title?:string;file?:File;progress?:ReactNode;
+  uploading:boolean;calibrating:boolean;settings:Settings;colorDirty:boolean;busy:boolean;invalid:boolean;title?:string;file?:File;progress?:ReactNode;
   onOpenChange:(open:boolean)=>void;onSave:(settings:Settings|undefined,now:boolean)=>Promise<void>;
   onPersist?:(patch:Changes,colors:boolean)=>Promise<void>;
   onColor:(key:string)=>void;onPick:(i:number)=>void;
 };
 type Draft={faces:Face[];links:string[];cuts:Cut[];mode:Settings["mode"];visible:boolean;enabled:boolean;bag:BagSettings};
 const actions=["保存展示设置","保存配色","保存设计区域","保存打样设置","","","保存提袋设置"];
-export default function Workbench({settings,model,config,activeColor,comparison,children,progress,title,file,colorDirty,busy,invalid,onOpenChange,onSave,onPersist,onColor,onPick}:Props){
+export default function Workbench({uploading,calibrating,settings,model,config,activeColor,comparison,children,progress,title,file,colorDirty,busy,invalid,onOpenChange,onSave,onPersist,onColor,onPick}:Props){
   // Keep the original scan mounted, even when a save returns a new template.
   const [s]=useState(settings);
   const [saved,setSaved]=useState<Draft>();
@@ -47,7 +47,7 @@ export default function Workbench({settings,model,config,activeColor,comparison,
     faces:scan?.faces??[],
     links:(scan?.faces??[]).map((f,i)=>s.layout?.placements.find(p=>p.face===f.key)?.sheet??(s.mode==="shared"&&compatible&&i>=2?"inner1":f.key)),
     cuts:(scan?.faces??[]).map((f,i)=>s.layout?.surfaces.find(r=>r.id===f.key)?.cut??defaultCut(f,i?undefined:s.margins)),
-    mode:!scan?.faces.length||s.mode==="mapped"?"mapped":compatible?s.mode:"individual",visible:s.visible!==false,enabled:s.enabled
+    mode:!scan?.faces.length||scan.error||s.mode==="mapped"?"mapped":compatible?s.mode:"individual",visible:s.visible!==false,enabled:s.enabled
   }),[s,scan,compatible]);
   const draft=edit??initial,cut=draft.cuts[index];
   const bag=useMemo(()=>({...draft.bag,view:bagView}),[draft.bag,bagView]);
@@ -65,6 +65,7 @@ export default function Workbench({settings,model,config,activeColor,comparison,
   const firstBag=tab===6&&!settings.bag&&!!scan?.box;
   const firstArea=tab===2&&!settings.layout&&faces.length>0;
   const previewLocked=busy||pending;
+  const saveLocked=previewLocked||uploading||calibrating;
   const check=useMemo(()=>{
     if(!face||!cut)return {};
     try{return {mask:clip(face,cut)};}catch(e){return {issue:(e as Error).message};}
@@ -136,11 +137,14 @@ export default function Workbench({settings,model,config,activeColor,comparison,
     }catch(e){fail((e as Error).message);}
   }
   async function save(scope:"all"|"section"|"stage"){
-    if(saving.current||busy)return;
+    if(saving.current||saveLocked)return;
     fail("");notify("");saving.current=true;setPending(true);
     try{
       const all=scope!=="section";
       const include=(i:number)=>all||tab===i;
+      if(scan?.error && (scan.faces.length||s.layout) &&
+        (include(2)&&(layoutChanged||firstArea)||include(3)&&(mappingChanged||draft.enabled&&!base.enabled)))
+        throw Error("请先修复未通过的设计面，已保存的画板不会被覆盖");
       const colors=include(1)&&colorDirty;
       if(colors&&invalid)throw Error("请检查配色参数");
       const patch:Changes={},next={...base};
@@ -175,7 +179,7 @@ export default function Workbench({settings,model,config,activeColor,comparison,
       }
     }catch(e){fail((e as Error).message);}finally{saving.current=false;setPending(false);}
   }
-  function close(){if(!busy&&!saving.current&&(!dirty||window.confirm("放弃工作台内尚未保存的修改？")))onOpenChange(false);}
+  function close(){if(!busy&&!uploading&&!saving.current&&(!dirty||window.confirm("放弃工作台内尚未保存的修改？")))onOpenChange(false);}
   const rows=faces.map((f,i)=><button type="button" key={f.key} aria-pressed={index===i}
     onClick={()=>{select(i);setView({...view,zoom:1,dx:0,dy:0});}}>
     {f.label}<small>{f.board.join(" × ")}</small></button>);
@@ -192,17 +196,17 @@ export default function Workbench({settings,model,config,activeColor,comparison,
         <small role="status" className="wb-status" data-staged={!onPersist} data-dirty={dirty}>{pending?"保存中…":!onPersist?"待绑定":dirty?"有未保存修改":notice||"已保存"}</small>
         <Button type="button" variant="ghost" size="icon-sm" title="撤销工作台修改" disabled={!history.past.length||previewLocked} onClick={()=>travel(true)}><Undo2/></Button>
         <Button type="button" variant="ghost" size="icon-sm" title="重做" disabled={!history.future.length||previewLocked} onClick={()=>travel(false)}><Redo2/></Button>
-        {!onPersist&&<Button type="button" variant="outline" size="sm" disabled={previewLocked||invalid} onClick={()=>void save("stage")}>暂存返回</Button>}
-        <Button type="button" size="sm" disabled={previewLocked||!!onPersist&&!dirty&&!firstBag&&!firstArea} onClick={()=>void save("all")}><Save/>{onPersist?"全部保存":"保存商品并绑定"}</Button>
+        {!onPersist&&<Button type="button" variant="outline" size="sm" disabled={saveLocked||invalid} onClick={()=>void save("stage")}>暂存返回</Button>}
+        <Button type="button" size="sm" disabled={saveLocked||!!onPersist&&!dirty&&!firstBag&&!firstArea} onClick={()=>void save("all")}><Save/>{onPersist?"全部保存":"保存商品并绑定"}</Button>
       </header>
       <div className="wb-layout" inert={pending}>
         <nav>{tabs.map(([label,Icon],i)=><button type="button" key={label} data-dirty={changes[i]} disabled={previewLocked} aria-pressed={tab===i} onClick={()=>{go(i);add("");fail("");}}><Icon/>{label}</button>)}</nav>
         <ModelViewport model={model} config={config} file={file} digest={model.sha256} activeColor={activeColor}
-          comparison={comparison} compare={tab===1} globalEdit={tab===5}
+          comparison={{...comparison,visible:tab===1}} compare={tab===1} globalEdit={tab===5}
           tools={{inspect,calibrating:tab===1,layout:s.layout,choose:tab===3&&adding&&!busy?choose:undefined,occupied:faces.map(f=>f.sourceKey),open:face?.pose==="open",
             bag:tab===6?bag:undefined,onCoverColor:setCover,
             focus:tab===2?face?.sourceKey:undefined,viewport:view,key:face?.sourceKey,mask,pattern:tab===4?pattern:"off",
-            pick:tab!==1||busy?undefined:(i,n)=>{show("材质 #"+i+" · "+n+" 个部件共用");onPick(i);}}}
+            pick:tab!==1||busy||calibrating?undefined:(i,n)=>{show("材质 #"+i+" · "+n+" 个部件共用");onPick(i);}}}
           overlay={tab===2&&face&&cut&&<Boundary face={face} cut={cut} change={change} mask={mask} view={view} setView={setView}/>}
           extra={<div className="wb-chips">{comparison.colors.map(c=>config.sku_colors[c.key]&&<button type="button" aria-label={c.name} title={c.name} key={c.key}
             disabled={busy} aria-pressed={comparison.selectedKey===c.key} onClick={()=>onColor(c.key)} style={{backgroundColor:config.sku_colors[c.key]}}/>)}</div>}/>
@@ -214,7 +218,7 @@ export default function Workbench({settings,model,config,activeColor,comparison,
           <div className="wb-actions">
             <div className="wb-row">
               <h3>{["模型信息","材质与配色","设计区域","Illustrator 打样","贴合检查","全局灯光","提袋设计"][tab]}</h3>
-              {onPersist&&actions[tab]&&<Button type="button" size="sm" disabled={previewLocked||(!typing&&!changes[tab]&&!firstBag&&!firstArea)}
+              {onPersist&&actions[tab]&&<Button type="button" size="sm" disabled={saveLocked||(!typing&&!changes[tab]&&!firstBag&&!firstArea)}
                 onClick={()=>void save("section")}><Save/>{actions[tab]}</Button>}
             </div>
             {!onPersist&&<small>新模型须先随商品保存，绑定后可分项保存。</small>}
@@ -224,6 +228,7 @@ export default function Workbench({settings,model,config,activeColor,comparison,
           </div>
           {tab===6&&<BagPanel scan={scan} cover={cover} value={bag} change={setBag}/>}
           {progress}
+          {(uploading||calibrating)&&<small role="status">{scan?"设计面 "+scan.faces.length+" · "+(scan.box?"提袋就绪":"请核对尺寸"):"正在识别设计区域"} · 配色 {Object.keys(config.sku_colors).length} / {comparison.colors.length}</small>}
           {tab===0&&<>
             <strong>{model.file_name}</strong>
             <span>{(model.byte_size/1048576).toFixed(2)} MB · {model.materials.length} 个材质 · {model.animation_count} 段动画</span>
@@ -237,7 +242,7 @@ export default function Workbench({settings,model,config,activeColor,comparison,
             <Button variant="outline" onClick={()=>go(face?2:3)}><ScanLine/>{face?"编辑设计区域":"选择设计面"}</Button>
           </>}
           {tab===1&&<>{pick&&<strong role="status">{pick}</strong>}{children}</>}
-          {tab!==1&&tab!==5&&tab!==6&&!faces.length&&scan?.error&&<div className="form-error">{scan.error}。可在打样中手动选面。</div>}
+          {tab!==1&&tab!==5&&tab!==6&&scan?.error&&<div className="form-error">{scan.error}。{scan.faces.length||s.layout?"请修复后再保存整套画板。":"可在打样中手动选面。"}</div>}
           {tab===2&&!face&&<Button onClick={()=>go(3)}><Plus/>添加设计面</Button>}
           {(tab===2||tab===4)&&face&&<>
             <div className="wb-faces">{rows}</div>

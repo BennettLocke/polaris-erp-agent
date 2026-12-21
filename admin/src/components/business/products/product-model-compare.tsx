@@ -12,7 +12,7 @@ import "./product-model-compare.css";
 type Values = Record<string,string>;
 export type Comparison = {
   colors: Row[]; selectedKey?: string; initial: Values; disabled: boolean;
-  channel:string; initialSamples?:ModelSamples;
+  visible?:boolean; focus?:number; channel:string; initialSamples?:ModelSamples;
   model:ProductModelAsset; detailImages:string[]; initialMaps?:Record<string,Values>;
   applySamples: (v:Values, previousDefault?:string|null, maps?:Record<string,Values>, samples?:ModelSamples) => void;
   setMatching: (v:boolean) => void;
@@ -29,7 +29,12 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
   const [revision,refresh]=useState(0);
   const [undo,setUndo] = useState<{values:Values;maps:Record<string,Values>;samples:ModelSamples;defaultKey?:string|null}>();
   const abort=useRef<AbortController|null>(null);
-  const [review,setReview] = useState<string[]>([]);
+  useEffect(()=>{
+    if(comparison?.visible&&ready){
+      setCompare(true);
+      if(comparison.focus)changePose?.("closed");
+    }
+  },[comparison?.focus,comparison?.visible,ready]);
   const [confirm,setConfirm] = useState(false);
   const epoch = useRef(0);
   const rows = comparison?.colors ?? [];
@@ -42,7 +47,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
 
   useEffect(()=>{setConfirm(false);setMessage("");},[current?.key,pose]);
   useEffect(()=>{
-    setProcessing(false); setMatching?.(false); setMessage(""); setConfirm(false); setReview([]);setUndo(undefined);
+    setProcessing(false); setMatching?.(false); setMessage(""); setConfirm(false); setUndo(undefined);
     return ()=>{epoch.current++; abort.current?.abort();};
   },[indices,profile,ready,setMatching]);
 
@@ -69,7 +74,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
   async function run(scope:"current"|"empty"|"all", picked?:Sample) {
     if (locked || !config) return;
     const list = scope==="current" ? [selected] : rows.filter(r=>scope==="all" || !values[r.key]);
-    setConfirm(false);setReview([]);
+    setConfirm(false);
     if (!list.length) {setMessage("所有颜色已设置"); return;}
     const token = ++epoch.current;
     setProcessing(true); tools.setMatching(true);
@@ -93,7 +98,6 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
         if(separate)map[sample.material]=sample.value;
         else delete map[sample.material];
         commit({[key]:separate?values[key]:sample.value},{[key]:map},{[key]:{...config.samples?.[key],[pose]:sample}});
-        if(delta(sample.target,sample.seen)>4)setReview([selected.name]);
         setMessage("已调整材质 #"+sample.material);
         return;
       }
@@ -104,7 +108,6 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
       if(token!==epoch.current)return;
       signal.throwIfAborted();
       commit(result.base,result.maps,result.samples);
-      setReview([...result.review,...list.filter(row=>!eligible.includes(row)).map(row=>row.name)]);
       setMessage("已校色 "+Object.keys(result.base).length+" 项"+(result.missing.length?" · 请手选闭盒图："+result.missing.join("、"):""));
     } catch(e) {
       if(token===epoch.current)setMessage(signal.aborted?"校色超时":e instanceof Error?e.message:"识别失败");
@@ -126,18 +129,25 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
       </div>}
       <div className="mc-history">
         <Button type="button" size="icon-sm" variant="ghost" title="撤销上次取色" aria-label="撤销上次取色"
-          disabled={!undo || processing} onClick={()=>{if(undo) tools.applySamples(undo.values,undo.defaultKey,undo.maps,undo.samples);
-            setUndo(undefined);setReview([]);setMessage("已撤销");refresh(v=>v+1);}}><Undo2/></Button>
+          disabled={!undo || locked} onClick={()=>{if(undo) tools.applySamples(undo.values,undo.defaultKey,undo.maps,undo.samples);
+            setUndo(undefined);setMessage("已撤销");refresh(v=>v+1);}}><Undo2/></Button>
         <Button type="button" size="icon-sm" variant="ghost" title="恢复当前原色" aria-label="恢复当前原色"
-          disabled={processing || !changed} onClick={()=>{commit({[key]:initial},{[key]:tools.initialMaps?.[key]??{}},
-            {[key]:tools.initialSamples?.[key]??{}});setMessage("已恢复原色");setReview([]);}}><RotateCcw/></Button>
+          disabled={locked || !changed} onClick={()=>{commit({[key]:initial},{[key]:tools.initialMaps?.[key]??{}},
+            {[key]:tools.initialSamples?.[key]??{}});setMessage("已恢复原色");}}><RotateCcw/></Button>
       </div>
       {processing ? <Button type="button" size="sm" variant="outline" onClick={stop}><Loader2 className="product-model-preview-spin"/>停止</Button> :
       <DropdownMenu><DropdownMenuTrigger asChild>
         <Button type="button" size="sm" disabled={locked}><WandSparkles/>自动取色<ChevronDown/></Button>
       </DropdownMenuTrigger><DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={()=>void run("empty")}>补齐未设置颜色</DropdownMenuItem>
-        <DropdownMenuItem disabled={!selected.image&&!tools.detailImages.length} onSelect={()=>void run("current")}>识别当前颜色</DropdownMenuItem>
+        <DropdownMenuItem onSelect={()=>void run("empty")}>补齐未识别颜色</DropdownMenuItem>
+        <DropdownMenuItem disabled={!selected.image&&!tools.detailImages.length} onSelect={()=>void run("current")}>重新识别当前颜色</DropdownMenuItem>
+        <DropdownMenuItem onSelect={()=>{
+          const keys=rows.map(r=>r.key);
+          commit(Object.fromEntries(keys.map(k=>[k,tools.initial[k]??""])),
+            Object.fromEntries(keys.map(k=>[k,tools.initialMaps?.[k]??{}])),
+            Object.fromEntries(keys.map(k=>[k,tools.initialSamples?.[k]??{}])));
+          setMessage("已恢复原配色");
+        }}>恢复原配色</DropdownMenuItem>
         <DropdownMenuItem onSelect={()=>setConfirm(true)}>重新识别全部颜色</DropdownMenuItem>
       </DropdownMenuContent></DropdownMenu>}
     </div>
@@ -163,7 +173,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
           </>}
         </>}
         <span role="status">{!indices?"请先勾选换色材质":message||(stale?"配色或灯光已变更，需重新校色":"")}</span>
-        {!!review.length && <span className="mc-review" title={review.join("、")}>待确认：{review.join("、")}</span>}
+        {!stale && (record?.state==="review" || record?.state==="limit")&&<span className="mc-review">{record.state==="limit"?"当前材质色差较大，待复核":"待复核"}</span>}
       </>}
     </div>
   </div>;

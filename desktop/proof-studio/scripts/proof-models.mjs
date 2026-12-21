@@ -1,3 +1,4 @@
+import {registerDesignManifest} from "../src/guide-axes.js";
 import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, lstat, readFile, readdir, writeFile, rename, unlink, link, copyFile, constants} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -30,7 +31,7 @@ export async function parseGeometry(bytes){
   loader.register(parser=>({name:'SJ_geometry_only',beforeRoot(){
     for(const mesh of parser.json.meshes) for(const primitive of mesh.primitives) delete primitive.material;
   }}));
-  return loader.parseAsync(buffer,'');
+  return registerDesignManifest(await loader.parseAsync(buffer,''));
 }
 
 // Compare cyclic polygons independent of their first vertex and winding.

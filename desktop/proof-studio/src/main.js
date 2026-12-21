@@ -1,3 +1,4 @@
+import {registerDesignManifest} from "./guide-axes.js";
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -312,7 +313,7 @@ function showError(error, version) {
 async function loadModel(buffer, filename, version, defaultPose = 'closed', legacyFront = false) {
   validateGlb(buffer);
   showStatus('正在读取材质与贴图…');
-  const gltf = await loader.parseAsync(buffer, '');
+  const gltf = registerDesignManifest(await loader.parseAsync(buffer, ''));
   if (version !== loadVersion) { disposeModel(gltf.scene); return; }
   const nextAnimation = createBoxAnimation(gltf.scene, gltf.animations);
   let faces;

@@ -35,7 +35,9 @@
         $('bag-size').textContent='袋面 '+r.board.join(' × ')+' · 可设计 '+r.size.join(' × ')+' mm';
       }catch(e){$('bag-size').textContent=e.message;}
     }
-    $('dimensions').textContent=model.board+' mm · '+total+' 张画板'+(model.faceCount?' · '+model.faceCount+' 个设计面':model.count?' · '+model.count+' 个小盒':'');
+    const faces=model.faceCount || (model.count?model.count+2:0);
+    const inserts=model.count?' · 小盒 '+model.count+' 个 · '+model.small+' mm':'';
+    $('dimensions').textContent=model.board+' mm · '+total+' 张画板'+(faces?' · '+faces+' 个设计面':'')+inserts;
     $('dimensions').title=model.count?'小盒 '+model.small+' mm · '+model.clips+' 段动画':'';
     $('design').hidden=model.count<2;
     for(const button of document.querySelectorAll('[data-design]')){

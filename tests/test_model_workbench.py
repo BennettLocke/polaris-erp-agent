@@ -85,6 +85,13 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         return response.get_json()["data"]
 
+    def test_saving_confirmed_sample_roundtrips_with_calibration(self):
+        closed = dict(state="confirmed", image="f06d1eab", center=[475, 514], radius=87,
+                      target="#ABCDEF", seen="#AABBCC", value="#ABCD00", lighting="0343cfa7", material=1)
+        self.palette["config"]["samples"] = {"6": {"closed": closed}}
+        self.assertEqual(self.save(**self.palette).status_code, 200)
+        self.assertEqual(self.read()["config"]["samples"]["6"]["closed"], closed)
+
     def test_save_bag_only_while_proof_disabled(self):
         result = self.save(bag=self.bag)
         self.assertEqual(result.status_code, 200)

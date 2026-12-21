@@ -179,6 +179,7 @@ export function validateEmbeddedGlb(buffer: ArrayBuffer) {
     }
   }
   inspect(json);
+  return json;
 }
 
 export function createModelResources(borrowed?: ReadonlySet<Texture>) {

@@ -258,6 +258,22 @@ def test_delete_success_and_failure(uploader):
     assert uploader.delete_product_model(KEY) is False
 
 
+def test_prepared_upload_validates_once_and_freezes_original_bytes(uploader, monkeypatch, tmp_path):
+    model = service()
+    monkeypatch.setattr(model, "get_config", lambda: SimpleNamespace(oss_config={}))
+    monkeypatch.setattr(model, "OSSUploader", Mock(return_value=uploader))
+    validate = Mock(wraps=model.validate_model_bytes)
+    monkeypatch.setattr(model, "validate_model_bytes", validate)
+    path = tmp_path / "upload.glb"
+    original = glb()
+    path.write_bytes(original)
+    prepared = model.PreparedModel(path)
+    path.write_bytes(b"changed")
+    model.upload_model_file(prepared, "box.glb")
+    validate.assert_called_once()
+    assert uploader._bucket.put_object.call_args.args[1] == original
+
+
 def test_storage_helpers_validate_and_normalize(uploader, monkeypatch, tmp_path):
     model = service()
     monkeypatch.setattr(model, "get_config", lambda: SimpleNamespace(oss_config={}))

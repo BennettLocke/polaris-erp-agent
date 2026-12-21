@@ -1,4 +1,5 @@
 import * as T from "three";
+import {analyzer,borrowPreview} from "./model-analysis";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { ProductModelAsset, ProductModelConfig, ModelSamples, ModelSample, LidPose } from "@/types";
@@ -13,10 +14,6 @@ import { productModelMaterialIndices } from "./product-model-material-selection"
 import { delta, readLids, trimmed, signature, innerOverride, type Sample, type Row } from "./product-model-lids";
 import { rgb, hex, type RGB } from "./product-model-sampling";
 
-export function chooseMaterials(materials:ProductModelAsset["materials"]){
-  return materials.filter(({name})=>/主材质|主颜色|主体色|盒面|盒身|盒盖|外壳|侧边|侧面|外盒|外皮|外盖|内盖|面纸|封面|^(main|lid|cover|side|shell|body)([. _-]?\d+)?$/i.test(name)
-    && !/内衬|内托|烫金|标志|logo|图案|拉手|五金|装饰|文字|贴花|边框|磁铁|锁扣|底纹/i.test(name)).map(m=>m.index);
-}
 
 // Largest contiguous responsive square per material, away from mixed edges.
 // readPixels starts at the bottom: weight the upper panel in the open pose.
@@ -72,24 +69,36 @@ function optimize(target:string,read:(value:string)=>string){
 async function setup(model:ProductModelAsset, file:File|undefined, indices:number[],
   signal:AbortSignal, cleanup:Array<()=>void>){
   const {current:{settings:s}}=await request<{current:Profile}>("/api/product/models/render-profile",{signal,cache:"no-store"});
-  const source=modelFetchRequest(model.url,location.href);
-  const bytes=file?await file.arrayBuffer():await fetch(source.url,{signal,credentials:source.credentials,redirect:"error"})
-    .then(r=>{if(!r.ok)throw Error("模型下载失败");return r.arrayBuffer();});
-  signal.throwIfAborted();
-  validateEmbeddedGlb(bytes);
-  const manager=new T.LoadingManager().setURLModifier(embeddedResourceUrl);
+  // During a fresh upload the viewport may still be decoding. Give it time
+  // while the independent photo queue is running, then fall back to parsing.
+  let borrowed=borrowPreview(model.sha256,cleanup);
+  for(let attempt=0;file&&!borrowed&&attempt<15;attempt++){
+    await new Promise(resolve=>setTimeout(resolve,80));
+    signal.throwIfAborted();
+    borrowed=borrowPreview(model.sha256,cleanup);
+  }
   let failed=false;
-  manager.onError=()=>{failed=true;};
-  const resources=createModelResources();
-  cleanup.push(()=>resources.dispose());
-  const gltf=await new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes,"");
-  resources.track(gltf.scenes);
+  async function parse(){
+    const source=modelFetchRequest(model.url,location.href);
+    const bytes=file?await file.arrayBuffer():await fetch(source.url,{signal,credentials:source.credentials,redirect:"error"})
+      .then(r=>{if(!r.ok)throw Error("模型下载失败");return r.arrayBuffer();});
+    signal.throwIfAborted();
+    validateEmbeddedGlb(bytes);
+    const manager=new T.LoadingManager().setURLModifier(embeddedResourceUrl);
+    manager.onError=()=>{failed=true;};
+    const resources=createModelResources();
+    cleanup.push(()=>resources.dispose());
+    const gltf=await new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes,"");
+    resources.track(gltf.scenes);
+    return gltf;
+  }
+  const gltf=borrowed??await parse();
   signal.throwIfAborted();
   const colors=createModelColorController(gltf.scene,gltf.parser.associations,gltf.parser.json);
   if(failed||!colors.hasAll(indices))throw Error("无法确认模型材质");
   const anim=createBoxAnimation(gltf.scene,gltf.animations);
   cleanup.push(()=>anim?.dispose());
-  const bounds=animationEnvelope(gltf.scene,gltf.animations,anim);
+  const bounds=borrowed?.bounds??animationEnvelope(gltf.scene,gltf.animations,anim);
   const center=bounds.getCenter(new T.Vector3()),size=bounds.getSize(new T.Vector3());
   const scale=4/Math.max(...size.toArray());
   if(!Number.isFinite(scale)||scale<=0)throw Error("模型范围无效");
@@ -151,7 +160,9 @@ async function setup(model:ProductModelAsset, file:File|undefined, indices:numbe
 
 function observation(ref:Sample, material:number, lighting:string, match:{value:string;seen:string}):ModelSample {
   const {image,center,radius,target}=ref;
-  return {image,center,radius,target,material,lighting,value:match.value,seen:match.seen};
+  const error=delta(target,match.seen);
+  const state=error>8?"limit":error>4||!ref.quality?"review":"matched";
+  return {image,center,radius,target,material,lighting,value:match.value,seen:match.seen,state};
 }
 
 export async function calibratePoint(model:ProductModelAsset, config:ProductModelConfig, pose:LidPose,
@@ -172,39 +183,58 @@ export async function calibratePoint(model:ProductModelAsset, config:ProductMode
 
 export type Calibration = {samples:ModelSamples; base:Record<string,string>; maps:Record<string,Record<string,string>>; review:string[]; missing:string[]};
 export async function calibrate(model:ProductModelAsset, config:ProductModelConfig, rows:Row[], details:string[],
-  signal:AbortSignal, progress:(s:string)=>void, file?:File, palette=rows):Promise<Calibration>{
+  signal:AbortSignal, progress:(s:string)=>void, file?:File, palette=rows,
+  onCandidate?:(key:string,sample:ModelSample)=>void):Promise<Calibration>{
   const indices=productModelMaterialIndices(config);
   if(!indices.length||indices.length>16)throw Error("请在设置颜色中确认换色材质");
   if(!rows.length||(!rows.some(r=>r.image)&&!details.length))throw Error("缺少颜色或实拍图");
   const result:Calibration={samples:{},base:{},maps:{},review:[],missing:[]};
   const cleanup:Array<()=>void>=[];
+  const processed=new Map<string,string>();
+  const studioTask=setup(model,file,indices,signal,cleanup).then(studio=>{
+    signal.throwIfAborted();
+    const closed=studio.measure(false);
+    if(!closed)throw Error("无法确定主材质，请手动校色");
+    return {closed,lighting:studio.lighting};
+  }).catch((error:unknown)=>({error}));
+  function process(key:string,ref:Sample,studio:Awaited<typeof studioTask>){
+    if("error" in studio)throw studio.error;
+    if(processed.get(key)===ref.image)return;
+    signal.throwIfAborted();
+    const {closed,lighting}=studio;
+    const best=closed.match(ref.target);
+    const sample=observation(ref,closed.index,lighting,best);
+    result.base[key]=best.value;
+    result.maps[key]={...config.material_colors?.[key]};
+    delete result.maps[key][closed.index];
+    const open=innerOverride(config.samples?.[key]?.open,closed.index,result.maps[key]);
+    result.samples[key]={closed:sample,...(open?{open}:{})};
+    processed.set(key,ref.image);
+    onCandidate?.(key,sample);
+  }
   try {
-    const samples=await readLids(rows,details,signal,progress,palette);
+    let pipeline=Promise.resolve();
+    const samples=await readLids(rows,details,signal,progress,palette,analyzer,(row,ref)=>{
+      if(!onCandidate)return;
+      pipeline=pipeline.then(async()=>{
+        const studio=await studioTask;
+        if(!signal.aborted && !("error" in studio))process(row.key,ref,studio);
+      }).catch(()=>{ /* Retry failed frames in the final pass below. */ });
+    });
+    await pipeline;
     signal.throwIfAborted();
     result.missing=rows.filter(r=>!samples.has(r.key)).map(r=>r.name);
     if(!rows.some(r=>samples.has(r.key)))return result;
-    progress("检查模型材质");
-    const studio=await setup(model,file,indices,signal,cleanup);
-    const closed=studio.measure(false);
-    if(!closed)throw Error("无法确定主材质，请手动校色");
+    const studio=await studioTask;
     for(const row of rows){
       const ref=samples.get(row.key);
       if(!ref)continue;
       progress("校准外盖 · "+row.name);
       await new Promise(resolve=>setTimeout(resolve,0));
-      signal.throwIfAborted();
-      const best=closed.match(ref.target);
-      if(best.error>4){result.review.push(row.name);continue;}
-      result.base[row.key]=best.value;
-      const key=row.key;
-      result.maps[key]={...config.material_colors?.[key]};
-      delete result.maps[key][closed.index];
-      const open=innerOverride(config.samples?.[key]?.open,closed.index,result.maps[key]);
-      result.samples[key]={closed:observation(ref,closed.index,studio.lighting,best),...(open?{open}:{})};
-      if(!ref.quality)result.review.push(row.name);
+      process(row.key,ref,studio);
+      if(result.samples[row.key].closed?.state!=="matched")result.review.push(row.name);
     }
-    result.review=[...new Set(result.review)];
     return result;
-  } finally {cleanup.reverse().forEach(dispose=>dispose());}
+  } finally {await studioTask;cleanup.reverse().forEach(dispose=>dispose());}
 }
 

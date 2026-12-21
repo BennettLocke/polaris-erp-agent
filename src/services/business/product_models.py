@@ -13,6 +13,7 @@ import re
 import struct
 import unicodedata
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote_to_bytes
@@ -521,14 +522,26 @@ def normalize_model_filename(original_filename: str) -> str:
     return stem + ".glb"
 
 
+@dataclass(frozen=True, init=False)
+class PreparedModel:
+    """Freeze validated input so the upload cannot read different bytes."""
+
+    data: bytes
+    metadata: dict
+
+    def __init__(self, path, max_bytes=MAX_MODEL_BYTES):
+        data = _read_model_file(path, max_bytes)
+        object.__setattr__(self, "data", data)
+        object.__setattr__(self, "metadata", validate_model_bytes(data, max_bytes=max_bytes))
+
+
 def upload_model_file(path, original_filename: str) -> dict:
     """Upload the exact validated bytes; return only the OSS {url, path} result.
 
     Call normalize_model_filename separately for persisted display metadata.
     """
     normalize_model_filename(original_filename)
-    data = _read_model_file(path, MAX_MODEL_BYTES)
-    validate_model_bytes(data)
+    data = (path if isinstance(path, PreparedModel) else PreparedModel(path)).data
     key = f"product_models/{datetime.now():%Y%m%d}/{uuid.uuid4().hex}.glb"
     uploader = None
     try:

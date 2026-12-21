@@ -8,7 +8,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from src.services.business.products import get_product_service
 
-_vision_slots = BoundedSemaphore(2)
+_vision_slots = BoundedSemaphore(3)
 
 
 def register_product_model_routes(app):
@@ -89,7 +89,7 @@ def register_product_model_routes(app):
         filename = str(file.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
         if not filename.lower().endswith(".glb"):
             return jsonify({"code": 400, "msg": "只支持贴图内嵌的 GLB 模型"}), 400
-        from src.services.business.product_models import validate_model_file, upload_model_file, cleanup_model_object, normalize_model_filename
+        from src.services.business.product_models import PreparedModel, upload_model_file, cleanup_model_object, normalize_model_filename
 
         http_api.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
         uploaded_key = None
@@ -105,8 +105,10 @@ def register_product_model_routes(app):
                         if size > http_api.MAX_MODEL_UPLOAD_BYTES:
                             raise RequestEntityTooLarge()
                         target.write(chunk)
-                metadata = validate_model_file(path, max_bytes=http_api.MAX_MODEL_UPLOAD_BYTES)
-                result = upload_model_file(path, filename)
+                data = PreparedModel(path, max_bytes=http_api.MAX_MODEL_UPLOAD_BYTES)
+                metadata = data.metadata
+                result = upload_model_file(data, filename)
+                del data
                 if not isinstance(result, dict) or result.get("error") or not result.get("url") or not result.get("path"):
                     raise RuntimeError("模型 OSS 上传未返回完整结果")
                 uploaded_key = result["path"]

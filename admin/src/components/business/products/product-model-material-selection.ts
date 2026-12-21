@@ -5,6 +5,11 @@ export function productModelMaterialIndices(config?: ProductModelConfig | null):
   return config.version === 2 ? config.material_indices : config.material_index === null ? [] : [config.material_index];
 }
 
+export function chooseMaterials(materials:Array<{index:number;name:string}>){
+  return materials.filter(({name})=>/主材质|主颜色|主体色|盒面|盒身|盒盖|外壳|侧边|侧面|外盒|外皮|外盖|内盖|面纸|封面|^(main|lid|cover|side|shell|body)([. _-]?\d+)?$/i.test(name)
+    && !/设计区域|定位面|封线|缝线|黑卡|内衬|内托|烫箔|烫金|标志|logo|图案|拉手|五金|装饰|文字|贴花|边框|磁铁|锁扣|底纹/i.test(name)).map(m=>m.index);
+}
+
 export function withProductModelMaterials(config: ProductModelConfig, indices: number[]): ProductModelConfig {
   const { version: _version, ...common } = config;
   const { material_index: _single, material_indices: _multiple, ...rest } = common as typeof common & { material_index?: number | null; material_indices?: number[] };

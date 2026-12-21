@@ -32,7 +32,7 @@ class MultiMaterialConfigTest(unittest.TestCase):
     def test_samples_are_private_and_follow_the_actual_sku_and_material(self):
         asset = {"id": 7, "materials": [{"index": 0}, {"index": 2}]}
         point = dict(image="abc11111", lighting="def22222", center=[501, 539], radius=87,
-                     target="#FD601E", seen="#F96932", value="#F34400", material=2)
+                     target="#FD601E", seen="#F96932", value="#F34400", material=2, state="confirmed")
         config = self.config(material_colors={"new_0": {"2": "#f34400"}},
                              samples={"new_0": {"closed": point}})
         saved = validate_config(config, asset, {"new_0": "21"})
@@ -41,7 +41,7 @@ class MultiMaterialConfigTest(unittest.TestCase):
         self.assertNotIn("samples", project_config(saved, [], include_samples=True))
         self.assertNotIn("samples", project_config(dict(saved, material_colors={}), ["21"], include_samples=True))
         for invalid in (dict(center=[True, 0]), dict(center=[1, 1001]), dict(image="https://other"),
-                        dict(target="red"), dict(radius=0), dict(url="x")):
+                        dict(target="red"), dict(radius=0), dict(url="x"), dict(state="invalid")):
             config["samples"]["new_0"]["closed"] = point | invalid
             with self.assertRaises(ValueError):
                 validate_config(config, asset, {"new_0": "21"})

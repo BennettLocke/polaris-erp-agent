@@ -22,7 +22,7 @@ def jpeg(im, limit, quality=96):
     return buf.getvalue()
 
 
-def ask(data, prompt):
+def ask(data, prompt, *, locate_only=False):
     from src.core.llm import get_llm
     from langchain_core.messages import HumanMessage
     msg = HumanMessage(content=[
@@ -30,7 +30,11 @@ def ask(data, prompt):
         dict(type="text", text=prompt)])
     for _ in range(2):
         try:
-            result = get_llm().invoke([msg]).content
+            client = get_llm()
+            if locate_only and str(getattr(client, "model", "")).lower().startswith("mimo-v2.6"):
+                # Localize one flat panel only. Do not change the shared chat client.
+                client = client.bind(thinking={"type": "disabled"}, max_tokens=256)
+            result = client.invoke([msg]).content
             out = result if isinstance(result, str) else "".join(x["text"] for x in result if x.get("type") == "text")
             obj = json.loads(out[out.index("{"):out.rindex("}")+1])
             if isinstance(obj, dict):

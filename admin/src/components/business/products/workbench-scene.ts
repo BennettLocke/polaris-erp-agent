@@ -1,4 +1,5 @@
 import * as T from "three";
+import type {GeometryScan} from "./proof-geometry/inspect";
 import {measureClosedBox,type BagSettings,type ClosedBox} from "./carry-bag/paper-bag.js";
 import {proofFaces, type BoxFace} from "./proof-geometry/proof-material.js";
 import {modelMeshes,pickedFace} from "./proof-geometry/mapped-faces.js";
@@ -18,7 +19,36 @@ export type SceneTools={
 };
 type Motion=ReturnType<typeof createBoxAnimation>;
 
-export function scanModel(root:T.Object3D,anim:Motion,layout?:Layout){
+export function scanFile(file:File,signal:AbortSignal){
+  return new Promise<GeometryScan|null>(resolve=>{
+    const worker=new Worker(new URL("./proof-geometry/scan.worker.ts",import.meta.url),{type:"module"});
+    const stop=()=>finish(null);
+    const timeout=setTimeout(stop,10000);
+    function finish(value:GeometryScan|null){
+      clearTimeout(timeout);
+      signal.removeEventListener("abort",stop);
+      worker.terminate();resolve(value);
+    }
+    signal.addEventListener("abort",stop,{once:true});
+    worker.onmessage=event=>finish(event.data);
+    worker.onerror=stop;
+    worker.postMessage(file);
+  }).catch(()=>null);
+}
+
+function bindScan(scan:GeometryScan,meshes:T.Mesh[]){
+  if(scan.count!==meshes.length)return;
+  const parts:Record<string,BoxFace>={};
+  const vector=(v:T.Vector3)=>new T.Vector3(v.x,v.y,v.z);
+  for(const [key,{mesh,name,x,y,z,center,width,height,region}] of Object.entries(scan.faces)){
+    const part=meshes[mesh];
+    if(!part || part.name!==name || Array.isArray(part.material))return;
+    parts[key]={part,region,width,height,center:vector(center),x:vector(x),y:vector(y),z:vector(z)};
+  }
+  return parts;
+}
+
+export function scanModel(root:T.Object3D,anim:Motion,layout?:Layout,geometry?:GeometryScan|null){
   const pose=anim?.getState();
   if(anim&&pose)anim.sample(pose.duration);
   root.updateMatrixWorld(true);
@@ -41,10 +71,16 @@ export function scanModel(root:T.Object3D,anim:Motion,layout?:Layout){
   }
   try{
     const mapped=layout?.version===3?layout.surfaces:undefined;
-    if(!mapped || mapped.some(r=>r.target && "auto" in r.target.binding))parts=proofFaces(root,true);
+    if(!mapped || mapped.some(r=>r.target && "auto" in r.target.binding)){
+      const ready=geometry&&bindScan(geometry,meshes);
+      const issues=ready?geometry!.issues:[];
+      parts=ready||proofFaces(root,true,issues);
+      if(issues.length)scan.error=issues.join("；");
+    }
     scan.faces=(mapped??Object.keys(parts).map(id=>({id,target:undefined}))).map(({id:key,target})=>{
       const binding=target?.binding??{auto:key};
       const sourceKey=resolve(binding);
+      if(!parts[sourceKey])throw Error(scan.error||"设计面与已保存的绑定不匹配："+sourceKey);
       const {board,outline,size,source}=parts[sourceKey].region;
       return {key,sourceKey,binding,label:target?.label??faceLabel(key),
         pose:target?.pose??(key.startsWith("inner")?"open":"closed"),board,outline,size,source};
@@ -92,7 +128,7 @@ function testMesh(f:BoxFace,area:Mask,pattern:Pattern){
   if(pattern==="text"){
     const font=Math.max(5,Math.min(w/9,h/5));
     c.font="bold "+font+"px sans-serif"; c.textAlign="center";
-    c.fillText("↑ 正向 ABC",w/2,h/2);
+    c.fillText("↑ "+(f.part.userData.name??f.part.name),w/2,h/2);
     c.font=font/2+"px sans-serif"; c.fillText("左    01 02 03    右",w/2,h/2+font);
   }
   c.lineWidth=1.6;c.strokeStyle="#00f7cb";c.stroke(path);

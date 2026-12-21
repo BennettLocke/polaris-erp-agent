@@ -21,6 +21,22 @@ function guidedBox(){
   }
   return root;
 }
+test('Side-mounted inserts keep local UV axes, bad UV does not hide other previews',()=>{
+  const root=guidedBox(), side=root.children[2];
+  side.rotation.set(0,Math.PI/2,0);
+  const face=proofFaces(root,true).inner1;
+  assert.deepEqual(face.region.size,[64,150]);
+  assert.ok(face.x.x>.999);
+  const uv=side.children[0].geometry.attributes.uv;
+  for(let i=0;i<uv.count;i++)uv.setX(i,1-uv.getX(i));
+  assert.ok(proofFaces(root,true).inner1.x.x<-.999);
+  uv.array.fill(0);
+  assert.throws(()=>proofFaces(root,true),/UV/);
+  const issues=[];
+  assert.equal(Object.keys(proofFaces(root,true,issues)).length,4);
+  assert.match(issues[0],/UV/);
+});
+
 test('Legacy guides, wrong numbering, position and automatic fallback',()=>{
   const root=guidedBox(), faces=proofFaces(root,true);
   assert.deepEqual(Object.keys(faces),['front','back','inner1','inner2','inner3']);

@@ -50,7 +50,8 @@ def _samples(config, colors, overrides, keys=None):
                 raise ValueError("invalid sample SKU or pose")
             continue
         for pose, item in pair.items():
-            if not (isinstance(item, dict) and set(item) == fields
+            if not (isinstance(item, dict) and set(item) - {"state"} == fields
+                    and item.get("state", "matched") in ("matched", "review", "limit", "confirmed", "manual")
                     and all(isinstance(item[k], str) and re.fullmatch(r"[0-9a-f]{8}", item[k])
                             for k in ("image", "lighting"))
                     and all(isinstance(item[k], str) and re.fullmatch(r"#[0-9A-F]{6}", item[k])

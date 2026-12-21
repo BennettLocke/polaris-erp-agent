@@ -15,7 +15,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ProductModelAsset, ProductModelConfig } from "@/types";
 import "./product-model-editor.css";
-import { productModelMaterialIndices, withProductModelMaterials } from "./product-model-material-selection";
+import { chooseMaterials, productModelMaterialIndices, withProductModelMaterials } from "./product-model-material-selection";
+import { analyzer } from "./model-analysis";
 import { sampleImage } from "./product-model-sample-id";
 
 const ProductModelPreview = lazy(() => import("./product-proof"));
@@ -70,14 +71,14 @@ export function isProductModelConfigValid(config: ProductModelConfig | null) {
   ) && (config.version === 2 || !values.length || productModelMaterialIndices(config).length > 0);
 }
 
-function ModelSkuColor({ name, image, value, inherited, active, onSelect, disabled, onChange }: { inherited?:string; image?: string; active: boolean; onSelect: () => void; name: string; value: string; disabled: boolean; onChange: (value: string) => void }) {
+function ModelSkuColor({ name, image, status, value, inherited, active, onSelect, disabled, onChange }: { status?:string; inherited?:string; image?: string; active: boolean; onSelect: () => void; name: string; value: string; disabled: boolean; onChange: (value: string) => void }) {
   const picker = useRef<HTMLInputElement>(null);
   const valid = isProductModelHex(value);
   const invalid = Boolean(value) && !valid;
   return (
     <Field className="product-model-color-row" data-active={active} onFocus={onSelect} data-invalid={invalid || undefined}>
       <button type="button" className="product-model-color-name" aria-label={`预览${name}`} aria-pressed={active} disabled={disabled} onClick={onSelect}>
-        {image && <img alt="" loading="lazy" src={image} />}<span>{name}</span>
+        {image && <img alt="" loading="lazy" src={image} />}<span>{name}{status&&<small data-review={status.includes("复核")}>{status}</small>}</span>
       </button>
       <div className="product-model-color-inputs">
         <input ref={picker} type="color" hidden value={valid ? value : inherited || "#000000"} disabled={disabled} aria-label={`${name}模型颜色取色器`} onChange={(event) => onChange(event.currentTarget.value)} />
@@ -111,7 +112,7 @@ type Props = {
   onBusyChange: (busy: boolean) => void;
 };
 
-export function ProductModelEditor({ model, config, title, proof, staged, spuId, onPersisted, onCommit, colors, detailImages=[], loading = false, disabled, onChange, onConfigChange, onUploaded, onBusyChange }: Props) {
+export function ProductModelEditor({ model:bound, config, title, proof, staged, spuId, onPersisted, onCommit, colors, detailImages=[], loading = false, disabled, onChange, onConfigChange, onUploaded, onBusyChange }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadLock = useRef(false);
   const active = useRef(true);
@@ -119,12 +120,19 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<ProductModelConfig | null>(null);
-  const [pending,setPending]=useState<{file:File;id:number}>();
+  const [preview,setPreview]=useState<ProductModelAsset>();
+  const model=preview??bound;
+  const [pending,setPending]=useState<{file:File;base:ProductModelConfig}>();
+  const [onlyReview,filter]=useState(false);
+  const [focus,focusClosed]=useState(0);
+  const [uploadError,setUploadError]=useState("");
+  const touched=useRef(new Set<string>());
+  const preflight=useRef<AbortController|null>(null);
   const [status,setStatus]=useState("");
   const [running,setRunning]=useState(false);
   const [channel,setChannel]=useState("base");
   const task=useRef<AbortController | null>(null);
-  const inputs=JSON.stringify([model?.id,colors,detailImages]);
+  const inputs=JSON.stringify([colors,detailImages]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
   const latestDraft = useRef({ config, colors });
@@ -132,14 +140,12 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
   const [loaded,load]=useState<Snapshot>();
   const [retry,reload]=useState(0);
   const [local,setLocal]=useState<{file:File;id:number}>();
-  const settings=proof??(loaded?.proof.assetId===model?.id?loaded?.proof:undefined);
+  const settings:Settings|undefined=model&&(preview||staged&&!proof)
+    ? {assetId:model.id,sha256:model.sha256,spuId:0,revision:0,visible:true,enabled:false,mode:"shared",margins:[0,0,0,0],boards:[]}
+    : proof??(loaded?.proof.assetId===model?.id?loaded?.proof:undefined);
   useEffect(()=>{
-    if(!model||proof||loading)return;
+    if(!model||proof||loading||preview||staged)return;
     setError("");
-    if(staged){
-      load({config:null,skuKeys:[],proof:{assetId:model.id,sha256:model.sha256,spuId:0,revision:0,visible:true,enabled:false,mode:"shared",margins:[0,0,0,0],boards:[]}});
-      return;
-    }
     const abort=new AbortController();
     load(undefined);
     loadWorkbench(model.id,abort.signal).then(data=>{
@@ -153,73 +159,101 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
 
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
+    return () => { active.current = false; preflight.current?.abort(); };
   }, []);
 
   // Only an upload creates a pending job. Never infer one from a saved binding.
   useEffect(()=>{
-    if (!pending || model?.id!==pending.id || config?.asset_id!==pending.id || disabled)return;
-    if(!colors.length || !detailImages.length){
-      setStatus("等待商品颜色与闭盒实拍图");return;
-    }
+    if(!pending||!model)return;
+    const rows=colors.filter(row=>!pending.base.sku_colors[row.key]&&!touched.current.has(row.key));
+    if(!rows.length){setPending(undefined);setStatus(colors.length?"已保留原配色":"暂无商品颜色");return;}
+    if(!productModelMaterialIndices(pending.base).length){setPending(undefined);setStatus("未识别到盒面材质，请在配色中勾选");return;}
+    if(!detailImages.length){setPending(undefined);setStatus("缺少闭盒实拍图");return;}
     const controller=new AbortController();
     task.current=controller;
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(150000)]);
-    setRunning(true);onBusyChange(true);setStatus("准备外盖校色…");
+    setRunning(true);setStatus("准备外盖校色…");
     const progress=(s:string)=>{if(!signal.aborted)setStatus(s);};
     const timer=setTimeout(async()=>{
       try{
-        const {calibrate,chooseMaterials}=await import("./product-model-calibration");
+        const {calibrate}=await import("./product-model-calibration");
         signal.throwIfAborted();
-        const indices=chooseMaterials(model.materials);
-        if(!indices.length)throw Error("未识别到盒面材质，请在设置颜色中选择");
-        const base=withProductModelMaterials(config,indices);
-        onConfigChange(base);setDraft(d=>d?base:null);
-        const result=await calibrate(model,base,colors,detailImages,signal,progress,pending.file);
+        const result=await calibrate(model,pending.base,rows,detailImages,signal,progress,pending.file,colors,(key,closed)=>{
+          if(signal.aborted||touched.current.has(key))return;
+          setDraft(d=>!d||touched.current.has(key)?d:reconcileProductModelConfig({...d,
+            sku_colors:{...d.sku_colors,[key]:closed.value},default_sku_key:pending.base.default_sku_key,
+            samples:{...d.samples,[key]:{closed}}},colors));
+        });
         signal.throwIfAborted();
-        const count=Object.keys(result.base).length;
-        const calibrated=reconcileProductModelConfig({...base,sku_colors:{...base.sku_colors,...result.base},
-          material_colors:{...base.material_colors,...result.maps},samples:{...base.samples,...result.samples}},colors);
-        onConfigChange(calibrated);setDraft(d=>d?calibrated:null);
-        setStatus("已校色 "+count+" / "+colors.length+" 款"+(result.missing.length?" · 请手选闭盒图："+result.missing.join("、"):"")+
-          (result.review.length?" · 待复核："+result.review.join("、"):""));
+        setStatus(result.missing.length?"请手选闭盒图："+result.missing.join("、"):"自动校色完成");
       }catch(err){
-        if(!controller.signal.aborted)setStatus(signal.aborted?"校色超时，请检查颜色":err instanceof Error?err.message:"校色失败，请手动检查");
+        if(!controller.signal.aborted)setStatus(signal.aborted?"校色超时，可补齐未识别颜色":err instanceof Error?err.message:"校色失败，请手动检查");
       }finally{
-        if(task.current===controller){
-          task.current=null;setPending(undefined);setRunning(false);onBusyChange(false);
-        }
+        if(task.current===controller){task.current=null;setPending(undefined);setRunning(false);}
       }
-    },350);
+    },0);
     return ()=>{
       clearTimeout(timer);controller.abort();
-      if(task.current===controller){task.current=null;setRunning(false);onBusyChange(false);}
+      if(task.current===controller){task.current=null;setRunning(false);}
     };
-  },[pending,inputs,disabled]);
+  },[pending,inputs]);
+
+  function openLocal(file:File,asset:ProductModelAsset,indices:number[]){
+    const next=reconcileProductModelConfig(replaceProductModelConfig(latestDraft.current.config,asset.id),latestDraft.current.colors)!;
+    const base=withProductModelMaterials(next,indices);
+    touched.current.clear();filter(false);
+    setLocal({file,id:asset.id});setDraft(base);setActiveKey(null);setChannel("base");
+    setPending({file,base});setStatus("");
+  }
 
   async function upload(file?: File) {
     if (!file || disabled || uploadLock.current) return;
+    const retry=!!preview && file===local?.file;
     if (!/\.glb$/i.test(file.name)) { setError("只支持贴图内嵌的 GLB 模型"); return; }
     if (!file.size || file.size > MAX_MODEL_BYTES) { setError("请选择不超过 50MB 的非空 GLB 文件"); return; }
     uploadLock.current = true;
     onBusyChange(true);
-    setUploading(true);
+    setUploading(true);setUploadError("");
     setProgress(0);
     setError("");
+    let succeeded=false;
     try {
+      const controller=new AbortController();
+      preflight.current=controller;
+      const worker=retry?undefined:analyzer(controller.signal);
+      if(worker)void import("./product-proof").catch(()=>undefined);
+      let localAsset:ProductModelAsset|undefined=retry?preview:undefined;
+      const localTask=worker?.model(file).then(asset=>{
+        if(!asset||!active.current||controller.signal.aborted)return;
+        localAsset=asset;setPreview(asset);openLocal(file,asset,chooseMaterials(asset.materials));
+      }).catch(()=>undefined).finally(()=>worker.close());
       const asset = await api.uploadProductModel(file, (value) => { if (active.current) setProgress(value); });
-      if (!active.current) {
+      controller.abort();
+      await localTask;
+      if (!active.current || (localAsset&&localAsset.sha256!==asset.sha256)) {
         await api.deletePendingProductModel(asset.id).catch(() => undefined);
+        if(active.current)throw Error("上传内容与本地文件不一致，请重新选择");
         return;
       }
+      succeeded=true;
       onUploaded(asset);
       onChange(asset);
       const next=reconcileProductModelConfig(replaceProductModelConfig(latestDraft.current.config, asset.id), latestDraft.current.colors);
-      onConfigChange(next);setLocal({file,id:asset.id});setChannel("base");setActiveKey(null);setDraft(next);
-      if(asset.materials?.length){setStatus("");setPending({file,id:asset.id});}
+      onConfigChange(next);
+      if(localAsset){
+        setDraft(d=>d?{...d,asset_id:asset.id}:null);
+        setLocal({file,id:asset.id});
+        if(retry&&draft)setPending({file,base:{...draft,asset_id:asset.id}});
+      } else openLocal(file,asset,chooseMaterials(asset.materials));
     } catch (err) {
-      if (active.current) setError(err instanceof Error ? err.message : "模型上传失败");
+      task.current?.abort();setPending(undefined);setStatus("");
+      if(active.current){
+        const reason=err instanceof Error ? err.message : "模型上传失败";
+        setError(reason);setUploadError(reason);
+      }
     } finally {
+      preflight.current?.abort();
+      if(succeeded)setPreview(undefined);
       uploadLock.current = false;
       if (active.current) {
         setUploading(false);
@@ -231,9 +265,28 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
   const [matching, setMatching] = useState(false);
   const busy = disabled || uploading || matching || running;
   const selectedMaterials = productModelMaterialIndices(draft);
+  const review=colors.filter(({key})=>{
+    const sample=draft?.samples?.[key]?.closed;
+    return sample && selectedMaterials.includes(sample.material) && (sample.state==="review"||sample.state==="limit");
+  });
+  const reviewing=onlyReview&&review.length>0;
+  function confirmColors(keys:string[]){
+    if(!draft)return;
+    const samples={...draft.samples};
+    for(const key of keys){
+      const closed=samples[key]?.closed;
+      if(!closed)continue;
+      touched.current.add(key);
+      samples[key]={...samples[key],closed:{...closed,state:"confirmed"}};
+    }
+    setDraft({...draft,samples});
+    setActiveKey(review.find(r=>!keys.includes(r.key))?.key??selectedKey??null);
+    focusClosed(i=>i+1);
+    if(keys.length===review.length)filter(false);
+  }
   const configuredColors = colors.filter(({ key }) => isProductModelHex(draft?.sku_colors[key] || ""));
   const defaultKey = configuredColors.some(({ key }) => key === draft?.default_sku_key) ? draft!.default_sku_key! : configuredColors[0]?.key;
-  const selectedKey = activeKey ?? defaultKey ?? colors[0]?.key;
+  const selectedKey = reviewing&&!review.some(r=>r.key===activeKey)?review[0].key:activeKey ?? defaultKey ?? colors[0]?.key;
   const overrideKey=selectedMaterials.some(i=>String(i)===channel)?channel:"base";
   function applySamples(values: Record<string, string>, previousDefault?:string|null, maps?:Record<string,Record<string,string>>,
     samples?:ProductModelConfig["samples"]) {
@@ -241,6 +294,7 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
     setStatus("");
     const sku_colors = { ...draft.sku_colors };
     for (const [key, value] of Object.entries(values)) {
+      touched.current.add(key);
       if (value) sku_colors[key] = value;
       else delete sku_colors[key];
     }
@@ -252,7 +306,8 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
   }
   function editTone(key:string,value:string){
     if(!draft)return;
-    setActiveKey(key);
+    touched.current.add(key);
+    setActiveKey(key);filter(false);
     if(overrideKey==="base"){
       setDraft(updateProductModelColor(draft,key,value,colors));
       return;
@@ -278,7 +333,7 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
             <span>{Object.keys(config?.sku_colors??{}).length} 款配色 · {settings?(settings.enabled?"打样已开启":"未开启打样")+(settings.visible===false?" · 小程序已隐藏":" · 小程序可见"):"读取设置中"}{settings?.boards.length?" · "+settings.boards.length+" 个设计面":""}</span>
           </div>
           <div className="product-model-actions">
-            <Button type="button" size="sm" disabled={busy||!settings} onClick={()=>{setPending(undefined);setChannel("base");setActiveKey(null);setDraft(config??replaceProductModelConfig(null,model.id));}}><Palette/>进入工作台</Button>
+            <Button type="button" size="sm" disabled={busy||!settings} onClick={()=>{setPending(undefined);filter(false);setChannel("base");setActiveKey(null);setDraft(config??replaceProductModelConfig(null,model.id));}}><Palette/>进入工作台</Button>
             {error&&!settings&&<Button type="button" variant="outline" onClick={()=>reload(retry+1)}>重试</Button>}
             <details><summary style={{cursor:"pointer",padding:"6px 10px"}}>更多</summary>
               <Button type="button" variant="outline" size="sm" disabled={busy} onClick={()=>inputRef.current?.click()}><Upload/>更换</Button>
@@ -316,14 +371,20 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
         <Suspense fallback={<div role="status">正在加载预览…</div>}>
           <ProductModelPreview settings={settings} title={title} file={local?.id===model.id?local.file:undefined}
             colorDirty={JSON.stringify(config??replaceProductModelConfig(null,model.id))!==JSON.stringify(draft)}
-            busy={busy} invalid={!isProductModelConfigValid(draft)} onColor={setActiveKey}
-            progress={status&&<div className="product-model-progress">{status}{running&&<Button variant="outline" size="sm" onClick={()=>{task.current?.abort();setPending(undefined);setStatus("已停止校色");}}>停止</Button>}</div>}
-            onPick={i=>{if(model.materials.some(m=>m.index===i)){
+            busy={disabled} uploading={uploading} calibrating={matching||running||!!pending||!!preview} invalid={!isProductModelConfigValid(draft)}
+            onColor={key=>{filter(false);setActiveKey(key);}}
+            progress={(uploading||status||uploadError)&&<div className="product-model-progress" role="status">
+              {uploadError&&local&&<span role="alert">{uploadError}<Button size="sm" type="button" onClick={()=>void upload(local.file)}>重试上传</Button></span>}
+              {uploading&&<span>{progress<100?"正在上传 "+progress+"%":"正在校验并保存模型"}</span>}
+              {status&&<span>{running&&<Loader2 className="product-model-spinner"/>}{status}
+                {running&&<Button type="button" variant="outline" size="sm" onClick={()=>{task.current?.abort();setPending(undefined);setStatus("已停止校色");}}>停止</Button>}</span>}
+            </div>}
+            onPick={i=>{if(model.materials.some(m=>m.index===i&&!/设计区域|定位面/.test(m.name))){
               if(!selectedMaterials.includes(i))setDraft(withProductModelMaterials(draft,[...selectedMaterials,i]));
               setChannel(String(i));
               document.getElementById(materialId+"-"+i)?.scrollIntoView({block:"nearest"});
             }}}
-            onPersist={staged||!loaded?undefined:async(patch,saveColors)=>{
+            onPersist={preview||staged||!loaded?undefined:async(patch,saveColors)=>{
               if(saveColors && (colors.length!==loaded.skuKeys.length || colors.some(c=>!loaded.skuKeys.includes(c.key))))
                 throw Error("商品规格有变动，请先保存商品或重新打开后再保存配色");
               const snapshot=await persistWorkbench({...loaded,config},patch,saveColors?reconcileProductModelConfig(draft,colors)!:undefined);
@@ -333,22 +394,25 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
               onPersisted(saved);
             }}
             onSave={async(data,now)=>{await onCommit(JSON.stringify(config??replaceProductModelConfig(null,model.id))===JSON.stringify(draft)?undefined:draft,data,now);setDraft(null);}}
-            onOpenChange={(open) => { if (!open) { setMatching(false); setDraft(null); } }} model={model}
-            comparison={{ model, detailImages, colors, selectedKey, applySamples, setMatching, initial: config?.sku_colors ?? {},
+            onOpenChange={(open) => { if (!open) {
+              task.current?.abort();setPending(undefined);setMatching(false);setStatus("");
+              setPreview(undefined);setUploadError("");setDraft(null);
+            } }} model={model}
+            comparison={{ model, focus, detailImages, colors, selectedKey, applySamples, setMatching, initial: config?.sku_colors ?? {},
               channel:overrideKey, initialMaps: config?.material_colors, initialSamples:config?.samples, disabled:disabled||running }}
             config={draft} activeColor={selectedKey && isProductModelHex(draft.sku_colors[selectedKey] || "") ? draft.sku_colors[selectedKey] : undefined}>
             <FieldGroup className="product-model-config">
-              <FieldSet className="product-model-materials" disabled={busy}>
+              <FieldSet className="product-model-materials" disabled={disabled||matching||running}>
                 <FieldLegend>换色材质</FieldLegend>
                 <div className="product-model-material-toolbar">
                   <span role="status">已选 {selectedMaterials.length} 个</span>
                   <div>
-                    <Button type="button" variant="ghost" size="sm" disabled={busy || !model.materials.length || selectedMaterials.length === model.materials.length} onClick={() => setDraft(withProductModelMaterials(draft, model.materials.map(material => material.index)))}>全选</Button>
+                    <Button type="button" variant="ghost" size="sm" disabled={busy || !model.materials.length || model.materials.every(m=>/设计区域|定位面/.test(m.name)||selectedMaterials.includes(m.index))} onClick={() => setDraft(withProductModelMaterials(draft, model.materials.filter(m=>!/设计区域|定位面/.test(m.name)).map(material => material.index)))}>全选</Button>
                     <Button type="button" variant="ghost" size="sm" disabled={busy || !selectedMaterials.length} onClick={() => setDraft(withProductModelMaterials(draft, []))}>清空</Button>
                   </div>
                 </div>
                 <div className="product-model-material-list">
-                  {model.materials.map((material) => <Field key={material.index} orientation="horizontal" className="product-model-material-row" data-selected={selectedMaterials.includes(material.index)} data-current={String(material.index)===overrideKey}>
+                  {model.materials.filter(m=>!/设计区域|定位面/.test(m.name)||selectedMaterials.includes(m.index)).map((material) => <Field key={material.index} orientation="horizontal" className="product-model-material-row" data-selected={selectedMaterials.includes(material.index)} data-current={String(material.index)===overrideKey}>
                     <Checkbox id={`${materialId}-${material.index}`} checked={selectedMaterials.includes(material.index)} disabled={busy}
                       onCheckedChange={(checked) => setDraft(withProductModelMaterials(draft, checked === true ? [...selectedMaterials, material.index] : selectedMaterials.filter(index => index !== material.index)))} />
                     <FieldLabel htmlFor={`${materialId}-${material.index}`}><span>{material.name.trim() || "未命名材质"}</span><span className="product-model-material-index">#{material.index}</span></FieldLabel>
@@ -358,7 +422,7 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
               </FieldSet>
               <FieldSet className="product-model-skus">
                 <FieldLegend>商品颜色</FieldLegend>
-                {draft.version===2 && selectedMaterials.length>0 && <Select value={overrideKey} disabled={busy} onValueChange={setChannel}>
+                {draft.version===2 && selectedMaterials.length>0 && <Select value={overrideKey} disabled={disabled||matching||running} onValueChange={setChannel}>
                   <SelectTrigger aria-label="调整材质"><SelectValue/></SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
@@ -370,16 +434,30 @@ export function ProductModelEditor({ model, config, title, proof, staged, spuId,
                   </SelectContent>
                 </Select>}
                 {!colors.length ? <span className="product-model-material-empty">暂无商品颜色</span> : null}
-                {colors.map(({ key, name }) => <ModelSkuColor key={key}
+                <div className="wb-review">
+                  <span>已配色 {configuredColors.length} / {colors.length}</span>
+                  {!!review.length&&<>
+                    <button type="button" aria-pressed={reviewing} onClick={()=>{
+                      filter(!reviewing);setChannel("base");setActiveKey(review[0].key);focusClosed(i=>i+1);
+                    }}>{reviewing?"查看全部":"只看待复核 "+review.length}</button>
+                    <Button type="button" variant="outline" size="sm" disabled={matching||running||!review.some(r=>r.key===selectedKey)}
+                      onClick={()=>confirmColors([selectedKey!])}>确认当前颜色</Button>
+                    <Button type="button" variant="outline" size="sm" disabled={matching||running}
+                      onClick={()=>confirmColors(review.map(r=>r.key))}>确认全部候选</Button>
+                  </>}
+                </div>
+                {(reviewing?review:colors).map(({ key, name }) => <ModelSkuColor key={key}
+                  status={review.some(r=>r.key===key)?(draft.samples?.[key]?.closed?.state==="limit"?"复核 · 材质受限":"待复核"):
+                    draft.samples?.[key]?.closed?.state==="confirmed"?"已确认":!draft.sku_colors[key]?(running?"识别中":"未识别"):undefined}
                   image={draft.samples?.[key]?.closed && sampleImage(detailImages,draft.samples[key].closed.image)}
-                  name={name} active={key === selectedKey} onSelect={() => setActiveKey(key)}
+                  name={name} active={key === selectedKey} onSelect={() => {setActiveKey(key);if(review.some(r=>r.key===key))focusClosed(i=>i+1);}}
                   value={(overrideKey==="base"?draft.sku_colors[key]:draft.material_colors?.[key]?.[overrideKey]) ?? ""}
                   inherited={overrideKey==="base"?undefined:draft.sku_colors[key]}
-                  disabled={busy || (overrideKey!=="base"&&!draft.sku_colors[key])} onChange={value=>editTone(key,value)} />)}
+                  disabled={disabled || matching || (overrideKey!=="base"&&!draft.sku_colors[key])} onChange={value=>editTone(key,value)} />)}
               </FieldSet>
               <Field>
                 <FieldLabel htmlFor={defaultId}>默认颜色</FieldLabel>
-                <Select value={defaultKey ?? ""} disabled={busy || !configuredColors.length} onValueChange={(key) => { setActiveKey(key); setDraft({ ...draft, default_sku_key: key }); }}>
+                <Select value={defaultKey ?? ""} disabled={disabled||running||matching||!configuredColors.length} onValueChange={(key) => { filter(false);setActiveKey(key); setDraft({ ...draft, default_sku_key: key }); }}>
                   <SelectTrigger id={defaultId}><SelectValue placeholder="未设置" /></SelectTrigger>
                   <SelectContent><SelectGroup>{configuredColors.map(({ key, name }) => <SelectItem key={key} value={key}>{name}</SelectItem>)}</SelectGroup></SelectContent>
                 </Select>
