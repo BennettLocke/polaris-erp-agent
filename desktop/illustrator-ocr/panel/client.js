@@ -10,37 +10,54 @@
       if (Date.now() >= until) clear();
       return !!cookie;
     }
-    function request(path, method, payload, png) {
-      const headers = { Accept: 'application/json' };
+    function request(path, method, payload, png, multiple) {
+      const headers = { Accept: multiple ? 'image/png, application/json' : 'application/json' };
       if (cookie) headers.Cookie = cookie;
       if (payload) {
         headers['Content-Type'] = png ? 'image/png' : 'application/json';
         headers['Content-Length'] = Buffer.byteLength(payload);
       }
-      if (png) headers['X-SJ-OCR'] = 'confirm';
+      if (multiple) {
+        headers['X-SJ-Upscale']='confirm';
+        headers['X-SJ-Multiple']=String(multiple);
+      } else if (png) headers['X-SJ-OCR'] = 'confirm';
       return new Promise((resolve, reject) => {
         const req = https.request({ hostname: 'ai.513sjbz.com', path: '/api/' + path, method, headers, agent: false }, res => {
+          const next = (res.headers['set-cookie'] || []).map(v => v.split(';')[0]).join('; ');
+          res.on('error', () => reject(new Error('连接中断，未自动重试')));
+          if (multiple && res.statusCode===200 && res.headers['content-type']?.split(';')[0]==='image/png') {
+            let size=0;
+            const chunks=[];
+            res.on('data', chunk=>{
+              size+=chunk.length;
+              if (size>96*1024*1024) return req.destroy(new Error('response size'));
+              chunks.push(chunk);
+            });
+            res.on('end', ()=>{
+              if (next) cookie=next;
+              resolve(Buffer.concat(chunks));
+            });
+            return;
+          }
           let text = '';
           res.setEncoding('utf8');
           res.on('data', s => {
             text += s;
             if (text.length > 2100000) req.destroy(new Error('response size'));
           });
-          res.on('error', () => reject(new Error('连接中断，未自动重试')));
           res.on('end', () => {
             let body;
             try { body = JSON.parse(text); } catch (_) { body = {}; }
             if (res.statusCode === 401 || res.statusCode === 403) clear();
-            if (res.statusCode !== 200 || body.code !== 0) {
+            if (res.statusCode !== 200 || body.code !== 0 || multiple) {
               const login = path === 'web-auth/login';
               const msg = login ? '登录失败，请核对账号和密码' :
                 res.statusCode === 401 ? '登录已过期，请重新登录' :
-                res.statusCode === 404 ? '网站识别接口尚未上线' :
+                res.statusCode === 404 ? '网站处理接口尚未上线' :
                 res.statusCode === 413 ? '选区过大，请分开识别' :
                 body.msg || '网站当前不可用，未自动重试';
               return reject(new Error(msg));
             }
-            const next = (res.headers['set-cookie'] || []).map(v => v.split(';')[0]).join('; ');
             if (next) cookie = next;
             resolve(body.data);
           });
@@ -66,6 +83,11 @@
       async logout() {
         try { if (active()) await request('web-auth/logout', 'POST', '{}'); }
         finally { clear(); }
+      },
+      enlarge(bytes, multiple) {
+        if (!active()) throw Error('请先登录北极星');
+        if (![2,4].includes(multiple)) throw Error('请选择放大倍率');
+        return request('design/upscale','POST',bytes,true,multiple);
       },
       recognize(bytes) {
         if (!active()) throw Error('请先登录北极星');

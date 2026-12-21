@@ -11,6 +11,7 @@ from PIL import Image
 from src.channels import http_api
 from src.channels.http_api import design_ocr as api
 from src.services.business import design_ocr as svc
+from src.services.business import design_upscale as scale
 
 
 def png(w=300, h=80):
@@ -178,3 +179,91 @@ def test_invalid_and_inverted_boxes():
         svc.normalize([block("outside", x=-2)], 300, 80)
     inverted = dict(block("tilted"), bottom_right_y=1)
     assert svc.normalize([inverted], 300, 80)[0]["box"] == [10, 1, 70, 13]
+
+
+UPSCALE = "/api/design/upscale"
+CDN = "https://test.volcvideo.com/result.png?token=secret"
+
+
+def upscale(c, factor="2", body=None):
+    return c.post(
+        UPSCALE,
+        data=body if body is not None else png(360, 300),
+        headers={"X-SJ-Upscale": "confirm", "X-SJ-Multiple": factor},
+        content_type="image/png",
+    )
+
+
+def fake_result(monkeypatch, blob):
+    res = MagicMock()
+    res.status_code = 200
+    res.iter_content.return_value = [blob]
+    get = MagicMock()
+    get.return_value.__enter__.return_value = res
+    monkeypatch.setattr(scale.requests, "get", get)
+    return get
+
+
+@pytest.mark.parametrize("factor", [2, 4])
+def test_upscale_download(bridge, monkeypatch, factor):
+    c, post, put = bridge
+    result = png(360 * factor, 300 * factor)
+    post.side_effect = [reply(SLOT), reply({"image_url": CDN})]
+    get = fake_result(monkeypatch, result)
+    response = upscale(c, str(factor))
+    assert response.status_code == 200 and response.mimetype == "image/png"
+    assert response.data == result and response.cache_control.no_store
+    assert post.call_args.args[0] == svc.ai_models.MEDIA_URLS["upscale"]
+    assert post.call_args.kwargs["json"] == {
+        "image_url": SLOT["file_id"],
+        "tool_version": "professional",
+        "multiple": factor,
+        "generative_enhance_mode": "fidelity_first",
+    }
+    assert get.call_args.args[0] == CDN and not get.call_args.kwargs["allow_redirects"]
+    assert "headers" not in get.call_args.kwargs
+    assert put.call_count == 1
+
+
+def test_upscale_input_checks(bridge, monkeypatch):
+    c, post, _ = bridge
+    assert scale.options(200, 360, 4)["tool_version"] == "standard"
+    assert upscale(c, "3").status_code == 400
+    assert upscale(c, "2", png(15, 300)).status_code == 400
+    assert upscale(c, "4", png(1300, 1300)).status_code == 400
+    assert upscale(c, "4", png(2000, 80)).status_code == 400
+    assert upscale(c, "2", b"broken").status_code == 400
+    assert (
+        c.post(
+            UPSCALE, data=png(), headers=CONFIRM, content_type="image/png"
+        ).status_code
+        == 400
+    )
+    with scale._slots:
+        assert upscale(c).status_code == 429
+    monkeypatch.setattr(http_api, "_has_permission", lambda *_: False)
+    assert upscale(c).status_code == 403
+    monkeypatch.setattr(http_api, "_current_web_user", lambda: None)
+    assert upscale(c).status_code == 401
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url,data",
+    [
+        ("https://volcvideo.com.bad.test/", None),
+        ("http://test.volcvideo.com/a", None),
+        (CDN, b"broken"),
+        (CDN, png(360, 300)),
+        (CDN, png(720, 600)[:-15]),
+    ],
+)
+def test_upscale_bad_result(bridge, monkeypatch, url, data):
+    c, post, _ = bridge
+    post.side_effect = [reply(SLOT), reply({"image_url": url})]
+    get = fake_result(monkeypatch, data)
+    r = upscale(c)
+    assert r.status_code == 502 and url not in r.text
+    assert get.call_count == int(data is not None)
+    assert post.call_count == 2
+    assert not svc._active

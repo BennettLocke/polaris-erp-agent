@@ -16,35 +16,158 @@
       cep.evalScript(script, value => {
         const parts = (value || '').split('|');
         if (parts[0] === 'error') return reject(new Error(decodeURIComponent(parts[1])));
-        if (!['ok','image','text','fonts','done'].includes(parts[0])) return reject(new Error('Illustrator 未响应，请重新打开面板'));
+        if (!['ok','image','text','fonts','done','source'].includes(parts[0])) return reject(new Error('Illustrator 未响应，请重新打开面板'));
         resolve(parts);
       });
     });
   }
-  function selected() { return rows.filter(r => r.checked); }
+  const layout=window.SJLayout;
+  let mode='smart', manual=null, groups=[], marked=null;
+  const outputs=()=>layout.output(groups);
+  const selected=()=>outputs().flat();
+
+  function renderGroups() {
+    groups=live || mode==='lines' ? rows.map(r=>[r]) :
+      mode==='manual' ? manual : layout.smart(rows);
+    const list=$('lines');
+    list.textContent='';
+    for (const box of $('regions').querySelectorAll('.blockBox')) box.remove();
+    let number=0, paragraph=0;
+    groups.forEach(g=>{
+      let box=null;
+      if (g.length>1) {
+        const head=document.createElement('div');
+        head.className='blockTitle';
+        head.textContent='段落 '+(++paragraph)+' · '+g.length+' 行';
+        if (mode==='manual' && !marked) {
+          const split=$('splitTool').content.firstElementChild.cloneNode(true);
+          split.onclick=()=>{
+            manual=layout.split(manual,g);
+            dirty=true;
+            renderGroups();
+            status('已拆为 '+g.length+' 个文本框');
+          };
+          head.appendChild(split);
+        }
+        list.appendChild(head);
+        const [l,y,right,bottom]=layout.bounds(g);
+        box=document.createElement('span');
+        box.className='blockBox';
+        Object.assign(box.style,{left:l/width*100+'%',top:y/height*100+'%',
+          width:(right-l)/width*100+'%',height:(bottom-y)/height*100+'%'});
+        $('regions').prepend(box);
+      }
+      for (const row of g) {
+        row.block=box;
+        row.el.querySelector('.n').textContent=++number;
+        row.check.setAttribute('aria-label','勾选第 '+number+' 行');
+        row.el.querySelector('textarea').setAttribute('aria-label','文字 '+number);
+        if (row.region) {
+          row.region.title=number+' · '+row.text;
+          row.region.setAttribute('aria-label',row.region.title);
+          row.el.querySelector('input[type=number]').setAttribute('aria-label','第 '+number+' 行角度');
+        }
+        list.appendChild(row.el);
+      }
+    });
+    renderState();
+  }
+  function choose(row,yes) {
+    if (marked) {
+      if (yes) marked.add(row);
+      else marked.delete(row);
+    } else toggle(row,yes);
+    renderState();
+  }
+  for (const button of $('modes').children) {
+    button.onclick=()=>{
+      if (mode===button.dataset.mode || marked || busy) return;
+      if (button.dataset.mode==='manual' && !manual) manual=groups.map(g=>g.slice());
+      mode=button.dataset.mode;
+      renderGroups();
+      status('已切换至'+button.textContent);
+    };
+  }
+  $('mark').onclick=()=>{
+    marked=new Set();
+    renderGroups();
+    status('选择要合并到同一个文本框的行');
+  };
+  $('cancelMerge').onclick=()=>{marked=null; renderGroups(); status('已取消选行');};
+  $('merge').onclick=()=>{
+    try { manual=layout.combine(manual,marked); }
+    catch(e) { status(e.message,'warn');return; }
+    const count=marked.size;
+    marked=null;
+    dirty=true;
+    renderGroups();
+    status('已将 '+count+' 行合为一个段落','done');
+  };
+  $('separate').onclick=()=>{
+    manual=rows.map(r=>[r]);
+    dirty=true;
+    renderGroups();
+    status('已拆为单行');
+  };
+  function updateLayout() {
+    if (manual) manual=manual.flatMap(g=>{
+      const horizontal=g.filter(r=>r.angle===0);
+      const rotated=g.filter(r=>r.angle!==0).map(r=>[r]);
+      return horizontal.length ? [horizontal,...rotated] : rotated;
+    });
+    renderGroups();
+  }
   function renderState() {
     const auth = client.active(), list = selected(), any = !!rows.length;
+    $('textMode').disabled=$('hdMode').disabled=busy;
+    $('textMode').setAttribute('aria-pressed',String(!upscale));
+    $('hdMode').setAttribute('aria-pressed',String(upscale));
+    $('apply').hidden=upscale;
     $('scan').disabled = busy;
     $('account').textContent = auth ? username : '登录';
     $('user').title = auth ? username : '登录北极星';
     $('user').disabled = busy || auth;
     $('exit').hidden = !auth; $('exit').disabled = busy;
-    $('empty').hidden = !!id;
+    $('empty').hidden = upscale || !!id;
     $('kind').textContent = !id ? '未选取' : live ? '本地文字' : '加强版 OCR';
+    hd.render(upscale,busy);
     $('stage').hidden = !bytes;
     $('confirm').hidden = !bytes || any;
     $('read').disabled = busy;
     $('results').hidden = !any;
     $('settings').hidden = live;
-    $('all').checked = any && list.length === rows.length;
-    $('all').indeterminate = !!list.length && list.length < rows.length;
-    $('total').textContent = list.length + ' / ' + rows.length + ' 行';
-    $('apply').disabled = busy || !list.length || list.some(r => !r.text.trim() || !Number.isFinite(r.angle) || Math.abs(r.angle)>180);
+    const count=marked ? marked.size : list.length;
+    $('all').checked = any && count === rows.length;
+    $('all').indeterminate = count > 0 && count < rows.length;
+    $('total').textContent = marked ? '待合并 '+count+' 行' :
+      list.length+' / '+rows.length+' 行 · '+outputs().length+' 框';
+    $('modes').hidden=live;
+    $('manual').hidden=live || mode!=='manual';
+    $('results').classList.toggle('manual',!$('manual').hidden);
+    for (const b of $('modes').children) {
+      b.setAttribute('aria-pressed',String(mode===b.dataset.mode));
+      b.disabled=busy || !!marked;
+    }
+    $('mark').hidden=$('separate').hidden=!!marked;
+    $('merge').hidden=$('cancelMerge').hidden=!marked;
+    $('merge').textContent='合并 ('+count+')';
+    $('merge').disabled=busy || count<2;
+    $('mark').disabled=busy || rows.length<2;
+    $('separate').disabled=busy || !groups.some(g=>g.length>1);
+    $('cancelMerge').disabled=busy;
+    $('lines').classList.toggle('picking',!!marked);
+    for (const row of rows) {
+      row.check.checked=marked ? marked.has(row) : row.checked;
+      row.el.classList.toggle('chosen',!!marked && marked.has(row));
+      if (row.region) row.region.classList.toggle('off',!row.check.checked);
+    }
+    $('apply').disabled = busy || !!marked || !list.length || list.some(r => !r.text.trim() || !Number.isFinite(r.angle) || Math.abs(r.angle)>180);
+    $('copy').hidden=$('clear').hidden=!!marked;
     $('copy').disabled = !list.length || busy;
     $('clear').disabled = busy;
     $('all').disabled = busy;
     $('font').disabled = busy; $('color').disabled = busy;
-    for (const el of $('lines').querySelectorAll('textarea,input')) el.disabled = busy;
+    for (const el of $('lines').querySelectorAll('textarea,input,button')) el.disabled = busy || (!!marked && el.type!=='checkbox');
   }
   async function task(fn) {
     if (busy) return;
@@ -54,7 +177,9 @@
     finally { busy = false; renderState(); }
   }
   function reset() {
+    hd.clear();
     id = ''; bytes = null; rows = []; dirty = live = false;
+    groups=[]; manual=marked=null; mode='smart';
     $('lines').textContent = $('regions').textContent = '';
     $('preview').removeAttribute('src');
     zoom = 1;
@@ -69,11 +194,12 @@
     document.querySelector('main').inert = true;
     document.querySelector('footer').inert = true;
     document.querySelector('header').inert = true;
+    document.querySelector('nav').inert = true;
     (login ? $('name') : $('cancel')).focus();
   }
   function close() {
     $('shade').hidden = true; dialog = null; $('password').value = '';
-    for (const tag of ['header','main','footer']) document.querySelector(tag).inert = false;
+    for (const tag of ['nav','header','main','footer']) document.querySelector(tag).inert = false;
   }
   $('cancel').onclick = () => { if (!busy) close(); };
   document.addEventListener('keydown', e => {
@@ -105,6 +231,7 @@
   }));
   function askDiscard(fn) {
     if (busy || dialog) return;
+    if (hd.hasResult()) return open('放弃高清结果？','放弃结果','尚未替换的高清图将被清除。',()=>{close();fn();});
     if (!dirty) return fn();
     open('放弃本次修改？','放弃修改','当前勾选及改过的文字将被清除。',()=>{ close(); fn(); });
   }
@@ -129,6 +256,7 @@
     for (const r of rows) {
       r.el.classList.toggle('active',r===row);
       if (r.region) r.region.classList.toggle('on',r===row);
+      if (r.block) r.block.classList.toggle('on',r.block===row.block);
     }
     if (row.region && zoom>1) row.region.scrollIntoView({block:'nearest',inline:'nearest'});
   }
@@ -143,15 +271,14 @@
       el.className=live?'line native':'line';
       const check=document.createElement('input'), number=document.createElement('span');
       check.type='checkbox';check.checked=true;
-      check.setAttribute('aria-label','勾选第 '+(index+1)+' 行');
-      number.className='n';number.textContent=index+1;
+      number.className='n';
       const t=document.createElement('textarea');
       t.value=r.text; t.rows=Math.min(4,Math.max(1,Math.ceil(r.text.length/16),r.text.split(/\r?\n/).length));
       t.maxLength=live?12000:1000;
-      t.setAttribute('aria-label','文字 '+(index+1));
       t.title='原文：'+(r.raw||r.text);
       const row={...r,index,el,check,checked:true,angle:0};
-      check.onchange=()=>{toggle(row,check.checked);renderState();};
+      check.onchange=()=>choose(row,check.checked);
+      el.onclick=e=>{ if (marked && e.target!==check) choose(row,!check.checked); };
       t.onfocus=()=>activate(row);
       t.oninput=()=>{row.text=t.value;dirty=true;renderState();};
       el.append(check,number,t);
@@ -160,24 +287,37 @@
         row.angle=(bottom-y>2.4*(right-l) && /^[A-Za-z0-9 .]+$/.test(r.text))?-90:0;
         const a=document.createElement('input');
         a.type='number';a.min='-180';a.max='180';a.value=row.angle;
-        a.title='旋转角度（°），负数为顺时针';a.setAttribute('aria-label','第 '+(index+1)+' 行角度');
+        a.title='旋转角度（°），负数为顺时针';
         a.oninput=()=>{row.angle=a.valueAsNumber;dirty=true;renderState();};
         a.onfocus=()=>activate(row);
+        a.onchange=()=>{if (mode!=='lines' || manual) updateLayout();};
         el.appendChild(a);
         const region=document.createElement('button');
-        region.title=(index+1)+' · '+r.text;region.setAttribute('aria-label',region.title);
         Object.assign(region.style,{left:l/width*100+'%',top:y/height*100+'%',width:(right-l)/width*100+'%',height:(bottom-y)/height*100+'%'});
-        region.onclick=()=>{t.focus();t.scrollIntoView({block:'nearest'});};
+        region.onclick=()=>{
+          if (busy) return;
+          if (marked) choose(row,!check.checked);
+          else t.focus();
+          el.scrollIntoView({block:'nearest'});
+        };
         $('regions').appendChild(region);row.region=region;
       }
-      $('lines').appendChild(el);
       return row;
     });
-    renderState();
+    renderGroups();
   }
 
+  let upscale=false;
+  const hd=window.SJUpscale({$,host,node,client,task,status,login,open,close});
+  function switchMode(next) {
+    if (next===upscale) return;
+    askDiscard(()=>{upscale=next;reset();status('待获取选区');});
+  }
+  $('textMode').onclick=()=>switchMode(false);
+  $('hdMode').onclick=()=>switchMode(true);
   $('scan').onclick=()=>askDiscard(()=>task(async()=>{
     reset(); status('正在读取选区…');
+    if (upscale) return hd.capture();
     try {
       const [type,token,...data]=await host('prepare');
       id=token;live=type==='text';
@@ -214,7 +354,8 @@
     });
   };
   $('all').onchange=()=>{
-    for (const r of rows) toggle(r,$('all').checked);
+    if (marked) marked=new Set($('all').checked ? rows : []);
+    else for (const r of rows) toggle(r,$('all').checked);
     renderState();
   };
   $('copy').onclick=()=>{
@@ -229,13 +370,15 @@
     finally { temp.remove(); }
   };
   $('apply').onclick=()=>task(async()=>{
-    const items=selected();
-    if (!id || !items.length) return;
+    const items=outputs();
+    if (!id || marked || !items.length) return;
     const body=[ $('color').value.slice(1), enc($('font').value) ];
-    for(const r of items) {
-      const fields=[enc(r.text),r.index];
-      if(!live) fields.push(...r.box.map((v,i)=>v/(i%2?height:width)),r.angle);
-      body.push(fields.join(','));
+    for(const group of items) {
+      body.push(group.map(r=>{
+        const fields=[enc(r.text),r.index];
+        if(!live) fields.push(...r.box.map((v,i)=>v/(i%2?height:width)),r.angle);
+        return fields.join(',');
+      }).join(';'));
     }
     const payload=body.join('|');
     if (payload.length>240000) throw Error('文字过多，请先分区识别');

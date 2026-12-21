@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.sjbz.ocr" ExtensionBundleVersion="1.0.0" ExtensionBundleName="肆计文字识别">
-  <ExtensionList><Extension Id="com.sjbz.ocr.panel" Version="1.0.0"/></ExtensionList>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.sjbz.ocr" ExtensionBundleVersion="1.2.0" ExtensionBundleName="肆计设计助手">
+  <ExtensionList><Extension Id="com.sjbz.ocr.panel" Version="1.2.0"/></ExtensionList>
   <ExecutionEnvironment>
     <HostList><Host Name="ILST" Version="[30.0,30.99]"/></HostList>
     <LocaleList><Locale Code="All"/></LocaleList>
@@ -15,7 +15,7 @@
         </Resources>
         <Lifecycle><AutoVisible>false</AutoVisible></Lifecycle>
         <UI>
-          <Type>Panel</Type><Menu>肆计文字识别</Menu>
+          <Type>Panel</Type><Menu>肆计设计助手</Menu>
           <Geometry><Size><Height>742</Height><Width>365</Width></Size>
             <MinSize><Height>380</Height><Width>285</Width></MinSize></Geometry>
         </UI>

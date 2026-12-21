@@ -4,6 +4,7 @@ import io
 import re
 import threading
 from collections import deque
+from contextlib import contextmanager
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -25,9 +26,9 @@ class RecognitionError(RuntimeError):
     pass
 
 
-def _validate(data):
-    if not data or len(data) > MAX_BYTES:
-        raise ValueError("选区预览为空或超过 8 MB，请缩小选区")
+def validate_png(data, max_bytes=MAX_BYTES):
+    if not data or len(data) > max_bytes:
+        raise ValueError(f"选区预览为空或超过 {max_bytes // 1048576} MB，请缩小选区")
     try:
         with Image.open(io.BytesIO(data), formats=["PNG"]) as im:
             if max(im.size) > 2160 or min(im.size) < 4 or im.is_animated:
@@ -137,8 +138,8 @@ def normalize(blocks, width, height):
     return sorted(lines, key=lambda row: (row["box"][1], row["box"][0]))
 
 
-def recognize(db, data, user_id):
-    width, height = _validate(data)
+@contextmanager
+def media_key(db, user_id):
     with _lock:
         now = monotonic()
         while _recent and _recent[0][0] < now - 60:
@@ -148,7 +149,7 @@ def recognize(db, data, user_id):
             or len(_active) >= 3
             or sum(u == user_id for _, u in _recent) >= 12
         ):
-            raise ai_models.Conflict("识别请求过于频繁，请稍后再试")
+            raise ai_models.Conflict("处理请求过于频繁，请稍后再试")
         _active.add(user_id)
         _recent.append((now, user_id))
     try:
@@ -160,6 +161,19 @@ def recognize(db, data, user_id):
             if not row or not row["encrypted_key"]:
                 raise ai_models.KeyUnavailable("请管理员先配置 MediaKit 密钥")
             key = ai_models._open(row)
+        yield key
+    except requests.Timeout:
+        raise RecognitionError("处理超时，结果待核对，未自动重试") from None
+    except (requests.RequestException, ValueError):
+        raise RecognitionError("MediaKit 通信异常，未自动重试") from None
+    finally:
+        with _lock:
+            _active.discard(user_id)
+
+
+def recognize(db, data, user_id):
+    width, height = validate_png(data)
+    with media_key(db, user_id) as key:
         ref = _upload(key, data)
         result = _post(
             ai_models.MEDIA_URLS["ocr"],
@@ -175,10 +189,3 @@ def recognize(db, data, user_id):
             "height": height,
             "lines": normalize(result.get("ocr_result"), width, height),
         }
-    except requests.Timeout:
-        raise RecognitionError("识别超时，结果待核对，未自动重试") from None
-    except (requests.RequestException, ValueError):
-        raise RecognitionError("MediaKit 通信异常，未自动重试") from None
-    finally:
-        with _lock:
-            _active.discard(user_id)

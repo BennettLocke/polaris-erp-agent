@@ -39,7 +39,24 @@ p{margin:6px 0 12px;overflow-wrap:anywhere}
 #regions button.off{opacity:.28}
 #regions button.on,#regions button:hover{background:#004adb24;border:2px solid #ffbc38;outline:1px solid #332400;opacity:1;z-index:2}
 #confirm{padding:16px 12px}
-#results{flex:1;min-height:154px;display:flex;flex-direction:column;padding:0 10px}
+#results{flex:1;min-height:204px;display:flex;flex-direction:column;padding:0 10px}
+#results.manual{min-height:242px}
+#modes{display:grid;grid-template-columns:repeat(3,1fr);padding:2px;gap:2px;border-radius:5px;background:#222225;margin-top:9px}
+#modes button{border:none;background:none;font-size:12px;padding:3px;color:var(--muted)}
+#modes button[aria-pressed=true]{background:#47494e;color:white;box-shadow:0 1px 2px #0004}
+#modes button:hover:not(:disabled){color:white;background:#484c53}
+#manual,.blockTitle{display:flex;align-items:center;gap:6px;font-size:12px}
+#manual{margin-top:6px}
+#manual button{min-height:28px;padding:3px 8px;flex:1}
+.blockTitle{background:#303f4c;color:#c3e3ff;min-height:26px;padding:2px 6px}
+.blockTitle button{margin-left:auto;min-height:22px;padding:0 4px;color:inherit;border:none;background:none}
+.blockBox{position:absolute;border:1px dashed #0875ac;box-shadow:0 0 0 1px #fff7;pointer-events:none}
+.blockBox.on{border-color:#f6b931;box-shadow:0 0 0 1px #493600}
+#lines.picking .line{cursor:pointer}
+#lines.picking :is(textarea,input[type=number]){pointer-events:none}
+#lines.picking .chosen{background:#254d62}
+@media(max-height:620px){#viewport{height:clamp(85px,22vh,135px)}header,footer{padding:6px 10px}}
+@media(max-height:480px){#viewport{height:78px}.bar{min-height:31px}}
 #lines{background:#262628;min-height:70px;overflow:auto;flex:1}
 #total{margin-left:5px}
 .line{border-bottom:1px solid #3d3d41;display:grid;grid-template-columns:15px 18px minmax(0,1fr) 45px;align-items:center;padding:5px;gap:4px}
@@ -63,3 +80,34 @@ textarea{display:block;resize:vertical;min-height:30px;line-height:18px;overflow
 ::-webkit-scrollbar{width:9px;height:9px}
 ::-webkit-scrollbar-thumb{background:#656569;border-radius:4px}
 ::-webkit-scrollbar-corner{background:#252526}
+nav{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #222225}
+nav button{min-height:36px;background:#28282b;color:var(--muted);border:0;border-radius:0;border-bottom:2px solid transparent}
+nav button[aria-pressed=true]{background:#313134;color:#fff;border-bottom-color:#61bafa}
+#hd{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;padding:0 10px}
+#hdEmpty{margin:auto;text-align:center;padding:20px 4px}
+#hdEmpty svg{width:44px;height:44px;color:var(--accent);stroke-width:1.25}
+#hdPreview{flex:1 1 0px;display:flex;flex-direction:column;min-height:200px}
+#hdView{flex:1;overflow:auto;display:flex;background:#202022;border-radius:4px;height:0;min-height:133px;overscroll-behavior:contain;contain:size}
+#hdPicture{position:relative;flex:none;margin:auto;background:repeating-conic-gradient(#5a5b60 0 25%,#47484d 0 50%) 0 / 16px 16px;--split:50%}
+#hdPicture img{display:block;width:100%;height:100%;pointer-events:none}
+#hdAfter{position:absolute;inset:0;clip-path:inset(0 0 0 var(--split))}
+#hdDivider{position:absolute;top:0;bottom:0;left:var(--split);border-left:1px solid white;box-shadow:0 0 2px black;pointer-events:none}
+#hdPicture:has(#hdAfter:not([hidden])){cursor:ew-resize;touch-action:none}
+#hdCompare{font-size:12px;gap:10px;padding:10px 0 2px}
+#hdSplit{flex:1;accent-color:var(--accent);cursor:ew-resize;padding:0}
+#hdZoom,#hdTool{margin-left:auto;color:var(--muted);font-size:12px}
+#hdScale{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#hdScale button{flex-direction:column;gap:1px;padding:6px 2px;font-weight:600}
+#hdScale span{font:12px/1.4 "Microsoft YaHei UI",sans-serif;color:var(--muted)}
+#hdScale button[aria-pressed=true]{background:#354953;border-color:#6db6ef;color:#d8f1ff;opacity:1}
+#hdKeepRow{padding:1px 0 7px}
+@media(max-height:610px){
+  #hdPreview{min-height:154px}
+  #hdView{min-height:96px}
+  #hdOptions .bar{min-height:26px}
+  #hdCompare{padding:4px 0 0}
+  #hdNotice{font-size:11px;line-height:1.45;margin:6px 0 2px}
+}
+#hdOptions{padding-bottom:4px;flex:none}
+#hdNotice{margin:10px 0}
+#hdNotice.warn{color:#ffca80}

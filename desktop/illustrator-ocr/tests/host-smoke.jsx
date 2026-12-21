@@ -1,4 +1,5 @@
 (function () {
+    if (app.documents.length && (app.documents.length!==1 || app.activeDocument.pageItems.length!==0 || !app.activeDocument.saved || app.activeDocument.layers.length!==1)) return "STOP: close working documents first";
     var original = app.documents.length ? app.activeDocument : null;
     var count=app.documents.length, d=null, active=null, preview="", notes=[];
     function ok(v,msg) { if (!v) throw Error(msg); }
@@ -22,7 +23,10 @@
         var other=box(src,55,25,100,356);
         other.opacity=55;
         selectOne(p);
+        var view=d.activeView, v=[view.zoom,view.centerPoint.join(),d.selection[0].uuid,d.activeLayer.name].join("|");
         var a=call("prepare"), file=File(decodeURIComponent(a[2]));
+        ok(app.activeDocument===d && app.documents.length===count+1 &&
+            [view.zoom,view.centerPoint.join(),d.selection[0].uuid,d.activeLayer.name].join("|")===v,"workspace changed");
         preview=a[1];
         ok(a[0]==="image" && file.exists && d.selection.length===1,"preview failed");
         notes.push("bytes="+file.length);

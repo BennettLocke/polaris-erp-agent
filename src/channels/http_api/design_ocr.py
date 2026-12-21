@@ -1,11 +1,11 @@
 """Illustrator CEP panel, authenticated via the regular web login."""
 
-from flask import jsonify, request
+from flask import jsonify, request, send_file
 from pymysql.err import MySQLError
 
 from src.engine.exceptions import DBError
 from src.engine.native_db import get_native_db_client
-from src.services.business import ai_models, design_ocr
+from src.services.business import ai_models, design_ocr, design_upscale
 
 
 def register_design_ocr(app):
@@ -18,6 +18,13 @@ def register_design_ocr(app):
 
     @app.route("/api/design/ocr", methods=["GET", "POST"])
     def read_selection():
+        return process(False)
+
+    @app.post("/api/design/upscale")
+    def upscale_selection():
+        return process(True)
+
+    def process(upscale):
         user = http._current_web_user()
         if not user:
             return reply(401, "请先登录北极星")
@@ -28,18 +35,36 @@ def register_design_ocr(app):
                 0, data={"name": user.get("display_name") or user.get("username")}
             )
         if (
-            request.headers.get("X-SJ-OCR") != "confirm"
+            request.headers.get("X-SJ-Upscale" if upscale else "X-SJ-OCR") != "confirm"
             or request.mimetype != "image/png"
             or request.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")
         ):
-            return reply(400, "请从文字识别面板确认上传 PNG 选区")
-        if not request.content_length or request.content_length > design_ocr.MAX_BYTES:
-            return reply(413, "预览图为空或超过 8 MB")
+            return reply(400, "请从设计面板确认上传 PNG 选区")
+        limit = design_upscale.MAX_BYTES if upscale else design_ocr.MAX_BYTES
+        if not request.content_length or request.content_length > limit:
+            return reply(413, f"预览图为空或超过 {limit // 1048576} MB")
+        user_id = int(user.get("native_user_id") or user["id"])
         try:
+            if upscale:
+                factor = request.headers.get("X-SJ-Multiple")
+                if factor not in ("2", "4"):
+                    return reply(400, "请选择 2 倍或 4 倍")
+                image = design_upscale.enlarge(
+                    get_native_db_client(),
+                    request.get_data(cache=False),
+                    user_id,
+                    int(factor),
+                )
+                response = send_file(
+                    image, mimetype="image/png", conditional=False, etag=False
+                )
+                response.headers["Cache-Control"] = "private, no-store"
+                response.headers["X-Content-Type-Options"] = "nosniff"
+                return response
             data = design_ocr.recognize(
                 get_native_db_client(),
                 request.get_data(cache=False),
-                int(user.get("native_user_id") or user["id"]),
+                user_id,
             )
             return reply(0, data=data)
         except ai_models.Conflict as exc:
@@ -51,4 +76,4 @@ def register_design_ocr(app):
         except design_ocr.RecognitionError as exc:
             return reply(502, str(exc))
         except (DBError, MySQLError):
-            return reply(503, "暂时无法读取识别服务配置")
+            return reply(503, "暂时无法读取设计服务配置")

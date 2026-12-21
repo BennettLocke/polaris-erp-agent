@@ -44,42 +44,78 @@ var SJText = (function () {
         check(r[2] - r[0] > 0.01 && r[1] - r[3] > 0.01, "选区没有可识别的面积");
         return {doc:d, items:list, signature:ids.join("\n"), rect:r, live:live};
     }
-    function capture(s) {
+    function capture(s, pixels) {
         var b = s.rect, w = b[2]-b[0], h = b[1]-b[3];
         var dpi = Math.min(1200, 72 * 2000 / Math.max(w,h));
-        check(dpi >= 1 && Math.min(w,h)*dpi / 72 >= 4, "选区过窄或过大，请分区识别");
-        var tmp = null, ui = app.userInteractionLevel;
+        check(pixels || (dpi >= 1 && Math.min(w,h)*dpi / 72 >= 4), "选区过窄或过大，请分区识别");
+        var ui = app.userInteractionLevel;
         try {
             app.userInteractionLevel = UserInteractionLevel.DONTDISPLAYALERTS;
-            // A scratch document excludes overlapping, unselected artwork and leaves the source untouched.
-            tmp = app.documents.add(s.doc.documentColorSpace, Math.max(2,w), Math.max(2,h));
-            var a = tmp.artboards[0].artboardRect;
-            for (var i = 0; i < s.items.length; i++) {
-                var orig = s.items[i], box = bounds(orig);
-                var copy = orig.duplicate(tmp.layers[0], ElementPlacement.PLACEATEND);
-                var after = bounds(copy);
-                copy.translate(a[0]+box[0]-b[0]-after[0], a[1]+box[1]-b[1]-after[1]);
-            }
-            var opts = new ImageCaptureOptions();
-            opts.resolution = dpi;
-            opts.antiAliasing = true;
-            opts.transparency = true;
-            opts.matte = false;
             var target = new File(Folder.temp.fsName + "/sj-ocr-" + s.id + ".png");
             check(!target.exists, "预览文件冲突，请重试");
             preview = target;
-            tmp.imageCapture(preview, [a[0],a[1],a[0]+w,a[1]-h], opts);
-            check(preview.exists && preview.length > 0, "未生成选区预览");
+            var opts = new ExportOptionsPNG24();
+            opts.horizontalScale = pixels ? pixels[0]*100/w : dpi*100/72;
+            opts.verticalScale = pixels ? pixels[1]*100/h : dpi*100/72;
+            opts.artBoardClipping = false;
+            opts.antiAliasing = true;
+            opts.transparency = true;
+            // A bounds-only capture would include overlapping, unselected artwork.
+            s.doc.exportSelectionAsPNG(preview,opts);
+            check(preview.exists && preview.length > 0, "无法导出选区，请检查素材或先编组");
+            check(app.activeDocument===s.doc && inspect().signature===s.signature, "选区已改变，请重新获取");
         } finally {
-            try { if (tmp) tmp.close(SaveOptions.DONOTSAVECHANGES); }
-            finally { app.userInteractionLevel = ui; s.doc.activate(); }
+            app.userInteractionLevel = ui;
         }
     }
-    function prepare() {
+    function checkImage(s) {
+        var item=s.items[0], m=item.matrix;
+        check(s.items.length===1 && (item.typename==="PlacedItem" || item.typename==="RasterItem"),
+              "请用直接选择工具选中一张链接图或嵌入位图");
+        check(item.editable && !item.locked && !item.hidden, "图片不可编辑，请先解锁");
+        check(m && Math.abs(m.mValueB)<0.00001 && Math.abs(m.mValueC)<0.00001,
+              "旋转或倾斜的图片暂不支持直接替换");
+        var parent=item.parent;
+        while (parent && parent.typename==="GroupItem") {
+            check(!parent.clipped, "请先在剪切蒙版外处理单张图片");
+            parent=parent.parent;
+        }
+        check(item.opacity===100 && item.blendingMode===BlendModes.NORMAL, "请选用正常混合、100% 不透明度的图片");
+        var g=item.geometricBounds;
+        for (var i=0;i<4;i++) check(Math.abs(g[i]-s.rect[i])<0.05,"请先移除图片外观效果");
+        return item;
+    }
+    function imageSource(s) {
+        var item=checkImage(s), file;
+        if (item.typename==="PlacedItem") {
+            file=item.file;
+            check(/\.(png|jpe?g|webp)$/i.test(file.name),"链接图请选择 PNG、JPG 或 WebP");
+            check(item.matrix.mValueA>0 && item.matrix.mValueD<0, "镜像图片请先嵌入后处理");
+        } else {
+            var b=item.boundingBox;
+            var pixels=[Math.round(b[2]-b[0]),Math.round(b[1]-b[3])];
+            check(Math.min(pixels[0],pixels[1])>=16 && Math.max(pixels[0],pixels[1])<=2160,
+                  "嵌入位图需在 16 至 2160 像素范围内");
+            capture(s,pixels);
+            file=preview;
+        }
+        s.output=new File(Folder.temp.fsName+"/sj-enhanced-"+s.id+".png");
+        check(!s.output.exists,"临时文件冲突，请重新获取");
+        return ["source",s.id,encodeURIComponent(file.fsName),encodeURIComponent(s.output.fsName),
+                item.typename==="PlacedItem"?"linked":"embedded"].join("|");
+    }
+    function prepare(upscale) {
         state = null;
         clearPreview();
         var s = inspect(), data = [];
         s.id = String(new Date().getTime()) + "-" + Math.floor(Math.random()*1000000000);
+        if (upscale) {
+            try {
+                var source=imageSource(s);
+                state=s;
+                return source;
+            } catch(e) { clearPreview(); throw e; }
+        }
         if (s.live) {
             for (var i=0; i<s.items.length; i++) data.push(encodeURIComponent(s.items[i].contents));
         } else {
@@ -90,7 +126,28 @@ var SJText = (function () {
         state = s;
         return [s.live ? "text" : "image", s.id].concat(data).join("|");
     }
-    function restoreLine(layer, s, parts, font, color) {
+    function restoreBlock(layer,s,rows,font,color) {
+        if (rows.length===1) return restoreLine(layer,s,rows[0].split(","),font,color);
+        check(!s.live && rows.length<=300,"分组无效");
+        var l=1, r=0, t=1, bottom=0, contents=[], totalHeight=0;
+        for (var i=0;i<rows.length;i++) {
+            var fields=rows[i].split(","), text=decodeURIComponent(fields[0]).replace(/\r?\n/g,"\r");
+            var x=Number(fields[2]), y=Number(fields[3]), x2=Number(fields[4]), y2=Number(fields[5]);
+            check(x>=0 && x<x2 && x2<=1 && y>=0 && y<y2 && y2<=1 && Number(fields[6])===0,"分段位置或角度无效");
+            check(text.replace(/\s/g,"").length && text.length<=1000,"请检查空白或过长文字");
+            l=Math.min(l,x); r=Math.max(r,x2); t=Math.min(t,y); bottom=Math.max(bottom,y2);
+            totalHeight+=y2-y;
+            contents.push(text);
+        }
+        // One text assignment and one style for the entire paragraph. Preserve hard returns.
+        var textBlock=contents.join("\r");
+        check(textBlock.split("\r").length<=400,"段落过长，请拆分后还原");
+        var lineHeight=totalHeight/rows.length;
+        var spacing=((bottom-t)/lineHeight-1)/(rows.length-1);
+        var leading=24*Math.min(4,Math.max(1,spacing));
+        restoreLine(layer,s,[encodeURIComponent(textBlock),0,l,t,r,bottom,0],font,color,leading);
+    }
+    function restoreLine(layer, s, parts, font, color, leading) {
         var txt = decodeURIComponent(parts[0]), index = Number(parts[1]);
         check(txt.replace(/\s/g,"").length && txt.length <= 12000, "请检查空白或过长文字");
         if (s.live) {
@@ -108,6 +165,10 @@ var SJText = (function () {
         attrs.size = 24;
         attrs.fillColor = color;
         if (font) attrs.textFont = font;
+        if (leading) {
+            attrs.autoLeading=false;
+            attrs.leading=leading;
+        }
         var g = t.geometricBounds;
         check(g[2]>g[0] && g[1]>g[3], "无法计算文本框尺寸");
         // Fit the text's local axes before rotation. Keep the center in document coordinates.
@@ -130,10 +191,46 @@ var SJText = (function () {
         check(s && id===s.id, "选区预览已失效，请重新获取");
         var current=inspect();
         check(current.doc===s.doc && current.signature===s.signature, "文档、选区或位置已改变，请重新获取选区");
+        if (s.output) checkImage(current);
         return s;
+    }
+    function replaceImage(id,mode) {
+        var s=verifySelection(id);
+        check(s.output && s.output.exists && (mode==="keep" || mode==="replace"),"高清图不可用，请重新预览");
+        var original=s.items[0], b=s.rect, group=null, inserted=null;
+        var ui=app.userInteractionLevel;
+        try {
+            app.userInteractionLevel=UserInteractionLevel.DONTDISPLAYALERTS;
+            // Embed in an isolated group; the temporary link must never survive the operation.
+            group=original.parent.groupItems.add();
+            group.move(original,ElementPlacement.PLACEBEFORE);
+            var link=group.placedItems.add();
+            link.file=s.output;
+            link.embed();
+            check(group.pageItems.length===1 && group.pageItems[0].typename==="RasterItem" &&
+                  group.pageItems[0].embedded,"无法嵌入高清图，原图未改动");
+            inserted=group.pageItems[0];
+            inserted.move(original,ElementPlacement.PLACEBEFORE);
+            group.remove(); group=null;
+            inserted.name=(original.name || "图片")+" · 高清";
+            inserted.width=b[2]-b[0]; inserted.height=b[1]-b[3];
+            inserted.position=[b[0],b[1]];
+            var after=inserted.geometricBounds;
+            for (var i=0;i<4;i++) check(Math.abs(b[i]-after[i])<0.05,"高清图与原图位置不符，已停止");
+            if (mode==="keep") original.hidden=true;
+            else original.remove();
+            state=null;
+            return "done|1";
+        } catch(e) {
+            if (inserted) try { inserted.remove(); } catch(ignore) {}
+            if (group) try { group.remove(); } catch(ignore2) {}
+            try { original.selected=true; } catch(ignore3) {}
+            throw e;
+        } finally { app.userInteractionLevel=ui; }
     }
     function restore(id, payload) {
         var s=verifySelection(id);
+        check(!s.output,"请重新获取文字选区");
         var rows=payload.split("|"), rgb=rows.shift(), name=decodeURIComponent(rows.shift());
         check(rows.length && rows.length<=400, "请勾选要还原的文字");
         check(/^[\da-fA-F]{6}$/.test(rgb), "请选择有效颜色");
@@ -148,7 +245,7 @@ var SJText = (function () {
         var old=s.doc.activeLayer, layer=s.doc.layers.add();
         try {
             layer.name="AI 识别文字";
-            for (var i=0;i<rows.length;i++) restoreLine(layer,s,rows[i].split(","),font,color);
+            for (var i=0;i<rows.length;i++) restoreBlock(layer,s,rows[i].split(";"),font,color);
         } catch (e) {
             layer.remove();
             s.doc.activeLayer=old;
@@ -171,6 +268,8 @@ var SJText = (function () {
             app.coordinateSystem=CoordinateSystem.DOCUMENTCOORDINATESYSTEM;
             if (action==="fonts") return fonts();
             if (action==="prepare") return prepare();
+            if (action==="upscale") return prepare(true);
+            if (action==="replaceImage") return replaceImage(id,payload);
             if (action==="verify") { verifySelection(id); return "ok"; }
             if (action==="release" && state && state.id===id) { clearPreview(); return "ok"; }
             if (action==="restore") return restore(id,payload);
