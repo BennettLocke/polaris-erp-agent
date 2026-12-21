@@ -11,7 +11,6 @@ import type { BoxAnimationState } from "./product-model-preview.helpers";
 import type { ProductModelConfig } from "@/types";
 import "./product-model-preview.css";
 import { PhotoCompare, type Comparison } from "./product-model-compare";
-import { calibrationMask, matchRender } from "./product-model-sampling";
 import { productModelMaterialIndices } from "./product-model-material-selection";
 
 export interface ProductModelPreviewProps {
@@ -44,7 +43,7 @@ export function ProductModelPreview({ open, onOpenChange, model, config, activeC
 
 export default ProductModelPreview;
 
-type ViewerCommands = { match: (target: string, index?:number) => {value:string;error:number}; reset: () => void; toggle: () => void; seek: (openness: number) => void; color: (indices: number[], hex?: string) => void; profile: (value: Profile) => void };
+type ViewerCommands = { reset: () => void; toggle: () => void; seek: (openness: number) => void; color: (indices: number[], hex?: string) => void; profile: (value: Profile) => void };
 
 export function ModelViewport({ model, config, activeColor, comparison, tools, compare, overlay, extra, file, globalEdit, digest }: Omit<ProductModelPreviewProps, "open" | "onOpenChange" | "model" | "children"> & { model: NonNullable<ProductModelPreviewProps["model"]>;tools?:SceneTools;compare?:boolean;overlay?:ReactNode;extra?:ReactNode;file?:File;globalEdit?:boolean;digest?:string }) {
   const toolsRef=useRef(tools);
@@ -313,35 +312,6 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       disposers.push(() => observer.disconnect());
       resize();
       applyProfile(pending.current);
-      // A small viewport on the same framebuffer keeps ACES, sRGB and exposure identical.
-      // Read synchronously and repaint before yielding, so trial colors are never presented.
-      function match(target: string, index?:number) {
-        const selected=productModelMaterialIndices(configRef.current);
-        const indices=index===undefined?selected:[index];
-        if (!modelColors.hasAll(indices)) throw Error("请选择有效的换色材质");
-        const gl = renderer.getContext();
-        if (gl.isContextLost()) throw Error("渲染已中断");
-        const original = renderer.getViewport(new THREE.Vector4());
-        const ratio = renderer.getPixelRatio();
-        const scale = Math.min(1, 192 / Math.max(canvas.width, canvas.height));
-        const w = Math.floor(canvas.width * scale), h = Math.floor(canvas.height * scale);
-        const renderSample = (value: string) => {
-          modelColors.apply(indices, value);
-          renderer.render(scene,camera);
-          const pixels = new Uint8Array(w*h*4);
-          gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
-          return pixels;
-        };
-        try {
-          renderer.setViewport(0,0,w/ratio,h/ratio);
-          const mask = calibrationMask(renderSample("#000000"),renderSample("#ffffff"));
-          return matchRender(target,mask,renderSample);
-        } finally {
-          renderer.setViewport(original);
-          modelColors.apply(selected,colorRef.current,overridesRef.current);
-          renderer.render(scene,camera);
-        }
-      }
       function applyColor(index: number[], hex?: string) {
         modelColors.apply(index, hex, overridesRef.current);
         const cover = result?.closed?.cover;
@@ -349,7 +319,6 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         bag?.paint();
       }
       commands.current = {
-        match,
         reset,
         toggle: () => { animation?.toggle(); syncAnimation(); },
         seek: (openness) => { if (animation) animation.seek(animation.getState().duration * (1 - openness)); syncAnimation(); },
@@ -419,7 +388,8 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       <div className="product-model-preview-body" data-compare={compare}>
         {bar(phase === "ready",globalEdit)}
         <PhotoCompare comparison={comparison} config={config} ready={phase === "ready"} profile={profile}
-          match={(target,index) => commands.current!.match(target,index)}>
+          file={file} pose={animationState && animationState.openness>.5?"open":"closed"}
+          changePose={animationState ? pose=>commands.current?.seek(pose==="open"?1:0) : undefined}>
         <div className="product-model-preview-stage" data-state={phase} aria-busy={phase === "loading"}>
           <div ref={hostRef} className="product-model-preview-canvas" />
           {phase==="ready"&&overlay}

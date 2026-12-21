@@ -34,7 +34,42 @@ def _material_colors(config, colors, keys=None):
     return {"material_colors": result} if result else {}
 
 
-def project_config(config: dict | None, sku_ids: list[str]) -> dict | None:
+def _samples(config, colors, overrides, keys=None):
+    """Admin-only observations, keyed by SKU and actual photographed pose."""
+    samples = config.get("samples", {})
+    if not isinstance(samples, dict):
+        if keys is not None:
+            raise ValueError("model_config.samples must be an object")
+        return {}
+    result = {}
+    fields = {"image", "center", "radius", "target", "seen", "value", "material", "lighting"}
+    for key, pair in samples.items():
+        mapped = keys.get(key) if keys is not None else key
+        if mapped not in colors or not isinstance(pair, dict) or set(pair) - {"open", "closed"}:
+            if keys is not None:
+                raise ValueError("invalid sample SKU or pose")
+            continue
+        for pose, item in pair.items():
+            if not (isinstance(item, dict) and set(item) == fields
+                    and all(isinstance(item[k], str) and re.fullmatch(r"[0-9a-f]{8}", item[k])
+                            for k in ("image", "lighting"))
+                    and all(isinstance(item[k], str) and re.fullmatch(r"#[0-9A-F]{6}", item[k])
+                            for k in ("value", "target", "seen"))
+                    and isinstance(item["center"], list) and len(item["center"]) == 2
+                    and all(type(x) is int and 0 <= x <= 1000 for x in item["center"])
+                    and type(item["radius"]) is int and 1 <= item["radius"] <= 500
+                    and type(item["material"]) is int):
+                if keys is not None:
+                    raise ValueError("invalid model_config sample")
+                continue
+            index = item["material"]
+            tone = overrides.get("material_colors", {}).get(mapped, {}).get(str(index), colors[mapped])
+            if index in config.get("material_indices", []) and item["value"] == tone:
+                result.setdefault(mapped, {})[pose] = item
+    return {"samples": result} if result else {}
+
+
+def project_config(config: dict | None, sku_ids: list[str], *, include_samples=False) -> dict | None:
     if config is None:
         return None
     colors = config.get("sku_colors") or {}
@@ -43,6 +78,8 @@ def project_config(config: dict | None, sku_ids: list[str]) -> dict | None:
     default = config.get("default_sku_key")
     fields = MULTI_FIELDS if config.get("version") == 2 else FIELDS
     overrides = _material_colors(config, colors) if config.get("version") == 2 else {}
+    if include_samples and config.get("version") == 2:
+        overrides.update(_samples(config, colors, overrides))
     return {key: config.get(key) for key in fields} | overrides | {
         "sku_colors": colors,
         "default_sku_key": default if default in colors else next(iter(colors), None),
@@ -56,7 +93,8 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
     if type(version) is not int or version not in (1, 2):
         raise ValueError("model_config.version must be 1 or 2")
     required = FIELDS if version == 1 else MULTI_FIELDS
-    if set(config) != required and not (version == 2 and set(config) == required | {"material_colors"}):
+    optional = {"material_colors", "samples"} if version == 2 else set()
+    if set(config) - optional != required:
         raise ValueError("model_config must contain exactly its version's fields")
     if type(config["asset_id"]) is not int or config["asset_id"] != asset["id"]:
         raise ValueError("model_config.asset_id must match the bound asset")
@@ -103,5 +141,6 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
     values = {key: config[key] for key in required}
     if version == 2:
         values.update(_material_colors(config, mapped, sku_keys))
+        values.update(_samples(config, mapped, values, sku_keys))
     return {**values, "sku_colors": mapped, "default_sku_key": sku_keys.get(default),
             "camera_direction": vector}

@@ -417,6 +417,8 @@ function productModelConfigForSave(config: ProductModelConfig | null, specs: Pro
   return {
     ...draft,
     sku_colors: Object.fromEntries(Object.entries(draft.sku_colors).map(([key, value]) => [keyMap.get(key)!, value])),
+    ...(draft.samples ? {samples: Object.fromEntries(Object.entries(draft.samples)
+      .map(([key, value]) => [keyMap.get(key)!, value]))} : {}),
     ...(draft.material_colors ? {material_colors: Object.fromEntries(Object.entries(draft.material_colors)
       .map(([key, value]) => [keyMap.get(key)!, value]))} : {}),
     default_sku_key: draft.default_sku_key ? keyMap.get(draft.default_sku_key) ?? null : null,

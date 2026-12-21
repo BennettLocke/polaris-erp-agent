@@ -33,6 +33,17 @@ const editor = () => functions('product-model-editor.tsx', editorFunctions, sele
 const config = (patch = {}) => ({ version: 1, asset_id: 9, material_index: 3, sku_colors: { '10': '#AABBCC', new_1: '#123456' }, default_sku_key: '10', camera_direction: [1, 0, 0], default_pose: 'open', ...patch });
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
+test('sample records follow selected materials, SKU edits and model replacement', () => {
+  const { reconcileProductModelConfig: reconcile, replaceProductModelConfig: replace } = editor();
+  const c = {version:2,asset_id:5,material_indices:[2,3],sku_colors:{s:'#F34400'},
+    material_colors:{s:{3:'#F54700'}},samples:{s:{closed:{value:'#F34400',material:2},open:{value:'#F54700',material:3}}}};
+  assert.deepEqual(plain(reconcile(c,[{key:'s'}]).samples),c.samples);
+  assert.deepEqual(plain(reconcile(c,[]).samples),{});
+  assert.deepEqual(plain(reconcile({...c,sku_colors:{s:'#AAAAAA'}},[{key:'s'}]).samples),{s:{open:c.samples.s.open}});
+  assert.deepEqual(plain(reconcile({...c,material_indices:[2]},[{key:'s'}]).samples),{s:{closed:c.samples.s.closed}});
+  assert.equal(replace(c,11).samples,undefined);
+});
+
 test('model replacement retains SKU colors but resets asset-specific calibration and target', () => {
   const original = config();
   const next = editor().replaceProductModelConfig(original, 22);

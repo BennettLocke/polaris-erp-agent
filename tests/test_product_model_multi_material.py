@@ -29,6 +29,23 @@ class MultiMaterialConfigTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_config(self.config(material_colors=bad), asset, {"new_0": "21"})
 
+    def test_samples_are_private_and_follow_the_actual_sku_and_material(self):
+        asset = {"id": 7, "materials": [{"index": 0}, {"index": 2}]}
+        point = dict(image="abc11111", lighting="def22222", center=[501, 539], radius=87,
+                     target="#FD601E", seen="#F96932", value="#F34400", material=2)
+        config = self.config(material_colors={"new_0": {"2": "#f34400"}},
+                             samples={"new_0": {"closed": point}})
+        saved = validate_config(config, asset, {"new_0": "21"})
+        self.assertEqual(project_config(saved, ["21"], include_samples=True)["samples"]["21"]["closed"], point)
+        self.assertNotIn("samples", project_config(saved, ["21"]))
+        self.assertNotIn("samples", project_config(saved, [], include_samples=True))
+        self.assertNotIn("samples", project_config(dict(saved, material_colors={}), ["21"], include_samples=True))
+        for invalid in (dict(center=[True, 0]), dict(center=[1, 1001]), dict(image="https://other"),
+                        dict(target="red"), dict(radius=0), dict(url="x")):
+            config["samples"]["new_0"]["closed"] = point | invalid
+            with self.assertRaises(ValueError):
+                validate_config(config, asset, {"new_0": "21"})
+
     def test_invalid_indices_rejected(self):
         for indices in ([0, 0], [True], [-1], [99], [2.0], "0", None):
             with self.subTest(indices=indices), self.assertRaises(ValueError):

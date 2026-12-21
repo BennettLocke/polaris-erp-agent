@@ -663,7 +663,21 @@ export type ProductSavePayload = {
   }>;
 };
 
+export type LidPose = "closed" | "open";
+export type ModelSample = {
+  image: string;
+  center: [number, number];
+  radius: number;
+  target: string;
+  seen: string;
+  value: string;
+  material: number;
+  lighting: string;
+};
+export type ModelSamples = Record<string, Partial<Record<LidPose, ModelSample>>>;
+
 export type ProductModelConfig = {
+  samples?: ModelSamples;
   asset_id: number;
   sku_colors: Record<string, string>;
   material_colors?: Record<string, Record<string, string>>;

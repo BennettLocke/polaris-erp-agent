@@ -11,13 +11,25 @@
 .mc-stage { display:grid; min-width:0; min-height:0; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); border-block:1px solid var(--sj-border); }
 .mc-stage[data-compare=true] { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
 .mc-photo { position:relative; display:flex; align-items:center; justify-content:center; min-width:0; min-height:0; background:#f6f7f8; border-right:1px solid var(--sj-border); color:var(--sj-muted); font-size:12px; overflow:hidden; }
-.mc-photo img { display:block; width:auto; height:auto; max-width:100%; max-height:100%; user-select:none; }
-.mc-photo img[data-pick=true] { cursor:crosshair; touch-action:none; }
-.mc-caption { position:absolute; left:10px; top:10px; background:rgba(255,255,255,.89); padding:4px 8px; border-radius:4px; color:#35373b; pointer-events:none; }
-.mc-lens { position:absolute; right:8px; top:8px; width:96px; height:96px; pointer-events:none; background-repeat:no-repeat; background-color:white; border:2px solid white; border-radius:6px; box-shadow:0 1px 6px #0004; }
-.mc-lens canvas { image-rendering:pixelated; }
-.mc-lens::after { content:""; position:absolute; inset:42px; border:1px solid white; outline:1px solid black; }
-.mc-lens span { position:absolute; inset:auto 0 0; text-align:center; background:#111b; padding:3px; font-family:monospace; color:white; }
+.mc-photo[data-zoom=true] { grid-column:1/-1; grid-row:1; z-index:2; }
+.product-model-preview-body:not([data-compare=false]) .mc-stage:has(.mc-photo[data-zoom=true]) > .product-model-preview-stage { grid-column:2; grid-row:1; }
+.mc-photo svg[viewBox]:not(.lucide) { display:block; width:100%; height:100%; user-select:none; touch-action:none; }
+.mc-photo svg[data-edit=true] { cursor:crosshair; }
+.mc-photo circle { cursor:grab; }
+.mc-photo circle:active { cursor:grabbing; }
+.mc-photo-tools,.mc-adjust,.mc-poses { display:flex; align-items:center; gap:2px; color:var(--sj-foreground); background:white; padding:3px; border:1px solid var(--sj-border); border-radius:6px; }
+.mc-photo-tools,.mc-adjust { position:absolute; max-width:calc(100% - 12px); box-shadow:0 2px 6px #0001; }
+.mc-photo-tools { top:6px; left:6px; }
+.mc-adjust { bottom:8px; flex-wrap:wrap; justify-content:center; }
+.mc-photo-tools select { min-width:0; font:inherit; color:inherit; background:white; border:none; }
+:is(.mc-photo-tools,.mc-adjust,.mc-poses) button { display:inline-flex; align-items:center; justify-content:center; padding:0 7px; height:26px; border:none; background:transparent; color:inherit; font:inherit; cursor:pointer; border-radius:4px; white-space:nowrap; }
+.mc-photo-tools button { padding:0; width:26px; flex-shrink:0; }
+.mc-photo-tools .lucide { width:15px; height:15px; }
+:is(.mc-photo-tools,.mc-adjust,.mc-poses) button:disabled { opacity:.5; cursor:default; }
+:is(.mc-photo-tools,.mc-poses) button:is(:hover,[aria-pressed=true]) { color:#18563c; background:#e6f2ec; }
+.mc-adjust button:last-child { background:#18563c; color:white; }
+.mc-swatches > span { display:inline-flex; gap:5px; align-items:center; font-variant-numeric:tabular-nums; }
+.mc-swatches > span:not([role]) { margin-right:6px; }
 .mc-swatches { min-height:45px; padding-block:6px; color:var(--sj-muted); }
 .mc-swatches button { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 7px; border:1px solid var(--sj-border); background:transparent; border-radius:5px; cursor:pointer; color:var(--sj-foreground); font:inherit; }
 .mc-swatches button:not(:disabled):hover { border-color:var(--sj-muted); }
@@ -38,7 +50,14 @@
   .mc-bar .sj-button { font-size:12px; }
   .mc-bar .sj-button--size-sm { padding-inline:6px; gap:4px; }
   .mc-swatches button { padding:0 4px; gap:4px; }
-  .mc-caption { left:4px; top:4px; padding:2px 4px; }
+  .mc-photo-tools { padding:2px; gap:1px; left:4px; top:4px; max-width:calc(100% - 8px); }
+  .mc-photo-tools select { flex:1 1 auto; font-size:11px; }
+  .mc-photo-tools button { width:23px; height:23px; }
+  .mc-photo-tools .lucide { width:14px; height:14px; }
+  .mc-swatches i { width:12px; height:12px; }
+  .mc-bar .mc-poses button { padding-inline:4px; }
+  .mc-swatches > span:not([role]) { margin-right:2px; }
+  .mc-bar .mc-history { margin-left:0; }
   .mc-history { gap:0; }
 }
 @media (max-height:710px) and (max-width:860px) {

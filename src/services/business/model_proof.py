@@ -232,6 +232,8 @@ def catalog(db):
             continue
         items.append(dict(**template, title=row["title"], url=row["url"], bytes=row["byte_size"],
                           codes=[s["sku_no"] for s in skus], skus=skus,
-                          materials=decode(row["materials_json"], []), config=decode(row["model_config"], {})))
+                          materials=decode(row["materials_json"], []),
+                          config={k: v for k, v in (decode(row["model_config"], {}) or {}).items()
+                                  if k != "samples"}))
     render = model_render.read(db)
     return dict(items=items, profile=render["current"], renderRevision=render["revision"])

@@ -1,7 +1,7 @@
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
-import type { ProductModelAsset, ProductModelConfig } from "@/types";
+import type { ProductModelAsset, ProductModelConfig, ModelSamples, ModelSample, LidPose } from "@/types";
 import { request } from "@/api";
 import { setupLights } from "./global-lights";
 import { createStudioEnvironment, frameBounds } from "./studio-render";
@@ -10,7 +10,7 @@ import { createBoxAnimation, animationEnvelope, createModelResources, embeddedRe
 import { createModelColorController } from "./product-model-color-config.helpers";
 import type { Profile } from "./global-render-controls";
 import { productModelMaterialIndices } from "./product-model-material-selection";
-import { delta, readLids, trimmed, type Row } from "./product-model-lids";
+import { delta, readLids, trimmed, signature, type Sample, type Row } from "./product-model-lids";
 import { rgb, hex, type RGB } from "./product-model-sampling";
 
 export function chooseMaterials(materials:ProductModelAsset["materials"]){
@@ -131,29 +131,48 @@ async function setup(model:ProductModelAsset, file:File|undefined, indices:numbe
     gl.readPixels(0,0,n,n,gl.RGBA,gl.UNSIGNED_BYTE,frame);
     return frame;
   }
-  function measure(open:boolean){
+  function measure(open:boolean, selected=indices){
     anim?.sample(open?0:anim.getState().duration);
-    const areas=indices.flatMap(index=>{
+    const areas=selected.flatMap(index=>{
       const area=panel(render("#000000",[index]),render("#ffffff",[index]),n,open);
       return area?[{...area,index}]:[];
     }).sort((a,b)=>b.score-a.score);
     if(!areas.length || areas[1]?.score>=areas[0].score*.94)return;
     const {index,keys}=areas[0];
-    return {index,match:(target:string)=>optimize(target,value=>{
+    function read(value:string){
       const frame=render(value);
       return trimmed(keys.map(k=>[frame[k],frame[k+1],frame[k+2]]));
-    })};
+    }
+    return {index,read,match:(target:string)=>optimize(target,read)};
   }
-  return {measure,animated:!!anim};
+  return {measure,animated:!!anim,lighting:signature(JSON.stringify(s))};
 }
 
-export type Calibration = {base:Record<string,string>; maps:Record<string,Record<string,string>>; review:string[]};
+function observation(ref:Sample, material:number, lighting:string, match:{value:string;seen:string}):ModelSample {
+  const {image,center,radius,target}=ref;
+  return {image,center,radius,target,material,lighting,value:match.value,seen:match.seen};
+}
+
+export async function calibratePoint(model:ProductModelAsset, config:ProductModelConfig, pose:LidPose,
+  ref:Sample, signal:AbortSignal, file?:File, index?:number){
+  const indices=productModelMaterialIndices(config);
+  const cleanup:Array<()=>void>=[];
+  try {
+    const studio=await setup(model,file,indices,signal,cleanup);
+    const area=studio.measure(pose==="open",index===undefined?indices:[index]);
+    if(!area)throw Error("无法确定当前材质，请检查开合状态");
+    const best=area.match(ref.target);
+    return observation(ref,area.index,studio.lighting,best);
+  } finally {cleanup.reverse().forEach(dispose=>dispose());}
+}
+
+export type Calibration = {samples:ModelSamples; base:Record<string,string>; maps:Record<string,Record<string,string>>; review:string[]};
 export async function calibrate(model:ProductModelAsset, config:ProductModelConfig, rows:Row[], details:string[],
   signal:AbortSignal, progress:(s:string)=>void, file?:File, palette=rows):Promise<Calibration>{
   const indices=productModelMaterialIndices(config);
   if(!indices.length||indices.length>16)throw Error("请在设置颜色中确认换色材质");
   if(!rows.length||(!rows.some(r=>r.image)&&!details.length))throw Error("缺少颜色或实拍图");
-  const result:Calibration={base:{},maps:{},review:[]};
+  const result:Calibration={samples:{},base:{},maps:{},review:[]};
   const cleanup:Array<()=>void>=[];
   try {
     const samples=await readLids(rows,details,signal,progress,palette);
@@ -173,6 +192,10 @@ export async function calibrate(model:ProductModelAsset, config:ProductModelConf
       const best=closed.match(ref.target);
       if(best.error>4){result.review.push(row.name);continue;}
       result.base[row.key]=best.value;
+      const key=row.key;
+      result.maps[key]={...config.material_colors?.[key]};
+      delete result.maps[key][closed.index];
+      result.samples[key]=pair?.closed?{closed:observation(ref,closed.index,studio.lighting,best)}:{};
       if(!pair?.closed?.quality)result.review.push(row.name);
     }
     if(studio.animated){
@@ -181,12 +204,21 @@ export async function calibrate(model:ProductModelAsset, config:ProductModelConf
         if(!result.base[row.key])continue;
         const ref=samples.get(row.key)?.open;
         if(!open||!ref){result.review.push(row.name);continue;}
-        if(open.index===closed.index)continue;
+        if(open.index===closed.index || config.version===1){
+          const value=result.base[row.key],seen=open.read(value);
+          result.samples[row.key].open=observation(ref,open.index,studio.lighting,{value,seen});
+          if(delta(seen,ref.target)>4)result.review.push(row.name);
+          continue;
+        }
         progress("校准内盖 · "+row.name);
         await new Promise(resolve=>setTimeout(resolve,0));
         signal.throwIfAborted();
         const best=open.match(ref.target);
-        if(best.error<=4)result.maps[row.key]={[open.index]:best.value};
+        if(best.error<=4){
+          result.maps[row.key][open.index]=best.value;
+          result.samples[row.key].open=observation(ref,open.index,studio.lighting,best);
+          if(!ref.quality)result.review.push(row.name);
+        }
         else result.review.push(row.name);
       }
     }

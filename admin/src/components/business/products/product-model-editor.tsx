@@ -30,6 +30,11 @@ export function reconcileProductModelConfig(config: ProductModelConfig | null, c
   return {
     ...config,
     sku_colors,
+    ...(config.version===2 && config.samples ? {samples:Object.fromEntries(
+      Object.entries(config.samples).filter(([key])=>sku_colors[key]).map(([key,pair])=>[
+        key,Object.fromEntries(Object.entries(pair).filter(([,s])=>config.material_indices.includes(s.material) &&
+          s.value===(config.material_colors?.[key]?.[s.material]??sku_colors[key]).toUpperCase()))
+      ]))}:{}),
     ...(config.version===2 && config.material_colors ? { material_colors: Object.fromEntries(Object.entries(config.material_colors)
       .filter(([key, values]) => sku_colors[key] && Object.keys(values).length)) } : {}),
     default_sku_key: config.default_sku_key && configuredKeys.includes(config.default_sku_key) ? config.default_sku_key : configuredKeys[0] ?? null,
@@ -169,7 +174,7 @@ export function ProductModelEditor({ model, config, title, proof, staged, onComm
         signal.throwIfAborted();
         const count=Object.keys(result.base).length;
         const calibrated=reconcileProductModelConfig({...base,sku_colors:{...base.sku_colors,...result.base},
-          material_colors:result.maps},colors);
+          material_colors:result.maps,samples:result.samples},colors);
         onConfigChange(calibrated);setDraft(d=>d?calibrated:null);
         setStatus("已校色 "+count+" / "+colors.length+" 款"+(result.review.length?" · 待复核："+result.review.join("、"):""));
       }catch(err){
@@ -224,15 +229,19 @@ export function ProductModelEditor({ model, config, title, proof, staged, onComm
   const defaultKey = configuredColors.some(({ key }) => key === draft?.default_sku_key) ? draft!.default_sku_key! : configuredColors[0]?.key;
   const selectedKey = activeKey ?? defaultKey ?? colors[0]?.key;
   const overrideKey=selectedMaterials.some(i=>String(i)===channel)?channel:"base";
-  function applySamples(values: Record<string, string>, previousDefault?:string|null, maps?:Record<string,Record<string,string>>) {
+  function applySamples(values: Record<string, string>, previousDefault?:string|null, maps?:Record<string,Record<string,string>>,
+    samples?:ProductModelConfig["samples"]) {
     if (!draft) return;
+    setStatus("");
     const sku_colors = { ...draft.sku_colors };
     for (const [key, value] of Object.entries(values)) {
       if (value) sku_colors[key] = value;
       else delete sku_colors[key];
     }
-    setDraft(reconcileProductModelConfig({ ...draft, sku_colors,
-      ...(maps && draft.version===2 ?{material_colors:{...draft.material_colors,...maps}}:{}),
+    const updated=samples && draft.version===1 ? withProductModelMaterials(draft,selectedMaterials) : draft;
+    setDraft(reconcileProductModelConfig({ ...updated, sku_colors,
+      ...(maps && updated.version===2 ?{material_colors:{...updated.material_colors,...maps}}:{}),
+      ...(samples ? {samples:{...updated.samples,...samples}} : {}),
       default_sku_key:previousDefault === undefined ? draft.default_sku_key : previousDefault }, colors));
   }
   function editTone(key:string,value:string){
@@ -245,7 +254,7 @@ export function ProductModelEditor({ model, config, title, proof, staged, onComm
     const tones={...draft.material_colors?.[key]};
     if(value)tones[overrideKey]=value;
     else delete tones[overrideKey];
-    setDraft({...draft,material_colors:{...draft.material_colors,[key]:tones}});
+    setDraft(reconcileProductModelConfig({...draft,material_colors:{...draft.material_colors,[key]:tones}},colors));
   }
   return (
     <section className="product-model-editor" aria-label="商品 3D 模型">
@@ -311,7 +320,7 @@ export function ProductModelEditor({ model, config, title, proof, staged, onComm
             onSave={async(data,now)=>{await onCommit(JSON.stringify(config??replaceProductModelConfig(null,model.id))===JSON.stringify(draft)?undefined:draft,data,now);setDraft(null);}}
             onOpenChange={(open) => { if (!open) { setMatching(false); setDraft(null); } }} model={model}
             comparison={{ model, detailImages, colors, selectedKey, applySamples, setMatching, initial: config?.sku_colors ?? {},
-              channel:overrideKey, initialMaps: config?.material_colors, disabled:disabled||running }}
+              channel:overrideKey, initialMaps: config?.material_colors, initialSamples:config?.samples, disabled:disabled||running }}
             config={draft} activeColor={selectedKey && isProductModelHex(draft.sku_colors[selectedKey] || "") ? draft.sku_colors[selectedKey] : undefined}>
             <FieldGroup className="product-model-config">
               <FieldSet className="product-model-materials" disabled={busy}>

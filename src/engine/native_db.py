@@ -2901,7 +2901,7 @@ class NativeDBClient:
             "SELECT id FROM product_sku WHERE spu_id=%s AND deleted_at IS NULL ORDER BY color ASC, id ASC",
             (spu_id,),
         )
-        return project_config(config, [str(row["id"]) for row in skus])
+        return project_config(config, [str(row["id"]) for row in skus], include_samples=True)
 
     def product_model_cleanup_target(self, asset_id: int) -> dict | None:
         """Recheck a committed tombstone; never authorize cleanup of live/history assets."""
@@ -2975,7 +2975,7 @@ class NativeDBClient:
                 "SELECT id FROM product_sku WHERE spu_id=%s AND deleted_at IS NULL ORDER BY color ASC, id ASC FOR UPDATE",
                 (spu_id,),
             )
-            config = project_config(config, [str(row["id"]) for row in cursor.fetchall()])
+            config = project_config(config, [str(row["id"]) for row in cursor.fetchall()], include_samples=True)
         if requested or config != old:
             cursor.execute("UPDATE product_model_binding SET model_config=%s, updated_at=%s WHERE spu_id=%s",
                            (_json_dumps(config) if config is not None else None, _now(), spu_id))
