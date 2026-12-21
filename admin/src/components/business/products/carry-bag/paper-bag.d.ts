@@ -10,11 +10,13 @@ export type Strap = { type: "inside" | "cord"; width: number; length: number; co
 export type Finish = { mode: "cover" | "color" | "custom"; roughness: number; metalness: number };
 export type BagSettings = {
   view: "bag" | "both";
+  margins: number[];
   strap: Strap;
   extra: Dimensions;
   finish: Finish;
   body?: string;
 };
+export type BagTemplate = Omit<BagSettings, "view"> & {version:1;dimensions:Dimensions};
 export const STRAP: Strap;
 export const BAG_ALLOWANCE: Dimensions;
 export function measureClosedBox(root: Object3D): ClosedBox | null;

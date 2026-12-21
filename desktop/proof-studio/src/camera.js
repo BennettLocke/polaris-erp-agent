@@ -31,13 +31,38 @@ export function frameYawBounds(bounds, aspect, verticalDegrees = 40, pitch = 0) 
   return { distance, near, far: distance + radius * 100 };
 }
 
+// A wide, asymmetric arrangement needs only the projected extent of the two objects,
+// not the empty space inside their full turntable envelope.
+export function compositionDistance(parts, view, aspect, fov) {
+  const forward = new Vector3().setFromSphericalCoords(1,
+    MathUtils.degToRad(90 - view.pitch), MathUtils.degToRad(view.front + view.yaw));
+  const yaw = MathUtils.degToRad(view.front + view.yaw);
+  const right = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const up = new Vector3().crossVectors(forward, right);
+  const tan = Math.tan(MathUtils.degToRad(fov / 2)) * .86;
+  let distance = 0;
+  for (const { min, max } of parts) {
+    for (const x of [min.x,max.x]) for (const y of [min.y,max.y]) for (const z of [min.z,max.z]) {
+      const p = new Vector3(x, y, z);
+      const extent = Math.max(Math.abs(p.dot(right)) / aspect, Math.abs(p.dot(up)));
+      distance = Math.max(distance, p.dot(forward) + extent / tan);
+    }
+  }
+  return distance;
+}
+
 export function createCameraRig(camera, controls, renderer, container) {
   let radius = 2, bounds;
+  let parts, reference;
   let printing = false;
   // Keep sub-millimetre lettering distinguishable from the lid at normal viewing distances.
   const nearPlane = near => printing ? Math.max(near,radius*.025) : near;
-  const fit = () => frameYawBounds(bounds,camera.aspect,camera.fov,MathUtils.degToRad(32))
-    ?? frameSphere(radius * 1.02, camera.aspect, camera.fov);
+  const fit = () => {
+    const frame = frameYawBounds(bounds,camera.aspect,camera.fov,MathUtils.degToRad(32))
+      ?? frameSphere(radius * 1.02, camera.aspect, camera.fov);
+    if (parts) frame.distance = compositionDistance(parts, reference, camera.aspect, camera.fov);
+    return frame;
+  };
   const round = v => Number(v.toFixed(4));
   function snapshot(front) {
     return {
@@ -47,9 +72,11 @@ export function createCameraRig(camera, controls, renderer, container) {
       offset: controls.target.toArray().map(n => round(clamp(n / radius, -20, 20))),
     };
   }
-  function setView(view, newRadius = radius, newBounds = bounds) {
+  function setView(view, newRadius = radius, newBounds = bounds, composition = newBounds === bounds ? parts : null) {
     bounds = newBounds;
     radius = newRadius;
+    parts = composition;
+    reference = view;
     const { distance, near, far } = fit();
     const damping = controls.enableDamping;
     controls.enableDamping = false;

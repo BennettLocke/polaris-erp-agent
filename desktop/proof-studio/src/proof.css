@@ -46,6 +46,14 @@
 #proof-bar svg {color:var(--accent);width:25px;height:25px}
 .proof-switch {gap:4px;overflow-x:auto;min-width:0;scrollbar-width:thin}
 .proof-switch button {padding:0 14px;height:38px;flex:none}
+#proof-composition {display:flex;max-width:100%;padding:3px;border-radius:6px;background:#fff}
+#proof-composition[hidden],.proof[data-composition^="bag"] #animation-controls {display:none!important}
+#proof-composition button {height:32px;padding:0 12px;font-weight:500}
+#proof-composition button[aria-pressed=true] {color:var(--accent);background:var(--pale)}
+@media(max-width:540px){
+  #proof-composition {width:100%}
+  #proof-composition button {flex:1;min-width:0;padding:0;font-size:12px}
+}
 #proof-status {justify-self:end;color:var(--dim);font-size:13px}
 #proof-status[data-ready=true] {color:var(--accent)}
 .proof-options {gap:18px;font-size:13px;justify-content:center;flex-wrap:wrap}

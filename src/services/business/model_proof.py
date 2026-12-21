@@ -134,12 +134,50 @@ def validate_layout(layout, boards, mode):
     return dict(version=layout["version"], surfaces=surfaces, sheets=sheets, placements=placements)
 
 
+def validate_bag(bag):
+    def check(ok):
+        if not ok:
+            raise ValueError("请检查提袋尺寸、留白、材质或提手参数")
+
+    def number(x, low, high):
+        return type(x) in (int, float) and low <= x <= high and abs(x - round(x, 2)) < 1e-8
+
+    def color(s):
+        return isinstance(s, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", s)
+
+    check(isinstance(bag, dict) and set(bag) - {"body"} ==
+          {"version", "dimensions", "extra", "strap", "finish", "margins"})
+    check(type(bag["version"]) is int and bag["version"] == 1)
+    dims, extra = bag["dimensions"], bag["extra"]
+    check(isinstance(dims, dict) and isinstance(extra, dict) and
+          set(dims) == set(extra) == {"width", "height", "depth"})
+    for axis in dims:
+        check(number(extra[axis], 2, 100 if axis == "height" else 60) and
+              number(dims[axis], extra[axis] + 1, 1000))
+    edges = bag["margins"]
+    check(isinstance(edges, list) and len(edges) == 4 and all(number(n, 0, 1000) for n in edges))
+    top, right, bottom, left = edges
+    check(dims["width"] - left - right >= 1 and dims["height"] - top - bottom >= 1)
+    strap, finish = bag["strap"], bag["finish"]
+    check(isinstance(strap, dict) and set(strap) == {"type", "width", "length", "color", "metal"})
+    check(strap["type"] in ("inside", "cord") and number(strap["width"], 12, 45) and
+          number(strap["length"], 360, 720) and color(strap["color"]) and color(strap["metal"]))
+    check(isinstance(finish, dict) and set(finish) == {"mode", "roughness", "metalness"})
+    check(finish["mode"] in ("cover", "color", "custom") and number(finish["roughness"], 0, 1)
+          and number(finish["metalness"], 0, 1))
+    if "body" in bag or finish["mode"] == "custom":
+        check(color(bag.get("body")))
+    return bag
+
+
 def validate(current, body):
     if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
         raise ValueError("打样设置无效")
     if type(body.get("revision")) is not int or any(
             body.get(k) != current[k] for k in ("revision", "assetId", "sha256", "spuId")):
         raise model_render.Conflict("商品模型或打样设置已更新，请重新打开")
+    if "bag" in body:
+        current = dict(current, bag=validate_bag(body["bag"]))
     if "visible" in body:
         if type(body["visible"]) is not bool:
             raise ValueError("展示状态无效")

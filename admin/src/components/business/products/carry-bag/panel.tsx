@@ -5,7 +5,7 @@ import { BAG_ALLOWANCE, STRAP, bagDimensions, type BagSettings } from "./paper-b
 import "./panel.css";
 
 export const defaultBag: BagSettings = {
-  view: "both", strap: STRAP, extra: BAG_ALLOWANCE,
+  view: "both", strap: STRAP, extra: BAG_ALLOWANCE, margins:[50,50,50,50],
   finish: { mode: "cover", roughness: .79, metalness: 0 }
 };
 
@@ -40,6 +40,8 @@ export function BagPanel({ scan, cover, value, change }: {
   if (!scan.box) return <span>无法识别闭盒尺寸，暂不可生成提袋。</span>;
   const { extra, strap, finish, view } = value;
   const dims = bagDimensions(scan.box, extra);
+  const [top,right,bottom,left]=value.margins;
+  const w=+(dims.width-right-left).toFixed(2), h=+(dims.height-top-bottom).toFixed(2);
   const custom = finish.mode === "custom" || !scan.hasCover;
   const inside = strap.type === "inside";
   const body = custom ? value.body ?? cover : cover;
@@ -56,6 +58,18 @@ export function BagPanel({ scan, cover, value, change }: {
         <div key={key}><small>{label}</small><b>{+dims[key].toFixed(1)}</b></div>)}
     </div>
     <div className="wb-row"><small>闭盒</small><small>{[scan.box.length,scan.box.width,scan.box.height].join(" × ")} mm</small></div>
+    <div className="wb-row"><strong>正反面设计区域</strong>
+      {w>=1 && h>=1 ? <small>{w} × {h} mm</small> : <small className="form-error">请减少留白</small>}
+    </div>
+    <div className="wb-bag-edges">
+      {["上","右","下","左"].map((label,i)=><label key={label}>{label}
+        <input type="number" min={0} max={1000} step={.1} aria-label={"提袋"+label+"留白"}
+          value={value.margins[i]} onChange={e=>{
+            const n=Math.min(1000,Math.max(0,e.target.valueAsNumber||0));
+            change({...value,margins:value.margins.map((v,j)=>i===j?+n.toFixed(2):v)});
+          }}/>
+      </label>)}
+    </div>
     <strong>袋身材质</strong>
     <select aria-label="袋身材质" value={custom ? "custom" : finish.mode} onChange={e => {
       const mode = e.target.value as typeof finish.mode;
@@ -85,7 +99,7 @@ export function BagPanel({ scan, cover, value, change }: {
       {([["width","袋宽增加",60],["height","袋高增加",100],["depth","侧宽增加",60]] as const).map(([key,label,max]) =>
         <div key={key}>{slider(label, extra[key], 2, max, n => change({ ...value, extra: { ...extra, [key]: n } }))}</div>)}
     </details>
-    <div className="wb-row"><small>提袋调整仅用于本次预览</small>
+    <div className="wb-row"><small>四边留白 · mm</small>
       <Button type="button" size="sm" variant="outline" onClick={() => change(defaultBag)}><RotateCcw/>恢复默认</Button>
     </div>
   </div>;

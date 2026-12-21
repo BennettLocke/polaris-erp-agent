@@ -27,6 +27,7 @@
         <button id="settings-toggle" title="环境" data-panel="settings" aria-expanded="false"><i data-lucide="sliders-horizontal"></i><span>环境</span></button>
         <button id="colors-toggle" title="材质" data-panel="colors" aria-expanded="false"><i data-lucide="palette"></i><span>材质</span></button>
         <button id="art-toggle" title="图案编辑" data-panel="art" aria-expanded="false" disabled><i data-lucide="stamp"></i><span>图案</span></button>
+        <button id="bag-toggle" title="自动生成提袋" data-panel="bag" aria-expanded="false" disabled><i data-lucide="shopping-bag"></i><span>提袋</span></button>
         <button id="motion-toggle" title="动画" data-panel="motion" aria-expanded="false"><i data-lucide="clapperboard"></i><span>动画</span></button>
       </nav>
       <section id="stage">
@@ -199,6 +200,44 @@
             <div id="art-fields"></div>
           </div>
           <div class="row art-foot"><small id="art-message" role="status"></small><button id="art-example">喜悦样稿</button></div>
+        </aside>
+        <aside id="bag-panel" aria-label="提袋" hidden>
+          <div class="heading"><strong>提袋</strong><button id="bag-reset" title="恢复提袋默认设置" aria-label="恢复提袋默认设置"><i data-lucide="rotate-ccw"></i></button></div>
+          <div id="bag-modes" role="group" aria-label="展示方式">
+            <button data-bag="box" aria-pressed="true">仅礼盒</button>
+            <button data-bag="bag" aria-pressed="false">仅提袋</button>
+            <button data-bag="both" aria-pressed="false">组合展示</button>
+          </div>
+          <p id="bag-error" role="status" hidden>未识别到有效的闭盒尺寸</p>
+          <div id="bag-options">
+            <div class="section-title">袋身尺寸 <small>mm</small></div>
+            <div id="bag-size">
+              <span>袋宽<output id="bag-width"></output></span>
+              <span>袋高<output id="bag-height"></output></span>
+              <span>侧宽<output id="bag-depth"></output></span>
+            </div>
+            <div class="row bag-source"><i data-lucide="package"></i><small>闭盒</small><small id="bag-source"></small></div>
+            <div class="section-title">袋身材质</div>
+            <select id="bag-finish" aria-label="袋身材质">
+              <option value="cover">跟随盒盖材质</option>
+              <option value="color">仅跟随盒盖颜色</option>
+              <option value="custom">自定义材质</option>
+            </select>
+            <label>袋身<output id="bag-paper-hex"></output><input type="color" id="bag-paper"></label>
+            <div id="bag-custom" hidden></div>
+            <div class="section-title">提手</div>
+            <div id="bag-handles" role="group" aria-label="提手款式">
+              <button data-handle="inside" aria-pressed="true">内扣织带</button>
+              <button data-handle="cord" aria-pressed="false">穿绳式</button>
+            </div>
+            <div id="bag-band"></div>
+            <label><span id="bag-handle-name">织带</span><output id="bag-rope-hex"></output><input type="color" id="bag-rope"></label>
+            <label><span id="bag-metal-name">铆钉</span><output id="bag-metal-hex"></output><input type="color" id="bag-metal"></label>
+            <details id="bag-space">
+              <summary>预留空间</summary>
+              <div id="bag-extra"></div>
+            </details>
+          </div>
         </aside>
         <aside id="motion-panel" hidden>
           <div class="heading"><strong>动画</strong></div>

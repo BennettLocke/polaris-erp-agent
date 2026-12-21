@@ -1,5 +1,6 @@
 import "./product-proof.css";
 import {BagPanel,defaultBag} from "./carry-bag/panel";
+import {bagDimensions,type BagSettings} from "./carry-bag/paper-bag.js";
 import {useMemo,useRef,useState,type ReactNode} from "react";
 import {Box,Palette,ScanLine,Layers,View,Undo2,Redo2,Save,Sun,Plus,Trash2,MousePointer2,ArrowUp,ArrowDown,RotateCw,X,ShoppingBag} from "lucide-react";
 import {Button} from "@/components/ui/button";
@@ -21,11 +22,11 @@ type Props={
   onOpenChange:(open:boolean)=>void;onSave:(settings:Settings|undefined,now:boolean)=>Promise<void>;
   onColor:(key:string)=>void;onPick:(i:number)=>void;
 };
-type Draft={faces:Face[];links:string[];cuts:Cut[];mode:Settings["mode"];visible:boolean;enabled:boolean};
+type Draft={faces:Face[];links:string[];cuts:Cut[];mode:Settings["mode"];visible:boolean;enabled:boolean;bag:BagSettings};
 export default function Workbench({settings:s,model,config,activeColor,comparison,children,progress,title,file,colorDirty,busy,invalid,onOpenChange,onSave,onColor,onPick}:Props){
   const [tab,go]=useState(0),[selected,select]=useState(0),[pattern,test]=useState<Pattern>("edge");
   const [scan,inspect]=useState<Scan>(),[view,setView]=useState(startView);
-  const [bag,setBag]=useState(defaultBag),[cover,setCover]=useState("#af0007");
+  const [bagView,setBagView]=useState<BagSettings["view"]>("both"),[cover,setCover]=useState("#af0007");
   const [edit,setEdit]=useState<Draft>(),[error,fail]=useState(""),[pick,show]=useState("");
   const [history]=useState(()=>({past:[] as Draft[],future:[] as Draft[],group:""}));
   const saving=useRef(false);
@@ -33,12 +34,19 @@ export default function Workbench({settings:s,model,config,activeColor,compariso
   const faces=edit?.faces??scan?.faces??[],index=Math.min(selected,Math.max(0,faces.length-1)),face=faces[index];
   const compatible=useMemo(()=>!scan||scan.faces.slice(3).every(f=>sameBoard(scan.faces[2],f)),[scan]);
   const initial=useMemo<Draft>(()=>({
+    bag:s.bag?{...s.bag,view:"both"}:defaultBag,
     faces:scan?.faces??[],
     links:(scan?.faces??[]).map((f,i)=>s.layout?.placements.find(p=>p.face===f.key)?.sheet??(s.mode==="shared"&&compatible&&i>=2?"inner1":f.key)),
     cuts:(scan?.faces??[]).map((f,i)=>s.layout?.surfaces.find(r=>r.id===f.key)?.cut??defaultCut(f,i?undefined:s.margins)),
     mode:!scan?.faces.length||s.mode==="mapped"?"mapped":compatible?s.mode:"individual",visible:s.visible!==false,enabled:s.enabled
   }),[s,scan,compatible]);
   const draft=edit??initial,cut=draft.cuts[index];
+  const bag=useMemo(()=>({...draft.bag,view:bagView}),[draft.bag,bagView]);
+  function setBag(next:BagSettings){
+    setBagView(next.view);
+    if(next.view!==bagView && next!==defaultBag)return;
+    update({bag:{...next,view:"both"}});
+  }
   const dirty=JSON.stringify(draft)!==JSON.stringify(initial);
   const previewLocked=busy;
   const check=useMemo(()=>{
@@ -116,8 +124,20 @@ export default function Workbench({settings:s,model,config,activeColor,compariso
       let data:Settings|undefined;
       if(dirty){
         data={...s,visible:draft.visible,enabled:draft.enabled};
+        if(JSON.stringify(draft.bag)!==JSON.stringify(initial.bag)){
+          if(!scan?.box)throw Error("无法识别闭盒尺寸");
+          const {extra,strap,finish,margins,body}=bag;
+          const dimensions=bagDimensions(scan.box,extra);
+          const [top,right,bottom,left]=margins;
+          if(dimensions.width-left-right<1 || dimensions.height-top-bottom<1)
+            throw Error("请减少提袋留白，至少保留 1 mm 设计区域");
+          data.bag={version:1,dimensions,extra,strap,finish,margins,
+            ...(finish.mode==="custom"?{body:body??cover}:{})};
+        }
+        const layoutChanged=draft.mode!==initial.mode || draft.faces!==initial.faces ||
+          draft.links!==initial.links || draft.cuts!==initial.cuts;
         if(mapped&&!faces.length&&draft.enabled)throw Error("请先选择设计面");
-        if(faces.length&&(mapped||draft.enabled&&!s.enabled||draft.mode!==initial.mode||JSON.stringify(draft.cuts)!==JSON.stringify(initial.cuts))){
+        if(faces.length&&(layoutChanged||draft.enabled&&!s.enabled)){
           data={...data,mode:draft.mode,boards:faces.map(f=>f.board),margins:[0,0,0,0],layout:layout(faces,draft.cuts,draft.mode,links)};
         }else if(draft.enabled&&!s.enabled)throw Error("请先识别设计面");
       }
@@ -155,7 +175,7 @@ export default function Workbench({settings:s,model,config,activeColor,compariso
           extra={<div className="wb-chips">{comparison.colors.map(c=>config.sku_colors[c.key]&&<button type="button" aria-label={c.name} title={c.name} key={c.key}
             disabled={busy} aria-pressed={comparison.selectedKey===c.key} onClick={()=>onColor(c.key)} style={{backgroundColor:config.sku_colors[c.key]}}/>)}</div>}/>
         <aside key={tab}>
-          <h3>{["模型信息","材质与配色","设计区域","Illustrator 打样","贴合检查","全局灯光","提袋预览"][tab]}</h3>
+          <h3>{["模型信息","材质与配色","设计区域","Illustrator 打样","贴合检查","全局灯光","提袋设计"][tab]}</h3>
           {tab===6&&<BagPanel scan={scan} cover={cover} value={bag} change={setBag}/>}
           {progress}
           {(issue||error||invalid)&&<div role="alert" className="form-error">{issue||error||"请检查配色参数"}</div>}

@@ -19,6 +19,21 @@ class TestModelProof(unittest.TestCase):
         row = dict(id=3, spu_id=71, sha256='c'*64, setting_value=self.body)
         self.assertFalse(proof.state(row)["enabled"])
 
+    def test_bag_is_optional_versioned_and_validated_even_when_disabled(self):
+        bag = dict(version=1, dimensions=dict(width=295, height=235, depth=56),
+                   extra=dict(width=15, height=30, depth=10), margins=[50]*4,
+                   finish=dict(mode="cover", roughness=.79, metalness=0),
+                   strap=dict(type="inside", width=22, length=450, color="#442808", metal="#000000"))
+        saved = proof.validate(self.state, dict(self.body, bag=bag))
+        self.assertEqual(saved["bag"], bag)
+        self.assertEqual(proof.validate(saved, self.body)["bag"], bag)
+        for change in [dict(margins=[50,150,50,150]),dict(margins=[-1,0,0,0]),dict(view="bag"),
+                       dict(strap=dict(bag["strap"], metal="red")),dict(version=True),
+                       dict(extra=dict(bag["extra"], depth=80)),dict(dimensions=dict(bag["dimensions"],height=float("nan"))),
+                       dict(finish=dict(bag["finish"], mode="custom"))]:
+            with self.assertRaisesRegex(ValueError, "提袋"):
+                proof.validate(saved, dict(self.body, enabled=False, bag=dict(bag, **change)))
+
     def test_no_overlap_or_mixed_shapes(self):
         for changes in [dict(boards=[]), dict(boards=self.body["boards"]+[[65,150]]),
                         dict(margins=[0,140,0,141]), dict(margins=[0,0,0,-1]),

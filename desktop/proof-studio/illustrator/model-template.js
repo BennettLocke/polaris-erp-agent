@@ -58,5 +58,19 @@ function sjParseTemplate(text) {
         }
         regions.push(region);
     }
-    return {mapped:mapped,faceCount:rows.length,name:name,clips:Number(head[2]),shared:head[3]==="1",regions:regions};
+    return {mapped:mapped,faceCount:rows.length,name:name,clips:Number(head[2]),shared:head[3]==="1",regions:regions,bag:head[10]};
+}
+
+// Kept ES3-compatible: the CEP panel and the Illustrator host use identical millimetres.
+function sjBagRegion(raw,front) {
+    var fields=raw?raw.split(","):[front[0]+15,front[1]+30,50,50,50,50,""];
+    if(fields.length!==7 || (fields[6] && !/^#[0-9a-f]{6}$/i.test(fields[6]))) throw Error("提袋参数无效");
+    for(var i=0;i<6;i++){
+        if(fields[i]==="" || !(Number(fields[i])>=0 && Number(fields[i])<=1000))throw Error("提袋尺寸无效");
+        fields[i]=Number(fields[i]);
+    }
+    var w=fields[0],h=fields[1],t=fields[2],r=w-fields[3],b=h-fields[4],l=fields[5];
+    if(r-l<1 || b-t<1)throw Error("请在网站调整提袋留白");
+    return {board:[w,h],size:[Number((r-l).toFixed(2)),Number((b-t).toFixed(2))],
+        outline:[[l,t],[r,t],[r,b],[l,b]],color:fields[6]};
 }

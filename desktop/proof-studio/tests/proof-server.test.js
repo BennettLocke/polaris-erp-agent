@@ -6,6 +6,30 @@ import {mkdir,mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {modelLibrary} from '../scripts/proof-models.mjs';
 import {proofPlugin,state} from '../scripts/proof-server.mjs';
 
+test('Optional bag keeps physical dimensions, sheet IDs and order snapshot separate',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'sj-bag-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const rev='1797676614414';
+  await mkdir(join(root,rev));
+  const file=join(root,rev,'proof.txt');
+  const library=modelLibrary(root);
+  const glb=await readFile('public/models/xiyue-half.glb');
+  const model=await library.add(glb,'半斤.glb');
+  for(const [suffix,mode] of [['','shared'],['|'+model.id+'|shared','individual']]){
+    const base=(suffix?'SJBZ4':'SJBZ3')+'|'+rev+'|#C11515|55|20|52|3000'+suffix;
+    await writeFile(file,base+'|bag:'+mode+'|sku:10');
+    const job=await state(root,rev);
+    assert.equal(job.skuKey,'10');
+    assert.deepEqual(job.bag.dimensions,{width:365,height:253,depth:82});
+    assert.deepEqual(job.bag.size,[265,153]);
+    assert.equal(job.bag.placements[1].sheet,mode==='shared'?'bagFront':'bagBack');
+    assert.deepEqual(job.bag.resources.map(r=>r.uv),mode==='shared'?['bagFront-uv.png']:['bagFront-uv.png','bagBack-uv.png']);
+    assert.deepEqual(job.sides,['front','back','bagFront',...(mode==='shared'?[]:['bagBack'])]);
+    await writeFile(file,base+'|bag:invalid');
+    await assert.rejects(state(root,rev));
+  }
+});
+
 test('Front margins preserve the detected trim, original GLB and saved Illustrator templates',async t=>{
   const root=await mkdtemp(join(tmpdir(),'sj-front-'));
   t.after(()=>rm(root,{recursive:true,force:true}));

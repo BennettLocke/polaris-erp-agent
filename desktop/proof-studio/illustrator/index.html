@@ -9,7 +9,7 @@
 <body>
 <header>
   <div class="row">
-    <strong>礼盒打样 <small>1.9.0</small></strong>
+    <strong>礼盒打样 <small>2.1.0</small></strong>
     <button data-action="open" title="打开打样文件"><i data-icon="folder-open"></i>打开</button>
     <button data-action="save" title="保存当前打样文件"><i data-icon="save"></i>保存</button>
   </div>
@@ -44,6 +44,12 @@
       <button data-design="shared" aria-pressed="true">统一设计</button>
       <button data-design="individual" aria-pressed="false">独立设计</button>
     </div>
+    <div class="row" id="bag-row"><span>提袋</span><select id="bag-mode" aria-label="提袋设计">
+      <option value="">不加提袋</option>
+      <option value="shared">正反共用</option>
+      <option value="individual">正反独立</option>
+    </select><button id="bag-add" data-action="appendBag" hidden><i data-icon="plus"></i>追加到当前稿</button></div>
+    <small class="size" id="bag-size" hidden></small>
     <div class="row"><button data-action="new"><i data-icon="plus"></i>新建空白</button><button data-action="sample"><i data-icon="panels-top-left"></i>示例稿</button></div>
     <div class="row"><button data-action="boundary" title="切换设计边界，隐藏后仍按边界裁切"><i data-icon="scan"></i>显示 / 隐藏设计边界</button></div>
   </section>

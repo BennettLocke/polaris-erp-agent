@@ -7,10 +7,14 @@
   let busy=false,doc='',modified=false,opened=false;
   const builtin={id:'xiyue',name:'喜悦 · 半斤',count:0,board:'350 × 223',shared:true};
   let models=[builtin],design='shared';
+  let docBag='',docDesign='';
+  const bagMode=$('bag-mode');
+  bagMode.onchange=()=>selectModel(boxId,design);
   function selectModel(id,mode){
     const model=models.find(m=>m.id===id)||builtin;
     $('box').value=model.id;
     if(boxId!==model.id){
+      bagMode.value=model.id===docModel?docBag:'';
       boxId=model.id;
       sku='';
       useDefault=true;
@@ -21,7 +25,16 @@
     }
     $('box').title=model.name;
     design=model.mode==='mapped'?'mapped':model.shared?(mode||model.mode||'shared'):'individual';
-    const total=model.total||2+(design==='shared'?Math.min(1,model.count):model.count);
+    const bag=bagMode.value;
+    const total=(model.total||2+(design==='shared'?Math.min(1,model.count):model.count))+(bag==='shared'?1:bag?2:0);
+    $('bag-add').hidden=!doc||docModel!==boxId||!bag||!!docBag||docDesign!==design;
+    $('bag-size').hidden=!bag;
+    if(bag){
+      try{
+        const r=sjBagRegion(model.bag,model.board.split(' × ').map(Number));
+        $('bag-size').textContent='袋面 '+r.board.join(' × ')+' · 可设计 '+r.size.join(' × ')+' mm';
+      }catch(e){$('bag-size').textContent=e.message;}
+    }
     $('dimensions').textContent=model.board+' mm · '+total+' 张画板'+(model.faceCount?' · '+model.faceCount+' 个设计面':model.count?' · '+model.count+' 个小盒':'');
     $('dimensions').title=model.count?'小盒 '+model.small+' mm · '+model.clips+' 段动画':'';
     $('design').hidden=model.count<2;
@@ -143,11 +156,8 @@
   }
   function invoke(action,mode=''){
     const args=[action,$('color').value.trim(),$('grain').value,$('uvGloss').value,mode,doc,$('uvHeight').value];
-    if(action==='new'||action==='sample') args.push($('box').value,design);
-    if(sku && ['new','sample','apply','save','preview'].includes(action)){
-      if(args.length===7) args.push('','');
-      args.push(sku);
-    }
+    if(['new','sample','appendBag'].includes(action)) args.push($('box').value,design,sku,bagMode.value);
+    else if(sku && ['apply','save','preview'].includes(action)) args.push('','',sku);
     return new Promise(resolve=>cep.evalScript('SJBZProof.call('+args.map(v=>JSON.stringify(v)).join(',')+')',resolve));
   }
   function progress(){
@@ -179,11 +189,11 @@
       if(action!=='status') message(['preview','sample','new','open'].includes(action)?'正在同步画板…':'正在处理…');
       const result=await invoke(action,mode);
       if(result==='CANCEL') return message('已取消');
-      const [code,color,grain,gloss,msg,rev,name,token,height,modelId,layout,key]=result.split('|');
+      const [code,color,grain,gloss,msg,rev,name,token,height,modelId,layout,key,bag]=result.split('|');
       if(code!=='OK'){
         if(action==='status'){
           $('doc').textContent='未连接打样文档';
-          doc='';docModel=''; modified=false;
+          doc='';docModel='';docBag='';docDesign=''; modified=false;
           if(code!=='ERR') return message('脚本未连接，请重开面板',true);
           if(/模型|模板|轮廓|画板/.test(color)) return message(color,true);
           return message('新建或打开礼盒打样');
@@ -199,6 +209,9 @@
       const switched=token!==doc;
       if(switched || ['open','new','sample','preview'].includes(action)) selectModel(modelId,layout);
       docModel=modelId||'xiyue';
+      docBag=bag||'';
+      docDesign=layout;
+      if(switched||creating||action==='appendBag'||action==='open')bagMode.value=docBag;
       if(!['mark','boundary'].includes(action) || token!==doc){
         useDefault=false;sku=key||'';
         $('color').value=color;
@@ -271,6 +284,7 @@
       finally{lock(false);}
     };
     $('show-publish').onclick=task(async()=>{
+      if(docBag)throw Error('包含提袋的稿件暂仅支持本地预览');
       if(!doc||docModel!==boxId||!sku)throw Error('请用测试站盒型创建文档并选择网站颜色');
       source={doc,model:boxId,sku,hex:$('color').value};
       message('正在核对网站配置…');

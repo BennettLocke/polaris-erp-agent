@@ -10,3 +10,6 @@
 .wb-bag-slider input[type=range] {width:100%;display:block;accent-color:var(--accent);margin:5px 0 0}
 .wb-bag details .wb-bag-slider {margin-top:10px}
 .wb-bag summary {font-weight:600}
+.wb-bag-edges {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.wb-bag-edges label {display:grid;gap:4px;text-align:center;color:var(--sj-muted);font-size:12px}
+.wb aside .wb-bag-edges input[type=number] {min-width:0;width:100%;text-align:center}

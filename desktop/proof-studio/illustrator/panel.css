@@ -16,6 +16,10 @@ header,section,footer {padding:10px 14px}
 #site-info.error {color:#ffb290}
 #site + .row {margin-top:9px}
 #dimensions {display:block;margin:6px 0;overflow-wrap:anywhere}
+#bag-row {margin:8px 0;flex-wrap:wrap}
+#bag-mode {flex:1;min-width:92px}
+#bag-add {flex:none;padding:0 6px}
+#bag-size {display:block;margin-bottom:7px;color:#9de4d2;overflow-wrap:anywhere}
 #catalog-error {display:block;margin-bottom:6px;color:#ffb290;overflow-wrap:anywhere}
 strong small {font-weight:400}
 #design {padding:2px;background:#242424;border-radius:5px}

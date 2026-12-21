@@ -12,7 +12,7 @@ var SJBZProof = (function () {
         return new Folder((roaming || Folder.userData.fsName)+"/SJBZ-Proof");
     }
     function modelFolder(){return new Folder(proofRoot().fsName+"/models");}
-    function template(id,mode) {
+    function template(id,mode,bag) {
         var regions=sjRegions, name="喜悦 · 半斤", shared=true, stem="SJ1045", clips=3;
         if(id && id!=="xiyue"){
             check(/^[0-9a-f]{64}$/.test(id),"模型编号无效");
@@ -57,7 +57,22 @@ var SJBZProof = (function () {
             labels.push(label);
             boards.push(stem+" · "+title);
         }
+        var bagStart=boards.length;
+        if(bag){
+            check(bag==="shared" || bag==="individual","提袋选项无效");
+            var region=sjBagRegion(parsed && parsed.bag,regions[0].board);
+            regions=regions.slice(0);
+            for(var n=0;n<(bag==="shared"?1:2);n++){
+                var side=n?"背面":"正面";
+                if(bag==="shared")side="（正反共用）";
+                regions.push(region);
+                keys.push(n?"bagBack":"bagFront");
+                labels.push("提袋"+side+"设计区域");
+                boards.push(stem+" · 提袋"+side);
+            }
+        }
         return {id:id,mode:mode,shared:shared,name:name,clips:clips,count:count,faceCount:mapped?parsed.faceCount:0,boards:boards,keys:keys,labels:labels,regions:regions,
+            bagStart:bagStart,bag:bag,bagRaw:parsed && parsed.bag,bagSuffix:bag?"|bag:"+bag:"",
             suffix:id==="xiyue"?"":"|"+id+"|"+mode};
     }
     function models(report){
@@ -69,7 +84,10 @@ var SJBZProof = (function () {
             var id=filename.substring(0,64);
             try {
                 var t=template(id);
-                items.push([id,encodeURIComponent(t.name),t.count,Number(t.shared),t.regions[0].board.join(" × "),t.count?t.regions[2].board.join(" × "):"",t.clips].join("|")+(t.faceCount?"|"+t.faceCount+"|"+t.boards.length:""));
+                var row=[id,encodeURIComponent(t.name),t.count,Number(t.shared),t.regions[0].board.join(" × "),t.count?t.regions[2].board.join(" × "):"",t.clips];
+                if(t.faceCount || t.bagRaw)row.push(t.faceCount,t.boards.length);
+                if(t.bagRaw)row.push(t.bagRaw);
+                items.push(row.join("|"));
             } catch(e){
                 if(report) items.push("ERR|"+encodeURIComponent(id.substring(0,6)+"："+e.message));
             }
@@ -88,8 +106,10 @@ var SJBZProof = (function () {
         var fields=bg.pathItems[0].note.substring(prefix.length).split("|");
         var sku="";
         if(/^sku:[1-9]\d{0,15}$/.test(fields[fields.length-1])) sku=fields.pop().substring(4);
+        var bag="";
+        if(/^bag:(shared|individual)$/.test(fields[fields.length-1])) bag=fields.pop().substring(4);
         check(fields.length===3 || fields.length===4 || (fields.length===6 && fields[4] && fields[5]),"打样模板标识不完整");
-        var t=template(fields[4],fields[5]);
+        var t=template(fields[4],fields[5],bag);
         t.sku=sku;
         return t;
     }
@@ -137,11 +157,14 @@ var SJBZProof = (function () {
     }
     function update(d, config, sku) {
         var bg=validate(d);
-        var note=prefix+config+layout(d).suffix+skuSuffix(sku);
+        var t=layout(d),note=prefix+config+t.suffix+t.bagSuffix+skuSuffix(sku);
         if (bg.pathItems[0].note===note) return;
         bg.locked=false;
         try {
-            for(var i=0;i<bg.pathItems.length;i++) bg.pathItems[i].fillColor=rgb(config.split("|")[0]);
+            for(var i=0;i<bg.pathItems.length;i++){
+                var p=bg.pathItems[i];
+                p.fillColor=rgb((p.name==="SJBZ:bag" && t.bag && t.regions[t.bagStart].color)||config.split("|")[0]);
+            }
             bg.pathItems[0].note=note;
         } finally { bg.locked=true; }
     }
@@ -176,7 +199,7 @@ var SJBZProof = (function () {
             clearChildren(a[i]);
         }
     }
-    function sample(d,layer,index) {
+    function sample(d,layer,index,bagKey) {
         var r=d.artboards[index].artboardRect, x=r[0], y=r[1];
         var w=r[2]-x,h=y-r[3], unit=Math.min(w/350,h/223);
         x+=(w-unit*350)/2; y-=(h-unit*223)/2;
@@ -197,6 +220,12 @@ var SJBZProof = (function () {
             if(mode) mark(t,mode);
             t.name=str;
             return t;
+        }
+        if(bagKey){
+            label(bagKey==="bagBack"?"武夷岩茶":"喜悦",75,36,90,"uv");
+            label("W U Y I    R O C K    T E A",127,6,70,"");
+            for(var m=0;m<6;m++)mark(line(layer,[[0,143+m*3],[350,143+m*3]],1,light),"grain");
+            return;
         }
         if(index>=2){
             label("喜悦",27,75,70,"uv");
@@ -228,6 +257,15 @@ var SJBZProof = (function () {
             path.push([rect[0]+points[j][0]*mm,rect[1]-points[j][1]*mm]);
         return path;
     }
+    function drawRing(overlay,d,i,t,ring,hole) {
+        var p=overlay.pathItems.add();
+        p.setEntirePath(contour(d,i,t,ring)); p.closed=true;
+        p.name=t.labels[i]+(hole?" 排除区 "+hole:""); p.note="SJBZ1:region";
+        p.filled=false; p.stroked=true;
+        p.strokeColor=rgb(hole?"#FF783D":"#00E8F5"); p.strokeWidth=.32*mm;
+        p.strokeDashes=[2*mm,1*mm];
+        p.selected=false;
+    }
     function showBoundary(d,toggle) {
         validate(d);
         var overlay, active=d.activeLayer,t=layout(d);
@@ -246,45 +284,77 @@ var SJBZProof = (function () {
             try {
                 for(var i=0;i<t.boards.length;i++){
                     var rings=[t.regions[i].outline].concat(t.regions[i].holes||[]);
-                    for(var j=0;j<rings.length;j++){
-                        var p=overlay.pathItems.add();
-                        p.setEntirePath(contour(d,i,t,rings[j])); p.closed=true;
-                        p.name=t.labels[i]+(j?" 排除区 "+j:""); p.note="SJBZ1:region";
-                        p.filled=false; p.stroked=true;
-                        p.strokeColor=rgb(j?"#FF783D":"#00E8F5"); p.strokeWidth=.32*mm;
-                        p.strokeDashes=[2*mm,1*mm];
-                        p.selected=false;
-                    }
+                    for(var j=0;j<rings.length;j++)drawRing(overlay,d,i,t,rings[j],j);
                 }
             } finally {overlay.locked=true; d.activeLayer=active;}
         }
         return overlay.visible;
     }
-    function create(config, demo, id, mode, sku) {
+    function create(config, demo, id, mode, sku, bag) {
         var colorKey=skuSuffix(sku);
-        var t=template(id,mode), size=t.regions[0].board;
+        var t=template(id,mode,bag), size=t.regions[0].board;
         var d=app.documents.add(DocumentColorSpace.RGB,size[0]*mm,size[1]*mm), r=d.artboards[0].artboardRect;
         var left=r[0],top=r[1],x=left,y=top,bottom=top;
         var bg=d.layers[0]; bg.name=base; bg.printable=false;
         for(var i=0;i<t.boards.length;i++){
             size=t.regions[i].board;
             var w=size[0]*mm,h=size[1]*mm;
-            if(i===2 || x+w>left+1050*mm){x=left;y=bottom-20*mm;}
+            if(i===2 || i===t.bagStart || x+w>left+1050*mm){x=left;y=bottom-20*mm;}
             if(i) d.artboards.add([x,y,x+w,y-h]);
             bottom=Math.min(bottom,y-h);x+=w+20*mm;
             d.artboards[i].name=t.boards[i]; r=d.artboards[i].artboardRect;
             var rect=bg.pathItems.rectangle(r[1],r[0],w,h);
-            rect.filled=true; rect.fillColor=rgb(config.split("|")[0]); rect.stroked=false;
+            if(i>=t.bagStart)rect.name="SJBZ:bag";
+            rect.filled=true; rect.fillColor=rgb(t.regions[i].color||config.split("|")[0]); rect.stroked=false;
         }
-        bg.pathItems[0].note=prefix+config+t.suffix+colorKey;
+        bg.pathItems[0].note=prefix+config+t.suffix+t.bagSuffix+colorKey;
         bg.locked=true;
         var layer=d.layers.add(); layer.name="设计稿";
-        if(demo) for(i=0;i<t.boards.length;i++) sample(d,layer,i);
+        if(demo) for(i=0;i<t.boards.length;i++) sample(d,layer,i,i>=t.bagStart?t.keys[i]:"");
         showBoundary(d,false);
         d.selection=null;
         d.artboards.setActiveArtboardIndex(0);
         app.executeMenuCommand("fitall");
         return d;
+    }
+    function appendBag(d,bag) {
+        var old=layout(d), bg=validate(d), config=settings(d);
+        check(!old.bag && bag,"当前稿件已包含提袋或未选择提袋设计");
+        var t=template(old.id,old.mode,bag), start=t.bagStart;
+        var active=d.activeLayer, first=bg.pathItems[0], prior=first.note;
+        showBoundary(d,false);
+        var overlay=d.layers.getByName(boundaryLayer), paths=overlay.pathItems.length;
+        var x=Infinity,y=Infinity,i;
+        for(i=0;i<start;i++){
+            var rect=d.artboards[i].artboardRect;
+            x=Math.min(x,rect[0]); y=Math.min(y,rect[3]);
+        }
+        y-=20*mm;
+        bg.locked=false;
+        overlay.locked=false;
+        try {
+            for(i=start;i<t.boards.length;i++){
+                var region=t.regions[i], w=region.board[0]*mm,h=region.board[1]*mm;
+                d.artboards.add([x,y,x+w,y-h]);
+                d.artboards[i].name=t.boards[i];
+                var paper=bg.pathItems.rectangle(y,x,w,h);
+                paper.name="SJBZ:bag";paper.filled=true;paper.stroked=false;
+                paper.fillColor=rgb(region.color||config.split("|")[0]);
+                drawRing(overlay,d,i,t,region.outline,0);
+                x+=w+20*mm;
+            }
+            first.note="";
+            bg.pathItems[0].note=prefix+config+t.suffix+t.bagSuffix+skuSuffix(old.sku);
+            validate(d);
+        } catch(error){
+            while(overlay.pathItems.length>paths)overlay.pathItems[0].remove();
+            while(bg.pathItems.length>start)bg.pathItems[0].remove();
+            while(d.artboards.length>start)d.artboards[d.artboards.length-1].remove();
+            first.note=prior;
+            throw error;
+        } finally {bg.locked=true;overlay.locked=true;d.activeLayer=active;}
+        d.artboards.setActiveArtboardIndex(start);
+        app.executeMenuCommand("fitall");
     }
     function write(file, value) {
         file.encoding="UTF-8";
@@ -303,7 +373,7 @@ var SJBZProof = (function () {
             var list=dir.getFiles();
             for(var j=0;j<list.length;j++) {
                 var entry=list[j];
-                if(entry instanceof File && !entry.alias && /^(front|back|sheet[1-9]\d?|inner[1-9]\d*)-(art|grain|uv|auto-\d{1,5})\.png$/.test(entry.name)) entry.remove();
+                if(entry instanceof File && !entry.alias && /^(front|back|bagFront|bagBack|sheet[1-9]\d?|inner[1-9]\d*)-(art|grain|uv|auto-\d{1,5})\.png$/.test(entry.name)) entry.remove();
             }
             if(dir.getFiles().length===1) {file.remove();dir.remove();}
         }
@@ -440,7 +510,7 @@ var SJBZProof = (function () {
         notify(0,0);
         var levels=exportSheets(d,out,notify);
         var t=layout(d), suffix=t.suffix;
-        write(new File(out.fsName+"/proof.txt"),(suffix?"SJBZ4|":"SJBZ3|")+revision+"|"+config+"|"+levels.join(",")+suffix+skuSuffix(t.sku));
+        write(new File(out.fsName+"/proof.txt"),(suffix?"SJBZ4|":"SJBZ3|")+revision+"|"+config+"|"+levels.join(",")+suffix+t.bagSuffix+skuSuffix(t.sku));
         write(new File(root.fsName+"/current.txt"),revision);
         if(summary && levels.length){
             for(var i=0;i<levels.length;i++) summary.push(levels[i]/100+"%");
@@ -470,11 +540,11 @@ var SJBZProof = (function () {
         try { if(d.fullName.exists) name=d.fullName.fsName; } catch(e) {}
         return encodeURIComponent(name)+":"+validate(d).pathItems[0].uuid;
     }
-    function call(action,color,grain,gloss,mode,expected,height,id,design,sku) {
+    function call(action,color,grain,gloss,mode,expected,height,id,design,sku,bag) {
         try {
             var d,msg="",config,rev="";
             if(action==="new" || action==="sample"){
-                d=create(params(color,grain,gloss,height),action==="sample",id,design,sku);
+                d=create(params(color,grain,gloss,height),action==="sample",id,design,sku,bag);
                 msg="已建立 "+d.artboards.length+" 张画板";
             } else if(action==="open") {
                 var file=File.openDialog("打开礼盒打样","Adobe Illustrator:*.ai");
@@ -487,7 +557,10 @@ var SJBZProof = (function () {
                 d=current();
                 if(action!=="status" && expected!==undefined)
                     check(identity(d)===expected,"当前文件已切换，请重新聚焦面板");
-                if(action==="boundary"){
+                if(action==="appendBag"){
+                    check(layout(d).id===id && layout(d).mode===design,"请切回原稿盒型和画板模式");
+                    appendBag(d,bag);
+                } else if(action==="boundary"){
                     msg=showBoundary(d,true)?"已显示设计边界":"已隐藏设计边界，仍按轮廓裁切";
                 } else if(action==="mark") {
                     check(mode==="uv" || mode==="grain" || mode==="","无效工艺");
@@ -501,7 +574,7 @@ var SJBZProof = (function () {
                     }
                 } else check(action==="status","未知指令");
             }
-            if(action==="preview" || action==="sample" || action==="new" || action==="open") {
+            if(action==="preview" || action==="sample" || action==="new" || action==="open" || action==="appendBag") {
                 var summary=[];
                 rev=publish(d,summary);
                 msg=layout(d).mode!=="mapped" && d.artboards.length===2?"正背面已同步":d.artboards.length+" 张画板已同步";
@@ -510,7 +583,8 @@ var SJBZProof = (function () {
             config=settings(d).split("|");
             var t=layout(d);
             var result=["OK",config[0],config[1],config[2],msg,rev,encodeURIComponent(d.name),identity(d),config[3],t.id,t.mode];
-            if(t.sku) result.push(t.sku);
+            if(t.sku||t.bag) result.push(t.sku||"");
+            if(t.bag) result.push(t.bag);
             return result.join("|");
         } catch(e) { return "ERR|"+e.message+"（"+e.line+"）"; }
     }

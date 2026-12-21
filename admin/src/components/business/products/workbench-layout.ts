@@ -13,6 +13,7 @@ export type Sheet={id:string;size:number[]};
 export type Placement={face:string;sheet:string;matrix:number[]};
 export type Layout={version:2|3;surfaces:Surface[];sheets:Sheet[];placements:Placement[]};
 export type Settings={assetId:number;sha256:string;spuId:number;enabled:boolean;revision:number;
+  bag?:import("./carry-bag/paper-bag.js").BagTemplate;
   mode:"shared"|"individual"|"mapped";margins:number[];boards:number[][];visible?:boolean;layout?:Layout};
 export type Pattern="off"|"solid"|"checker"|"grid"|"edge"|"text";
 export const faceLabel=(key:string)=>key==="front"?"正面":key==="back"?"背面":"小盒 "+key.slice(5);

@@ -1,4 +1,4 @@
-import { Box3, Group, MathUtils, PerspectiveCamera, Scene, Vector3 } from "three";
+import { Box3, BufferGeometry, Group, LineBasicMaterial, LineLoop, MathUtils, PerspectiveCamera, Scene, Vector3 } from "three";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createModelResources } from "../product-model-preview.helpers";
 import { frameBounds } from "../studio-render";
@@ -79,6 +79,23 @@ export function bagPreview(source: ClosedBox, model: Group, bounds: Box3, scene:
     if (!bag) {
       bag = createPaperBag(dimensions, extra, { source, strap, finish });
       scene.add(bag.group);
+    }
+    if (reframe || previous?.margins !== settings.margins) {
+      const [t,r,b,l]=settings.margins;
+      const w=dimensions.width/2, h=dimensions.height/2;
+      for (const side of ["正面设计区域","背面设计区域"]) {
+        const panel=bag.group.getObjectByName(side)!;
+        let border=panel.getObjectByName("留白") as LineLoop | undefined;
+        if(!border){
+          border=new LineLoop(new BufferGeometry(),new LineBasicMaterial({color:0x00e8f5,toneMapped:false}));
+          border.name="留白";
+          panel.add(border);
+        }
+        border.visible=2*w-l-r>=1 && 2*h-t-b>=1;
+        border.geometry.setFromPoints([new Vector3(l-w,h-t,.1),new Vector3(w-r,h-t,.1),
+          new Vector3(w-r,b-h,.1),new Vector3(l-w,b-h,.1)]);
+        border.geometry.computeBoundingSphere();
+      }
     }
     previous = settings;
     paint();

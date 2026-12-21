@@ -3,6 +3,7 @@ import { composeMultiply, makePlate, proofGeometry, sampleInsideFace } from './p
 import { bindProofLibrary, followsModel, boundaryLabel, saveFront } from './proof-library.js';
 import { frontWindow } from './design-region.js';
 import { proofColors, selectedColor } from './proof-colors.js';
+import {proofBag} from './proof-bag.js';
 import './proof.css';
 
 const byId=id=>document.getElementById(id);
@@ -29,7 +30,7 @@ export function initProof(icons) {
   icons();
 }
 
-export function connectProof({model,parser,focus,source,faces}) {
+export function connectProof({model,parser,focus,source,faces,bagContext}) {
   const viewer=byId('viewer'),applyColors=proofColors(model,parser);
   const builtIn=source.id==='xiyue';
   model.traverse(node=>{
@@ -48,6 +49,30 @@ export function connectProof({model,parser,focus,source,faces}) {
       <label><input type="checkbox" id="proof-uv" checked>立体 UV <small></small></label>
     </div>`);
   const status=byId('proof-status');
+  let bag,bagMode='';
+  const modes=document.createElement('div');
+  modes.id='proof-composition';
+  modes.hidden=true;
+  for(const [key,label] of [['','仅礼盒'],['bagFront','提袋正面'],['bagBack','提袋背面'],['both','组合展示']]){
+    const button=document.createElement('button');
+    button.textContent=label;button.dataset.mode=key;
+    button.onclick=()=>key?display(key):select(first);
+    modes.append(button);
+  }
+  document.querySelector('.stage-bottom').prepend(modes);
+  function display(mode){
+    bagMode=mode;
+    viewer.dataset.composition=mode||'box';
+    for(const b of modes.children)b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
+    if(!mode){
+      if(bag){bag.group.visible=false;bagContext.restore();}
+      return;
+    }
+    bagContext.prepare();
+    bag.display(mode);
+    for(const side of sides)byId('proof-'+side).setAttribute('aria-pressed','false');
+    byId('filename').textContent='提袋 '+current.bag.board.join(' × ')+' mm · 可设计 '+current.bag.size.join(' × ')+' mm';
+  }
   let plates=[], current=null, stopped=false, timer;
   const sides=Object.keys(faces);
   const first=sides[0],mapped=source.site?.mode==='mapped';
@@ -80,6 +105,7 @@ export function connectProof({model,parser,focus,source,faces}) {
   function paint(){
     const choice=selectedColor(palette,current,previewKey);
     const applied=applyColors(palette,choice);
+    bag?.paint(choice?.hex??current?.color);
     plates.forEach((plate,i)=>plate.material.color.copy(surfaces[i].paper.color));
     colorLabel.textContent=applied ? choice.label+' '+choice.hex+(offline?' · 离线':'') :
       palette?'材质未匹配 · 原色':offline?'配色离线 · 原色':'未配置 · 原色';
@@ -126,6 +152,7 @@ export function connectProof({model,parser,focus,source,faces}) {
   let selected, manualOutline=false,editing=false;
   function showOutline(enabled){
     outline.visible=enabled;
+    bag?.showOutline(enabled);
     toggle.setAttribute('aria-pressed',String(enabled));
   }
   toggle.disabled=false;
@@ -144,6 +171,7 @@ export function connectProof({model,parser,focus,source,faces}) {
     viewer.dataset.boundary=region.source;
   }
   function select(side,keepPose=false) {
+    if(bagMode)display('');
     selected=side;
     drawBoundary(side,faces[side].region);
     for(const key of sides) byId('proof-'+key).setAttribute('aria-pressed',String(side===key));
@@ -156,8 +184,8 @@ export function connectProof({model,parser,focus,source,faces}) {
     button.onclick=()=>select(side);
     document.querySelector('.proof-switch').append(button);
   }
-  byId('reset').addEventListener('click',()=>select(first));
-  const turnUpright=()=>{if(selected!==first) select(first,true);};
+  byId('reset').addEventListener('click',()=>bagMode?display(bagMode):select(first));
+  const turnUpright=()=>{if(!bagMode && selected!==first) select(first,true);};
   byId('box-toggle').addEventListener('click',turnUpright,true);
   byId('openness').addEventListener('input',event=>{
     const value=event.target.value;
@@ -200,6 +228,7 @@ export function connectProof({model,parser,focus,source,faces}) {
     function setEditing(value){
       editing=value;
       viewer.classList.toggle('adjusting-front',value);
+      modes.hidden=value||!bag;
       edit.setAttribute('aria-pressed',String(value));
       form.hidden=!value;
       if(value){
@@ -251,7 +280,7 @@ export function connectProof({model,parser,focus,source,faces}) {
   function update(){
     if(!current) return;
     const enabled=byId('proof-uv').checked;
-    for(const plate of plates) plate.set(byId('proof-grain').checked,
+    for(const plate of plates.concat(bag?.plates??[])) plate.set(byId('proof-grain').checked,
       enabled?current.uvHeight:0,enabled?current.uvGloss:0,byId('proof-art').checked);
   }
   for(const key of ['grain','uv','art']) byId('proof-'+key).onchange=update;
@@ -271,21 +300,30 @@ export function connectProof({model,parser,focus,source,faces}) {
         const keyFor=(side,i)=>mapped?faces[side].region.sheet:state.mode==='shared'&&i>=2?'inner1':side;
         if(sides.some((side,i)=>!keys.includes(keyFor(side,i))))
           throw Error('模型与画板不匹配');
+        // Rebuild the bag as a pair, including the unchanged face when only one side changed.
+        const bagChanged=state.bag && (!bag || state.mode!==current?.mode || state.bag.mode!==current?.bag?.mode ||
+          state.grain!==current?.grain || state.bag.sheets.some(({id})=>!state.keys?.[id] || state.keys[id]!==current?.keys?.[id]));
         const sheets=await Promise.all(keys.map(async side=>{
-          if(state.mode===current?.mode && state.keys?.[side] && state.keys[side]===current?.keys?.[side] && state.grain===current.grain) return null;
+          if(state.mode===current?.mode && state.keys?.[side] && state.keys[side]===current?.keys?.[side] && state.grain===current.grain &&
+             (!side.startsWith('bag')||!bagChanged)) return null;
           const load=pass=>image('/__proof/'+state.rev+'/'+side+'-'+pass+'.png');
           const [art,manual,uv]=await Promise.all(['art','grain','uv'].map(load));
           return [art,manual,uv,await composeMultiply(manual,state.auto,load)];
         }));
         if(stopped||editing) return;
         const next=[];
+        let nextBag;
         try { surfaces.forEach(({face,paper},i)=>{
           const key=keyFor(sides[i],i);
           const sheet=sheets[keys.indexOf(key)];
           const owner=sides.findIndex((side,j)=>keyFor(side,j)===key);
           const reuse=owner<i?next[owner].textures:null;
           next.push(sheet?makePlate(face,paper,sheet,state,reuse):plates[i]);
-        }); }
+        });
+          if(state.bag){
+            nextBag=bagChanged?proofBag(bagContext,state.bag,new Map(keys.map((key,i)=>[key,sheets[i]])),state):bag;
+          }
+        }
         catch(error) { next.forEach((p,i)=>{if(p!==plates[i]) p.dispose();}); throw error; }
         surfaces.forEach(({face,geometry,paper,extra},i)=>{
           if(extra){extra.material=next[i].material;if(!extra.parent)face.part.add(extra);return;}
@@ -295,6 +333,15 @@ export function connectProof({model,parser,focus,source,faces}) {
         plates.forEach((p,i)=>{if(p!==next[i]) p.dispose();});
         plates=next;
         current=state;
+        if(bag!==nextBag){
+          const initial=!bag;
+          if(bagMode&&!nextBag)select(first);
+          bag?.dispose();
+          bag=nextBag;
+          modes.hidden=!bag;
+          bag?.showOutline(outline.visible);
+          if(bag && (initial||bagMode))display(bagMode||'both');
+        }
         if(!manualOutline && !editing) showOutline(false);
         previewKey='';
         drawPalette();
@@ -312,6 +359,7 @@ export function connectProof({model,parser,focus,source,faces}) {
       status.textContent='已同步 '+new Date(Number(state.rev)).toLocaleTimeString('zh-CN',{hour12:false});
       status.dataset.ready='true';
     } catch(error) {
+      status.title=error.message;
       status.textContent=current?'同步失败，保留上版':'暂未连接，重试中';
       status.dataset.ready='false';
     } finally { if(!stopped) timer=setTimeout(poll,1400); }
@@ -322,6 +370,7 @@ export function connectProof({model,parser,focus,source,faces}) {
     clearTimeout(timer);
     clearTimeout(paletteTimer);
     applyColors(null);
+    bag?.dispose();modes.remove();
     outline.removeFromParent();
     outline.geometry.dispose();
     for(const child of outline.children)child.geometry.dispose();

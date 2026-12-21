@@ -35,6 +35,22 @@ async function setup(t){
   const use=(selected=item)=>site.command({action:'import',...selected});
   return {item,site,library,listing,downloads:()=>downloads,login,use};
 }
+test('Bag changes stay bound to the selected website revision and must fit the closed model',async t=>{
+  const {item,library,login,use}=await setup(t);
+  await login();
+  const first=await use();
+  const prior=(await library.get(first.id)).bag;
+  assert.deepEqual(prior.margins,[50,50,50,50]);
+  item.revision++;
+  item.bag={...prior,margins:[37.5,50,50,50],body:'#124578',finish:{...prior.finish,mode:'custom'}};
+  const latest=await use();
+  assert.notEqual(latest.id,first.id);
+  assert.deepEqual((await library.get(latest.id)).bag,item.bag);
+  assert.deepEqual((await library.get(first.id)).bag,prior);
+  item.revision++;
+  item.bag.dimensions.width+=5;
+  await assert.rejects(use(),/提袋/);
+});
 test('V3 website bindings preserve order and model identity; old revisions stay available',async t=>{
   const {item,library,login,use}=await setup(t);
   await login();

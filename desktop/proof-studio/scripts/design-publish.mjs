@@ -42,6 +42,7 @@ export async function convert(root,base,job,model,color) {
 export async function publish({root,base,library,listing,params,snapshot,call}){
   if(!/^\d{13}$/.test(params.rev))throw Error('请从当前文档重新导出');
   const job=await state(root,params.rev);
+  if(job.bag)throw Error('包含提袋的稿件暂仅支持本地预览');
   if(job.model!==params.model||!job.skuKey||job.sides?.join()!=='front,back'||job.mode!=='shared')
     throw Error('本期仅支持网站标准正背双画板，请确认盒型和颜色');
   const model=await library.get(job.model);

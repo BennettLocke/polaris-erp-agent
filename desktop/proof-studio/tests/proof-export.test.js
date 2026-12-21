@@ -151,7 +151,8 @@ test('Export error cleans up only temporary layer and preserves original selecti
   assert.equal(d.selection[0],original[0]);
 });
 
-for(const mode of ['shared','individual','mapped']) test('Library document: '+mode+' artboards, clipping, model binding and re-open',()=>{
+for(const [mode,bag] of [['shared',''],['individual',''],['mapped',''],['shared','shared'],['individual','individual']])
+test('Library document: '+mode+' bag: '+(bag||'none')+' artboards, clipping, model binding and re-open',()=>{
   const id='b'.repeat(64), captures=[];
   const regions=['front','back','inner1','inner2','inner3'].map((key,i)=>{
     const [w,h]=i<2?[280,205]:[64,150],gap=i===0?12:0;
@@ -180,7 +181,7 @@ for(const mode of ['shared','individual','mapped']) test('Library document: '+mo
       const span=Math.max(r[2]-r[0],r[1]-r[3]);
       assert.ok(Math.abs(span*opts.resolution/72-2048)<.01);
       assert.equal(mask.length,4);
-      const inset=file.path.includes(mapped?'sheet1-':'front-')?12:0;
+      const inset=file.path.includes('/bag')?50:file.path.includes(mapped?'sheet1-':'front-')?12:0;
       assert.ok(Math.abs((mask[0][0]-r[0])*25.4/72-inset)<.01);
       captures.push(file.path);
     }};
@@ -207,8 +208,10 @@ for(const mode of ['shared','individual','mapped']) test('Library document: '+mo
   }}};
   const host=context.SJBZProof;
   assert.deepEqual(host.models().split('|').slice(2),mapped?['0','0','280 × 205','','5','5','4']:['3','1','280 × 205','64 × 150','5']);
-  host.create('#C11515|55|20|52',false,id,mode);
-  const count=mapped?4:mode==='shared'?3:5;
+  host.create('#C11515|55|20|52',false,id,mode,'',bag);
+  const boxCount=mapped?4:mode==='shared'?3:5;
+  const bags=bag==='individual'?['bagFront','bagBack']:bag?['bagFront']:[];
+  const count=boxCount+bags.length;
   assert.equal(artboards.length,count);
   if(mapped){
     assert.deepEqual(artboards.map(a=>a.name),['上盖','下盖','左盒','中盒'].map(n=>'SJ · bbbbbb · '+n));
@@ -221,7 +224,8 @@ for(const mode of ['shared','individual','mapped']) test('Library document: '+mo
   assert.equal(layers[0].pathItems.length,count);
   assert.equal(layers[0].printable,false);
   assert.equal(layers[0].locked,true);
-  assert.equal(layers[0].pathItems[0].name,mode==='shared'?'小盒子设计区域':'小盒子设计区域3');
+  assert.equal(layers[0].pathItems[bags.length].name,mode==='shared'?'小盒子设计区域':'小盒子设计区域3');
+  if(bag)assert.match(layers[0].pathItems[0].name,/提袋.*设计区域/);
   }
   host.update(d,'#FF0000|35|10|20');
   name='改名';
@@ -229,10 +233,11 @@ for(const mode of ['shared','individual','mapped']) test('Library document: '+mo
   const reopened=context.SJBZProof;
   const status=reopened.call('status').split('|');
   assert.deepEqual(status.slice(0,4),['OK','#FF0000','35','10']);
-  assert.deepEqual(status.slice(8),['20',id,mode]);
+  assert.deepEqual(status.slice(8),['20',id,mode,...(bag?['',bag]:[])]);
   d.activeLayer.pageItems=[{parent:{typename:'Layer'},duplicate:()=>({translate(){},note:'',typename:'PathItem'})}];
   reopened.exportSheets(d,{fsName:'test'});
-  assert.deepEqual(captures,['art','grain','uv'].flatMap(pass=>regions.slice(0,count).map(r=>'test/'+(mapped?r.sheet:r.key)+'-'+pass+'.png')));
+  const sheets=regions.slice(0,boxCount).map(r=>mapped?r.sheet:r.key).concat(bags);
+  assert.deepEqual(captures,['art','grain','uv'].flatMap(pass=>sheets.map(key=>'test/'+key+'-'+pass+'.png')));
   assert.equal(layers.length,3);
   shared=false;
   assert.throws(()=>reopened.create('#FF0000|35|10|20',false,id,'shared'),mapped?/网站画板/:/独立设计/);

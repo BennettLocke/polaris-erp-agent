@@ -13,7 +13,9 @@ import { bindPanels } from './panels.js';
 import { createLibrary } from './library.js';
 import { createMaterialColors, MATERIAL_PALETTE } from './material-colors.js';
 import './style.css';
-import { Stamp, Type, ImagePlus, Image as Picture, Eye, EyeOff, ArrowUp, ArrowDown, Scan, Crop } from 'lucide';
+import { Stamp, Type, ImagePlus, Image as Picture, Eye, EyeOff, ArrowUp, ArrowDown, Scan, Crop, ShoppingBag } from 'lucide';
+import { measureClosedBox } from './paper-bag.js';
+import { bindBagPanel } from './bag-panel.js';
 import { createArtwork } from './artwork.js';
 import './artwork.css';
 import { connectProof, initProof } from './proof.js';
@@ -27,7 +29,7 @@ let proofModel;
 
 const $ = (id) => document.getElementById(id);
 const icons = { Smartphone, Undo2, Redo2, Folders, Orbit, Clapperboard, Plus, Copy, Trash2, Crosshair, Camera, Play, Focus, Box, FolderOpen, RotateCcw, Rotate3d, Grid2x2, Maximize, Minimize, LoaderCircle, PackageOpen, Package, ArrowUpRight, SlidersHorizontal, Sun, Palette, X, Save, Upload, Download };
-Object.assign(icons,{ Stamp, Type, ImagePlus, Image:Picture, Eye, EyeOff, ArrowUp, ArrowDown, Scan, Crop });
+Object.assign(icons,{ Stamp, Type, ImagePlus, Image:Picture, Eye, EyeOff, ArrowUp, ArrowDown, Scan, Crop, ShoppingBag });
 const updateIcons = () => createIcons({ icons });
 updateIcons();
 
@@ -87,7 +89,7 @@ let loadVersion = 0;
 let activeDownload = null;
 let dragDepth = 0;
 
-function disposeModel(root) {
+function disposeModel(root, borrowed) {
   const textures = new Set();
   const materials = new Set();
   const geometries = new Set();
@@ -105,6 +107,7 @@ function disposeModel(root) {
   skeletons.forEach((skeleton) => skeleton.dispose());
   const bitmaps = new Set();
   textures.forEach((texture) => {
+    if (borrowed?.has(texture)) return;
     const image = texture.source?.data;
     if (image && typeof image.close === 'function') bitmaps.add(image);
     texture.dispose();
@@ -113,6 +116,15 @@ function disposeModel(root) {
 }
 
 const cameraRig = createCameraRig(camera, controls, renderer, $('canvas-container'));
+const bagPanel = !proofMode && bindBagPanel({
+  scene, cameraRig, shot, profile: () => profile, disposeModel,
+  onLayout(bounds) {
+    ground.position.y = bounds.min.y - .025;
+    grid.position.y = ground.position.y + .005;
+    $('animation-controls').hidden = !boxAnimation || bagPanel.onlyBag;
+    cameraRig.resize();
+  },
+});
 const rig = createRig(scene,renderer,ground,environments);
 let profile = structuredClone(DEFAULT_STUDIO);
 let isolated = -1;
@@ -170,7 +182,7 @@ function restore(next, record = true, compare = false, partial = false) {
     if (previous.motion.spin !== next.motion.spin) artView = null;
     if (model && (!partial || (previous.view !== next.view && previous.view.locked === next.view.locked))) {
       artView = null;
-      cameraRig.setView(next.view,modelRadius);
+      cameraRig.setView(next.view);
     }
     if (next.motion.autoOpen && (!previous.motion.autoOpen || previous.motion.delay !== next.motion.delay)) replay();
     if (!next.motion.autoOpen && previous.motion.autoOpen) cancelDemo();
@@ -270,6 +282,8 @@ const artwork = createArtwork({renderer,camera,icons:updateIcons,focus(face,squa
 }});
 panels = bindPanels({get:()=>profile,angles:rig.angles,patch,shot,aim,solo:i=>{isolated=i;},draw,icons:updateIcons,replay,
   onPanel:key=>{
+    if (key === 'bag') artView = null;
+    if (bagPanel) bagPanel.enter(key);
     artwork.enter(key==='art');
     if (key!=='art' && artView) {
       controls.autoRotate = profile.motion.spin;
@@ -306,6 +320,7 @@ async function loadModel(buffer, filename, version, defaultPose = 'closed', lega
     if(proofMode) faces=proofModel.site?.mode==='mapped'?bindFaces(gltf.scene,proofModel.regions):proofFaces(gltf.scene,proofModel.id!=='xiyue');
     else namedRegions(gltf.scene);
   } catch(error){nextAnimation?.dispose();disposeModel(gltf.scene);throw error;}
+  const closed = measureClosedBox(gltf.scene);
   const originalBounds = new THREE.Box3();
   if (nextAnimation) {
     const { duration } = nextAnimation.getState();
@@ -347,7 +362,7 @@ async function loadModel(buffer, filename, version, defaultPose = 'closed', lega
     [node.material].flat().filter(Boolean).forEach((material) => materials.add(material));
   });
   cancelDemo();
-  const view = model && profile.view.locked ? {...profile.view,...shot()} : profile.view;
+  const view = model && profile.view.locked ? {...profile.view,...(bagPanel.originalView ?? shot())} : profile.view;
   const previous = model;
   artView = null;
   cameraRig.setPrinting(false);
@@ -388,7 +403,20 @@ async function loadModel(buffer, filename, version, defaultPose = 'closed', lega
     controls.autoRotate=false;
     cameraRig.setPrinting(true);
     panels.open('');
-    disconnectProof=connectProof({model,parser:gltf.parser,source:proofModel,faces,focus(face,side,keepPose,editing){
+    const bagContext={closed,model,scene,cameraRig,bounds,disposeModel,
+      setGround(box){ground.position.y=box.min.y-.025;grid.position.y=ground.position.y+.005;},
+      prepare(){
+        artView=null;controls.autoRotate=false;profile.motion.spin=false;
+        $('rotate').setAttribute('aria-pressed','false');
+        updateAnimationControls();
+      },
+      restore(){
+        model.visible=true;
+        model.position.set(0,0,0);
+        this.setGround(bounds);
+        cameraRig.setView(profile.view,modelRadius,bounds,null);
+      }};
+    disconnectProof=connectProof({model,parser:gltf.parser,source:proofModel,faces,bagContext,focus(face,side,keepPose,editing){
       artView=null;
       profile.motion.spin=false;
       controls.autoRotate=false;
@@ -423,13 +451,16 @@ async function loadModel(buffer, filename, version, defaultPose = 'closed', lega
     return;
   }
   const hasArt = artwork.attach(model,filename+':'+buffer.byteLength);
+  const directBag = version === 1 && new URLSearchParams(location.search).get('panel') === 'bag';
+  bagPanel.attach({ model, closed, bounds, radius: modelRadius, fitBox: directBag || bagPanel.active });
   if (previous) disposeModel(previous);
+  if (directBag) panels.open('bag');
   if (version===1 && hasArt && new URLSearchParams(location.search).get('panel')==='art') panels.open('art');
   if (!hasArt && !$('art-panel').hidden) panels.open('');
 }
 
 function updateAnimationControls() {
-  $('animation-controls').hidden = !boxAnimation;
+  $('animation-controls').hidden = !boxAnimation || !!bagPanel.onlyBag;
   viewer.dataset.animationCount = String(boxAnimation?.getState().clipCount || 0);
   if (!boxAnimation) { delete viewer.dataset.pose; delete viewer.dataset.animationTime; return; }
   const state = boxAnimation.getState();
@@ -522,7 +553,8 @@ $('file').addEventListener('change', async () => { const file = $('file').files[
 $('dismiss-error').addEventListener('click', () => { $('error').hidden = true; });
 $('reset').addEventListener('click', () => {
   artView = null;
-  cameraRig.setView(profile.view);
+  if (bagPanel.active) bagPanel.resetView();
+  else cameraRig.setView(profile.view);
 });
 $('grid').addEventListener('click', () => {
   grid.visible = !grid.visible;
@@ -551,6 +583,7 @@ function updateMaterialOptions() {
 }
 
 function updateMaterialControls() {
+  if (bagPanel) bagPanel.repaint();
   const entries = materialColors?.list() || [];
   const selected = entries.filter((entry) => $('material-target').value === 'all' || entry.id === $('material-target').value);
   const first = selected[0];
@@ -661,6 +694,7 @@ window.addEventListener('pagehide', () => {
   activeDownload?.abort();
   renderer.setAnimationLoop(null);
   disconnectProof?.();
+  if (bagPanel) bagPanel.dispose();
   artwork.dispose();
   controls.dispose();
   cameraRig.dispose();

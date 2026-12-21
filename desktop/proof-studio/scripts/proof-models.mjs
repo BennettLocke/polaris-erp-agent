@@ -8,6 +8,8 @@ import {validateGlb} from '../src/viewer-math.js';
 import {bindFaces} from '../src/mapped-faces.js';
 import {proofFaces} from '../src/proof-material.js';
 import {createBoxAnimation} from '../src/box-animation.js';
+import {measureClosedBox} from '../src/paper-bag.js';
+import {bagTemplate} from '../src/proof-bag-template.js';
 import {MAX_INNERS, frontWindow} from '../src/design-region.js';
 
 export const modelId=/^[a-f0-9]{64}$/;
@@ -68,8 +70,15 @@ export async function inspectModel(bytes,filename,entry){
     throw Error('请选择名称有效的 GLB 文件');
   const {scene,animations}=await parseGeometry(bytes);
   const motion=createBoxAnimation(scene,animations);
-  let faces;
-  try {faces=entry?.mode==='mapped'?bindFaces(scene,readBindings(entry)):proofFaces(scene,true);}
+  let faces,bag;
+  try {
+    faces=entry?.mode==='mapped'?bindFaces(scene,readBindings(entry)):proofFaces(scene,true);
+    const box=measureClosedBox(scene)?.size;
+    if(box) {
+      try {bag=bagTemplate(box,entry?.bag);}
+      catch(error){if(entry?.bag)throw error;}
+    }
+  }
   finally {motion?.dispose();}
   const regions=Object.entries(faces).map(([key,{region:{board,size,outline,source}}])=>{
     if(board.some(v=>!Number.isFinite(v)||v<1||v>1000) || Math.max(...board)/Math.min(...board)>20 ||
@@ -78,16 +87,21 @@ export async function inspectModel(bytes,filename,entry){
   });
   const inner=regions.slice(2);
   const shared=entry?.mode!=='mapped'&&inner.every(r=>sameBoard(inner[0],r));
-  return {id:digest(bytes),name,clips:animations.filter(a=>a.duration>0&&a.tracks.length).length,shared,regions};
+  return {id:digest(bytes),name,clips:animations.filter(a=>a.duration>0&&a.tracks.length).length,shared,regions,bag};
 }
 
 // Plain numbered rows, readable by ExtendScript without evaluating imported text.
-export function serializeModel({name,clips,shared,regions,original,margins,site}){
+export function serializeModel({name,clips,shared,regions,original,margins,site,bag}){
   // Extra fields at the end of each row are ignored by the 1.4 CEP panel.
   const mapped=site?.mode==='mapped';
   const header=[mapped?'SJM2':'SJM1',encodeURIComponent(name),clips,Number(shared)];
   if(original) header.push(original,margins.join(','));
   if(site) header.push(site.assetId,site.revision,site.mode,site.spuId);
+  if(bag){
+    while(header.length<10)header.push('');
+    header.push([bag.dimensions.width,bag.dimensions.height,...bag.margins,
+      bag.finish.mode==='custom'?bag.body:''].join(','),encodeURIComponent(JSON.stringify(bag)));
+  }
   return [header.join('|'),
     ...regions.map(r=>[r.key,...r.board,...r.size,r.outline.flat().join(','),r.source,...(r.holes?.length||mapped?[(r.holes||[]).map(h=>h.flat().join(',')).join(';')]:[]),...(mapped?[r.sheet,encodeURIComponent(r.label),r.pose,encodeURIComponent(JSON.stringify(r.binding))]:[])].join('|'))].join('\n');
 }
@@ -111,7 +125,14 @@ function summary(id,text){
     }
     return {key,board:[+w,+h],size:[+x,+y],source,...(mapped?{label:decodeURIComponent(label),sheet,pose,binding:JSON.parse(decodeURIComponent(binding))}:{}),...(site?{outline:unpack(coords),holes:exclude?exclude.split(';').map(unpack):[]}:{})};
   });
-  return {id,name:decodeURIComponent(name),clips:+clips,shared:shared==='1',regions,original,margins,...(site?{site}:{})};
+  const encoded=head.split('|')[11];
+  const bag=encoded?JSON.parse(decodeURIComponent(encoded)):undefined;
+  if(bag){
+    const d=bag.dimensions,e=bag.extra;
+    bagTemplate({length:d.width-e.width,width:d.height-e.height,height:d.depth-e.depth},bag);
+  }
+  return {id,name:decodeURIComponent(name),clips:+clips,shared:shared==='1',regions,original:original||undefined,
+    margins:values?margins:undefined,...(site?{site}:{}),...(bag?{bag}:{})};
 }
 async function safe(path){
   try { if((await lstat(path)).isSymbolicLink()) throw Error('模型路径不能是链接'); }
@@ -252,7 +273,9 @@ export function modelLibrary(root){
     } catch(error){
       if(error.code!=='EEXIST') throw error;
       const prior=await readFile(file,'utf8');
-      if(prior!==data && (!entry || prior.slice(prior.indexOf('|',5))!==data.slice(data.indexOf('|',5))))
+      const legacy=!entry?.bag && prior.split('\n',1)[0].split('|').length<=10;
+      const expected=legacy?serializeModel({...model,bag:undefined}):data;
+      if(prior!==expected && (!entry || prior.slice(prior.indexOf('|',5))!==expected.slice(expected.indexOf('|',5))))
         throw Error('已有模板内容不一致，请检查本机模型库');
     } finally {await unlink(tmp).catch(()=>{});}
     return get(model.id);
