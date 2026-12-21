@@ -215,18 +215,23 @@ def validate(current, body):
     return dict(current, enabled=body["enabled"], boards=boards, margins=margins, mode=mode)
 
 
+def _read_settings(cur, asset_id, writing):
+    lock = " FOR UPDATE" if writing else ""
+    cur.execute(BOUND + ACTIVE + "AND a.id=%s" + lock, (asset_id,))
+    row = cur.fetchone()
+    if not row:
+        raise ValueError("请先保存商品的模型绑定")
+    cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s" + lock,
+                (PREFIX + str(asset_id),))
+    row.update(cur.fetchone() or {})
+    return row, state(row)
+
+
 def settings(db, asset_id, body=None, actor=None, *, cursor=None, spu_id=None):
     key = PREFIX + str(asset_id)
     writing = body is not None
-    lock = " FOR UPDATE" if writing else ""
     with (nullcontext(cursor) if cursor is not None else db.transaction() if writing else db.cursor()) as cur:
-        cur.execute(BOUND + ACTIVE + "AND a.id=%s" + lock, (asset_id,))
-        row = cur.fetchone()
-        if not row:
-            raise ValueError("请先保存商品的模型绑定")
-        cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s" + lock, (key,))
-        row.update(cur.fetchone() or {})
-        current = state(row)
+        row, current = _read_settings(cur, asset_id, writing)
         if not writing:
             return current
         if cursor is not None:
@@ -249,6 +254,61 @@ def settings(db, asset_id, body=None, actor=None, *, cursor=None, spu_id=None):
             (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
                     (key, row.get("setting_value"), encoded, actor, now))
         return new
+
+
+def workbench(db, asset_id, body=None, actor=None):
+    """Patch only existing 3D bindings. A combined save uses one transaction."""
+    from src.engine.product_model_config import project_config
+
+    writing = body is not None
+    identity = {"revision", "assetId", "sha256", "spuId"}
+    layout_fields = {"mode", "boards", "layout", "margins"}
+    palette_fields = {"config", "previousConfig", "skuKeys"}
+    if writing:
+        if not isinstance(body, dict) or not identity <= body.keys():
+            raise ValueError("缺少模型版本信息")
+        changes = body.keys() - identity
+        if (not changes or changes - layout_fields - palette_fields - {"bag", "visible", "enabled"}
+                or (changes & layout_fields and not layout_fields <= changes)
+                or (changes & palette_fields and not palette_fields <= changes)
+                or ("config" in changes and not isinstance(body["config"], dict))):
+            raise ValueError("工作台保存内容不完整或包含其他商品字段")
+
+    with db.transaction() as cur:
+        # Match the SPU-first lock order of product saves and model replacements.
+        if writing:
+            if type(body["spuId"]) is not int or body["spuId"] <= 0:
+                raise model_render.Conflict("请先绑定当前商品的模型")
+            cur.execute("SELECT id FROM product_spu WHERE id=%s AND deleted_at IS NULL FOR UPDATE",
+                        (body["spuId"],))
+            if not cur.fetchone():
+                raise model_render.Conflict("商品已变更，请重新打开商品")
+        row, current = _read_settings(cur, asset_id, writing)
+        if writing and any(body[k] != current[k] or type(body[k]) is not type(current[k]) for k in identity):
+            raise model_render.Conflict("模型或设计设置已更新，请重新打开商品后再保存")
+        spu = row["spu_id"]
+        cur.execute("SELECT id FROM product_sku WHERE spu_id=%s AND deleted_at IS NULL "
+                    "ORDER BY color ASC, id ASC" + (" FOR UPDATE" if writing and "config" in body else ""), (spu,))
+        keys = [str(s["id"]) for s in cur.fetchall()]
+
+        def palette(binding):
+            return project_config(decode(binding.get("model_config"), None), keys, include_samples=True)
+
+        if writing:
+            if "config" in changes:
+                if body["previousConfig"] != palette(row) or body["skuKeys"] != keys:
+                    raise model_render.Conflict("商品规格或配色已更新，请重新打开商品后再保存")
+                expected = db._save_product_model_config(
+                    cur, spu, {"model_config": body["config"]}, {k: k for k in keys},
+                    dict(row, model_asset_id=asset_id))
+            patch = {k: body[k] for k in changes - palette_fields}
+            if patch:
+                settings(db, asset_id, dict(current, **patch), actor, cursor=cur, spu_id=spu)
+            row, current = _read_settings(cur, asset_id, True)
+            if (any(current.get(k) != v for k, v in patch.items())
+                    or ("config" in changes and palette(row) != expected)):
+                raise ValueError("工作台设置写入校验失败，已取消本次保存")
+        return dict(proof=current, config=palette(row), skuKeys=keys)
 
 
 def catalog(db):

@@ -23,19 +23,21 @@ def register_product_model_routes(app):
                 return None, http_api._permission_denied(permission)
         return user.get("native_user_id") or user["id"], None
 
-    @app.route("/api/product/models/<int:asset_id>/proof", methods=["GET", "POST"])
-    def product_proof_settings(asset_id):
+    @app.route("/api/product/models/<int:asset_id>/workbench", methods=["GET", "POST"], defaults={"workbench": True})
+    @app.route("/api/product/models/<int:asset_id>/proof", methods=["GET", "POST"], defaults={"workbench": False})
+    def product_proof_settings(asset_id, workbench):
         actor, error = actor_or_error()
         if error:
             return error
         from src.services.business import model_proof, model_render
         body = None
         if request.method == "POST":
-            if not request.content_length or request.content_length > 65536 or not request.is_json:
+            if not request.content_length or request.content_length > (262144 if workbench else 65536) or not request.is_json:
                 return jsonify(code=400, msg="打样设置格式无效"), 400
             body = request.get_json(silent=True) or {}
         try:
-            data = model_proof.settings(get_product_service().db, asset_id, body, actor)
+            save = model_proof.workbench if workbench else model_proof.settings
+            data = save(get_product_service().db, asset_id, body, actor)
             return jsonify(code=0, data=data), 200, {"Cache-Control": "no-store"}
         except model_render.Conflict as exc:
             return jsonify(code=409, msg=str(exc)), 409

@@ -2951,7 +2951,7 @@ class NativeDBClient:
         return [int(row["id"]) for row in rows]
 
     def _save_product_model_config(self, cursor, spu_id: int, payload: dict,
-                                   sku_keys: dict[str, str], binding: dict | None) -> None:
+                                   sku_keys: dict[str, str], binding: dict | None) -> dict | None:
         requested = "model_config" in payload
         incoming = payload.get("model_config")
         if not binding:
@@ -2979,6 +2979,7 @@ class NativeDBClient:
         if requested or config != old:
             cursor.execute("UPDATE product_model_binding SET model_config=%s, updated_at=%s WHERE spu_id=%s",
                            (_json_dumps(config) if config is not None else None, _now(), spu_id))
+        return config
 
     def _save_product_model_binding(self, cursor, spu_id: int, asset_id: int | None, operator_user_id: Any) -> list[int]:
         # Serialize replacements and deletion on the SPU before taking an asset lock.

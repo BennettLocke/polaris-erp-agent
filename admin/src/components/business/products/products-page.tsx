@@ -1538,7 +1538,10 @@ function ProductEditorDialog({
 
   async function save(work?:{config?:ProductModelConfig;proof?:ModelProof}) {
     function problem(msg:string){setError(msg);if(work)throw Error(msg);}
-    if (modelUploading || saving || loading) return;
+    if (modelUploading || saving || loading) {
+      if(work)throw Error("商品或模型正在处理中，请稍后保存");
+      return;
+    }
     if (productType === "gift_box" && dims.some(Boolean) && dims.some(x => !(Number(x) >= .001 && Number(x) <= 10000))) {
       problem("请完整填写长、宽、高（厘米），或全部留空");
       return;
@@ -1900,6 +1903,11 @@ function ProductEditorDialog({
               <TabsContent value="model" forceMount className="product-editor-tab-panel product-model-tab">
                 <ProductModelEditor
                   model={model} proof={proof} staged={modelChanged} title={title}
+                  spuId={Number(product?.spu_id)||undefined}
+                  onPersisted={saved=>{
+                    if(saved){setModelConfig(saved);setModelConfigChanged(false);}
+                    void queryClient.invalidateQueries({queryKey:queryKeys.products.root,refetchType:"none"});
+                  }}
                   onCommit={async(config,data,now)=>{
                     if(now){await save({config,proof:data});return;}
                     if(data)setProof(data);

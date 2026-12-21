@@ -13,7 +13,12 @@
 .wb-layout {display:grid;grid-template-columns:76px minmax(0,1fr) clamp(330px,26%,416px);min-height:0;min-width:0}
 .wb nav,.wb aside {display:flex;flex-direction:column;gap:14px;min-height:0;min-width:0;overflow:auto;padding:18px;border-left:1px solid var(--line);overflow-wrap:anywhere}
 .wb aside>*,.wb nav>* {flex-shrink:0}
-.wb aside h3 {padding:0 0 12px;font-size:15px;border-bottom:1px solid var(--line);margin:0}
+.wb aside h3 {font-size:15px;margin:0}
+.wb .wb-actions {position:sticky;top:-18px;z-index:3;margin-top:-18px;padding:14px 0 12px;border-bottom:1px solid var(--line);background:var(--sj-card,white);display:grid;gap:6px}
+.wb .wb-status {white-space:nowrap;color:var(--accent)}
+.wb .wb-status[data-dirty=true]{color:#a45612}
+.wb nav button[data-dirty=true]{position:relative}
+.wb nav button[data-dirty=true]::after {content:"";position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:#ce721d}
 .wb aside>span,.wb aside small {color:var(--sj-muted)}
 .wb nav {gap:5px;padding:8px;border:0;border-right:1px solid var(--line)}
 .wb :is(nav,.wb-seg,.wb-faces,.wb-floating) button {
@@ -59,11 +64,15 @@
   .wb header>span,.wb .product-model-preview-pose {display:none}
   .wb header .sj-dialog-title {font-size:13px;margin-right:auto}
   .wb aside {border:0;border-top:1px solid var(--line);padding:12px}
+  .wb .wb-actions {top:-12px;margin-top:-12px;padding:8px 0}
+  .wb header .wb-status {font-size:11px}
   .wb .global-render-controls {max-height:62px;overflow:auto;font-size:11px}
   .wb .product-model-preview-range {min-width:70px;flex:1}
   .wb .mc-bar,.wb .mc-swatches {overflow:auto;max-height:56px}
 }
 @media(max-width:420px){.wb header .sj-dialog-title{position:absolute;clip-path:inset(100%)}}
+@media(max-width:480px){.wb header .wb-status[data-staged=true]{display:none}.wb header button{padding-inline:6px}}
+@media(max-width:360px){.wb header:has([data-staged=true]) button[title]{display:none}}
 .wb .product-model-material-row[data-current=true] {background:var(--soft);color:var(--accent)}
 .wb .product-model-config :is(.product-model-materials,.product-model-skus) {gap:5px}
 .wb .product-model-color-row {padding:4px;border-radius:4px}

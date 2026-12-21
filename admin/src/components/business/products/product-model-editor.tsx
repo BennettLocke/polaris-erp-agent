@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import type {Settings} from "./workbench-layout";
+import {loadWorkbench,persistWorkbench,type Snapshot} from "./workbench-save";
 import { Box, Palette, Loader2, Pipette, Trash2, Upload, X } from "lucide-react";
 
-import { api, request } from "@/api";
+import { api } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -95,6 +96,8 @@ type Props = {
   title?:string;
   proof?:Settings;
   staged?:boolean;
+  spuId?:number;
+  onPersisted:(config?:ProductModelConfig)=>void;
   onCommit:(config:ProductModelConfig|undefined,proof:Settings|undefined,now:boolean)=>Promise<void>;
   detailImages?:string[];
   loading?: boolean;
@@ -108,7 +111,7 @@ type Props = {
   onBusyChange: (busy: boolean) => void;
 };
 
-export function ProductModelEditor({ model, config, title, proof, staged, onCommit, colors, detailImages=[], loading = false, disabled, onChange, onConfigChange, onUploaded, onBusyChange }: Props) {
+export function ProductModelEditor({ model, config, title, proof, staged, spuId, onPersisted, onCommit, colors, detailImages=[], loading = false, disabled, onChange, onConfigChange, onUploaded, onBusyChange }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadLock = useRef(false);
   const active = useRef(true);
@@ -126,24 +129,25 @@ export function ProductModelEditor({ model, config, title, proof, staged, onComm
   const [removeOpen, setRemoveOpen] = useState(false);
   const latestDraft = useRef({ config, colors });
   latestDraft.current = { config, colors };
-  const [loaded,load]=useState<Settings>();
+  const [loaded,load]=useState<Snapshot>();
   const [retry,reload]=useState(0);
   const [local,setLocal]=useState<{file:File;id:number}>();
-  const settings=proof??(loaded?.assetId===model?.id?loaded:undefined);
+  const settings=proof??(loaded?.proof.assetId===model?.id?loaded?.proof:undefined);
   useEffect(()=>{
     if(!model||proof||loading)return;
     setError("");
     if(staged){
-      load({assetId:model.id,sha256:model.sha256,spuId:0,revision:0,visible:true,enabled:false,mode:"shared",margins:[0,0,0,0],boards:[]});
+      load({config:null,skuKeys:[],proof:{assetId:model.id,sha256:model.sha256,spuId:0,revision:0,visible:true,enabled:false,mode:"shared",margins:[0,0,0,0],boards:[]}});
       return;
     }
     const abort=new AbortController();
-    request<Settings>("/api/product/models/"+model.id+"/proof",{signal:abort.signal}).then(data=>{
-      if(data.sha256!==model.sha256)throw Error("模型已变更，请重新打开商品");
+    load(undefined);
+    loadWorkbench(model.id,abort.signal).then(data=>{
+      if(data.proof.sha256!==model.sha256 || (spuId && data.proof.spuId!==spuId))throw Error("模型已变更，请重新打开商品");
       if(!abort.signal.aborted)load(data);
     }).catch(e=>{if(!abort.signal.aborted)setError(e.message);});
     return ()=>abort.abort();
-  },[model?.id,proof,staged,retry,loading]);
+  },[model?.id,model?.sha256,spuId,proof,staged,retry,loading]);
   const materialId = useId();
   const defaultId = useId();
 
@@ -319,6 +323,15 @@ export function ProductModelEditor({ model, config, title, proof, staged, onComm
               setChannel(String(i));
               document.getElementById(materialId+"-"+i)?.scrollIntoView({block:"nearest"});
             }}}
+            onPersist={staged||!loaded?undefined:async(patch,saveColors)=>{
+              if(saveColors && (colors.length!==loaded.skuKeys.length || colors.some(c=>!loaded.skuKeys.includes(c.key))))
+                throw Error("商品规格有变动，请先保存商品或重新打开后再保存配色");
+              const snapshot=await persistWorkbench({...loaded,config},patch,saveColors?reconcileProductModelConfig(draft,colors)!:undefined);
+              load(snapshot);
+              const saved=saveColors?snapshot.config??undefined:undefined;
+              if(saved)setDraft(saved);
+              onPersisted(saved);
+            }}
             onSave={async(data,now)=>{await onCommit(JSON.stringify(config??replaceProductModelConfig(null,model.id))===JSON.stringify(draft)?undefined:draft,data,now);setDraft(null);}}
             onOpenChange={(open) => { if (!open) { setMatching(false); setDraft(null); } }} model={model}
             comparison={{ model, detailImages, colors, selectedKey, applySamples, setMatching, initial: config?.sku_colors ?? {},
