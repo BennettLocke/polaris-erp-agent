@@ -54,6 +54,7 @@ type Review = Item & {
 };
 type Plan = { parts: { text: string; room: number }[]; token: string };
 type Props = {
+  initialVendor?:number;
   data: Scope;
   tab: number;
   request: <T>(b?: object) => Promise<T>;
@@ -97,12 +98,12 @@ function initial(data: Scope, id: number): Rule {
     group: bound?.name || old?.group || "",
   };
 }
-export default function Parallel({ data, tab, request, refresh, states, toJobs }: Props) {
+export default function Parallel({ data, initialVendor, tab, request, refresh, states, toJobs }: Props) {
   const cfg = data.parallel;
   const names = Object.entries(data.vendors).sort(
     ([a], [b]) => Number(!!cfg.routes[b]) - Number(!!cfg.routes[a]),
   );
-  const [id, setId] = useState(+(names[0]?.[0] || 0));
+  const [id, setId] = useState(initialVendor && data.vendors[initialVendor] ? initialVendor : +(names[0]?.[0] || 0));
   const [form, setForm] = useState(() => initial(data, id)),
     [revision, rev] = useState(data.base);
   const [busy, wait] = useState(false),

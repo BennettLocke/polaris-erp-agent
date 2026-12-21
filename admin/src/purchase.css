@@ -180,3 +180,9 @@
 .pn .pn-center input[type=checkbox] { flex:none; width:16px; height:16px; margin:2px 0; accent-color:#087b77 }
 .pn .pn-center small {display:block;color:#52687c; margin-top:4px; line-height:1.5}
 @media(max-width:760px){.pn .pn-center {grid-template-columns:minmax(0,1fr);gap:10px}}
+
+.pn .pk-tabs {display:flex;flex-wrap:wrap;height:auto}
+.pn .pn-test label {display:grid;gap:5px;margin:0 0 12px;font-weight:500}
+.pn .pn-test .pn-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.pn .pn-test input,.pn .pn-test select {min-width:0;width:100%;box-sizing:border-box}
+.pn .pn-test {min-width:0}
