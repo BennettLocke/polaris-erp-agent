@@ -284,12 +284,13 @@
       finally{lock(false);}
     };
     $('show-publish').onclick=task(async()=>{
-      if(docBag)throw Error('包含提袋的稿件暂仅支持本地预览');
       if(!doc||docModel!==boxId||!sku)throw Error('请用测试站盒型创建文档并选择网站颜色');
-      source={doc,model:boxId,sku,hex:$('color').value};
+      if(docBag!==bagMode.value||docDesign!==design)throw Error('请选择当前稿件的画板模式，或先追加提袋');
+      source={doc,model:boxId,sku,hex:$('color').value,bag:docBag,design:docDesign};
       message('正在核对网站配置…');
       ready=await website({action:'prepare',model:boxId,skuKey:sku,hex:source.hex});
-      $('publish-summary').textContent=[ready.box,ready.color,ready.designer].join(' · ');
+      $('publish-summary').textContent=[ready.box,ready.color,ready.designer,
+        docBag==='individual'?'提袋正反独立':docBag?'提袋正反共用':'不加提袋'].join(' · ');
       let record;
       try{record=JSON.parse(localStorage.getItem(receiptKey())||'null');}catch{}
       mode.value=record?'update':'new';
@@ -324,8 +325,9 @@
       if(!pending){
         if(mode.value==='clone'&&!order)throw Error('请先查找原单，或选择新建设计单');
         message('正在重新导出当前画板…');
-        const [ok,err,,,,rev,,identity,,model,,key]=(await invoke('preview')).split('|');
-        if(ok!=='OK'||identity!==source.doc||model!==source.model||key!==source.sku||!rev)throw Error(ok==='ERR'?err:'导出信息不符，请重新发布');
+        const [ok,err,,,,rev,,identity,,model,layout,key,bag='']=(await invoke('preview')).split('|');
+        if(ok!=='OK'||identity!==source.doc||model!==source.model||key!==source.sku||bag!==source.bag||layout!==source.design||!rev)
+          throw Error(ok==='ERR'?err:'导出信息不符，请重新发布');
         const requestId=Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
         pending={action:'publish',fields,model,rev,requestId,catalogVersion:ready.catalogVersion};
       }

@@ -5,6 +5,9 @@ import {proofFaces,proofGeometry,makePlate} from '../src/proof-material.js';
 import {proofColors} from '../src/proof-colors.js';
 import {createBoxAnimation} from '../src/box-animation.js';
 import {createRig} from '../src/rig.js';
+import {bagTemplate} from '../src/proof-bag-template.js';
+import {bagFace,bindBagPlate} from '../src/proof-bag.js';
+import {measureClosedBox,createPaperBag} from '../src/paper-bag.js';
 
 async function data(spec){
   const r=await fetch(spec.url,{redirect:'error'});
@@ -41,7 +44,7 @@ export async function mount(stage,m,active){
   env.mapping=T.CubeUVReflectionMapping;env.colorSpace=T.LinearSRGBColorSpace;
   env.minFilter=env.magFilter=T.LinearFilter;env.needsUpdate=true;
   const settings=JSON.parse(new TextDecoder().decode(profile)).settings;
-  settings.lights.forEach(l=>l.enabled=true);
+  settings.lights.forEach(l=>l.enabled??=true);
   const textures=new Set([env]),materials=new Set(),geometries=new Set();
   let renderer,rig,controls,observer,frame;
   function dispose(){
@@ -52,31 +55,64 @@ export async function mount(stage,m,active){
     renderer?.dispose();renderer?.forceContextLoss();
   }
   try{
-    gltf.scene.traverse(n=>{
+    function collect(n){
       if(!n.isMesh)return;
       geometries.add(n.geometry);
       for(const mat of [n.material].flat()){
         materials.add(mat);
         for(const v of Object.values(mat))if(v?.isTexture)textures.add(v);
       }
-    });
+    }
+    gltf.scene.traverse(collect);
     const faces=proofFaces(gltf.scene,true);
     if(!proofColors(gltf.scene,gltf.parser)(m.color,m.color))throw Error('材质映射不完整');
+    // Sample the original lid after applying its SKU but before wrapping it with printed plates.
+    const spec=m.carryBag?.enabled?m.carryBag:null,closed=spec&&measureClosedBox(gltf.scene);
+    const cache=new Map();
+    async function plateFor(face,b){
+      if(!active())throw Error('预览已切换');
+      const maskSpec=m.resources[b.mask];
+      if(!cache.has(b)){
+        const map=await texture(m.resources[b.art]);textures.add(map);
+        map.colorSpace=T.SRGBColorSpace;map.channel=1;map.anisotropy=4;
+        const mask=await texture(maskSpec,true);textures.add(mask);
+        const multiply=b.multiply?await texture(m.resources[b.multiply]):null;
+        if(multiply)textures.add(multiply);
+        cache.set(b,{map,mask,multiply});
+      }
+      const plate=makePlate(face,face.part.material,[null,maskSpec],{auto:m.finish.autoOpacityPct},cache.get(b));
+      plate.set(true,m.finish.uvHeightMm,m.finish.uvGlossPct,true);
+      materials.add(plate.material);
+      return plate.material;
+    }
+    let bag;
+    if(spec){
+      const {dimensions,extra,strap,finish,source}=bagTemplate(closed.size,spec);
+      const link=gltf.parser.associations.get(closed.lid);
+      if(source.node!==link.nodes||source.mesh!==link.meshes||source.primitive!==link.primitives||
+        source.material!==gltf.parser.associations.get(closed.cover)?.materials)throw Error('提袋材质绑定无效');
+      bag=createPaperBag(dimensions,extra,{source:closed,strap,finish});
+      bag.color(spec.body,strap.color,strap.metal);
+      bag.group.scale.setScalar(.001);
+      bag.group.traverse(collect);
+      for(const {face:id,sheet} of spec.placements){
+        const board=spec.boards[sheet];
+        if(board.blank)continue;
+        const part=bag.group.getObjectByName(id==='bagFront'?'正面设计区域':'背面设计区域');
+        const face=bagFace(part,spec);
+        bindBagPlate(face,await plateFor(face,board));
+        geometries.add(part.geometry);
+      }
+      pivot.add(bag.group);
+    }
     for(const surface of m.layout.surfaces){
       const face=faces[surface.id],part=face.part,b=m.boards[m.faceToBoard[surface.id]];
       const link=gltf.parser.associations.get(part);
       if(['mesh','node','primitive'].some(k=>surface.binding[k]!==link[k==='mesh'?'meshes':k+'s']))throw Error('盒面映射不一致');
-      const maskSpec=m.resources[b.mask];
-      const map=await texture(m.resources[b.art]);textures.add(map);
-      map.colorSpace=T.SRGBColorSpace;map.channel=1;map.anisotropy=4;
-      const mask=await texture(maskSpec,true);textures.add(mask);
-      const multiply=b.multiply?await texture(m.resources[b.multiply]):null;
-      if(multiply)textures.add(multiply);
-      const plate=makePlate(face,part.material,[null,maskSpec],{auto:m.finish.autoOpacityPct},{map,mask,multiply});
-      plate.set(true,m.finish.uvHeightMm,m.finish.uvGlossPct,true);
+      const material=await plateFor(face,b);
       part.geometry=proofGeometry(face);
-      part.material=[plate.material,part.material];
-      geometries.add(part.geometry);materials.add(plate.material);
+      part.material=[material,part.material];
+      geometries.add(part.geometry);
     }
     if(!active()){dispose();return;}
     renderer=new T.WebGLRenderer({antialias:true});
@@ -87,24 +123,43 @@ export async function mount(stage,m,active){
     rig=createRig(scene,renderer,ground,{get:()=>env});rig.apply(settings);
     stage.replaceChildren(renderer.domElement);
     controls=new OrbitControls(camera,renderer.domElement);
-    controls.enablePan=false;controls.minDistance=1;controls.maxDistance=30;
+    controls.enablePan=true;controls.minDistance=.4;controls.maxDistance=65;
     const bounds=new T.Box3().setFromObject(gltf.scene,true);
     model.scale.setScalar(3.4/bounds.getSize(new T.Vector3()).length());
-    let open=false,back=false,last=0;
-    function fit(){
-      const w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight);
-      renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
-      // Always measure in the unscaled model frame, even after a resize or flip.
-      const box=new T.Box3().makeEmpty();
-      gltf.scene.updateWorldMatrix(true,true);
+    let open=false,back=false,last=0,mode='box';
+    function extent(root){
+      const box=new T.Box3();
+      root.updateWorldMatrix(true,true);
       const inverse=pivot.matrixWorld.clone().invert();
-      gltf.scene.traverseVisible(part=>{
+      root.traverseVisible(part=>{
         if(!part.isMesh)return;
         if(!part.geometry.boundingBox)part.geometry.computeBoundingBox();
         box.union(part.geometry.boundingBox.clone().applyMatrix4(new T.Matrix4().multiplyMatrices(inverse,part.matrixWorld)));
       });
+      return box;
+    }
+    function fit(){
+      const w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight);
+      renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+      // Always measure in the unscaled model frame, even after a resize or flip.
+      gltf.scene.visible=mode!=='bag';
+      const box=extent(gltf.scene);
+      if(bag){
+        const group=bag.group;
+        group.visible=mode!=='box';
+        group.rotation.y=mode==='both'?Math.PI/10:0;
+        group.position.set(0,0,0);
+        if(mode==='both'){
+          const {width,depth}=spec.dimensions;
+          const span=width*Math.cos(group.rotation.y)+depth*Math.sin(group.rotation.y);
+          group.position.set(box.max.x+(span/2+closed.size.length*.16)/1000,box.min.y,box.max.z*.78);
+        }
+        if(group.visible)box.union(extent(group));
+      }
       box.getCenter(pivot.position).negate();
-      const pitch=T.MathUtils.degToRad(settings.view.pitch),yaw=T.MathUtils.degToRad(settings.view.front+settings.view.yaw);
+      controls.target.set(0,0,0);
+      const pitch=T.MathUtils.degToRad(mode==='bag'?10:mode==='both'?22:settings.view.pitch);
+      const yaw=T.MathUtils.degToRad(mode==='bag'?(back?-15:165):mode==='both'?161:settings.view.front+settings.view.yaw);
       camera.position.setFromSphericalCoords(1,Math.PI/2-pitch,yaw);
       camera.lookAt(0,0,0);
       const q=camera.quaternion.clone().invert(),angle=Math.tan(T.MathUtils.degToRad(camera.fov/2));
@@ -126,12 +181,13 @@ export async function mount(stage,m,active){
     }
     controls.addEventListener('change',draw);
     observer=new ResizeObserver(fit);observer.observe(stage);fit();
-    return {dispose,reset:fit,flip(){back=!back;model.rotation.x=back?Math.PI:0;fit();},
+    return {dispose,reset:fit,display(next){mode=next;back=false;model.rotation.x=0;fit();},
+      flip(){back=!back;model.rotation.x=back&&mode==='box'?Math.PI:0;fit();return back;},
       toggle(){
         if(!animation)return false;
         cancelAnimationFrame(frame);
         open=!open;animation.toggle();last=performance.now();frame=requestAnimationFrame(tick);
         return open;
       }};
-  }catch(e){dispose();throw e;}
+  }catch(e){dispose();if(active())throw e;}
 }

@@ -21,7 +21,7 @@ def register(app, archive, staff, prefix=""):
         return hmac.digest(app.secret_key,f"{vid}:{rid}:{until}".encode(),"sha256").hex()
 
     def emit(version, specs, ids=None):
-        require(isinstance(ids, list) and 0 < len(ids) <= 24 and
+        require(isinstance(ids, list) and 0 < len(ids) <= 67 and
                 all(isinstance(i,str) and i in specs for i in ids), "资源编号无效")
         expiry = int(time.time()) + 600
         return {i:dict(specs[i], url=f"{prefix}/api/design/file/{version}/{i}?until={expiry}&sig={signature(version,i,expiry)}",
@@ -148,7 +148,9 @@ def create(root, public, origin):
     def catalog():
         _,name = staff(False)
         data = archive.catalog()
-        return jsonify(code=0,data={k:data[k] for k in ("items","profile","renderRevision","catalogVersion")}|dict(designer=name))
+        items = [dict(i,bagSource=data.get("templates",{}).get(str(i["assetId"]),{}).get("bag",{}).get("source"))
+                 for i in data["items"]]
+        return jsonify(code=0,data={k:data[k] for k in ("profile","renderRevision","catalogVersion")}|dict(items=items,designer=name))
 
     @app.get("/")
     def index():

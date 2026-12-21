@@ -129,6 +129,53 @@ def test_status_upgrade_preserves_existing_order_and_history(tmp_path):
         assert reopened.listing({"status": "published"})["total"] == 1
 
 
+def test_three_box_bag_snapshots_and_legacy(tmp_path):
+    a,b,png=setup(tmp_path)
+    old=a.start("a",b)
+    a.upload("a",old["batchId"],"frontMask",png)
+    original=a.publish("a","甲",old)
+    catalog=a.catalog()
+    item=catalog["items"][0]
+    second=dict(item,assetId=18,codes=["SJ1337"],config=dict(item["config"],asset_id=18),boards=[[40,30]]*5)
+    catalog["items"].append(second)
+    bag=dict(version=1,dimensions=dict(width=40,height=30,depth=10),finish=dict(mode="cover"),
+             generator="sj-paper-bag@1",source=dict(material=2),board=[40,30],margins=[3]*4)
+    catalog["templates"]={"18":dict(layout=dict(sheets=[dict(id=k,size=[40,30]) for k in ["front","back","inner1"]]),
+        faceToBoard=dict(front="front",back="back",inner1="inner1",inner2="inner1",inner3="inner1"),
+        durationSec=3,files=catalog["files"],bag=bag)}
+    (tmp_path/"catalog.json").write_text(encode(catalog),encoding="utf8")
+    b.update(requestId="three",binding=dict(b["binding"],assetId=18,boards=second["boards"]),
+             bagMode="individual",bagHex="#AA0011")
+    for side in ["inner1","bagFront"]:
+        b["boards"][side]=dict(sizeMm=[40,30],blank=False,multiply=None,
+            art=side+"Art",mask=side+"Mask",flat=side+"Flat")
+        for kind in ("Art","Mask","Flat"):
+            b["resources"][side+kind]=b["resources"]["front"+kind]
+    b["boards"]["bagBack"]=dict(sizeMm=[40,30],blank=True)
+    with pytest.raises(Rejected):a.start("a",dict(b,bagHex="#000000"))
+    with pytest.raises(Rejected):a.start("a",dict(b,bagMode="shared"))
+    with pytest.raises(Rejected):a.start("a",dict(b,bagMode="none"))
+    first=a.publish("a","甲",a.start("a",b))
+    snap=a.detail(first)["manifest"]
+    assert snap["carryBag"]["boards"]["bagBack"]["blank"]
+    assert snap["carryBag"]["body"]=="#AA0011" and "bagFront" not in snap["boards"]
+    assert a.detail(first)["order"]["productCode"]=="SJ1337"
+    assert not a.detail(original)["manifest"].get("carryBag")
+    b.update(action="update",orderId=first["orderId"],baseVersionId=first["versionId"],
+             requestId="plain",bagMode="shared")
+    del b["boards"]["bagBack"]
+    b["boards"]["bagFront"]=dict(sizeMm=[40,30],blank=True)
+    b["resources"]={k:v for k,v in b["resources"].items() if not k.startswith("bag")}
+    plain=a.publish("a","甲",a.start("a",b))
+    assert a.detail(plain)["manifest"]["carryBag"]["printed"] is False
+    assert a.detail(plain)["manifest"]["carryBag"]["faceToBoard"] == dict(bagFront="bagFront",bagBack="bagFront")
+    b.update(requestId="no-bag",baseVersionId=plain["versionId"],bagMode="none")
+    del b["boards"]["bagFront"]
+    no_bag=a.publish("a","甲",a.start("a",b))
+    assert a.detail(no_bag)["manifest"]["carryBag"] == dict(enabled=False,version=1)
+    assert a.detail(first)["manifest"]==snap
+
+
 def test_employee_only(tmp_path):
     a,b,png=setup(tmp_path)
     provision(tmp_path,"proof-admin:测试设计师:"+sha(b"test")+":"+sha(b"employee"))

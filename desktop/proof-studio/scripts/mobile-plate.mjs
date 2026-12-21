@@ -34,7 +34,7 @@ export async function mobilePlate({region,side,state,hex}){
   ctx.drawImage(art,0,0);
   const flat=ctx.getImageData(0,0,w,h).data;
   const paper=hex.slice(1).match(/../g).map(x=>lut[parseInt(x,16)]);
-  let tinted=false;
+  let tinted=false,printed=false;
   for(let i=0;i<mask.length;i+=4){
     const a=mask[i+3]/255;
     if(!a) {
@@ -43,6 +43,7 @@ export async function mobilePlate({region,side,state,hex}){
     }
     const dark=1-(state.auto?.length ? .78 : 0)*(mask[i]/255)*a;
     const alpha=flat[i+3]/255*a;
+    if(alpha || mask[i] || mask[i+1] || mask[i+2])printed=true;
     for(let j=0;j<3;j++){
       const factor=factors?factors[i+j]/255:1;
       if(factor<1)tinted=true;
@@ -54,5 +55,5 @@ export async function mobilePlate({region,side,state,hex}){
   }
   // Encode raw mask bytes outside Canvas: alpha premultiplication corrupts
   // independent data channels at antialiased contour edges.
-  return {width:w,height:h,mask:toBase64(mask),flat:toBase64(flat),multiply:tinted?toBase64(factors):null};
+  return {width:w,height:h,blank:!printed&&!tinted,mask:toBase64(mask),flat:toBase64(flat),multiply:tinted?toBase64(factors):null};
 }

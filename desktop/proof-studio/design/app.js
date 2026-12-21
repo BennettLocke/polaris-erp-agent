@@ -73,6 +73,15 @@ async function show(orderId,versionId){
   detail=result;
   const {manifest:m,history,order}=detail;
   $('#name').textContent=m.title+' · V'+m.versionNo;
+  const sheets=$('#sheets'),bag=m.carryBag;
+  sheets.replaceChildren(new Option('其他稿件',''));
+  sheets.options[0].disabled=true;
+  for(const id of Object.keys(m.boards).filter(k=>k.startsWith('inner')).sort((a,b)=>+a.slice(5)-Number(b.slice(5))))
+    sheets.add(new Option(m.mode==='shared'?'小盒共用':'小盒 '+id.slice(5),id));
+  if(bag?.enabled)for(const {id} of bag.sheets){
+    if(!bag.boards[id].blank)sheets.add(new Option(bag.mode==='shared'?'提袋共用':id==='bagFront'?'提袋正面':'提袋背面',id));
+  }
+  sheets.hidden=sheets.length===1;
   $('dl').replaceChildren();$('#versions').replaceChildren();
   const current=history.find(v=>v.versionId===m.versionId);
   for(const [label,value] of Object.entries({'单号':order.orderNo,'客户':order.customer,'内部名称':current.internalName,'盒型':m.boxLabel,'颜色':m.color.label,'设计师':current.designer})){
@@ -84,6 +93,13 @@ async function show(orderId,versionId){
     b.classList.toggle('active',v.versionId===m.versionId);
     b.onclick=guard(()=>show(orderId,v.versionId));
   }
+  if(bag?.enabled){
+    const {width,height,depth}=bag.dimensions;
+    node($('dl'),'dt','提袋');
+    node($('dl'),'dd',[width,height,depth].join(' × ')+' mm');
+    node($('dl'),'dt','袋面');
+    node($('dl'),'dd',!bag.printed?'素袋':bag.mode==='shared'?'正反共用':'正反独立');
+  }
   if(!dialog.open)dialog.showModal();
   await side('front');
 }
@@ -93,7 +109,10 @@ async function side(key){
   $('#restore').hidden=m.versionId===detail.order.versionId;
   for(const b of document.querySelectorAll('[data-side]'))b.classList.toggle('active',b.dataset.side===key);
   stage.textContent='加载中…';
-  const files=key==='model'?Object.keys(m.resources):[m.boards[key].flat];
+  const extra=!['front','back','model'].includes(key);
+  $('#sheets').value=extra?key:'';
+  $('#sheets').classList.toggle('active',extra);
+  const files=key==='model'?Object.keys(m.resources):[(m.boards[key]??m.carryBag.boards[key]).flat];
   const {resources}=await api('design/resources',{versionId:m.versionId,resourceIds:files});
   if(ticket!==seq)return;
   if(key!=='model'){
@@ -107,7 +126,18 @@ async function side(key){
   if(seq!==ticket){current?.dispose();return;}
   view=current;
   $('#controls').hidden=false;$('#toggle').textContent='打开礼盒';
+  $('#composition').hidden=!m.carryBag?.enabled;
+  display('box');
 }
+function display(mode){
+  $('#toggle').hidden=mode==='bag';
+  $('#flip').hidden=mode==='both';
+  $('#flip').textContent=mode==='bag'?'查看背面':'翻面';
+  for(const b of document.querySelectorAll('[data-mode]'))b.classList.toggle('active',b.dataset.mode===mode);
+  view.display(mode);
+}
+for(const b of document.querySelectorAll('[data-mode]'))b.onclick=()=>display(b.dataset.mode);
+$('#sheets').onchange=guard(e=>side(e.target.value));
 $('#restore').onclick=guard(async()=>{
   const {order,manifest}=detail;
   if(!confirm('恢复 V'+manifest.versionNo+' 为新版本？原版本将保留。'))return;
@@ -115,7 +145,10 @@ $('#restore').onclick=guard(async()=>{
   await show(result.orderId);await list();
 });
 $('#toggle').onclick=()=>{$('#toggle').textContent=view.toggle()?'合上礼盒':'打开礼盒';};
-$('#flip').onclick=()=>view.flip();
+$('#flip').onclick=()=>{
+  const back=view.flip();
+  if($('#toggle').hidden)$('#flip').textContent=back?'查看正面':'查看背面';
+};
 $('#reset').onclick=()=>view.reset();
 dialog.onclose=clear;
 $('#close').onclick=()=>dialog.close();

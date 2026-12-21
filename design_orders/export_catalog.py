@@ -5,11 +5,12 @@ from contextlib import redirect_stdout
 
 
 def selected(catalog, asset):
-    row, = [x for x in catalog["items"] if x["assetId"]==asset and x["enabled"] and len(x["boards"])==2]
-    fields = ("title","url","sha256","revision","enabled","spuId","assetId","boards","mode","margins","bytes","codes","layout")
+    row, = [x for x in catalog["items"] if x["assetId"]==asset and x["enabled"] and x["mode"] in ("shared","individual")]
+    fields = ("title","url","sha256","revision","enabled","spuId","assetId","boards","mode","margins","bytes","codes","layout","bag")
     item = {k:row[k] for k in fields if k in row}
     item["materials"] = [{"index":x["index"]} for x in row["materials"]]
-    item["skus"] = [dict(id=x["id"],color=x["color"]) for x in row["skus"]]
+    item["skus"] = [dict(id=x["id"],color=x["color"],sku_no=x.get("sku_no") or code)
+                    for x,code in zip(row["skus"],row["codes"],strict=True)]
     item["config"] = {k:v for k,v in row["config"].items() if k in (
         "asset_id","material_index","material_indices","version","sku_colors","material_colors","default_sku_key")}
     return dict(items=[item],profile=catalog["profile"],renderRevision=catalog["renderRevision"])

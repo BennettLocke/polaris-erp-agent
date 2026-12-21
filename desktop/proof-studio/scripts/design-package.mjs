@@ -25,7 +25,8 @@ export function checkEnvironment(bin,meta,profile){
 }
 
 export async function standardLayout(bytes,model,state){
-  if(model.original!==digest(bytes)||model.id!==state.model||state.mode!==model.site.mode||
+  const separate=model.site?.mode==='shared'&&state.mode==='individual'&&model.regions.length>2;
+  if(model.original!==digest(bytes)||model.id!==state.model||(!separate && state.mode!==model.site?.mode)||
      !['shared','individual'].includes(state.mode))throw Error('请检查网站模型及标准画板版本');
   const {scene,animations,parser}=await parseGeometry(bytes);
   const motion=createBoxAnimation(scene,animations);
@@ -43,7 +44,7 @@ export async function standardLayout(bytes,model,state){
         center:f.center.toArray(),right:f.x.toArray(),up:f.y.toArray(),normal:f.z.toArray()}});
       placements.push({face:id,sheet,matrix:[1,0,0,1,0,0]});
     }
-    const sheets=state.sides.map(id=>({id,size:surfaces.find(s=>s.id===id).board}));
+    const sheets=[...new Set(Object.values(faceToBoard))].map(id=>({id,size:surfaces.find(s=>s.id===id).board}));
     return {faceToBoard,layout:{version:2,surfaces,sheets,placements},durationSec:motion?.getState().duration??0};
   }finally{motion?.dispose();}
 }
@@ -71,13 +72,19 @@ export function packageFiles(root){
 export async function convertBoards({page,batch,model,state,color,add}){
   const boards={};
   for(const side of state.sides){
-    const region=model.regions.find(r=>r.key===side);
+    const isBag=state.bag?.sheets.some(s=>s.id===side);
+    const region=isBag?state.bag:model.regions.find(r=>r.key===side);
+    if(!region)throw Error('未知设计画板');
     const data=await page.evaluate(async args=>{
       const {mobilePlate}=await import(args.module);
       return mobilePlate(args);
-    },{module:'/scripts/mobile-plate.mjs',region,side,state,hex:color.hex});
+    },{module:'/scripts/mobile-plate.mjs',region,side,state,hex:isBag?state.bag.body:color.hex});
     const {width,height}=data;
     if(Math.abs(width*region.board[1]/region.board[0]-height)>1)throw Error('画板比例不一致');
+    if(isBag && data.blank){
+      boards[side]={sizeMm:region.board,blank:true};
+      continue;
+    }
     const artPath=join(batch,side+'-art.png');
     if(!(await lstat(artPath)).isFile())throw Error('缺少印刷分版');
     const art=await readFile(artPath);

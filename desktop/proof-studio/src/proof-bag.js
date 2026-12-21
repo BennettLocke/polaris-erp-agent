@@ -3,9 +3,27 @@ import {createPaperBag} from './paper-bag.js';
 import {bagTemplate} from './proof-bag-template.js';
 import {makePlate,proofGeometry} from './proof-material.js';
 
+// A bag panel is authored in millimetres. The lid shader displaces in metres.
+export function bagFace(part,{dimensions,board,size,outline}){
+  return {part,center:new Vector3(),x:new Vector3(1,0,0),y:new Vector3(0,1,0),z:new Vector3(0,0,1),
+    width:dimensions.width/1000,height:dimensions.height/1000,region:{board,size,outline}};
+}
+
+export function bindBagPlate(face,material){
+  const part=face.part,original=part.geometry;
+  const metres=original.clone().scale(.001,.001,.001);
+  try{
+    part.geometry=metres;
+    part.geometry=proofGeometry(face);
+  }catch(e){part.geometry=original;throw e;}
+  finally{metres.dispose();}
+  part.scale.setScalar(1000);
+  part.material=material;
+}
+
 export function proofBag(context, spec, sheets, state) {
   const {closed,model,scene,cameraRig,bounds,disposeModel}=context;
-  const {dimensions:d,extra,finish,strap,placements,board,size,outline}=bagTemplate(closed.size,spec);
+  const {dimensions:d,extra,finish,strap,placements,outline}=bagTemplate(closed.size,spec);
   const bag=createPaperBag(d,extra,{source:closed,finish,strap});
   const {group,paper}=bag;
   const panels=[];
@@ -27,20 +45,13 @@ export function proofBag(context, spec, sheets, state) {
     for(const {face:id,sheet} of placements){
       const part=group.getObjectByName(id==='bagFront'?'正面设计区域':'背面设计区域');
       const original=part.geometry;
-      // Bag geometry is in mm, the existing lid shader and tessellation expect metres.
-      const face={part,center:new Vector3(),x:new Vector3(1,0,0),y:new Vector3(0,1,0),z:new Vector3(0,0,1),
-        width:d.width/1000,height:d.height/1000,region:{board,size,outline}};
+      const face=bagFace(part,spec);
       const reuse=panels.find(p=>p.sheet===sheet)?.plate.textures;
       const plate=makePlate(face,paper,sheets.get(sheet),state,reuse);
       const border=new LineLoop(new BufferGeometry().setFromPoints(outline.map(([x,y])=>
         new Vector3((x-d.width/2)/1000,(d.height/2-y)/1000,.0001))),borderMaterial);
-      const metres=original.clone().scale(.001,.001,.001);
-      part.geometry=metres;
       panels.push({sheet,part,plate,original,border});
-      part.geometry=proofGeometry(face);
-      metres.dispose();
-      part.scale.setScalar(1000);
-      part.material=plate.material;
+      bindBagPlate(face,plate.material);
       part.add(border);
     }
   }catch(error){dispose();throw error;}

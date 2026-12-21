@@ -69,9 +69,10 @@ def png(data, spec):
 
 
 def validate(body, catalog):
-    item = catalog["items"][0]
     ref = body["binding"]
-    conflict(item["enabled"] and len(item["boards"]) == 2 and item["mode"] == "shared"
+    item = next((i for i in catalog["items"] if i["assetId"] == ref["assetId"]), None)
+    template = catalog.get("templates", {}).get(str(ref["assetId"])) if "templates" in catalog else catalog
+    conflict(item and template and item["enabled"] and item["mode"] in ("shared","individual")
              and all(ref[k] == item[k] for k in ("spuId","assetId","revision","sha256","mode","boards"))
              and ref["renderRevision"] == catalog["renderRevision"]
              and ref["catalogVersion"] == catalog["catalogVersion"])
@@ -97,14 +98,48 @@ def validate(body, catalog):
                   grainContrast=.78 if auto else 0, manualStrengthBaked=True, multiplyOpacityBaked=True)
     require(recipe == finish and re.fullmatch(r"[0-9]{13}", body["rev"]))
     specs = body["resources"]
-    boards = {}
+    boards, bag_boards = {}, {}
+    layout, mapping = template["layout"], template["faceToBoard"]
+    box_mode = body.get("boxMode",item["mode"])
+    if box_mode != item["mode"]:
+        require(box_mode=="individual" and item["mode"]=="shared" and len(item["boards"])>2)
+        mapping = {f["id"]:f["id"] for f in layout["surfaces"]}
+        layout = dict(layout, sheets=[dict(id=f["id"],size=f["board"]) for f in layout["surfaces"]],
+                      placements=[dict(p,sheet=p["face"]) for p in layout["placements"]])
+    sheets = {s["id"]:s["size"] for s in layout.get("sheets", [])}
+    if not sheets and len(item["boards"]) == 2:
+        sheets = dict(zip(("front","back"),item["boards"]))
+    require("front" in sheets and "back" in sheets)
+    mode = body.get("bagMode","none")
+    require(mode in ("none","shared","individual"))
+    carry = dict(version=1,enabled=False)
+    if mode != "none":
+        spec = template.get("bag")
+        conflict(spec)
+        material = spec["source"]["material"]
+        paper = spec.get("body") if spec["finish"]["mode"]=="custom" else (
+            overrides.get(str(material),color["hex"]) if material in indices else spec["source"]["hex"])
+        conflict(body.get("bagHex")==paper.upper())
+        faces = ["bagFront","bagBack"]
+        links = {k:k if mode=="individual" else "bagFront" for k in faces}
+        extra = dict.fromkeys(links.values(),spec["board"])
+        sheets.update(extra)
+        carry = dict(spec,enabled=True,body=paper.upper(),mode=mode,faceToBoard=links,
+                     sheets=[dict(id=k,size=v) for k,v in extra.items()],
+                     placements=[dict(face=k,sheet=v,matrix=[1,0,0,1,0,0]) for k,v in links.items()],
+                     boards=bag_boards)
     ids = set()
-    for face,size in zip(("front","back"), item["boards"]):
+    for face,size in sheets.items():
         board = body["boards"][face]
+        is_bag = face in ("bagFront","bagBack")
+        if is_bag and board.get("blank") is True:
+            require(board == dict(sizeMm=size,blank=True))
+            bag_boards[face] = board
+            continue
         expected = dict(sizeMm=size, blank=False, art=face+"Art", flat=face+"Flat", mask=face+"Mask",
                         multiply=face+"Multiply" if board["multiply"] is not None else None)
         require(board == expected and (auto or not board["multiply"]), "画板映射或尺寸不一致")
-        boards[face] = expected
+        (bag_boards if is_bag else boards)[face] = expected
         dims = set()
         for slot in ("art","flat","mask","multiply"):
             name = board[slot]
@@ -120,15 +155,19 @@ def validate(body, catalog):
                      and abs(w*size[1]/size[0]-h) <= 1.1)
             dims.add((w,h))
         resource(len(dims) == 1)
-    resource(ids == set(specs) and set(boards) == set(body["boards"]))
-    return dict(schemaVersion=1, title=text(body["title"]), boxLabel=item["title"],
+    resource(ids == set(specs) and set(sheets) == set(body["boards"]))
+    if bag_boards:
+        carry["printed"] = any(not b["blank"] for b in bag_boards.values())
+    product = selected.get("sku_no") or item["codes"][item["skus"].index(selected)]
+    return dict(schemaVersion=1, title=text(body["title"]), boxLabel=item["title"],productCode=product,
+                **(dict(carryBag=carry) if "bagMode" in body else {}),
                 cover="frontFlat", model=dict(assetId=item["assetId"], templateRevision=item["revision"],
-                glb="model", closedAt="end", durationSec=catalog["durationSec"],
+                glb="model", closedAt="end", durationSec=template["durationSec"],
                 defaultPose="closed", autoOpen=False, autoRotate=False),
-                color=color, mode=item["mode"], layout=catalog["layout"], faceToBoard=catalog["faceToBoard"],
+                color=color, mode=box_mode, layout=layout, faceToBoard=mapping,
                 render=dict(engine="three@0.186.1", renderRevision=catalog["renderRevision"],
                             profile="profile", environment="environment", environmentMeta=catalog["environmentMeta"]),
-                boards=boards, finish=finish, resources={**specs, **catalog["files"]},
+                boards=boards, finish=finish, resources={**specs, **template["files"]},
                 export=dict(format="SJBZ4", rev=body["rev"]))
 
 
@@ -252,7 +291,7 @@ class Archive:
                 current = self.target(c, body)
                 catalog = self.catalog()
                 manifest = validate(body, catalog)
-                internal,product,source = text(body["internalName"]),catalog["items"][0]["codes"][0],None
+                internal,product,source = text(body["internalName"]),manifest["productCode"],None
             for rid,spec in manifest["resources"].items():
                 resource(self.valid(spec))
                 if spec["mime"] == "image/png":

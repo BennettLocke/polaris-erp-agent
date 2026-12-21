@@ -31,25 +31,34 @@ def fetch(url,size):
         return data
 
 
+def prepare_template(archive, item, glb, common):
+    require(item["enabled"] and 2 <= len(item["boards"]) <= 14 and item["mode"] in ("shared","individual"))
+    require(re.fullmatch(r"https://img\.513sjbz\.com/product_models/[\w/-]+\.glb",item["url"]))
+    require(re.fullmatch(r"[a-f0-9]{64}",item["sha256"]))
+    cached = archive.files/item["sha256"]
+    model = glb or (cached.read_bytes() if cached.is_file() else fetch(item["url"],item["bytes"]))
+    require(len(model)==item["bytes"] and sha(model)==item["sha256"])
+    files = dict(common, model=archive.put(model,"model/gltf-binary"))
+    geometry = subprocess.run(["node","scripts/design-template.mjs",str(cached.resolve())],
+                              cwd=STUDIO, check=True, input=encode(item).encode(),capture_output=True,timeout=60)
+    return dict(**json.loads(geometry.stdout),files=files)
+
+
 def prepare(root, data, glb=None):
     archive = Archive(root)
-    item, = data["items"]
-    require(item["enabled"] and len(item["boards"])==2 and item["mode"]=="shared")
-    require(re.fullmatch(r"https://img\.513sjbz\.com/product_models/[\w/-]+\.glb",item["url"]))
+    items = data["items"]
     profile = data["profile"]
     require(profile["engine"]["version"]=="0.186.1")
-    model = glb or fetch(item["url"],item["bytes"])
-    require(len(model)==item["bytes"] and sha(model)==item["sha256"])
+    require(items and len({i["assetId"] for i in items}) == len(items))
     meta = {"SoftStudio":SOFT,"RoomEnvironment":ROOM}[profile["settings"]["environment"]["type"]]
     env = (HERE/"soft-studio-186.bin").read_bytes() if meta is SOFT else fetch(
         "https://img.513sjbz.com/model_environments/e09d90ad846c465768e2e2a88253b5c113b13fc5dd6fce03508610a4b6f83226.bin",
         meta["compressedBytes"])
     require(len(env)==meta["compressedBytes"] and sha(zlib.decompress(env))==meta["sha256"])
-    files = dict(model=archive.put(model,"model/gltf-binary"),environment=archive.put(env,"application/octet-stream"),
+    common = dict(environment=archive.put(env,"application/octet-stream"),
                  profile=archive.put(encode(profile).encode(),"application/json"))
-    geometry = subprocess.run(["node","scripts/design-template.mjs",str((archive.files/item["sha256"]).resolve())],
-                              cwd=STUDIO, check=True, input=encode(item).encode(),capture_output=True,timeout=60)
-    catalog = dict(**data, **json.loads(geometry.stdout), environmentMeta=meta, files=files)
+    templates = {str(i["assetId"]):prepare_template(archive,i,glb,common) for i in items}
+    catalog = dict(items=items,profile=profile,renderRevision=data["renderRevision"],templates=templates,environmentMeta=meta)
     catalog["catalogVersion"] = sha(encode(catalog).encode())
     with archive.connection(True):
         path = archive.root/"catalog.next"

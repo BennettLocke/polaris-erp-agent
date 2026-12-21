@@ -118,7 +118,7 @@ export function website(root,library,request=fetch,studioBase=null){
       }
       const model=await library.get(params.model);
       const item=listing.items.find(i=>model.site&&matches(i,model.site,model.original));
-      if(!item||item.boards.length!==2||item.mode!=='shared')throw Error('请从测试站选用标准正背双画板');
+      if(!item||!['shared','individual'].includes(item.mode))throw Error('请从测试站选择标准礼盒模板');
       const choice=snapshot(item,listing).palette?.colors.find(c=>c.key===params.skuKey);
       if(!choice||choice.hex!==params.hex)throw Error('请重新选择网站盒色');
       return {designer:listing.designer,box:item.title,color:choice.label,catalogVersion:listing.catalogVersion};

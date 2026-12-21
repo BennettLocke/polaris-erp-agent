@@ -26,9 +26,14 @@
 <dialog>
   <div class="bar"><h2 id="name"></h2><button id="close" title="关闭"><i data-lucide="x"></i></button></div>
   <div class="split">
-    <div class="viewer"><div class="tabs"><button data-side="front">正面</button><button data-side="back">背面</button><button data-side="model"><i data-lucide="box"></i>3D 预览</button></div>
+    <div class="viewer"><div class="tabs"><button data-side="front">正面</button><button data-side="back">背面</button>
+      <select id="sheets" hidden aria-label="其他设计稿"></select>
+      <button data-side="model"><i data-lucide="box"></i>3D 预览</button></div>
     <div id="stage"></div>
-    <div id="controls" hidden><button id="toggle">打开礼盒</button><button id="flip">翻面</button><button title="重置视角" id="reset"><i data-lucide="rotate-ccw"></i></button></div></div>
+    <div id="controls" hidden>
+      <div id="composition" hidden><button data-mode="box">仅礼盒</button><button data-mode="bag">仅提袋</button><button data-mode="both">礼盒与提袋</button></div>
+      <div><button id="toggle">打开礼盒</button><button id="flip">翻面</button><button title="重置视角" id="reset"><i data-lucide="rotate-ccw"></i></button></div>
+    </div></div>
     <aside><dl></dl><h3>版本记录</h3><div id="versions"></div>
     <button id="restore" hidden>恢复为新版本</button>
     <h3>分享记录</h3><small>测试阶段未开放分享</small></aside>

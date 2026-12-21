@@ -38,7 +38,7 @@ export function measureClosedBox(root) {
   const mm = value => Math.round(value * 10000) / 10;
   const size = { length: mm(x), width: mm(z), height: mm(y) };
   if (!Object.values(size).every(n => Number.isFinite(n) && n > 0)) return null;
-  return { size, bounds, ...(lid && lidSurface(lid, lidBounds)) };
+  return { size, bounds, lid, ...(lid && lidSurface(lid, lidBounds)) };
 }
 
 export function bagDimensions(box, extra = BAG_ALLOWANCE) {

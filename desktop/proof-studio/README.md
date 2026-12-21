@@ -14,7 +14,8 @@
 - 网站 3D 工作台 → 提袋：按闭盒尺寸生成，正反面共用上、右、下、左四个留白值（毫米），默认各 50。保存商品后重新选用最新网站模板；旧稿继续绑定原版本。仅切换视图不会保存修改，也不会开启打样。
 - Illustrator 默认不加提袋。正反共用增加一张画板，正反独立增加两张。已有无袋打样稿切回原盒型及小盒模式，选择提袋后可追加。画板是整面尺寸，边界不印刷，超出部分只在导出时裁切。
 - 预览可独立看正反面，或与礼盒组合展示。稿件中可选的 bag:shared / bag:individual 位于 SKU 标识之前。无提袋时不写标识。
-- 后续设计单使用可选的 state.bag（version 1）：dimensions、extra、strap、finish、body、margins 描述袋体；board、size、outline 描述画板和可印区；sheets、placements 区分画板与物理面，不镜像复用；resources 按画板提供图案、手动底纹、立体 UV 与正片叠底分版文件名，opacity 为万分比。该结构仅供本地预览，不包含用户路径；含袋稿件暂不允许发布设计单。
+- 本地预览的 state.bag（version 1）：dimensions、extra、strap、finish、body、margins 描述袋体；board、size、outline 描述画板和可印区；sheets、placements 区分画板与物理面，不镜像复用；resources 按画板提供图案、手动底纹、立体 UV 与正片叠底分版文件名，opacity 为万分比。
+- 仅测试插件 2.2.0 对接独立员工站的设计单发布。袋稿与盒稿取同一次导出，转换成 art、mask、flat 和可选 multiply。归档结构见 ../../design_orders/README.md。测试站生成器 sj-paper-bag@1 使用 src/paper-bag.js、bag-handles.js、bag-paper.js，贴图使用 proof-bag.js；兼容旧单时保留该版本的参数语义。
 
 ## 开发和发布
 

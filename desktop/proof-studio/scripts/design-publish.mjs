@@ -42,9 +42,8 @@ export async function convert(root,base,job,model,color) {
 export async function publish({root,base,library,listing,params,snapshot,call}){
   if(!/^\d{13}$/.test(params.rev))throw Error('请从当前文档重新导出');
   const job=await state(root,params.rev);
-  if(job.bag)throw Error('包含提袋的稿件暂仅支持本地预览');
-  if(job.model!==params.model||!job.skuKey||job.sides?.join()!=='front,back'||job.mode!=='shared')
-    throw Error('本期仅支持网站标准正背双画板，请确认盒型和颜色');
+  if(job.model!==params.model||!job.skuKey||!['shared','individual'].includes(job.mode))
+    throw Error('请确认测试站盒型、标准画板和颜色');
   const model=await library.get(job.model);
   const item=listing.items.find(i=>i.assetId===model.site?.assetId&&i.spuId===model.site.spuId&&
     i.sha256===model.original&&i.enabled&&i.revision===model.site.revision);
@@ -54,12 +53,19 @@ export async function publish({root,base,library,listing,params,snapshot,call}){
   const selected=palette?.colors.find(c=>c.key===job.skuKey);
   if(!selected||selected.hex!==job.color.toUpperCase())throw Error('请重新选择网站配色');
   const color={skuKey:selected.key,label:selected.label,indices:palette.indices,hex:selected.hex,overrides:selected.overrides};
+  if(job.bag){
+    const src=item.bagSource;
+    if(!src)throw Error('测试站缺少该版本的提袋材质');
+    const hex=color.indices.includes(src.material)?color.overrides?.[src.material]||color.hex:src.hex;
+    job.bag.body=(job.bag.finish.mode==='custom'?job.bag.body:hex).toUpperCase();
+  }
   const glb=await readFile(join(root,'models',model.original+'.glb'));
   await standardLayout(glb,model,job);
   const {boards,resources,files}=await convert(root,base,job,model,color);
   const binding={...model.site,sha256:model.original,boards:model.regions.map(r=>r.board),
     renderRevision:listing.renderRevision,catalogVersion:listing.catalogVersion};
   const body={...params.fields,requestId:params.requestId,binding,skuKey:job.skuKey,color,
+    boxMode:job.mode,bagMode:job.bag?.mode??'none',bagHex:job.bag?.body,
     boards,resources,finish:finish(job),rev:job.rev};
   const start=await call('design/publish/start',body);
   if(start.receipt)return start.receipt;
