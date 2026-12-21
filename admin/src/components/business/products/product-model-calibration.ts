@@ -4,7 +4,7 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { ProductModelAsset, ProductModelConfig, ModelSamples, ModelSample, LidPose } from "@/types";
 import { request } from "@/api";
 import { setupLights } from "./global-lights";
-import { createStudioEnvironment, frameBounds } from "./studio-render";
+import { createDepthUpdater, createStudioEnvironment, frameBounds } from "./studio-render";
 import { createBoxAnimation, animationEnvelope, createModelResources, embeddedResourceUrl,
   modelFetchRequest, validateEmbeddedGlb } from "./product-model-preview.helpers";
 import { createModelColorController } from "./product-model-color-config.helpers";
@@ -122,6 +122,7 @@ async function setup(model:ProductModelAsset, file:File|undefined, indices:numbe
   const camera=new T.PerspectiveCamera(40,1,view.near,view.far);
   camera.position.setFromSphericalCoords(view.distance,Math.PI/2-pitch,yaw);
   camera.lookAt(0,0,0);
+  createDepthUpdater()(camera,bounds);
   const gl=renderer.getContext();
   function render(value:string,selected=indices){
     colors.apply(selected,value);

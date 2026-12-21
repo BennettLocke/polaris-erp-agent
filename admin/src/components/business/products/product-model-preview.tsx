@@ -222,6 +222,17 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       const bag = result?.closed ? bagPreview(result.closed,normalized,fitBounds,scene,camera,controls) : undefined;
       disposers.push(() => bag?.release());
       const fit = () => bag?.active ? bag.fit() : studio.frameBounds(fitBounds, camera.aspect, pitch);
+      const updateDepth = studio.createDepthUpdater();
+      const work = result ? sceneTools(gltf, result, camera, controls, animation, syncAnimation, () => toolsRef.current) : undefined;
+      disposers.push(() => work?.dispose());
+      function draw() {
+        const settings = toolsRef.current?.bag;
+        if (!settings && bag?.active) bag.leave(pitch);
+        const view = work?.view() ?? camera;
+        if (settings) bag?.show(settings);
+        if (view === camera) updateDepth(camera, bag?.active ? bag.envelope : fitBounds);
+        renderer.render(scene, view);
+      }
       function orient() {
         lights?.orient(THREE.MathUtils.radToDeg(controls.getAzimuthalAngle()), 90 - THREE.MathUtils.radToDeg(controls.getPolarAngle()));
       }
@@ -258,7 +269,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         pitch = THREE.MathUtils.degToRad(s.view.pitch);
         reset();
         orient();
-        renderer.render(scene, camera);
+        draw();
       }
 
       function syncAnimation() {
@@ -279,7 +290,6 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         controls.reset();
         const view = fit();
         camera.position.setFromSphericalCoords(view.distance, Math.PI / 2 - pitch, yaw);
-        camera.near = view.near;
         camera.far = view.far;
         camera.updateProjectionMatrix();
         controls.target.set(0, 0, 0);
@@ -297,12 +307,10 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         const aspect = width / height;
         const before = fit().distance;
         camera.aspect = aspect;
-        camera.updateProjectionMatrix();
         renderer.setSize(width, height, false);
         const next = fit();
         camera.position.sub(controls.target).multiplyScalar(next.distance / before).add(controls.target);
         controls.maxDistance = next.distance * 8;
-        camera.near = next.near;
         camera.far = next.far;
         camera.updateProjectionMatrix();
       }
@@ -354,8 +362,6 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       disposers.push(() => canvas.removeEventListener("webglcontextlost", onContextLost));
       syncAnimation();
       let previousTime: number | null = null;
-      const work=result?sceneTools(gltf,result,camera,controls,animation,syncAnimation,()=>toolsRef.current):undefined;
-      disposers.push(()=>work?.dispose());
       function render(time: number) {
         if (cancelled) return;
         try {
@@ -363,15 +369,11 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
           previousTime = time;
           if (animation?.update(delta)) syncAnimation();
           controls.update(delta);
-          const settings = toolsRef.current?.bag;
-          if (!settings && bag?.active) bag.leave(pitch);
-          const view = work?.view() ?? camera;
-          if (settings) bag?.show(settings);
-          renderer.render(scene, view);
+          draw();
           frame = requestAnimationFrame(render);
         } catch (reason) { fail(reason); }
       }
-      renderer.render(scene, camera);
+      draw();
       setPhase("ready");
       frame = requestAnimationFrame(render);
     }

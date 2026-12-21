@@ -26,7 +26,6 @@ export function bagPreview(source: ClosedBox, model: Group, bounds: Box3, scene:
   function setCamera(position: Vector3, target: Vector3, frame: ReturnType<typeof fit>) {
     controls.enableDamping = false;
     controls.update(0);
-    camera.near = frame.near;
     camera.far = frame.far;
     camera.updateProjectionMatrix();
     controls.maxDistance = frame.distance * 8;
@@ -125,5 +124,9 @@ export function bagPreview(source: ClosedBox, model: Group, bounds: Box3, scene:
     const position = camera.position.clone().sub(controls.target).multiplyScalar(next.distance / before).add(controls.target);
     setCamera(position, controls.target.clone(), next);
   }
-  return { show, paint, reset, leave, release, fit, get active() { return !!previous; } };
+  return {
+    show, paint, reset, leave, release, fit,
+    get active() { return !!previous; },
+    get envelope() { return envelope; },
+  };
 }

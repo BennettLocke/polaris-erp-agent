@@ -32,6 +32,32 @@ export function createStudioEnvironment(type: string) {
   return room;
 }
 
+// Use the final world-space envelope, independently of the distance used to frame it.
+export function createDepthUpdater() {
+  const eye = new THREE.Vector3();
+  const axis = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  return (camera: THREE.PerspectiveCamera, bounds: THREE.Box3) => {
+    if (bounds.isEmpty()) return;
+    const radius = bounds.getSize(size).length() * .5;
+    if (!Number.isFinite(radius) || radius <= 0) return;
+
+    // Panning moves the orbit target. Limit near by the closest corner along the view axis.
+    camera.getWorldPosition(eye);
+    camera.getWorldDirection(axis).negate();
+    const { min, max } = bounds;
+    const closest = axis.x * (axis.x > 0 ? max.x : min.x)
+                  + axis.y * (axis.y > 0 ? max.y : min.y)
+                  + axis.z * (axis.z > 0 ? max.z : min.z);
+    const gap = axis.dot(eye) - closest;
+    const limit = gap > 0 ? gap * .5 : radius / 1000;
+    const near = Math.min(camera.far * .5, Math.max(.00001, Math.min(radius * .025, limit)));
+    if (camera.near === near) return;
+    camera.near = near;
+    camera.updateProjectionMatrix();
+  };
+}
+
 // The same yaw envelope and four-percent margin as the mini-program viewer.
 export function frameBounds(bounds: THREE.Box3, aspect: number, pitch: number) {
   const half = bounds.getSize(new THREE.Vector3()).multiplyScalar(.5);
