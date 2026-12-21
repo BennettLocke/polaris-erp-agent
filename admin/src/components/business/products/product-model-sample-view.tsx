@@ -5,10 +5,9 @@ import { photo, photoId, radiusPerMille, sampleImage, sampleLid, type Sample } f
 
 type Props = {
   pose:LidPose; name:string; photos:string[]; record?:ModelSample; locked:boolean;
-  onMeasure:(point:Sample)=>void;
+  choice?:string;onChoose:(src?:string)=>void;onMeasure:(point:Sample)=>void;
 };
-export function SampleView({pose,name,photos,record,locked,onMeasure}:Props) {
-  const [choice,setChoice]=useState<string>();
+export function SampleView({pose,name,photos,record,locked,choice,onChoose,onMeasure}:Props) {
   const [edit,setEdit]=useState(false);
   const [hidden,setHidden]=useState(false);
   const [zoom,setZoom]=useState(false);
@@ -65,8 +64,12 @@ export function SampleView({pose,name,photos,record,locked,onMeasure}:Props) {
     </svg> : <span>{error || (url?"读取采样图…":empty)}</span>}
     <div className="mc-photo-tools">
       <select aria-label="采样图" value={url??""} disabled={locked||!photos.length}
-        onChange={e=>{setChoice(e.target.value||undefined);setEdit(!!e.target.value);setPoint(undefined);
-          setError("");setHidden(false);setPhotoData(undefined);}}>
+        onChange={e=>{
+          const src=e.target.value;
+          setEdit(true);setPoint(undefined);
+          setError("");setHidden(false);setPhotoData(undefined);
+          onChoose(src);
+        }}>
         <option value="" disabled>{name} · 选图</option>
         {photos.map((src,i)=><option key={src} value={src}>{name} · 图 {i+1}</option>)}
       </select>
@@ -83,7 +86,7 @@ export function SampleView({pose,name,photos,record,locked,onMeasure}:Props) {
       {pixels && error && <span>{error}</span>}
       <button type="button" disabled={locked} onClick={()=>{
         if(choice && (!record||photoId(choice)!==record.image))setPhotoData(undefined);
-        setPoint(undefined);setChoice(undefined);setEdit(false);setError("");setHidden(false);
+        setPoint(undefined);onChoose();setEdit(false);setError("");setHidden(false);
       }}>取消</button>
       <button type="button" disabled={locked||!point} onClick={measure}>重新校色</button>
     </div>}

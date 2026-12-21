@@ -103,16 +103,36 @@ export function identify(target:string, label:Row|undefined, guides:Guide[]) {
   if (label && plausibleTone(target,label.name)) return label;
 }
 
-// Compare the composition before reusing a pose on a missed photo.
-function layout({data,width,height}:ImageData) {
-  const result:number[]=[];
-  for(let y=1;y<20;y++)for(let x=1;x<20;x++) {
-    const p=4*(Math.floor(height*y/20)*width+Math.floor(width*x/20));
-    const [r,g,b]=[data[p],data[p+1],data[p+2]];
-    // A normalized outline is much less sensitive to differing box pigments.
-    result.push(Math.max(r,g,b)-Math.min(r,g,b));
+// Compare edges, not saturation: yellow and black can have opposite contrast
+// against the same backdrop. Ignore the shared poster header and footer.
+export function layout({data,width,height}:ImageData) {
+  const side=20, bins=Array<number>(side*side).fill(0);
+  const stride=Math.max(1,Math.round(Math.max(width,height)/480));
+  for(let y=Math.max(1,Math.ceil(height*.26));y<Math.min(height-1,height*.84);y+=stride){
+    for(let x=1;x<width-1;x+=stride){
+      const p=4*(y*width+x);
+      let edge=0;
+      for(let c=p;c<p+3;c++){
+        edge+=Math.abs(data[c+4]-data[c-4])+Math.abs(data[c+4*width]-data[c-4*width]);
+      }
+      if(edge>=50)bins[Math.floor(y*side/height)*side+Math.floor(x*side/width)]++;
+    }
   }
-  return result;
+  const edges=bins.slice(side*5,side*17).map(Math.sqrt);
+  const mean=edges.reduce((s,x)=>s+x,0)/edges.length;
+  const norm=Math.hypot(...edges.map(x=>x-mean))||1;
+  return edges.map(x=>(x-mean)/norm);
+}
+
+type Reference={outline:number[];sample:Pick<Sample,"center">};
+export function matchLayout(data:ImageData,refs:Reference[]){
+  if(refs.length<2)return;
+  const outline=layout(data);
+  const [first,second]=refs.map(({outline:a,sample})=>({
+    center:sample.center,score:a.reduce((sum,v,i)=>sum+v*outline[i],0),
+  })).sort((a,b)=>b.score-a.score);
+  if(first.score>=.80 && second.score>=.75 &&
+    first.center.every((v,i)=>Math.abs(v-second.center[i])<=100))return first.center;
 }
 
 // Cache coordinates only. Image content and the complete palette must both match.
@@ -140,35 +160,91 @@ async function locate(colors:string[],jpeg:string,signal:AbortSignal) {
   }
 }
 
-export async function readLids(rows:Row[],details:string[],signal:AbortSignal,progress:(s:string)=>void,palette=rows,
-  create?:typeof import("./model-analysis").analyzer, found?:(row:Row,sample:Sample)=>void) {
-  const result=new Map<string,Sample>();
-  const unique=palette.filter(r=>r.name && r.name!=="默认颜色" && palette.filter(s=>s.name===r.name).length===1);
-  const colors=unique.map(r=>r.name);
-  const queue=Array.from(new Set(details.filter(Boolean))).slice(0,24);
-  const total=queue.length;
+function uniqueColors(palette:Row[]){
+  return palette.filter(r=>r.name && r.name!=="默认颜色" && palette.filter(s=>s.name===r.name).length===1);
+}
+
+function safeCenter(lid:Lid){
+  return lid.center.every(v=>v>=radiusPerMille && v<=1000-radiusPerMille);
+}
+
+async function processQueue(signal:AbortSignal,fn:(worker?:Processor)=>Promise<void>,
+  create?:typeof import("./model-analysis").analyzer){
+  const processor=create?.(signal);
+  try {await fn(processor);} finally {processor?.close();}
+}
+
+async function colorGuides(palette:Row[],signal:AbortSignal,create?:typeof import("./model-analysis").analyzer){
+  const refs=uniqueColors(palette).filter(row=>row.image&&!palette.some(r=>r.key!==row.key&&r.image===row.image));
   const guides:Guide[]=[];
-  const refs=unique.filter(row=>row.image&&!palette.some(r=>r.key!==row.key&&r.image===row.image));
-  async function guideWorker(worker?:Processor){
+  async function worker(processor?:Processor){
     while(refs.length && !signal.aborted){
       const row=refs.shift()!;
       try {
-        const {data,tone}=await photo(row.image!,AbortSignal.any([signal,AbortSignal.timeout(12000)]),false,worker,row.name);
+        const timed=AbortSignal.any([signal,AbortSignal.timeout(12000)]);
+        const {data,tone}=await photo(row.image!,timed,false,processor,row.name);
         const sampled=tone??extract(data,row.name);
         if(!sampled.uncertain && plausibleTone(sampled.main,row.name))guides.push({row,tone:sampled.main});
       } catch { signal.throwIfAborted(); }
     }
   }
+  await Promise.all(Array.from({length:Math.min(2,refs.length)},()=>processQueue(signal,worker,create)));
+  return guides;
+}
+
+export function selectedLid(data:ImageData,lid:Lid|{state:"other"},url:string,row:Row,pose:LidPose){
+  if(lid.state==="other" || !safeCenter(lid))throw Error("未定位到盒盖，请手动点选采样位置");
+  if(lid.state!==pose)throw Error(pose==="closed"?"外盖需选择闭盒图":"内盖需选择开盒图");
+  if(lid.color!==row.name)throw Error("图片颜色与当前规格不符，请核对采样位置");
+  const sample=sampleLid(data,lid,photoId(url));
+  if(!sample || !plausibleTone(sample.target,row.name))throw Error("采样不确定，请手动点选盒盖");
+  return sample;
+}
+
+export async function sampleSelected(url:string,row:Row,pose:LidPose,palette:Row[],signal:AbortSignal,
+  references:{url:string;sample:ModelSample}[]){
+  const colors=uniqueColors(palette).map(r=>r.name);
+  if(!colors.includes(row.name))throw Error("颜色名称不明确，请手动点选盒盖");
+  const {data,jpeg}=await photo(url,signal,true);
+  const lid=await locate(colors,jpeg!,signal).catch(()=>{
+    signal.throwIfAborted();
+    return {state:"other" as const};
+  });
+  if(pose==="closed" && (lid.state==="other" || (lid.state==="closed" && !safeCenter(lid)))){
+    const others=new Map(references.filter(r=>r.url!==url).map(r=>[r.url,r.sample]));
+    if(others.size>=2){
+      const refs:Reference[]=[];
+      for(const [src,sample] of [...others].slice(0,5)){
+        try{
+          refs.push({outline:layout((await photo(src,signal)).data),sample});
+        }catch{signal.throwIfAborted();}
+      }
+      const center=matchLayout(data,refs);
+      const candidate=center && sampleLid(data,{center},photoId(url));
+      if(candidate){
+        const best=identify(candidate.target,undefined,await colorGuides(palette,signal));
+        if(best?.key===row.key)return {...candidate,quality:0};
+        if(best)throw Error("图片颜色与当前规格不符，请核对采样位置");
+      }
+    }
+  }
+  return selectedLid(data,lid,url,row,pose);
+}
+
+export async function readLids(rows:Row[],details:string[],signal:AbortSignal,progress:(s:string)=>void,palette=rows,
+  create?:typeof import("./model-analysis").analyzer, found?:(row:Row,sample:Sample)=>void) {
+  const result=new Map<string,Sample>();
+  const unique=uniqueColors(palette);
+  const colors=unique.map(r=>r.name);
+  const queue=Array.from(new Set(details.filter(Boolean))).slice(0,24);
+  const total=queue.length;
   if(!total)throw Error("缺少商品详情实拍图");
   progress("核对商品颜色");
-  async function processQueue(fn:(worker?:Processor)=>Promise<void>){
-    const processor=create?.(signal);
-    try {await fn(processor);} finally {processor?.close();}
-  }
-  const guidesReady=Promise.all([processQueue(guideWorker),processQueue(guideWorker)]);
-  type Shot={sample:Sample;row:Row;outline:number[]};
+  const guidesReady=colorGuides(palette,signal,create);
+  type Shot={sample:Sample;row:Row};
   const shots:Shot[]=[];
-  const missed:string[]=[];
+  const refsClosed:Reference[]=[];
+  const missed=new Set<string>();
   let done=0;
   async function worker(processor?:Processor){
     while(queue.length && colors.length && !signal.aborted){
@@ -179,23 +255,24 @@ export async function readLids(rows:Row[],details:string[],signal:AbortSignal,pr
         const timed=AbortSignal.any([signal,AbortSignal.timeout(50000)]);
         const {data,jpeg}=await photo(url,timed,true,processor);
         const lid=await locate(colors,jpeg!,timed);
-        if (lid.state==="other" || lid.center.some(v=>v<radiusPerMille || v>1000-radiusPerMille)) {missed.push(url);continue;}
-        if (lid.state!=="closed") continue;
+        if (lid.state==="open")continue;
+        if (lid.state==="other" || !safeCenter(lid)) {missed.add(url);continue;}
         const sample=sampleLid(data,lid,photoId(url));
-        if(!sample)continue;
-        await guidesReady;
+        if(!sample){missed.add(url);continue;}
+        const guides=await guidesReady;
         const row=identify(sample.target,unique.find(r=>r.name===lid.color),guides);
         if(row){
           if(rows.some(r=>r.key===row.key) && !shots.some(s=>s.row.key===row.key))found?.(row,sample);
-          shots.push({row,sample,outline:layout(data)});
-        }
-      } catch { signal.throwIfAborted(); }
+          shots.push({row,sample});
+          refsClosed.push({sample,outline:layout(data)});
+        } else missed.add(url);
+      } catch { signal.throwIfAborted();missed.add(url); }
       finally { if(!signal.aborted)progress("定位实拍盒盖 "+(++done)+" / "+total); }
     }
   }
   progress("定位实拍盒盖 0 / "+total);
-  await Promise.all([guidesReady,...Array.from({length:Math.min(total,3)},()=>processQueue(worker))]);
-  function put({row,sample}:Omit<Shot,"outline">){
+  const [guides]=await Promise.all([guidesReady,...Array.from({length:Math.min(total,3)},()=>processQueue(signal,worker,create))]);
+  function put({row,sample}:Shot){
     if(!result.has(row.key))result.set(row.key,sample);
   }
   // Prefer the main centered product shot over the top lid of a stacked group.
@@ -203,22 +280,12 @@ export async function readLids(rows:Row[],details:string[],signal:AbortSignal,pr
   shots.sort((a,b)=>score(b.sample)-score(a.sample) || a.sample.image.localeCompare(b.sample.image)).forEach(put);
   // A missed label needs two independently located closed lids with the same composition.
   for(const url of missed) {
-    if(shots.length<2 || !guides.length || rows.every(r=>result.has(r.key))) break;
+    if(refsClosed.length<2 || !guides.length || rows.every(r=>result.has(r.key))) break;
     try {
       const {data}=await photo(url,AbortSignal.any([signal,AbortSignal.timeout(12000)]));
-      const outline=layout(data);
-      const similar=shots.map(shot=>{
-        const a=shot.outline;
-        const mean=(v:number[])=>v.reduce((s,x)=>s+x,0)/v.length;
-        const am=mean(a),bm=mean(outline);
-        let ab=0,aa=0,bb=0;
-        a.forEach((v,i)=>{const x=v-am,y=outline[i]-bm;ab+=x*y;aa+=x*x;bb+=y*y;});
-        return {shot,score:ab/Math.sqrt(aa*bb||1)};
-      }).sort((a,b)=>b.score-a.score);
-      const {sample:ref}=similar[0].shot;
-      if(similar[0].score<.80 || similar[1].score<.75 ||
-        similar[1].shot.sample.center.some((v,i)=>Math.abs(v-ref.center[i])>150))continue;
-      const sample=sampleLid(data,{center:ref.center},photoId(url));
+      const center=matchLayout(data,refsClosed);
+      if(!center)continue;
+      const sample=sampleLid(data,{center},photoId(url));
       const row=sample && identify(sample.target,undefined,guides);
       if(row && sample && rows.some(r=>r.key===row.key))put({row,sample:{...sample,quality:0}});
     } catch { signal.throwIfAborted(); }

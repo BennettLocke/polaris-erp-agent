@@ -15,9 +15,72 @@ function load(module,globals={}) {
   return exports;
 }
 
-const {identify,sampleLid,photoId,sampleImage,innerOverride} = load("product-model-lids");
+const {identify,sampleLid,photoId,sampleImage,innerOverride,selectedLid,matchLayout,layout} = load("product-model-lids");
 const orange={name:"橙色",key:"o"}, yellow={name:"黄色",key:"y"};
 const guides=[{row:orange,tone:"#F9680D"},{row:yellow,tone:"#EB9908"}];
+
+function poster(rgb,open=false) {
+  const width=180,height=280,data=new Uint8ClampedArray(width*height*4);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const inside=open ? x>25&&x<150&&y>80&&y<170 : Math.abs(x-90)+1.4*Math.abs(y-140)<70;
+    data.set([...(inside?rgb:[80,50,40]),255],4*(y*width+x));
+  }
+  return {width,height,data};
+}
+
+test("choosing one photo keeps its ID, measures pixels and never silently switches SKU or pose",()=>{
+  const shot=poster([253,173,35]),lid={state:"closed",color:"黄色",center:[500,500]};
+  const s=selectedLid(shot,lid,"/7",yellow,"closed");
+  assert.equal(s.image,photoId("/7"));
+  assert.equal(s.target,"#FDAD23");
+  assert.throws(()=>selectedLid(shot,lid,"/7",orange,"closed"),/颜色/);
+  assert.throws(()=>selectedLid(shot,{...lid,state:"open"},"/7",yellow,"closed"),/闭盒/);
+  assert.throws(()=>selectedLid(shot,{state:"other"},"/7",yellow,"closed"),/采样/);
+});
+
+test("two agreeing closed outlines recover a missed lid across pigments but reject a different layout",()=>{
+  const shots=[[20,25,26],[115,70,50]].map((rgb,i)=>({data:poster(rgb),center:[500+i,500]}));
+  const target=poster([253,173,35]);
+  const refs=shots.map(s=>({outline:layout(s.data),sample:{center:s.center}}));
+  assert.ok(matchLayout(target,refs));
+  assert.equal(matchLayout(target,refs.slice(1)),undefined);
+  assert.equal(matchLayout(poster([253,173,35],true),refs),undefined);
+  refs[0].sample.center=[200,300];
+  assert.equal(matchLayout(target,refs),undefined);
+});
+
+test("batch and chosen-photo fallback both require a distinct SKU match and keep the actual image",async()=>{
+  const photos={
+    "/black":poster([20,25,26]),"/brown":poster([115,70,50]),
+    "/7":poster([253,173,35]),"/11":poster([254,101,30]),
+  };
+  const palette=[{...orange,image:"/11"},{...yellow,image:"/7"},{key:"k",name:"黑色"},{key:"b",name:"咖色"}];
+  const {readLids,sampleSelected}=load("product-model-lids",{
+    location:{href:"https://test.invalid/"},URL,AbortSignal,
+    fetch:async src=>({ok:true,blob:async()=>src.pathname}),
+    createImageBitmap:async name=>({...photos[name],name,close(){}}),
+    document:{createElement:()=>{let path;return {
+      getContext:()=>({drawImage:im=>{path=im.name;},getImageData:()=>photos[path]}),
+      toDataURL:()=>"data:,"+path
+    };}},
+    request:async(_,options)=>{
+      const path=JSON.parse(options.body).jpeg;
+      if(path==="/7")return {state:"other"};
+      if(path==="/11")throw Error("service unavailable");
+      return {state:"closed",color:path==="/black"?"黑色":"咖色",center:[500,500]};
+    },
+  });
+  const signal=new AbortController().signal;
+  const results=await readLids(palette,Object.keys(photos),signal,()=>{});
+  assert.equal(results.get("y")?.target,"#FDAD23");
+  assert.equal(results.get("o")?.target,"#FE651E");
+  const refs=["/black","/brown"].map(url=>({url,sample:{center:[500,500]}}));
+  const pick=row=>sampleSelected("/7",row,"closed",palette,signal,refs);
+  const chosen=await pick(yellow);
+  assert.equal(chosen.image,photoId("/7"));
+  assert.equal(chosen.quality,0);
+  await assert.rejects(pick(orange),/颜色/);
+});
 
 test("automatic calibration skips open shots even when they are the only orange photos",async()=>{
   const bitmap={width:200,height:200,close(){}};

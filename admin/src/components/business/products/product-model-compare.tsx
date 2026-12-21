@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ProductModelConfig, ProductModelAsset, ModelSamples, LidPose } from "@/types";
 import type { Profile } from "./global-render-controls";
-import { delta, innerOverride, signature, type Row, type Sample } from "./product-model-lids";
+import { delta, innerOverride, sampleImage, sampleSelected, signature, type Row, type Sample } from "./product-model-lids";
 import { SampleView } from "./product-model-sample-view";
 import { productModelMaterialIndices } from "./product-model-material-selection";
 import "./product-model-compare.css";
@@ -26,9 +26,11 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
   const [compare,setCompare] = useState(true);
   const [message,setMessage] = useState("");
   const [processing,setProcessing] = useState(false);
+  const [choice,setChoice]=useState<string>();
   const [revision,refresh]=useState(0);
   const [undo,setUndo] = useState<{values:Values;maps:Record<string,Values>;samples:ModelSamples;defaultKey?:string|null}>();
   const abort=useRef<AbortController|null>(null);
+  const selecting=useRef(false);
   useEffect(()=>{
     if(comparison?.visible&&ready){
       setCompare(true);
@@ -45,10 +47,16 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
   const values = config?.sku_colors ?? {};
   const setMatching = comparison?.setMatching;
 
-  useEffect(()=>{setConfirm(false);setMessage("");},[current?.key,pose]);
+  useEffect(()=>{
+    setConfirm(false);setMessage("");setChoice(undefined);
+    if(selecting.current){
+      selecting.current=false;epoch.current++;abort.current?.abort();
+      setProcessing(false);setMatching?.(false);
+    }
+  },[current?.key,pose,comparison?.channel,comparison?.visible,displayed,setMatching]);
   useEffect(()=>{
     setProcessing(false); setMatching?.(false); setMessage(""); setConfirm(false); setUndo(undefined);
-    return ()=>{epoch.current++; abort.current?.abort();};
+    return ()=>{selecting.current=false;epoch.current++; abort.current?.abort();};
   },[indices,profile,ready,setMatching]);
 
   if (!comparison || !current || !comparison.detailImages.length) return children;
@@ -66,17 +74,20 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
       samples:Object.fromEntries(keys.map(k=>[k,config?.samples?.[k]??{}])),
       maps:Object.fromEntries(keys.map(k=>[k,config?.material_colors?.[k]??{}]))});
     tools.applySamples(next,undefined,maps,samples);
+    setChoice(undefined);
     refresh(v=>v+1);
   }
   function stop() {
-    abort.current?.abort();epoch.current++; setProcessing(false); tools.setMatching(false); setMessage("已取消");
+    selecting.current=false;abort.current?.abort();epoch.current++; setProcessing(false); tools.setMatching(false); setMessage("已取消");
   }
-  async function run(scope:"current"|"empty"|"all", picked?:Sample) {
+  async function run(scope:"current"|"empty"|"all", picked:Sample|string|undefined=scope==="current"?choice:undefined) {
     if (locked || !config) return;
     const list = scope==="current" ? [selected] : rows.filter(r=>scope==="all" || !values[r.key]);
     setConfirm(false);
     if (!list.length) {setMessage("所有颜色已设置"); return;}
     const token = ++epoch.current;
+    selecting.current=!!picked;
+    if(typeof picked==="string")setMessage("正在定位所选图片的盒盖…");
     setProcessing(true); tools.setMatching(true);
     const controller=new AbortController();
     abort.current=controller;
@@ -84,10 +95,17 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
     try {
       const {calibrate,calibratePoint}=await import("./product-model-calibration");
       if(picked){
-        setMessage("正在校色…");
         const channel=tools.channel==="base"?undefined:Number(tools.channel);
         if((channel!==undefined || pose==="open") && !values[key]){setMessage("请先设置外盖基础色");return;}
-        const sample=await calibratePoint(tools.model,config,pose,picked,signal,file,channel);
+        const ref=typeof picked==="string" ? await sampleSelected(picked,selected,pose,rows,signal,
+          Object.values(config.samples??{}).flatMap(({closed})=>{
+            const url=sampleImage(tools.detailImages,closed?.image);
+            return url && closed ? [{url,sample:closed}] : [];
+          })) : picked;
+        if(token!==epoch.current)return;
+        signal.throwIfAborted();
+        setMessage("正在校色…");
+        const sample=await calibratePoint(tools.model,config,pose,ref,signal,file,channel);
         if(token!==epoch.current)return;
         signal.throwIfAborted();
         const map={...config.material_colors?.[key]};
@@ -112,7 +130,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
     } catch(e) {
       if(token===epoch.current)setMessage(signal.aborted?"校色超时":e instanceof Error?e.message:"识别失败");
     } finally {
-      if(token===epoch.current) {setProcessing(false);tools.setMatching(false);}
+      if(token===epoch.current) {selecting.current=false;setProcessing(false);tools.setMatching(false);}
     }
   }
   const initial=tools.initial[key]??"";
@@ -130,7 +148,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
       <div className="mc-history">
         <Button type="button" size="icon-sm" variant="ghost" title="撤销上次取色" aria-label="撤销上次取色"
           disabled={!undo || locked} onClick={()=>{if(undo) tools.applySamples(undo.values,undo.defaultKey,undo.maps,undo.samples);
-            setUndo(undefined);setMessage("已撤销");refresh(v=>v+1);}}><Undo2/></Button>
+            setChoice(undefined);setUndo(undefined);setMessage("已撤销");refresh(v=>v+1);}}><Undo2/></Button>
         <Button type="button" size="icon-sm" variant="ghost" title="恢复当前原色" aria-label="恢复当前原色"
           disabled={locked || !changed} onClick={()=>{commit({[key]:initial},{[key]:tools.initialMaps?.[key]??{}},
             {[key]:tools.initialSamples?.[key]??{}});setMessage("已恢复原色");}}><RotateCcw/></Button>
@@ -152,8 +170,12 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
       </DropdownMenuContent></DropdownMenu>}
     </div>
     <div className="mc-stage" data-compare={displayed}>
-      {displayed && <SampleView key={[key,pose,revision,record?.image].join(":")} name={selected.name}
+      {displayed && <SampleView key={[key,pose,tools.channel,revision,record?.image].join(":")} name={selected.name}
         pose={pose} record={record} photos={tools.detailImages} locked={locked}
+        choice={choice} onChoose={src=>{
+          setChoice(src);
+          if(src)void run("current",src);else setMessage("");
+        }}
         onMeasure={point=>void run("current",point)}/>}
       {children}
     </div>
@@ -164,7 +186,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
       <>
         {displayed && pose==="closed" && !record && !processing &&
           <button type="button" disabled={locked} onClick={()=>void run("current")}>识别当前颜色</button>}
-        {displayed && record && <>
+        {displayed && record && !choice && <>
           <span><i style={{background:record.target}}/>实拍 {record.target}</span>
           {!stale && <>
             <span><i style={{background:record.seen}}/>渲染 {record.seen}</span>
@@ -173,7 +195,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
           </>}
         </>}
         <span role="status">{!indices?"请先勾选换色材质":message||(stale?"配色或灯光已变更，需重新校色":"")}</span>
-        {!stale && (record?.state==="review" || record?.state==="limit")&&<span className="mc-review">{record.state==="limit"?"当前材质色差较大，待复核":"待复核"}</span>}
+        {!choice && !stale && (record?.state==="review" || record?.state==="limit")&&<span className="mc-review">{record.state==="limit"?"当前材质色差较大，待复核":"待复核"}</span>}
       </>}
     </div>
   </div>;
