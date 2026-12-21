@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {proofPlugin} from './proof-server.mjs';
 
 if (!process.env.APPDATA) throw Error('缺少本地测试目录');
-const root=join(process.env.APPDATA,'SJBZ-Proof-Test');
+const root=join(process.env.APPDATA,'Adobe','SJBZ-Proof-Test');
 const server=await createServer({
   configFile:false,plugins:[proofPlugin(root,{designTest:true,palette:async()=>null})],
   server:{host:'127.0.0.1',port:5298,strictPort:true,hmr:false,

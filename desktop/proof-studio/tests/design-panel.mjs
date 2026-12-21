@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
-const root=join(process.env.APPDATA,'SJBZ-Proof-Test');
+const root=join(process.env.APPDATA,'Adobe','SJBZ-Proof-Test');
 const site='http://127.0.0.1:5298/__proof/website';
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
 try {
