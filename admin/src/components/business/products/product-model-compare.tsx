@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ProductModelConfig, ProductModelAsset, ModelSamples, LidPose } from "@/types";
 import type { Profile } from "./global-render-controls";
-import { delta, signature, type Row, type Sample } from "./product-model-lids";
+import { delta, innerOverride, signature, type Row, type Sample } from "./product-model-lids";
 import { SampleView } from "./product-model-sample-view";
 import { productModelMaterialIndices } from "./product-model-material-selection";
 import "./product-model-compare.css";
@@ -50,7 +50,8 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
   const selected = current;
   const tools = comparison;
   const key=selected.key;
-  const record=config?.samples?.[key]?.[pose];
+  const pair=config?.samples?.[key];
+  const record=pose==="closed"?pair?.closed:innerOverride(pair?.open,pair?.closed?.material??-1,config?.material_colors?.[key]??{});
   const stale=record && (record.lighting!==signature(JSON.stringify(profile.settings)) ||
     record.value!==(config?.material_colors?.[key]?.[record.material]??values[key])?.toUpperCase());
   function commit(next:Values,maps:Record<string,Values>,samples:ModelSamples) {
@@ -80,13 +81,15 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
       if(picked){
         setMessage("正在校色…");
         const channel=tools.channel==="base"?undefined:Number(tools.channel);
-        if(channel!==undefined && !values[key]){setMessage("请先设置基础色");return;}
+        if((channel!==undefined || pose==="open") && !values[key]){setMessage("请先设置外盖基础色");return;}
         const sample=await calibratePoint(tools.model,config,pose,picked,signal,file,channel);
         if(token!==epoch.current)return;
         signal.throwIfAborted();
         const map={...config.material_colors?.[key]};
-        const separate=channel!==undefined || (pose==="open" && values[key] &&
-          productModelMaterialIndices(config).length>1 && config.samples?.[key]?.closed?.material!==sample.material);
+        if(pose==="open" && pair?.closed?.material===sample.material){
+          setMessage("内外盖共用材质，请在外盖调整基础色");return;
+        }
+        const separate=channel!==undefined || pose==="open";
         if(separate)map[sample.material]=sample.value;
         else delete map[sample.material];
         commit({[key]:separate?values[key]:sample.value},{[key]:map},{[key]:{...config.samples?.[key],[pose]:sample}});
@@ -94,6 +97,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
         setMessage("已调整材质 #"+sample.material);
         return;
       }
+      if(pose!=="closed")changePose?.("closed");
       const eligible=list.filter(row=>!rows.some(r=>r.key!==row.key && r.name===row.name));
       const result=await calibrate(tools.model,config,eligible,tools.detailImages,signal,
         s=>{if(token===epoch.current)setMessage(s);},file,rows);
@@ -101,7 +105,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
       signal.throwIfAborted();
       commit(result.base,result.maps,result.samples);
       setReview([...result.review,...list.filter(row=>!eligible.includes(row)).map(row=>row.name)]);
-      setMessage("已校色 "+Object.keys(result.base).length+" 项");
+      setMessage("已校色 "+Object.keys(result.base).length+" 项"+(result.missing.length?" · 请手选闭盒图："+result.missing.join("、"):""));
     } catch(e) {
       if(token===epoch.current)setMessage(signal.aborted?"校色超时":e instanceof Error?e.message:"识别失败");
     } finally {
@@ -148,7 +152,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
         <Button type="button" size="sm" variant="outline" onClick={()=>setConfirm(false)}>取消</Button>
         <Button type="button" size="sm" disabled={locked} onClick={()=>void run("all")}>确认重取</Button></> :
       <>
-        {displayed && !record && !processing && !config?.samples?.[key]?.open && !config?.samples?.[key]?.closed &&
+        {displayed && pose==="closed" && !record && !processing &&
           <button type="button" disabled={locked} onClick={()=>void run("current")}>识别当前颜色</button>}
         {displayed && record && <>
           <span><i style={{background:record.target}}/>实拍 {record.target}</span>

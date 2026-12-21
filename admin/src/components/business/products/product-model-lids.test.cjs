@@ -5,19 +5,56 @@ const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-function load(module) {
+function load(module,globals={}) {
   const exports = {};
   const source = fs.readFileSync(path.join(__dirname,module+".ts"),"utf8");
   const js = ts.transpileModule(source,{compilerOptions:{
     module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,
   }}).outputText;
-  vm.runInNewContext(js,{exports, require:id=>id==="@/api"?{}:id.startsWith(".")?load(id):require(id)});
+  vm.runInNewContext(js,{exports, ...globals, require:id=>id==="@/api"?{request:globals.request}:id.startsWith(".")?load(id):require(id)});
   return exports;
 }
 
-const {identify,sampleLid,photoId} = load("product-model-lids");
+const {identify,sampleLid,photoId,sampleImage,innerOverride} = load("product-model-lids");
 const orange={name:"橙色",key:"o"}, yellow={name:"黄色",key:"y"};
 const guides=[{row:orange,tone:"#F9680D"},{row:yellow,tone:"#EB9908"}];
+
+test("automatic calibration skips open shots even when they are the only orange photos",async()=>{
+  const bitmap={width:200,height:200,close(){}};
+  const data=new Uint8ClampedArray(bitmap.width*bitmap.height*4);
+  for(let i=0;i<data.length;i+=4)data.set([253,96,30,255],i);
+  const context={drawImage(){},getImageData(){return {...bitmap,data}}};
+  const {readLids}=load("product-model-lids",{
+    location:{href:"https://test.invalid/"},URL,AbortSignal,
+    fetch:async src=>({ok:true,blob:async()=>src.pathname}),
+    createImageBitmap:async name=>({...bitmap,name}),
+    document:{createElement:()=>{let path;return {
+      getContext:()=>({...context,drawImage:im=>{path=im.name;}}),toDataURL:()=>"data:,"+path
+    };}},
+    request:async(_,options)=>({state:JSON.parse(options.body).jpeg==="/closed"?"closed":"open",color:"橙色",center:[500,500]})
+  });
+  const run=details=>readLids([orange],details,new AbortController().signal,()=>{});
+  assert.equal((await run(["/open"])).size,0);
+  const sample=(await run(["/open","/closed"])).get("o");
+  assert.equal(sample.image,photoId("/closed"));
+  assert.equal(sample.target,"#FD601E");
+});
+
+test("the thumbnail follows the actual saved image, not SKU order or a fallback photo",()=>{
+  const photos=["/open","/closed"];
+  assert.equal(sampleImage(photos,photoId("/closed")),"/closed");
+  assert.equal(sampleImage(photos.reverse(),photoId("/closed")),"/closed");
+  assert.equal(sampleImage(["/open"],photoId("/closed")),undefined);
+  assert.equal(sampleImage(photos,undefined),undefined);
+});
+
+test("only a separately configured inner material can retain a manual inner sample",()=>{
+  const open={material:3,value:"#FF8822"};
+  assert.equal(innerOverride(open,2,{}),undefined);
+  assert.equal(innerOverride(open,2,{3:"#FF8822"}),open);
+  assert.equal(innerOverride(open,3,{3:"#FF8822"}),undefined);
+  assert.equal(innerOverride(open,2,{3:"#222222"}),undefined);
+});
 
 test("a yellow lid labelled orange cannot displace the real orange lid in either pose",()=>{
   for(const target of ["#FD601E","#F75610"])assert.equal(identify(target,orange,guides),orange);

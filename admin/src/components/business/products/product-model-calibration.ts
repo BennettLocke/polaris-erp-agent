@@ -10,7 +10,7 @@ import { createBoxAnimation, animationEnvelope, createModelResources, embeddedRe
 import { createModelColorController } from "./product-model-color-config.helpers";
 import type { Profile } from "./global-render-controls";
 import { productModelMaterialIndices } from "./product-model-material-selection";
-import { delta, readLids, trimmed, signature, type Sample, type Row } from "./product-model-lids";
+import { delta, readLids, trimmed, signature, innerOverride, type Sample, type Row } from "./product-model-lids";
 import { rgb, hex, type RGB } from "./product-model-sampling";
 
 export function chooseMaterials(materials:ProductModelAsset["materials"]){
@@ -145,7 +145,7 @@ async function setup(model:ProductModelAsset, file:File|undefined, indices:numbe
     }
     return {index,read,match:(target:string)=>optimize(target,read)};
   }
-  return {measure,animated:!!anim,lighting:signature(JSON.stringify(s))};
+  return {measure,lighting:signature(JSON.stringify(s))};
 }
 
 function observation(ref:Sample, material:number, lighting:string, match:{value:string;seen:string}):ModelSample {
@@ -159,33 +159,36 @@ export async function calibratePoint(model:ProductModelAsset, config:ProductMode
   const cleanup:Array<()=>void>=[];
   try {
     const studio=await setup(model,file,indices,signal,cleanup);
+    const outer=pose==="open"?studio.measure(false):undefined;
     const area=studio.measure(pose==="open",index===undefined?indices:[index]);
     if(!area)throw Error("无法确定当前材质，请检查开合状态");
+    if(pose==="open" && (!outer || area.index===outer.index))
+      throw Error(outer?"内外盖共用材质，请在外盖调整基础色":"无法确认独立内盖材质");
     const best=area.match(ref.target);
     return observation(ref,area.index,studio.lighting,best);
   } finally {cleanup.reverse().forEach(dispose=>dispose());}
 }
 
-export type Calibration = {samples:ModelSamples; base:Record<string,string>; maps:Record<string,Record<string,string>>; review:string[]};
+export type Calibration = {samples:ModelSamples; base:Record<string,string>; maps:Record<string,Record<string,string>>; review:string[]; missing:string[]};
 export async function calibrate(model:ProductModelAsset, config:ProductModelConfig, rows:Row[], details:string[],
   signal:AbortSignal, progress:(s:string)=>void, file?:File, palette=rows):Promise<Calibration>{
   const indices=productModelMaterialIndices(config);
   if(!indices.length||indices.length>16)throw Error("请在设置颜色中确认换色材质");
   if(!rows.length||(!rows.some(r=>r.image)&&!details.length))throw Error("缺少颜色或实拍图");
-  const result:Calibration={samples:{},base:{},maps:{},review:[]};
+  const result:Calibration={samples:{},base:{},maps:{},review:[],missing:[]};
   const cleanup:Array<()=>void>=[];
   try {
     const samples=await readLids(rows,details,signal,progress,palette);
     signal.throwIfAborted();
-    if(!rows.some(r=>samples.has(r.key)))throw Error("未找到可靠的实拍图");
+    result.missing=rows.filter(r=>!samples.has(r.key)).map(r=>r.name);
+    if(!rows.some(r=>samples.has(r.key)))return result;
     progress("检查模型材质");
     const studio=await setup(model,file,indices,signal,cleanup);
     const closed=studio.measure(false);
     if(!closed)throw Error("无法确定主材质，请手动校色");
     for(const row of rows){
-      const pair=samples.get(row.key);
-      const ref=pair?.closed??pair?.open;
-      if(!ref){result.review.push(row.name);continue;}
+      const ref=samples.get(row.key);
+      if(!ref)continue;
       progress("校准外盖 · "+row.name);
       await new Promise(resolve=>setTimeout(resolve,0));
       signal.throwIfAborted();
@@ -195,32 +198,9 @@ export async function calibrate(model:ProductModelAsset, config:ProductModelConf
       const key=row.key;
       result.maps[key]={...config.material_colors?.[key]};
       delete result.maps[key][closed.index];
-      result.samples[key]=pair?.closed?{closed:observation(ref,closed.index,studio.lighting,best)}:{};
-      if(!pair?.closed?.quality)result.review.push(row.name);
-    }
-    if(studio.animated){
-      const open=studio.measure(true);
-      for(const row of rows){
-        if(!result.base[row.key])continue;
-        const ref=samples.get(row.key)?.open;
-        if(!open||!ref){result.review.push(row.name);continue;}
-        if(open.index===closed.index || config.version===1){
-          const value=result.base[row.key],seen=open.read(value);
-          result.samples[row.key].open=observation(ref,open.index,studio.lighting,{value,seen});
-          if(delta(seen,ref.target)>4)result.review.push(row.name);
-          continue;
-        }
-        progress("校准内盖 · "+row.name);
-        await new Promise(resolve=>setTimeout(resolve,0));
-        signal.throwIfAborted();
-        const best=open.match(ref.target);
-        if(best.error<=4){
-          result.maps[row.key][open.index]=best.value;
-          result.samples[row.key].open=observation(ref,open.index,studio.lighting,best);
-          if(!ref.quality)result.review.push(row.name);
-        }
-        else result.review.push(row.name);
-      }
+      const open=innerOverride(config.samples?.[key]?.open,closed.index,result.maps[key]);
+      result.samples[key]={closed:observation(ref,closed.index,studio.lighting,best),...(open?{open}:{})};
+      if(!ref.quality)result.review.push(row.name);
     }
     result.review=[...new Set(result.review)];
     return result;

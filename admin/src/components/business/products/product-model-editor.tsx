@@ -15,6 +15,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import type { ProductModelAsset, ProductModelConfig } from "@/types";
 import "./product-model-editor.css";
 import { productModelMaterialIndices, withProductModelMaterials } from "./product-model-material-selection";
+import { sampleImage } from "./product-model-sample-id";
 
 const ProductModelPreview = lazy(() => import("./product-proof"));
 const MAX_MODEL_BYTES = 50 * 1024 * 1024;
@@ -154,13 +155,13 @@ export function ProductModelEditor({ model, config, title, proof, staged, onComm
   // Only an upload creates a pending job. Never infer one from a saved binding.
   useEffect(()=>{
     if (!pending || model?.id!==pending.id || config?.asset_id!==pending.id || disabled)return;
-    if(!colors.length || (!colors.some(row=>row.image) && !detailImages.length)){
-      setStatus("等待商品颜色与实拍图");return;
+    if(!colors.length || !detailImages.length){
+      setStatus("等待商品颜色与闭盒实拍图");return;
     }
     const controller=new AbortController();
     task.current=controller;
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(150000)]);
-    setRunning(true);onBusyChange(true);setStatus("准备分材质校色…");
+    setRunning(true);onBusyChange(true);setStatus("准备外盖校色…");
     const progress=(s:string)=>{if(!signal.aborted)setStatus(s);};
     const timer=setTimeout(async()=>{
       try{
@@ -174,9 +175,10 @@ export function ProductModelEditor({ model, config, title, proof, staged, onComm
         signal.throwIfAborted();
         const count=Object.keys(result.base).length;
         const calibrated=reconcileProductModelConfig({...base,sku_colors:{...base.sku_colors,...result.base},
-          material_colors:result.maps,samples:result.samples},colors);
+          material_colors:{...base.material_colors,...result.maps},samples:{...base.samples,...result.samples}},colors);
         onConfigChange(calibrated);setDraft(d=>d?calibrated:null);
-        setStatus("已校色 "+count+" / "+colors.length+" 款"+(result.review.length?" · 待复核："+result.review.join("、"):""));
+        setStatus("已校色 "+count+" / "+colors.length+" 款"+(result.missing.length?" · 请手选闭盒图："+result.missing.join("、"):"")+
+          (result.review.length?" · 待复核："+result.review.join("、"):""));
       }catch(err){
         if(!controller.signal.aborted)setStatus(signal.aborted?"校色超时，请检查颜色":err instanceof Error?err.message:"校色失败，请手动检查");
       }finally{
@@ -355,7 +357,9 @@ export function ProductModelEditor({ model, config, title, proof, staged, onComm
                   </SelectContent>
                 </Select>}
                 {!colors.length ? <span className="product-model-material-empty">暂无商品颜色</span> : null}
-                {colors.map(({ key, name, image }) => <ModelSkuColor key={key} image={image} name={name} active={key === selectedKey} onSelect={() => setActiveKey(key)}
+                {colors.map(({ key, name }) => <ModelSkuColor key={key}
+                  image={draft.samples?.[key]?.closed && sampleImage(detailImages,draft.samples[key].closed.image)}
+                  name={name} active={key === selectedKey} onSelect={() => setActiveKey(key)}
                   value={(overrideKey==="base"?draft.sku_colors[key]:draft.material_colors?.[key]?.[overrideKey]) ?? ""}
                   inherited={overrideKey==="base"?undefined:draft.sku_colors[key]}
                   disabled={busy || (overrideKey!=="base"&&!draft.sku_colors[key])} onChange={value=>editTone(key,value)} />)}

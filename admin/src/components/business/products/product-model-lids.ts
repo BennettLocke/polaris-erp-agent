@@ -1,23 +1,18 @@
 import { differenceCiede2000 } from "culori";
 import { request } from "@/api";
-import type { LidPose } from "@/types";
+import type { LidPose, ModelSample } from "@/types";
+import { photoId } from "./product-model-sample-id";
+export { photoId, signature, sampleImage } from "./product-model-sample-id";
 import { extract, hex, plausibleTone, type RGB } from "./product-model-sampling";
 
 export type Row = {key:string; name:string; image?:string};
 type Lid = {state:LidPose; color:string; center:[number,number]};
 export type Sample = {target:string; quality:number; image:string; center:Lid["center"]; radius:number};
 
-// Identify a current gallery entry, never accept a URL from saved metadata.
-export function signature(text:string) {
-  let hash=2166136261;
-  for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
-  return (hash>>>0).toString(16).padStart(8,"0");
-}
-export function photoId(url:string) {
-  return signature(url);
+export function innerOverride(open:ModelSample|undefined, outer:number, colors:Record<string,string>) {
+  return open && open.material!==outer && colors[open.material]?.toUpperCase()===open.value ? open : undefined;
 }
 export const radiusPerMille=87;
-type Pair = {open?:Sample; closed?:Sample};
 export const delta = differenceCiede2000();
 
 export function trimmed(pixels:RGB[]) {
@@ -110,7 +105,7 @@ function layout({data,width,height}:ImageData) {
 }
 
 export async function readLids(rows:Row[],details:string[],signal:AbortSignal,progress:(s:string)=>void,palette=rows) {
-  const result=new Map<string,Pair>();
+  const result=new Map<string,Sample>();
   const unique=palette.filter(r=>r.name && r.name!=="默认颜色" && palette.filter(s=>s.name===r.name).length===1);
   const colors=unique.map(r=>r.name);
   const queue=Array.from(new Set(details.filter(Boolean))).slice(0,24);
@@ -130,7 +125,7 @@ export async function readLids(rows:Row[],details:string[],signal:AbortSignal,pr
   if(!total)throw Error("缺少商品详情实拍图");
   progress("核对商品颜色");
   await Promise.all([guideWorker(),guideWorker()]);
-  type Shot={state:Lid["state"];sample:Sample;row:Row;outline:number[]};
+  type Shot={sample:Sample;row:Row;outline:number[]};
   const shots:Shot[]=[];
   const missed:string[]=[];
   let done=0;
@@ -143,25 +138,24 @@ export async function readLids(rows:Row[],details:string[],signal:AbortSignal,pr
         const lid=await request<Lid|{state:"other"}>("/api/product/models/lid",{
           method:"POST",signal:timed,body:JSON.stringify({colors,jpeg})});
         if (lid.state==="other") {missed.push(url);continue;}
+        if (lid.state!=="closed") continue;
         const sample=sampleLid(data,lid,photoId(url));
         if(!sample)continue;
         const row=identify(sample.target,unique.find(r=>r.name===lid.color),guides);
-        if(row)shots.push({row,state:lid.state,sample,outline:layout(data)});
+        if(row)shots.push({row,sample,outline:layout(data)});
       } catch { signal.throwIfAborted(); }
       finally { if(!signal.aborted)progress("定位实拍盒盖 "+(++done)+" / "+total); }
     }
   }
   progress("定位实拍盒盖 0 / "+total);
   await Promise.all([worker(),worker()]);
-  function put({row,state,sample}:Omit<Shot,"outline">){
-    const pair=result.get(row.key)??{};
-    if(!pair[state])pair[state]=sample;
-    result.set(row.key,pair);
+  function put({row,sample}:Omit<Shot,"outline">){
+    if(!result.has(row.key))result.set(row.key,sample);
   }
   shots.sort((a,b)=>b.sample.quality-a.sample.quality || a.sample.image.localeCompare(b.sample.image)).forEach(put);
-  // Only fill missing poses for repeated studio compositions, never outrank a located lid.
+  // A missed label needs two independently located closed lids with the same composition.
   for(const url of missed) {
-    if(!shots.length || !guides.length) break;
+    if(shots.length<2 || !guides.length || rows.every(r=>result.has(r.key))) break;
     try {
       const {data}=await photo(url,AbortSignal.any([signal,AbortSignal.timeout(12000)]));
       const outline=layout(data);
@@ -173,12 +167,12 @@ export async function readLids(rows:Row[],details:string[],signal:AbortSignal,pr
         a.forEach((v,i)=>{const x=v-am,y=outline[i]-bm;ab+=x*y;aa+=x*x;bb+=y*y;});
         return {shot,score:ab/Math.sqrt(aa*bb||1)};
       }).sort((a,b)=>b.score-a.score);
-      const {state,sample:ref}=similar[0].shot;
-      if(similar[0].score<.80 || similar[1]?.shot.state!==state || similar[1].score<.75 ||
+      const {sample:ref}=similar[0].shot;
+      if(similar[0].score<.80 || similar[1].score<.75 ||
         similar[1].shot.sample.center.some((v,i)=>Math.abs(v-ref.center[i])>150))continue;
       const sample=sampleLid(data,{center:ref.center},photoId(url));
       const row=sample && identify(sample.target,undefined,guides);
-      if(row && sample && rows.some(r=>r.key===row.key))put({row,state,sample:{...sample,quality:0}});
+      if(row && sample && rows.some(r=>r.key===row.key))put({row,sample:{...sample,quality:0}});
     } catch { signal.throwIfAborted(); }
   }
   return result;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { Eye, EyeOff, Pipette, ZoomIn, ZoomOut } from "lucide-react";
 import type { LidPose, ModelSample } from "@/types";
-import { photo, photoId, radiusPerMille, sampleLid, type Sample } from "./product-model-lids";
+import { photo, photoId, radiusPerMille, sampleImage, sampleLid, type Sample } from "./product-model-lids";
 
 type Props = {
   pose:LidPose; name:string; photos:string[]; record?:ModelSample; locked:boolean;
@@ -18,7 +18,7 @@ export function SampleView({pose,name,photos,record,locked,onMeasure}:Props) {
   const pixels=photoData?.data;
   const drag=useRef<number|null>(null);
   const image=useRef<SVGImageElement>(null);
-  const url=choice??(record?photos.find(src=>photoId(src)===record.image):undefined);
+  const url=choice??sampleImage(photos,record?.image);
   const center=point??(!choice?record?.center:undefined);
   const w=pixels?.width??1,h=pixels?.height??1;
   const radius=Math.round(Math.min(w,h)*(point?radiusPerMille:record?.radius??radiusPerMille)/1000);
@@ -49,7 +49,7 @@ export function SampleView({pose,name,photos,record,locked,onMeasure}:Props) {
     if(!sample){setError("可用像素不足");return;}
     onMeasure(sample);
   }
-  const empty=record?"原采样图已移除":"暂无"+(pose==="open"?"开盒":"闭盒")+"采样记录";
+  const empty=record?"原采样图已移除":pose==="open"?"暂无独立内盖采样":"暂无闭盒采样，请选择闭盒图";
   return <div className="mc-photo" data-zoom={zoom}>
     {url && pixels ? <svg viewBox={"0 0 "+w+" "+h} aria-label={name+"采样图"} data-edit={edit}
       onPointerDown={e=>{

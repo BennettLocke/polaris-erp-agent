@@ -10,6 +10,7 @@ import type {createBoxAnimation} from "./product-model-preview.helpers";
 export type Viewport={w:number;h:number;zoom:number;dx:number;dy:number};
 export type Scan={turn?:(face:Face)=>Face;faces:Face[];dimensions:number[];error?:string;box?:ClosedBox["size"];hasCover?:boolean};
 export type SceneTools={
+  calibrating?:boolean;
   bag?:BagSettings; onCoverColor?:(hex:string)=>void;
   inspect:(scan:Scan)=>void; pick?:(index:number,count:number)=>void;
   occupied?:string[];layout?:Layout; choose?:(f?:Face,error?:string)=>void; open?:boolean;
@@ -117,6 +118,7 @@ export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof sc
   ortho.layers.set(2);
   let preview:string|undefined;
   let opened:boolean|undefined;
+  let beforeCalibration:number|undefined;
   let saved:{position:T.Vector3;target:T.Vector3;time?:number}|undefined;
   let active:BoxFace|undefined, prior:number|undefined, cleanup:(()=>void)|undefined;
   let current:Mask|undefined, test:Pattern="off",testKey:string|undefined;
@@ -171,6 +173,9 @@ export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof sc
   return {
     view(){
       const tools=get();
+      if(beforeCalibration!==undefined && !tools?.calibrating){
+        animation?.seek(beforeCalibration);beforeCalibration=undefined;sync();
+      }
       if(tools?.bag && timer!==undefined){window.clearTimeout(timer);clear();timer=undefined;}
       const face=tools?.focus?parts[tools.focus]:undefined;
       const next=tools?.pattern!=="off"?tools?.key:undefined;
@@ -204,6 +209,12 @@ export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof sc
         controls.update(0);
       }
       preview=next;opened=tools?.open;
+      // Enter after restoring the previous face/preview pose; keep manual toggles usable.
+      if(tools?.calibrating && animation && beforeCalibration===undefined){
+        const pose=animation.getState();
+        beforeCalibration=pose.time;
+        animation.seek(pose.duration);sync();
+      }
       const pattern=tools?.pattern??"off";
       if(pattern!==test||testKey!==tools?.key||current!==tools?.mask){
         cleanup?.();cleanup=undefined;test=pattern;testKey=tools?.key;current=tools?.mask;
