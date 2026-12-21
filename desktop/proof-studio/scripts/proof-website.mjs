@@ -89,7 +89,10 @@ export function website(root,library,request=fetch,studioBase=null){
     }catch(e){if(e.code!=='ENOENT') throw e;}
     const builtin=await readFile(new URL('../public/models/xiyue-half.glb',import.meta.url)).catch(()=>null);
     if(builtin?.length===item.bytes && hash(builtin)===item.sha256) return builtin;
-    const res=await request(item.url,{redirect:'error',signal:AbortSignal.timeout(90000)});
+    // The test station already verified and archived this exact GLB at import.
+    const local=studioBase && session;
+    const res=await request(local?api+'product/models/proof-library/'+item.sha256:item.url,{
+      ...(local?{headers:{Cookie:session}}:{}),redirect:'error',signal:AbortSignal.timeout(90000)});
     if(!res.ok) throw Error('网站模型下载失败，请重试');
     const chunks=[];
     let total=0;

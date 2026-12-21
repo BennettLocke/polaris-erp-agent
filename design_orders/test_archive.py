@@ -185,6 +185,9 @@ def test_employee_only(tmp_path):
     assert client.post("/api/web-auth/login",json=dict(username="proof-admin",password="test"),
                        headers={"Origin":"https://evil.invalid"}).status_code==403
     assert client.post("/api/web-auth/login",json=dict(username="proof-admin",password="test")).status_code==200
+    model_url = "/api/product/models/proof-library/" + sha(b"glb")
+    assert client.get(model_url).data == b"glb"
+    assert client.get("/api/product/models/proof-library/" + sha(b"missing")).status_code == 404
     base="/api/design/publish/"
     x=client.post(base+"start",json=b).json["data"]
     assert client.post(base+"upload/"+x["batchId"]+"/frontMask",data=png,content_type="image/png").status_code==200
@@ -195,6 +198,7 @@ def test_employee_only(tmp_path):
     other=app.test_client()
     assert other.get(url).status_code==401
     headers={"X-SJ-Client":"miniapp","X-SJ-Token":"employee"}
+    assert other.get(model_url,headers=headers).status_code == 401
     assert other.get(url,headers=headers).data==png
     assert other.post("/api/mini/design/list",json={},headers=headers).json["data"]["total"]==1
     for status, total in [("disabled", 0), ("published", 1), ("all", 1)]:

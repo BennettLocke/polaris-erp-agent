@@ -152,6 +152,17 @@ def create(root, public, origin):
                  for i in data["items"]]
         return jsonify(code=0,data={k:data[k] for k in ("profile","renderRevision","catalogVersion")}|dict(items=items,designer=name))
 
+    @app.get("/api/product/models/proof-library/<digest>")
+    def catalog_model(digest):
+        staff(False)
+        catalog = archive.catalog()
+        item = next((i for i in catalog["items"] if i["enabled"] and i["sha256"] == digest), None)
+        require(item, "请重新选盒", "NOT_FOUND", 404)
+        template = catalog["templates"][str(item["assetId"])] if "templates" in catalog else catalog
+        spec = template["files"]["model"]
+        resource(spec["sha256"] == digest and archive.valid(spec))
+        return send_file(archive.files/digest, mimetype=spec["mime"], conditional=False, etag=False)
+
     @app.get("/")
     def index():
         return send_from_directory(public, "index.html")

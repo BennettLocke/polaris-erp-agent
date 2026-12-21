@@ -8,7 +8,7 @@ import {website} from '../scripts/proof-website.mjs';
 import {modelLibrary} from '../scripts/proof-models.mjs';
 import {withoutGuides} from './proof-fixture.mjs';
 
-async function setup(t){
+async function setup(t,isolated=false){
   const root=await mkdtemp(join(tmpdir(),'sj-proof-site-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   const library=modelLibrary(root);
@@ -23,18 +23,30 @@ async function setup(t){
   let downloads=0;
   const site=website(root,library,async(url,options)=>{
     if(url===item.url){
+      assert.ok(!isolated);
       assert.equal(options.headers,undefined);
       downloads++;
       return new Response(glb);
     }
     if(url.endsWith('/login')) return Response.json({code:0},{headers:{'Set-Cookie':'session=stub; HttpOnly'}});
     assert.equal(options.headers.Cookie,'session=stub');
+    if(isolated && url==='https://ai.513sjbz.com/design-test/api/product/models/proof-library/'+item.sha256){
+      assert.equal(options.redirect,'error');
+      downloads++;
+      return new Response(glb);
+    }
     return Response.json({code:0,data:listing});
-  });
+  },isolated?()=>true:null);
   const login=()=>site.command({action:'login',username:'test',password:'fixture'});
   const use=(selected=item)=>site.command({action:'import',...selected});
   return {item,site,library,listing,downloads:()=>downloads,login,use};
 }
+test('Isolated plugin fetches verified test GLBs only from the authenticated catalog',async t=>{
+  const {login,use,downloads}=await setup(t,true);
+  await login();
+  await use();
+  assert.equal(downloads(),1);
+});
 test('Bag changes stay bound to the selected website revision and must fit the closed model',async t=>{
   const {item,library,login,use}=await setup(t);
   await login();
