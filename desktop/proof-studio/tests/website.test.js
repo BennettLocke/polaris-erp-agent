@@ -42,9 +42,14 @@ async function setup(t,isolated=false){
   return {item,site,library,listing,downloads:()=>downloads,login,use};
 }
 test('Isolated plugin fetches verified test GLBs only from the authenticated catalog',async t=>{
-  const {login,use,downloads}=await setup(t,true);
+  const {login,use,downloads,item,site,library}=await setup(t,true);
+  item.codes.push('SJ1046');
+  item.skus.push({id:11,color:'橙色',sku_no:'SJ1046'});
+  item.config.sku_colors['11']='#F34400';
   await login();
-  await use();
+  const {id}=await use();
+  const {palette}=await site.resolve(await library.get(id));
+  assert.equal(palette.colors.find(c=>c.key==='11').code,'SJ1046');
   assert.equal(downloads(),1);
 });
 test('Bag changes stay bound to the selected website revision and must fit the closed model',async t=>{

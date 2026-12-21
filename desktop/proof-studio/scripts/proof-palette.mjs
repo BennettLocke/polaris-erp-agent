@@ -26,7 +26,8 @@ export function normalizePalette(goods){
       const value=hex(config.material_colors?.[key]?.[i]);
       if(value) overrides[i]=value;
     }
-    colors.push({key,label:String(sku.color||base).slice(0,40),hex:base,overrides});
+    const code=typeof sku.sku_no==='string'?sku.sku_no.trim():'';
+    colors.push({key,label:String(sku.color||base).slice(0,40),hex:base,overrides,...(code?{code}:{})});
   }
   if(!colors.length) return null;
   const selected=colors.find(c=>c.key===String(config.default_sku_key))||colors[0];

@@ -96,10 +96,15 @@
       $('color').value=preset.hex;
     }
     $('tone').textContent=preset?preset.label:color?'自定':'';
+    const info=$('palette-info');
+    if(palette && !info.dataset.notice){
+      info.textContent=(preset?.code||palette.productCode)+' · 后台配色';
+    }
     for(const b of $('swatches').children) b.setAttribute('aria-pressed',String(b.dataset.key===sku));
   }
   function displayPalette(notice='',error=false){
     const info=$('palette-info');
+    info.dataset.notice=notice;
     info.textContent=notice || (palette?palette.productCode+' · 后台配色':'未匹配到后台配色');
     info.className=error?'error':'';
     $('swatches').textContent='';
