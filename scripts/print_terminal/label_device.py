@@ -80,21 +80,37 @@ def print_label(task, config):
             raise ValueError("打印机已切换或暂停")
         if (task["width"], task["height"]) != (config["width"], config["height"]):
             raise ValueError("本机纸型和价签模板不符，未打印")
-        if not 1 <= task["copies"] <= 99:
+        pages = task.get("pages", [task])
+        if (not isinstance(pages, list) or not 1 <= len(pages) <= 500 or
+                any(type(page.get("copies")) is not int or not 1 <= page["copies"] <= 99 for page in pages) or
+                sum(page["copies"] for page in pages) != task["copies"] or task["copies"] > 500):
             raise ValueError("张数无效")
         with paper(task["device"], task["width"], task["height"]) as (dc, caps):
-            dib, rect = label_image(task, caps, config)
+            def prepare(page):
+                image = dict(width=task["width"],height=task["height"],image=page.get("image"),
+                             calibration=task.get("calibration",False))
+                return label_image(image,caps,config)
+
+            # Validate every color before opening the job. Bound the bitmap cache on high DPI devices.
+            capacity = max(1, 32*1024*1024 // (4*caps[2]*caps[3]))
+            cache = []
+            for page in pages:
+                bitmap = prepare(page)
+                if len(cache)<capacity:
+                    cache.append(bitmap)
             started = True
             try:
                 job = w.StartDoc(dc, ("SJ Label " + str(task.get("id", "TEST")), None, None, 0))
-                for _ in range(task["copies"]):
-                    w.StartPage(dc)
-                    dib.draw(dc, rect)
-                    w.EndPage(dc)
+                for index,page in enumerate(pages):
+                    dib,rect = cache[index] if index<len(cache) else prepare(page)
+                    for _ in range(page["copies"]):
+                        w.StartPage(dc)
+                        dib.draw(dc, rect)
+                        w.EndPage(dc)
                 w.EndDoc(dc)
             except Exception:
                 w.AbortDoc(dc)
                 raise
-        return "sent", f"Windows 作业 {job}"
+        return "sent", f"Windows 作业 {job} · {len(pages)} 个规格 · {task['copies']} 张"
     except Exception as exc:
         return ("unknown" if started else "failed"), str(exc)[:230]

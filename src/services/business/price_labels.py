@@ -42,6 +42,32 @@ def info(row):
                 online=row["heartbeat"] >= int(time.time()) - 45)
 
 
+def preferred_terminal(cur, uid):
+    saved = one(cur, "SELECT terminal_id FROM price_label_preference WHERE user_id=%s", (uid,))
+    if not saved:
+        # First visit after upgrading: use the operator's last successful label, not another user's.
+        saved = one(cur, """SELECT COALESCE(d.terminal_id,1) AS terminal_id
+                    FROM price_label_batch b JOIN price_label_line l ON l.batch_id=b.id
+                    LEFT JOIN print_dispatch d ON d.label_line=l.id
+                    WHERE b.operator_id=%s AND l.state='sent' ORDER BY l.id DESC LIMIT 1""", (uid,))
+    return saved["terminal_id"] if saved else None
+
+
+def remember_terminal(db, uid, tid):
+    from .print_terminals import destination
+    if type(tid) is not int:
+        raise ValueError("请选择价签打印终端")
+    with db.transaction() as cur:
+        if tid == 1:
+            if not station(cur, True)["device"]:
+                raise ValueError("原打印中心未设置标签机")
+        else:
+            destination(cur, "label", tid)
+        cur.execute("REPLACE INTO price_label_preference(user_id,terminal_id,updated_at) VALUES (%s,%s,%s)",
+                    (uid,tid,now()))
+    return {"label_id":tid}
+
+
 def configure(db, user_id, body):
     with db.transaction() as cur:
         row = station(cur, True)

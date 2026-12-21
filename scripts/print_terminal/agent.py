@@ -161,7 +161,7 @@ def tick(options):
     label = options.get("label",{})
     devices = {"label":label.get("device",""),"sales":options.get("sales","")}
     active = {k:v if v in available and not options.get(k+"_paused") else "" for k,v in devices.items()}
-    result = post("poll",active,credential)
+    result = post("poll",dict(active,label_protocol=2),credential)
     task = result.get("task")
     if not task:
         return result["name"]+" · 在线" + ("" if any(active.values()) else " · 暂无启用的打印机")

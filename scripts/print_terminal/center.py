@@ -54,7 +54,7 @@ def icon():
 
 def run():
     win=tk.Tk()
-    win.title(TITLE)
+    win.title(TITLE+" · 2.1")
     win.resizable(False,False)
     win.option_add("*Font","{Microsoft YaHei UI} 10")
     main=ttk.Frame(win,padding=18)
@@ -159,10 +159,12 @@ def run():
             try:
                 with mutex:
                     if config.get("credential"):
+                        reporting = RECEIPT.exists()
                         text=agent.tick(config)
-                        if RECEIPT.exists():
+                        if reporting or RECEIPT.exists():
                             events.put(("last",text))
-                            delay=.1
+                            # Acknowledgement and next claim both proceed without the idle interval.
+                            delay=.02
                         else:
                             events.put(("status",text))
             except Exception as exc:

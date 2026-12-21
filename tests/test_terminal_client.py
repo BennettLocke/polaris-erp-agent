@@ -24,7 +24,7 @@ def test_no_reprint_on_lost_response(agent,monkeypatch):
     def fake(endpoint,body,token):
         requests.append(body)
         if len(requests)==1:
-            assert body=={"label":"USB","sales":""}
+            assert body=={"label":"USB","sales":"","label_protocol":2}
             return {"task":dict(device="USB",id=1,kind="label",calibration=True,claim="job")}
         assert body["state"]=="sent"
         if len(requests)==2:
@@ -58,3 +58,34 @@ def test_interrupted_before_receipt(agent,monkeypatch):
     with pytest.raises(RuntimeError):
         agent.tick(options)
     assert agent.read(agent.RECEIPT)["state"]=="unknown"
+
+
+@pytest.mark.parametrize("fault",["","invalid","interrupted"])
+def test_single_windows_document(agent,monkeypatch,fault):
+    from contextlib import nullcontext
+    from unittest.mock import MagicMock
+    import win32print
+    caps=(300,300,709,472,0,0,709,472)
+    monkeypatch.setattr(agent.label_device,"paper",lambda *a:nullcontext((7,caps)))
+    events=[]
+    for op in ("StartDoc","StartPage","EndPage","EndDoc","AbortDoc"):
+        monkeypatch.setattr(win32print,op,lambda *a,name=op:events.append(name) or 55)
+    def image(page,*a):
+        if fault=="invalid" and page["image"]==7:
+            raise ValueError()
+        def draw(*args):
+            if fault=="interrupted" and page["image"]==4:
+                raise RuntimeError()
+            events.append(page["image"])
+        return MagicMock(draw=draw),()
+    monkeypatch.setattr(agent.label_device,"label_image",image)
+    job=dict(id=3,device="USB",width=60,height=40,copies=9,pages=[dict(image=i,copies=1+(i==2)) for i in range(8)])
+    status,_=agent.label_device.print_label(job,dict(device="USB",width=60,height=40))
+    if fault=="invalid":
+        assert status=="failed" and events==[]
+    elif fault=="interrupted":
+        assert status=="unknown" and events[-1]=="AbortDoc" and events.count("StartDoc")==1
+    else:
+        assert status=="sent" and events.count("StartDoc")==events.count("EndDoc")==1
+        assert events.count("StartPage")==events.count("EndPage")==9
+        assert [x for x in events if type(x)==int]==[0,1,2,2,3,4,5,6,7]

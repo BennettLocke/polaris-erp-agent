@@ -18,7 +18,7 @@ class Sandbox:
     def __init__(self):
         self.conn = sqlite3.connect(":memory:")
         self.conn.row_factory = lambda cur,row:dict(zip([c[0] for c in cur.description],row))
-        for name in ("018_price_labels.sql","021_print_terminals.sql"):
+        for name in ("018_price_labels.sql","021_print_terminals.sql","022_label_preferences.sql"):
             sql=(Path(__file__).parents[1]/"database/schema"/name).read_text(encoding="utf8")
             sql=re.sub(r",\s*(?:UNIQUE )?KEY [^\n;]+(?=\n\))","",sql)
             sql=re.sub(r",\s*UNIQUE KEY uq_label_line[^;]*?\n\)","\n)",sql)
@@ -143,3 +143,55 @@ def test_revoke_and_timeout(db,monkeypatch):
     pt.manage(db,7,dict(action="revoke",id=a["id"]))
     with pytest.raises(PermissionError):
         pt.poll(db,a["token"],dict(label="USB"))
+
+
+def add_batch(db,monkeypatch,terminal,groups):
+    rows=[dict(id=i,spu=group,title="商品",unit="套",price="15") for i,group in enumerate(groups,1)]
+    monkeypatch.setattr(pl,"catalog",lambda *args:rows)
+    monkeypatch.setattr(pl.layout,"render",lambda t,item:bytes([item["id"]]))
+    body=dict(key=str(uuid.uuid4()),device="USB",template=pl.layout.DEFAULT,terminal_id=terminal["id"],
+              revision=0,items=[dict(sku=s,count=1+(s["id"]==3)) for s in rows])
+    return pl.submit(db,7,"worker",body)["id"]
+
+
+def test_grouped_delivery(db,monkeypatch):
+    a=linked(db,"labels")
+    b=linked(db,"other")
+    batch=add_batch(db,monkeypatch,a,[1]*8+[2]*5+[3]*4)
+    add_batch(db,monkeypatch,a,[1,1])
+    for expected in (8,5,4,2):
+        task=pt.poll(db,a["token"],dict(label="USB",label_protocol=2))["task"]
+        assert len(task["pages"])==expected
+        if expected==8:
+            assert [p["copies"] for p in task["pages"]]==[1,1,2,1,1,1,1,1]
+            assert [p["image"] for p in task["pages"]]==[pl.png(bytes([i])) for i in range(1,9)]
+        receipt=dict(claim=task["claim"],id=task["id"],state="sent",message="OK")
+        with pytest.raises(ValueError):
+            pt.poll(db,b["token"],receipt)
+        for _ in range(2):
+            assert pt.poll(db,a["token"],receipt)["accepted"]
+    assert not pt.poll(db,a["token"],dict(label="USB",label_protocol=2)).get("task")
+    assert all(l["state"]=="sent" for l in pl.history(db,batch)[0]["lines"])
+    assert len(db.query("SELECT DISTINCT claim_id FROM print_dispatch"))==4
+    jobs = pt.manage(db,7,dict(action="settings"))["jobs"]
+    assert len(jobs)==4 and not any("claim_id" in job for job in jobs)
+    with db.transaction() as c:
+        assert pl.preferred_terminal(c,7)==a["id"] and pl.preferred_terminal(c,8) is None
+    pl.remember_terminal(db,7,b["id"])
+    with db.transaction() as c:
+        assert pl.preferred_terminal(c,7)==b["id"] and pl.preferred_terminal(c,8) is None
+        assert pt.preferences(c)["sales_id"]==1
+
+
+def test_legacy_and_unknown(db,monkeypatch):
+    a=linked(db,"labels")
+    batch=add_batch(db,monkeypatch,a,[1,1,1])
+    old=pt.poll(db,a["token"],dict(label="USB"))["task"]
+    assert "pages" not in old and old["image"]
+    new=pt.poll(db,a["token"],dict(label="USB",label_protocol=2))["task"]
+    assert len(new["pages"])==2
+    pt.poll(db,a["token"],dict(claim=new["claim"],id=new["id"],state="unknown"))
+    assert [l["state"] for l in pl.history(db,batch)[0]["lines"]]==["sending","unknown","unknown"]
+    assert "task" not in pt.poll(db,a["token"],dict(label="USB",label_protocol=2))
+    pt.poll(db,a["token"],dict(claim=new["claim"],id=new["id"],state="sent"))
+    assert [l["state"] for l in pl.history(db,batch)[0]["lines"]]==["sending","sent","sent"]

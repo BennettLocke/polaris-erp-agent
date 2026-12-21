@@ -31,7 +31,10 @@ def register_price_labels(app):
                         from src.services.business.print_terminals import listing
                         data["terminals"] = listing(cur)
                         if action == "catalog":
+                            data["preferred_label_id"] = labels.preferred_terminal(cur, uid)
                             data["items"] = labels.catalog(cur)
+                elif action == "remember":
+                    data = labels.remember_terminal(db, uid, body.get("terminal_id"))
                 elif action == "configure":
                     data = labels.configure(db, uid, body)
                 elif action == "preview":

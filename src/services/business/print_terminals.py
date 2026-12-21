@@ -79,12 +79,20 @@ def listing(cur, history=False):
     if history:
         expire(cur)
         cur.execute("""SELECT d.id,d.terminal_id,d.terminal_name,d.kind,d.device,d.operator_id,d.state,d.message,
-                    d.created_at,d.sales_job,d.label_line,u.display_name AS operator_name
+                    d.created_at,d.sales_job,d.label_line,u.display_name AS operator_name,d.claim_id
                     FROM print_dispatch d LEFT JOIN auth_user u ON d.operator_id=u.id
                     ORDER BY CASE WHEN d.state IN ('pending','sending') THEN 0 ELSE 1 END,d.id DESC LIMIT 80""")
-        result["jobs"] = cur.fetchall()
-        for job in result["jobs"]:
+        # One row per claimed Windows document. Price-label history still has all SKU lines.
+        result["jobs"] = []
+        shown = set()
+        for job in cur.fetchall():
+            claim = job.pop("claim_id")
+            if claim and job["label_line"]:
+                if claim in shown:
+                    continue
+                shown.add(claim)
             job["created_at"] = str(job["created_at"])
+            result["jobs"].append(job)
     return result
 
 
@@ -183,6 +191,36 @@ def finish(cur, task, state, message):
                     AND id>%s)""",(status,now(),job["document_id"],job["document_id"],task["sales_job"]))
 
 
+def claim_label_pack(cur, task, data, line):
+    """Use the frozen SKU snapshot, never the live catalog, to decide package membership."""
+    spu = json.loads(line["sku_json"]).get("spu")
+    if not spu:
+        return False
+    cur.execute("""SELECT d.id,l.id AS line_id,l.sku_json FROM price_label_line l
+                JOIN print_dispatch d ON d.label_line=l.id
+                WHERE l.batch_id=%s AND d.terminal_id=%s AND d.device=%s AND d.kind='label'
+                AND d.state='pending' AND l.state='pending' ORDER BY d.id FOR UPDATE""",
+                (line["batch_id"], task["terminal_id"], task["device"]))
+    members = [r for r in cur.fetchall() if json.loads(r["sku_json"]).get("spu")==spu]
+    if len(members)<2:
+        return False
+    if members[0]["id"] != task["id"]:
+        raise ValueError("价签顺序变更，请重新领取")
+    marks = ",".join(["%s"]*len(members))
+    lines = tuple(row["line_id"] for row in members)
+    ids = tuple(row["id"] for row in members)
+    cur.execute(f"SELECT id,image,copies FROM price_label_line WHERE id IN ({marks}) ORDER BY id", lines)
+    pages = {r["id"]:dict(image=png(r["image"]),copies=r["copies"]) for r in cur.fetchall()}
+    data.update(pages=[pages[k] for k in lines], copies=sum(p["copies"] for p in pages.values()))
+    values = (data["claim"],clock())
+    for table,keys in (("print_dispatch",ids),("price_label_line",lines)):
+        cur.execute(f"""UPDATE {table} SET state='sending',claim_id=%s,claimed_at=%s
+                    WHERE id IN ({marks}) AND state='pending'""", values+keys)
+        if cur.rowcount!=len(keys):
+            raise ValueError("价签任务已变更")
+    return True
+
+
 def poll(db, token, body):
     if not token:
         raise PermissionError("请先配对")
@@ -197,8 +235,14 @@ def poll(db, token, body):
                        (body.get("id"),tid,body["claim"]))
             if not task or body.get("state") not in ("sent","failed","unknown"):
                 raise ValueError("打印回执不匹配")
-            if task["state"] in ("sending","unknown"):
-                finish(cur,task,body["state"],str(body.get("message") or "")[:240])
+            members = [task]
+            if task["label_line"]:
+                cur.execute("""SELECT * FROM print_dispatch WHERE terminal_id=%s AND claim_id=%s
+                            AND kind='label' AND label_line IS NOT NULL ORDER BY id FOR UPDATE""",(tid,body["claim"]))
+                members = cur.fetchall()
+            for member in members:
+                if member["state"] in ("sending","unknown"):
+                    finish(cur,member,body["state"],str(body.get("message") or "")[:240])
             return {"accepted":True}
         sales, label = [str(body.get(k) or "").strip()[:180] for k in ("sales","label")]
         cur.execute("UPDATE print_terminal SET sales=%s,label=%s,heartbeat=%s WHERE id=%s",
@@ -214,12 +258,15 @@ def poll(db, token, body):
         claim = str(uuid.uuid4())
         data = dict(id=task["id"],kind=task["kind"],device=task["device"],claim=claim,copies=1)
         if task["label_line"]:
-            line = one(cur,"""SELECT l.state,l.image,l.copies,b.template_json FROM price_label_line l
+            line = one(cur,"""SELECT l.state,l.batch_id,l.sku_json,l.image,l.copies,b.template_json FROM price_label_line l
                        JOIN price_label_batch b ON b.id=l.batch_id WHERE l.id=%s FOR UPDATE""",(task["label_line"],))
             if not line or line["state"]!="pending":
                 raise ValueError("价签状态异常")
             template = json.loads(line["template_json"])
-            data.update(image=png(line["image"]),copies=line["copies"],width=template["width"],height=template["height"])
+            data.update(width=template["width"],height=template["height"])
+            if body.get("label_protocol")==2 and claim_label_pack(cur,task,data,line):
+                return dict(result,task=data)
+            data.update(image=png(line["image"]),copies=line["copies"])
             cur.execute("UPDATE price_label_line SET state='sending',claim_id=%s,claimed_at=%s WHERE id=%s",
                         (claim,clock(),task["label_line"]))
         elif task["sales_job"]:
