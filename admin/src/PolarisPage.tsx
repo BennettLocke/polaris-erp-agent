@@ -108,13 +108,17 @@ function DevicePanel({device:d,history,now,save,active,info}:{device:Device;hist
   </article>;
 }
 
+const PurchasePage = lazy(()=>import("./PurchasePage"));
 const KnowledgePage = lazy(()=>import("./KnowledgePage"));
 export function PolarisPage(){
  const [kb,setKb]=useState(()=>location.hash==="#knowledge");
  const [seen,setSeen]=useState(kb);
- function show(value:boolean){
+ const [purchase,setPurchase]=useState(()=>location.hash==="#purchase");
+ const [bought,setBought]=useState(purchase);
+ function show(value:boolean,notice=false){
+   setPurchase(notice); if(notice)setBought(true);
    setKb(value); if(value)setSeen(true);
-   window.history.replaceState(window.history.state,"",location.pathname+location.search+(value?"#knowledge":""));
+   window.history.replaceState(window.history.state,"",location.pathname+location.search+(notice?"#purchase":value?"#knowledge":""));
  }
  const [data,setData]=useState<Summary|null>(null);
  const [info,setInfo]=useState<Catalog|null>(null);
@@ -150,11 +154,13 @@ export function PolarisPage(){
  const devices=data?.devices.filter(d=>!d.revoked);
  return <>
  <nav className="pk-navigation" aria-label="北极星管理">
- <button type="button" aria-pressed={!kb} onClick={()=>show(false)}>设备与规则</button>
+ <button type="button" aria-pressed={!kb&&!purchase} onClick={()=>show(false)}>设备与规则</button>
  <button type="button" aria-pressed={kb} onClick={()=>show(true)}>知识库</button>
+ <button type="button" aria-pressed={purchase} onClick={()=>show(false,true)}>进货通知</button>
  </nav>
+ {bought&&<div hidden={!purchase}><Suspense fallback={<p>正在加载进货通知…</p>}><PurchasePage visible={purchase}/></Suspense></div>}
  {seen&&<div hidden={!kb}><Suspense fallback={<p>正在加载知识库…</p>}><KnowledgePage visible={kb}/></Suspense></div>}
- <div hidden={kb}><main className="pl-main">
+ <div hidden={kb||purchase}><main className="pl-main">
    <div className="pl-line"><h2><ShieldCheck size={19}/>模拟演练</h2><div className="pl-line">
    <button onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={15}/>刷新</button>
    <button className="pl-primary" disabled={busy||!!error} onClick={()=>void save("codes",{})}><Link2 size={16}/>配对设备</button></div></div>
