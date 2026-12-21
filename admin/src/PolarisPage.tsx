@@ -156,9 +156,9 @@ export function PolarisPage(){
  <nav className="pk-navigation" aria-label="北极星管理">
  <button type="button" aria-pressed={!kb&&!purchase} onClick={()=>show(false)}>设备与规则</button>
  <button type="button" aria-pressed={kb} onClick={()=>show(true)}>知识库</button>
- <button type="button" aria-pressed={purchase} onClick={()=>show(false,true)}>进货通知</button>
+ <button type="button" aria-pressed={purchase} onClick={()=>show(false,true)}>通知中心</button>
  </nav>
- {bought&&<div hidden={!purchase}><Suspense fallback={<p>正在加载进货通知…</p>}><PurchasePage visible={purchase}/></Suspense></div>}
+ {bought&&<div hidden={!purchase}><Suspense fallback={<p>正在加载通知中心…</p>}><PurchasePage visible={purchase}/></Suspense></div>}
  {seen&&<div hidden={!kb}><Suspense fallback={<p>正在加载知识库…</p>}><KnowledgePage visible={kb}/></Suspense></div>}
  <div hidden={kb||purchase}><main className="pl-main">
    <div className="pl-line"><h2><ShieldCheck size={19}/>模拟演练</h2><div className="pl-line">

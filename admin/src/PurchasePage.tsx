@@ -26,7 +26,12 @@ type Job = {
   data: Part;
   reason: string;
 };
+type Rules = {sent:boolean; posted:boolean; issue:boolean; style:string; revision:number};
+type Center = {group:string; rules: Rules; trial:{room?:string;ref?:string;until?:number};
+  errors:{ref:string;reason:string;created:number}[]};
+type Proof = {room:string;supplier:string;internal:string;token:string};
 type Data = {
+  center: Center;
   parallel: Pilot;
   rooms: Room[];
   vendors: Record<number, string>;
@@ -63,7 +68,7 @@ const states: Record<string, string> = {
   expired: "已过期",
 };
 const stamp = (s: number) => new Date(s * 1000).toLocaleString("zh-CN", { hour12: false });
-const tabs = ["通知记录", "新建通知", "群管理", "进货模板", "进货对照", "测试日报", "群权限"];
+const tabs = ["通知记录", "新建通知", "群管理", "进货模板", "进货对照", "测试日报", "群权限", "内部通知"];
 async function request<T>(body?: object): Promise<T> {
   const payload = body ? JSON.stringify(body) : undefined;
   if (payload && new TextEncoder().encode(payload).length > 8050) throw Error("选择过多，请精简后重试");
@@ -100,7 +105,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
     online = data && data.device.at && data.now - data.device.at < 22;
   const queue = jobs.filter((j) => ["queued", "reserved", "submitted"].includes(j.state)).length;
   const open = jobs.filter((j) => j.state === "review").length;
-  const vendor = (id: number) => (id < 0 ? "测试厂家 " + -id : data?.vendors[id] || "未绑定厂家");
+  const vendor = (id: number) => (id === 0 ? "内部通知" : id < 0 ? "测试厂家 " + -id : data?.vendors[id] || "未绑定厂家");
   const dest = (id: number) =>
     data?.rooms.find((r) => r.enabled && r.role !== "只读" && (id === -r.room || r.vendors.includes(id)))
       ?.name || "请先绑定";
@@ -196,7 +201,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
   const filtered = jobs.filter(
     (j) =>
       (filter === "全部" || filter === j.state) &&
-      [j.ord, j.data.text, vendor(j.data.vendor), data?.rooms[j.data.room - 1]?.name].some((x) =>
+      [j.ord, j.data.text, vendor(j.data.vendor), j.data.room === 4 ? data?.center.group : data?.rooms[j.data.room - 1]?.name].some((x) =>
         x?.toLowerCase().includes(search.toLowerCase().trim()),
       ),
   );
@@ -207,7 +212,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
         <div>
           <h2>
             <PackagePlus size={22} />
-            进货通知
+            通知中心
           </h2>
           <p>
             测试环境　待处理 {queue}　/　待核对 {open}　/　已回读{" "}
@@ -222,7 +227,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
             <RefreshCw size={15} />
           </button>
           <button
-            disabled={busy || !data}
+            disabled={busy || !data || !!data.center.trial.ref}
             className="pk-danger"
             onClick={() => {
               if (data?.paused)
@@ -253,9 +258,13 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
       <div className={data?.paused ? "pk-warn" : "pk-hint"}>
         {data?.paused
           ? "已暂停新任务。已获提交许可的消息可能仍会发出。"
-          : "仅向北极星三个测试群发带测试标记的文字。不会下单、入库或回复客户。"}{" "}
+          : "进货只发三个测试群，结果只发北极星通知中心。不会下单、入库或回复客户。"}{" "}
         发送间隔至少 30 秒，30 分钟后未发任务过期。
       </div>
+      {data?.center.trial.ref && <div className="pk-warn pk-between">
+        联调 {data.center.trial.ref} · {data.center.trial.room} → {data.center.group}，结束后普通队列保持暂停
+        <button disabled={busy} onClick={()=>void run(async()=>{await request({op:"pause",value:true});await load()})}>停止联调</button>
+      </div>}
       <div className="pk-tabs">
         {tabs.map((x, i) => (
           <button
@@ -337,7 +346,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
             <div key={j.id} className="pk-entry">
               <div className="pk-between">
                 <b>
-                  {data.rooms[j.data.room - 1]?.name}　{vendor(j.data.vendor)}
+                  {j.data.room === 4 ? data.center.group : data.rooms[j.data.room - 1]?.name}　{vendor(j.data.vendor)}
                 </b>
                 <span className={"pk-chip " + (j.state === "confirmed" ? "ok" : j.state)}>
                   {states[j.state]}
@@ -527,6 +536,8 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
           toJobs={() => view(0)}
         />
       )}
+      {data && tab === 7 && <Internal key={data.center.rules.revision+":"+(data.center.trial.ref||"")} data={data}
+        run={run} busy={busy} reload={load} ask={ask} />}
       {data && tab === 6 && (
         <article>
           <div className="pk-between">
@@ -625,4 +636,62 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
       )}
     </section>
   );
+}
+
+function Internal({data,busy,run,reload,ask}:{
+  data:Data; busy:boolean; run:(task:()=>Promise<void>)=>Promise<void>;reload:()=>Promise<void>;
+  ask:(a:{label:string;body:object}|null)=>void;
+}) {
+  const {rules,group,trial,errors}=data.center;
+  const [r,set]=useState(rules);
+  const options=Object.entries(data.parallel.routes).filter(([,v])=>["all","sales"].includes(v.mode));
+  const [vendor,pick]=useState(options[0]?.[0]||"");
+  const [proof,show]=useState<Proof>();
+  const dirty=JSON.stringify(r)!==JSON.stringify(rules);
+  const locked=busy||!!trial.ref;
+  const ready=data.device.version==="0.23.1" && !!data.device.at && data.now-data.device.at<22;
+  const rows=["厂家：鑫创艺，送至百鑫","商品：刻度半斤红色3件"];
+  if(r.style==="商品优先") rows.reverse();
+  const body={vendor:Number(vendor),revision:rules.revision};
+  function update(next:Partial<Rules>) {set({...r,...next});show(undefined);ask(null)}
+  return <article>
+    <div className="pk-between"><h3>{group}</h3><span className="pk-chip">仅内部通知 · 固定群名</span></div>
+    <div className="pn-center">
+      <div>
+        <h4>通知时机</h4>
+        {([["sent","进货通知已发送","B 回读成功或人工确认已发后提醒。"],
+          ["posted","进货已入库","只提醒新入库并生成进货任务的记录，跳过历史回放。"],
+          ["issue","发送异常","分开提醒待核对、确认未发和过期。"]] as const).map(([k,label,desc])=>
+          <label key={k}><input type="checkbox" disabled={locked} checked={r[k]} onChange={e=>update({[k]:e.target.checked})}/>
+            <span><b>{label}</b><small>{desc}</small></span></label>)}
+      </div>
+      <div>
+        <div className="pk-between"><h4>内部模板示例</h4>
+        <select aria-label="内部模板" disabled={locked} value={r.style} onChange={e=>update({style:e.target.value})}>
+          <option>厂家优先</option><option>商品优先</option>
+        </select></div>
+        <div className="pn-body">{[r.sent?"进货通知已发送":r.posted?"进货已入库":"进货通知待核对",...rows,"测试2207原单2206 16:25"].join("\n")}</div>
+        <button className="pk-primary" disabled={locked||!dirty} onClick={()=>{ask(null);void run(async()=>{
+          await request({op:"center23",...r}); await reload()
+        })}}>保存内部规则</button>
+      </div>
+    </div>
+    <h3>两群联调</h3>
+    <p>使用固定样例，在普通队列暂停时单独运行 10 分钟。首条回读后才会发送内部提醒。不会重发历史订单。</p>
+    <div className="pk-row">
+      <select aria-label="联调厂家" value={vendor} disabled={locked} onChange={e=>{pick(e.target.value);show(undefined);ask(null)}}>
+        {!options.length&&<option value="">暂无已开启厂家</option>}
+        {options.map(([id,v])=><option key={id} value={id}>{data.vendors[+id]} → {v.group}</option>)}
+      </select>
+      <button disabled={locked||dirty||!vendor||!rules.sent} onClick={()=>{ask(null);void run(async()=>show(await request<Proof>({op:"trialProof23",...body})))}}>预览联调</button>
+    </div>
+    {(dirty||!rules.sent)&&<p>请先开启「进货通知已发送」并保存规则。</p>}
+    {proof&&<><div className="pn-center">
+      <div><h4>1　{proof.room}</h4><div className="pn-body">{proof.supplier}</div></div>
+      <div><h4>2　{group}</h4><div className="pn-body">{proof.internal}</div></div></div>
+      <button className="pk-primary" disabled={locked||!ready||!data.paused} onClick={()=>ask({
+        label:"将向"+proof.room+"和"+group+"各试发一条，普通队列保持暂停。",body:{op:"trial23",...body,token:proof.token}})}>启动两群联调</button>
+      {!ready&&<p>等待新版 B 在线。</p>}{!data.paused&&<p>请先暂停普通队列。</p>}</>}
+    {errors.map(e=><p className="pk-warn" key={e.ref+e.created}>{stamp(e.created)} · 原单 {e.ref} · {e.reason}</p>)}
+  </article>
 }
