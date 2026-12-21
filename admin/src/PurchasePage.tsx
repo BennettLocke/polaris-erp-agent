@@ -35,6 +35,7 @@ type Center = {cases:Fault[];openCount:number;faultTypes:string[];group:string; 
 type Proof = {room:string;supplier:string;internal:string;token:string};
 type Data = {
   duty:Shift;
+  discovery:Directory25;
   center: Center;
   parallel: Pilot;
   rooms: Room[];
@@ -73,7 +74,7 @@ const states: Record<string, string> = {
   expired: "已过期",
 };
 const stamp = (s: number) => new Date(s * 1000).toLocaleString("zh-CN", { hour12: false });
-const tabs = ["通知记录", "新建通知", "群管理", "进货模板", "进货对照", "测试日报", "群权限", "内部通知", "手动测试", "异常处理", "值班管理"];
+const tabs = ["通知记录", "新建通知", "群管理", "进货模板", "进货对照", "测试日报", "群权限", "内部通知", "手动测试", "异常处理", "值班管理", "群聊监控"];
 async function request<T>(body?: object): Promise<T> {
   const payload = body ? JSON.stringify(body) : undefined;
   if (payload && new TextEncoder().encode(payload).length > 8050) throw Error("选择过多，请精简后重试");
@@ -217,7 +218,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
   const filtered = jobs.filter(
     (j) =>
       (filter === "全部" || filter === j.state) &&
-      [j.ord, j.data.text, vendor(j.data.vendor), j.data.room === 4 ? data?.center.group : data?.rooms[j.data.room - 1]?.name].some((x) =>
+      [j.ord, j.data.text, vendor(j.data.vendor), data&&destination(data,j.data.room)].some((x) =>
         x?.toLowerCase().includes(search.toLowerCase().trim()),
       ),
   );
@@ -274,7 +275,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
       <div className={data?.paused ? "pk-warn" : "pk-hint"}>
         {data?.paused
           ? "已暂停新任务。已获提交许可的消息可能仍会发出。"
-          : "仅开放三个测试群和北极星通知中心。下班回复由值班设置单独控制。"}{" "}
+          : "进货限三个测试群。新群默认只观察，可在「群聊监控」中单独开启下班回复。"}{" "}
         发送间隔至少 30 秒，30 分钟后未发任务过期。
       </div>
       {data?.center.trial.ref && <div className="pk-warn pk-between">
@@ -362,7 +363,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
             <div key={j.id} className="pk-entry">
               <div className="pk-between">
                 <b>
-                  {j.data.room === 4 ? data.center.group : data.rooms[j.data.room - 1]?.name}　{j.data.kind==="群定位"?"只定位":["下班回复","值班提醒"].includes(j.data.kind)?"下班值班":vendor(j.data.vendor)}
+                  {destination(data,j.data.room)}　{j.data.kind==="群定位"?"只定位":["下班回复","值班提醒"].includes(j.data.kind)?"下班值班":vendor(j.data.vendor)}
                 </b>
                 <span className={"pk-chip " + (j.state === "confirmed" ? "ok" : j.state)}>
                   {states[j.state]}
@@ -554,6 +555,7 @@ export default function PurchasePage({ visible }: { visible: boolean }) {
         />
       )}
       {data && tab === 8 && <Manual key={data.base+":"+(data.center.trial.ref||"")} data={data} {...tools} />}
+      {data?.discovery && tab === 11 && <Monitor25 data={data} {...tools} />}
       {data?.duty && tab === 10 && <DutyPanel key={data.duty.config.revision} data={data} {...tools} />}
       {data && tab === 9 && <Faults data={data} {...tools} />}
       {data && tab === 7 && <Internal key={data.center.rules.revision+":"+(data.center.trial.ref||"")} data={data}
@@ -669,7 +671,7 @@ function Internal({data,busy,run,reload,ask}:{
   const [proof,show]=useState<Proof>();
   const dirty=JSON.stringify(r)!==JSON.stringify(rules);
   const locked=busy||!!trial.ref;
-  const ready=data.device.version==="0.24.1" && !!data.device.at && data.now-data.device.at<22;
+  const ready=data.device.version==="0.25.0" && !!data.device.at && data.now-data.device.at<22;
   const rows=["厂家：鑫创艺，送至百鑫","商品：刻度半斤红色3件"];
   if(r.style==="商品优先") rows.reverse();
   const body={vendor:Number(vendor),revision:rules.revision};
@@ -722,7 +724,7 @@ type ToolsProps = {
   go:(id:number, vendor?:number)=>void;
 };
 type ManualProof={token:string;parts:{room:number;text:string;ref:string}[]};
-const destination=(d:Data,id:number)=>id===4?d.center.group:d.rooms[id-1]?.name;
+const destination=(d:Data,id:number)=>id===4?d.center.group:id>4?d.discovery?.groups.find(g=>g.room===id)?.name:d.rooms[id-1]?.name;
 function Manual({data,busy,run,ask,go}:ToolsProps) {
   const [mode,choose]=useState("search"),[room,which]=useState(2);
   const [count,reps]=useState(1),[gap,delay]=useState(30);
@@ -732,7 +734,7 @@ function Manual({data,busy,run,ask,go}:ToolsProps) {
   const [fields,edit]=useState({title:"刻度半斤",color:"红色",qty:"3",unit:"件",warehouse:"百鑫",note:""});
   const [plan,show]=useState<ManualProof>();
   useEffect(()=>{show(undefined)},[data.paused,data.center.rules.revision]);
-  const offline=data.device.version!=="0.24.1"||!data.device.at||data.now-data.device.at>=22;
+  const offline=data.device.version!=="0.25.0"||!data.device.at||data.now-data.device.at>=22;
   const locked=busy||!!data.center.trial.ref;
   const target=mode==="search"?room:mode==="custom"?data.rooms.find(x=>x.name===data.parallel.routes[vendor]?.group)?.room||0:4;
   const body={mode,count,gap,reason,vendor:+vendor,room:target,...fields};
@@ -865,7 +867,7 @@ function DutyPanel({data,busy,ask,go}:ToolsProps){
         <h4>自动回复预览</h4>
         {Object.entries({night:"晚上",dawn:"凌晨",morning:"早上 06:00 起"}).map(([k,text])=>
           <div key={k} className="pk-entry"><b>{text}</b><p>{duty.templates[form.style][k]}</p></div>)}
-        <p>仅新客户文字触发。等待 5 分钟后，先向北极星通知中心提醒，回读成功再复核原群。人工接手、身份不明或超时就停止。无自动对话或群指令。</p>
+        <p>上方勾选项仅控制原三个测试群。新增客户群请在「群聊监控」单独开启。仅新客户文字触发。等待 5 分钟后，先向北极星通知中心提醒，回读成功再复核原群。人工接手、身份不明或超时就停止。无自动对话或群指令。</p>
       </div>
     </div>
     {data.rooms.map(r=>{
@@ -886,4 +888,59 @@ function DutyPanel({data,busy,ask,go}:ToolsProps){
       {duty.trial&&<span>截至 {stamp(cfg.trial)}</span>}
     </div>
   </article>
+}
+
+type Seen25={room:number;name:string;mode:string;revision:number;staff:string[];first:number;duty:boolean;
+  proof?:string;badge?:number;checked?:number;latest?:number;status?:string;unread?:boolean;bursts?:number};
+type Directory25={groups:Seen25[];scan:{at?:number;other?:number;skipped?:number;total?:number;page?:number;full?:boolean}};
+const when25=(t?:number)=>t?stamp(t):"—";
+function Monitor25({data,ask,busy,go}:ToolsProps){
+  const {groups,scan}=data.discovery;
+  const [text,query]=useState(""),[filter,pick]=useState("全部"),[active,choose]=useState(0);
+  const live=!!scan.at&&data.now-scan.at<40;
+  const shown=groups.filter(g=>g.name.toLowerCase().includes(text.toLowerCase().trim())&&
+    (filter==="全部"||(filter==="未读"?g.unread:filter==="已开值班"?g.duty||g.room<=3&&data.duty.config.rooms.includes(g.room):g.mode===filter)));
+  return <article className="pn25">
+    <div className="pk-between"><h3>群聊监控</h3><button onClick={()=>go(10)}>值班时间与话术</button></div>
+    <div className="p25-stats">{[
+      ["确认群聊",groups.length],["仍有未读标记",groups.filter(g=>g.unread).length],
+      ["新群只观察",groups.filter(g=>g.mode==="只观察").length],["最近扫描",when25(scan.at)]
+    ].map(([label,n])=><div key={label}><small>{label}</small><strong>{n}</strong></div>)}</div>
+    <p className={live&&!scan.full?"pk-hint":"pk-warn"}>
+      {data.paused?"队列暂停":live?"扫描中":"等待 B 更新"}　{dutyDesk(data)}　{scan.total?"企微有总未读标记":"未检测到总红点"}
+      {!!scan.other&&"　当前页另有 "+scan.other+" 个未归属红点"}{scan.full&&"　已达到群容量上限"}
+    </p>
+    <p>新群先观察，打开会话会标为已读。要允许回复，选择客户群并单独勾选值班。私聊不打开。未读统计按群计算，红点消失不代表有人接手。</p>
+    <div className="pk-row">
+      <input value={text} onChange={e=>{query(e.target.value);ask(null)}} placeholder="按群名搜索" aria-label="按群名搜索"/>
+      <select aria-label="群聊筛选" value={filter} onChange={e=>{pick(e.target.value);ask(null)}}>
+        {["全部","未读","只观察","已开值班","客户群","供应商群","内部群","忽略","原有规则"].map(x=><option key={x}>{x}</option>)}
+      </select>
+    </div>
+    {!shown.length&&<p>暂无匹配群。请确认 B 已入群，企微可看到完整群名。</p>}
+    {shown.map(g=><section className="p25-room" key={g.room}>
+      <div className="pk-between"><div><b>{g.name}</b>　{g.unread&&<span className="pk-chip">未读</span>} {g.mode}　
+        {g.room===4?"仅通知":(g.duty||g.room<=3&&data.duty.config.rooms.includes(g.room))?(data.duty.config.enabled?"已开值班":"已选中，值班总开关关闭"):"不回复"}</div>
+        {g.room>4&&<button disabled={busy} onClick={()=>{ask(null);choose(active===g.room?0:g.room)}}>{active===g.room?"收起":"管理此群"}</button>}</div>
+      <p>上次查看　{when25(g.checked)}　　上次未读　{when25(g.badge)}　　{g.status||"等待检查"}
+        {data.duty.rows[g.room]&&"　·　"+data.duty.rows[g.room].state}</p>
+      {active===g.room&&<GroupForm25 key={g.revision} row={g} ask={ask} busy={busy}/>}
+    </section>)}
+  </article>
+}
+function GroupForm25({row,ask,busy}:{row:Seen25;ask:ToolsProps["ask"];busy:boolean}){
+  const [mode,category]=useState(row.mode),[enabled,toggle]=useState(row.duty),[staff,setNames]=useState(row.staff.join("\n"))
+  const names=staff.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
+  const body={op:"group25",room:row.room,name:row.name,revision:row.revision,mode,duty:enabled,staff:names}
+  const dirty=mode!==row.mode||enabled!==row.duty||JSON.stringify(names)!==JSON.stringify(row.staff)
+  return <div className="p25-form">
+    <div>首次确认　{when25(row.first)}　·　{row.proof}　·　开启前请核实完整群名，避免同名群。</div>
+    <div className="pk-row"><label>群分类　<select aria-label="群分类" value={mode} onChange={e=>{ask(null);category(e.target.value);toggle(false)}}>
+      {["只观察","客户群","供应商群","内部群","忽略"].map(x=><option key={x}>{x}</option>)}</select></label>
+      <label><input type="checkbox" checked={enabled} disabled={mode!=="客户群"} onChange={e=>{ask(null);toggle(e.target.checked)}}/> 允许本群下班回复</label></div>
+    <label>本群员工昵称（每行一个）<textarea value={staff} rows={3} onChange={e=>{ask(null);setNames(e.target.value)}}/></label>
+    <p>{mode==="忽略"?"停止自动打开此群。":"B 右侧发言或上方名单内员工发言视为人工接手。分类不会绑定进货通知。"} </p>
+    <button className="pk-primary" disabled={!dirty||busy} onClick={()=>ask({label:"保存「"+row.name+"」的设置？"+
+      (enabled?"值班期间无人接手 5 分钟，将向通知中心和本群实际发送。":"此群不会收到下班回复。"),body})}>保存此群</button>
+  </div>
 }
