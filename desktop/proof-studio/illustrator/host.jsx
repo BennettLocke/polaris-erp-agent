@@ -200,7 +200,9 @@ var SJBZProof = (function () {
             clearChildren(a[i]);
         }
     }
-    function sample(d,layer,index,bagKey) {
+    function sample(d,layer,index,bagKey,name) {
+        var match=/【([^】]{1,4})】/.exec(name);
+        var brand=match?match[1]:(name.indexOf("喜悦")>=0?"喜悦":"茗茶");
         var r=d.artboards[index].artboardRect, x=r[0], y=r[1];
         var w=r[2]-x,h=y-r[3], unit=Math.min(w/350,h/223);
         x+=(w-unit*350)/2; y-=(h-unit*223)/2;
@@ -223,13 +225,13 @@ var SJBZProof = (function () {
             return t;
         }
         if(bagKey){
-            label(bagKey==="bagBack"?"武夷岩茶":"喜悦",75,36,90,"uv");
+            label(bagKey==="bagBack"?"武夷岩茶":brand,75,36,90,"uv");
             label("W U Y I    R O C K    T E A",127,6,70,"");
             for(var m=0;m<6;m++)mark(line(layer,[[0,143+m*3],[350,143+m*3]],1,light),"grain");
             return;
         }
         if(index>=2){
-            label("喜悦",27,75,70,"uv");
+            label(brand,27,75,70,"uv");
             label("茶 · "+(index-1),142,34,70,"grain");
             return;
         }
@@ -243,7 +245,7 @@ var SJBZProof = (function () {
             line(motif,pts,.75,light);
         }
         mark(motif,"grain");
-        label(index?"武夷岩茶":"喜悦",index?68:48,index?19:44,index?120:50,"uv");
+        label(index?"武夷岩茶":brand,index?68:48,index?19:44,index?120:50,"uv");
         label(index?"特 级    ·    肉 桂":"武  夷  岩  茶",index?101:113,7,110,"");
         label(index?"净含量  250 g":"W U Y I     R O C K     T E A",index?125:134,4.3,90,"");
         var trim=layer.groupItems.add(); trim.name="立体 UV · 线饰";
@@ -311,7 +313,7 @@ var SJBZProof = (function () {
         bg.pathItems[0].note=prefix+config+t.suffix+t.bagSuffix+colorKey;
         bg.locked=true;
         var layer=d.layers.add(); layer.name="设计稿";
-        if(demo) for(i=0;i<t.boards.length;i++) sample(d,layer,i,i>=t.bagStart?t.keys[i]:"");
+        if(demo) for(i=0;i<t.boards.length;i++) sample(d,layer,i,i>=t.bagStart?t.keys[i]:"",t.name);
         showBoundary(d,false);
         d.selection=null;
         d.artboards.setActiveArtboardIndex(0);

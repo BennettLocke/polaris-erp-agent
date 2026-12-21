@@ -150,7 +150,9 @@ def create(root, public, origin):
         data = archive.catalog()
         items = [dict(i,bagSource=data.get("templates",{}).get(str(i["assetId"]),{}).get("bag",{}).get("source"))
                  for i in data["items"]]
-        return jsonify(code=0,data={k:data[k] for k in ("profile","renderRevision","catalogVersion")}|dict(items=items,designer=name))
+        response = jsonify(code=0,data={k:data[k] for k in ("profile","renderRevision","catalogVersion")}|dict(items=items,designer=name))
+        response.set_etag(sha(response.get_data()))
+        return response.make_conditional(request)
 
     @app.get("/api/product/models/proof-library/<digest>")
     def catalog_model(digest):

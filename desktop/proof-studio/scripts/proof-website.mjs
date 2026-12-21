@@ -3,6 +3,7 @@ import {mkdir,writeFile,rename,unlink,readFile,lstat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {normalizePalette} from './proof-palette.mjs';
 import {modelId} from './proof-models.mjs';
+import {protectSession} from './proof-session.mjs';
 
 const asset=/^https:\/\/img\.513sjbz\.com\/product_models\/[\w/-]+\.glb$/i;
 const clean=s=>String(s).replace(/[\x00-\x1f|/\\]/g,' ').trim().slice(0,58);
@@ -22,34 +23,57 @@ async function replace(path,data){
 
 export function website(root,library,request=fetch,studioBase=null){
   const api=studioBase?'https://ai.513sjbz.com/design-test/api/':'https://ai.513sjbz.com/api/';
-  let session='',expires=0,cache,until=0,pending;
-  function clear(){session='';cache=null;expires=until=0;pending=null;}
+  const sessionPath=join(root,'website-session.bin');
+  const persist=process.platform==='win32' && request===fetch;
+  let session='',expires=0,cache,until=0,pending,etag='',epoch=0,restored;
+  async function clear(){
+    epoch++;
+    session=etag='';cache=null;expires=until=0;pending=null;
+    if(persist)await unlink(sessionPath).catch(e=>{if(e.code!=='ENOENT')throw e;});
+  }
+  async function restore(){
+    if(!persist)return;
+    try{
+      const raw=await regular(sessionPath);
+      const auth=JSON.parse(await protectSession(raw.toString(),!!studioBase,true));
+      if(auth.expires>Date.now() && typeof auth.session==='string'){
+        session=auth.session;expires=auth.expires;
+      }else await clear();
+    }catch(e){if(e.code!=='ENOENT')await clear();}
+  }
   async function call(path,body,cookie=session){
+    const generation=epoch,listing=path.startsWith('product/models/proof-library?');
     const headers={'Content-Type':'application/json',Accept:'application/json'};
+    if(listing && cache && etag)headers['If-None-Match']=etag;
     if(cookie) headers.Cookie=cookie;
     const binary=Buffer.isBuffer(body);
     if(binary)headers['Content-Type']='image/png';
     const r=await request(api+path,{method:body?'POST':'GET',headers,
       body:binary?body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(studioBase?90000:12000)});
+    if(generation!==epoch)throw Error('登录状态已变更');
     if(r.status===401 || r.status===403){
-      if(session===cookie) clear();
+      if(session===cookie) await clear();
       throw Error(r.status===403?'本账号无后台权限':path.endsWith('/login')?'账号或密码不正确':'请重新登录北极星');
     }
+    if(listing && r.status===304 && cache)return cache;
     const result=await r.json().catch(()=>null);
+    if(generation!==epoch)throw Error('登录状态已变更');
     if(!r.ok || result?.code!==0) throw Error(studioBase&&result?.msg|| (path.endsWith('/login')?'北极星登录失败，请检查账号密码':'网站暂时无法读取'));
+    if(listing)etag=r.headers.get('etag')||'';
     const next=r.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
     if(next && cookie===session) session=next;
     return result.data;
   }
   async function catalog(force=false){
-    if(!session || Date.now()>expires) {clear();throw Error('请登录北极星');}
+    if(!session || Date.now()>expires) {await clear();throw Error('请登录北极星');}
     if(!force && Date.now()<until && cache) return cache;
+    const generation=epoch;
     if(!pending) pending=call('product/models/proof-library?layout=3').then(data=>{
       if(!session || !Array.isArray(data?.items) || data.profile?.engine?.version!=='0.186.1')
         throw Error('请更新本地预览服务');
       until=Date.now()+30000;
       return cache=data;
-    }).finally(()=>{pending=null;});
+    }).finally(()=>{if(epoch===generation)pending=null;});
     return pending;
   }
   function snapshot(item,listing){
@@ -106,6 +130,7 @@ export function website(root,library,request=fetch,studioBase=null){
     return data;
   }
   async function command(params){
+    await (restored??=restore());
     const {action,username,password,assetId,revision,sha256,spuId}=params;
     if(studioBase&&['prepare','publish','lookup'].includes(action)){
       const listing=await catalog(true);
@@ -128,19 +153,23 @@ export function website(root,library,request=fetch,studioBase=null){
     }
     if(action==='logout'){
       const old=session;
-      clear();
+      await clear();
       if(old) await call('web-auth/logout',{},old).catch(()=>{});
       return {};
     }
     if(action==='login'){
-      clear();
+      await clear();
       if(!username || !password) throw Error('请输入账号和密码');
       await call('web-auth/login',{username,password});
       expires=Date.now()+8*3600000;
     }
-    if(!['login','list','import'].includes(action)) throw Error('操作无效');
-    if(!session && action==='list') return {login:true};
+    if(!['login','list','sync','import'].includes(action)) throw Error('操作无效');
+    if(!session && (action==='list'||action==='sync')) return {login:true};
     const listing=await catalog(true);
+    if(action==='login' && persist){
+      const blob=await protectSession(JSON.stringify({session,expires}),!!studioBase);
+      await replace(sessionPath,blob);
+    }
     if(action!=='import') return {items:listing.items.map(({assetId,spuId,title,revision,codes,boards,mode,sha256,layout})=>
       ({assetId,spuId,title,revision,codes,boards,mode,sha256,sheets:layout?.sheets?.length}))};
     const item=listing.items.find(i=>matches(i,{assetId,spuId,revision},sha256));

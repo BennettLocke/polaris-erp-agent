@@ -44,9 +44,15 @@ def prepare_template(archive, item, glb, common):
     return dict(**json.loads(geometry.stdout),files=files)
 
 
-def prepare(root, data, glb=None):
+def prepare(root, data, glb=None, *, append=False):
     archive = Archive(root)
     items = data["items"]
+    if append:
+        current = archive.catalog()
+        require("templates" in current and len(items) == 1)
+        require(all(i["assetId"] != items[0]["assetId"] and i["spuId"] != items[0]["spuId"]
+                    for i in current["items"]), "只能追加新的测试盒型")
+        data = current
     profile = data["profile"]
     require(profile["engine"]["version"]=="0.186.1")
     require(items and len({i["assetId"] for i in items}) == len(items))
@@ -58,13 +64,20 @@ def prepare(root, data, glb=None):
     common = dict(environment=archive.put(env,"application/octet-stream"),
                  profile=archive.put(encode(profile).encode(),"application/json"))
     templates = {str(i["assetId"]):prepare_template(archive,i,glb,common) for i in items}
+    if append:
+        items = current["items"] + items
+        templates = {**current["templates"], **templates}
     catalog = dict(items=items,profile=profile,renderRevision=data["renderRevision"],templates=templates,environmentMeta=meta)
     catalog["catalogVersion"] = sha(encode(catalog).encode())
     with archive.connection(True):
+        if append:
+            require(current["catalogVersion"] == archive.catalog()["catalogVersion"], "模型库已更新，请重试")
         path = archive.root/"catalog.next"
         path.write_text(encode(catalog),encoding="utf8")
         os.replace(path,archive.root/"catalog.json")
 
 
 if __name__ == "__main__":
-    prepare(sys.argv[1], json.load(sys.stdin.buffer))
+    if sys.argv[2:] not in ([], ["--append"]):
+        raise SystemExit("prepare ROOT [--append]")
+    prepare(sys.argv[1], json.load(sys.stdin.buffer), append="--append" in sys.argv[2:])

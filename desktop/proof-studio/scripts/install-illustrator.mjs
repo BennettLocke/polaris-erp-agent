@@ -22,7 +22,7 @@ if(test){
     const path=join(source,name);
     const data=readFileSync(path,'utf8').replaceAll('com.sjbz.proof',bundle).replaceAll('5188','5298')
       .replaceAll('/SJBZ-Proof','/Adobe/SJBZ-Proof-Test').replaceAll('SJBZProof','SJBZTestProof')
-      .replaceAll('肆计包装','肆计打样测试').replaceAll('2.1.1','2.2.1')
+      .replaceAll('肆计包装','肆计打样测试').replaceAll('2.3.0','2.3.1')
       .replaceAll('北极星','测试站').replace('礼盒打样 <small>','打样测试 <small>');
     writeFileSync(path,data);
   }

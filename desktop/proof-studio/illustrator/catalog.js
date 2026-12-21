@@ -24,9 +24,10 @@ function proofCatalog(cep) {
           const file=fs.readFile(path+'/'+id+'.txt');
           if(file.err) throw Error('模板读取失败 ('+file.err+')');
           const {name,shared,clips,regions,mapped,faceCount,bag,site}=sjParseTemplate(file.data);
-          const mode=file.data.split('\n',1)[0].split('|')[8];
+          const [,,,,sha256,,asset,revision,mode,spu]=file.data.split('\n',1)[0].split('|');
           cache.set(id,{id,name,shared,clips,...(mode==='individual'?{mode}:{}),count:mapped?0:regions.length-2,...(mapped?{mode,faceCount,total:regions.length}:{}),
-            site,bag,board:regions[0].board.join(' × '),small:regions[2]?.board.join(' × ')||''});
+            site,...(site?{assetId:+asset,revision:+revision,spuId:+spu,sha256}:{}),
+            bag,board:regions[0].board.join(' × '),small:regions[2]?.board.join(' × ')||''});
         }
         items.push(cache.get(id));
       } catch(e){

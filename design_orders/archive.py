@@ -152,7 +152,7 @@ def validate(body, catalog):
                      and re.fullmatch("[0-9a-f]{64}", info["sha256"]))
             w,h = info["width"],info["height"]
             resource(all(type(x) is int and 1 <= x <= 4096 for x in (w,h)) and w*h <= 9000000
-                     and abs(w*size[1]/size[0]-h) <= 1.1)
+                     and abs(w*size[1]-h*size[0]) <= 1.1*max(size))
             dims.add((w,h))
         resource(len(dims) == 1)
     resource(ids == set(specs) and set(sheets) == set(body["boards"]))

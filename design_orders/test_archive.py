@@ -185,6 +185,10 @@ def test_employee_only(tmp_path):
     assert client.post("/api/web-auth/login",json=dict(username="proof-admin",password="test"),
                        headers={"Origin":"https://evil.invalid"}).status_code==403
     assert client.post("/api/web-auth/login",json=dict(username="proof-admin",password="test")).status_code==200
+    url = "/api/product/models/proof-library"
+    headers = {"If-None-Match": client.get(url).headers["ETag"]}
+    assert client.get(url,headers=headers).status_code == 304
+    assert app.test_client().get(url,headers=headers).status_code == 401
     model_url = "/api/product/models/proof-library/" + sha(b"glb")
     assert client.get(model_url).data == b"glb"
     assert client.get("/api/product/models/proof-library/" + sha(b"missing")).status_code == 404

@@ -31,10 +31,11 @@ try{
       const {action}=JSON.parse(body||'{}');
       let response;
       if(action==='ready')response={ready:true,designTest:!!window.wrong};
-      else if(action==='list'&&!window.loggedIn)response={login:true};
-      else if(action==='login'||action==='list'){
+      else if(['list','sync'].includes(action)&&!window.loggedIn)response={login:true};
+      else if(['login','list','sync'].includes(action)){
         window.loggedIn=true;
-        response={items:[{title:'三小盒',codes:['SJ1336'],boards:[1,2,3,4,5].map(()=>[280,205]),revision:1}]};
+        response={items:[{title:'三小盒',codes:['SJ1336'],boards:[1,2,3,4,5].map(()=>[280,205]),
+          revision:window.revision||2,assetId:1,spuId:4,sha256:old}]};
       }else if(action==='import'){
         window.imported=true;
         response={id,mode:'shared',name:'三小盒'};
@@ -45,7 +46,8 @@ try{
   },{id,old,site,local});
   await p.goto(pathToFileURL(resolve('illustrator/index.html')).href);
   assert.equal(await p.locator('#library').count(),0);
-  await p.waitForSelector('#connect:enabled');
+  await p.waitForSelector('#connect[data-state=login]:enabled');
+  assert.ok(await p.locator('#site').isHidden());
   assert.equal(await p.locator('#box').inputValue(),'');
   assert.equal(await p.locator('[data-action=new]').isDisabled(),true);
   await p.click('#connect');
@@ -59,6 +61,11 @@ try{
   assert.equal(await p.locator('#box').inputValue(),id);
   assert.equal(await p.locator('#box option').count(),1);
   assert.equal(await p.locator('#color').inputValue(),'#112255');
+  assert.equal(await p.locator('[data-action=new]').isEnabled(),true);
+  await p.evaluate(()=>{window.revision=3;const now=Date.now();Date.now=()=>now+31000;});
+  await p.waitForSelector('#site-note');
+  assert.equal(await p.locator('[data-action=new]').isDisabled(),true);
+  assert.equal(await p.locator('#box').inputValue(),id);
   await p.click('[data-action=open]');
   await p.waitForFunction(()=>document.getElementById('doc').textContent==='old');
   assert.equal(await p.locator('#box').inputValue(),old);

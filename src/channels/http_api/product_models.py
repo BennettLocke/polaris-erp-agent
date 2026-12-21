@@ -1,4 +1,6 @@
 """Authenticated product GLB upload, isolated from image processing."""
+from hashlib import sha256
+import json
 from pathlib import Path
 from threading import BoundedSemaphore
 import tempfile
@@ -56,7 +58,13 @@ def register_product_model_routes(app):
         supported = {"2": 2, "3": 3}.get(request.args.get("layout"), 1)
         data["items"] = [row for row in data["items"]
                          if row.get("layout", {}).get("version", 1) <= supported]
-        return jsonify(code=0, data=data), 200, {"Cache-Control": "no-store"}
+        # Include SKU-only edits and lighting changes even if the GLB revision is unchanged.
+        version = sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        response = jsonify(code=0, data=dict(data, catalogVersion=version))
+        response.cache_control.private = True
+        response.cache_control.no_store = True
+        response.set_etag(version)
+        return response.make_conditional(request)
 
     @app.post("/api/product/models/lid")
     def product_lid():

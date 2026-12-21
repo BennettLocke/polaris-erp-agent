@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {registerDesignManifest} from '../src/guide-axes.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {proofFaces,proofGeometry,makePlate} from '../src/proof-material.js';
 import {proofColors} from '../src/proof-colors.js';
@@ -35,7 +36,7 @@ export async function mount(stage,m,active){
   const [glb,bin,profile]=await Promise.all([load(m.model.glb),load(m.render.environment),load(m.render.profile)]);
   const raw=await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer();
   if(!active())return;
-  const gltf=await new GLTFLoader().parseAsync(glb,'');
+  const gltf=registerDesignManifest(await new GLTFLoader().parseAsync(glb,''));
   const animation=createBoxAnimation(gltf.scene,gltf.animations);
   const scene=new T.Scene(),model=new T.Group(),pivot=new T.Group(),camera=new T.PerspectiveCamera(40,1,.01,100);
   scene.add(model);model.add(pivot);pivot.add(gltf.scene);

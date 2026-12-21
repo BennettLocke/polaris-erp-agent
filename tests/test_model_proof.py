@@ -107,6 +107,21 @@ class TestModelProof(unittest.TestCase):
                 response = self.client.get(url+"?layout="+str(version))
                 self.assertEqual(response.get_json()["data"]["items"], items[:version])
 
+    def test_catalog_refresh_checks_access_and_tracks_palette(self):
+        url = "/api/product/models/proof-library?layout=3"
+        data = {"items": [{"assetId": 2, "config": {"sku_colors": {"7": "#112233"}}}]}
+        with patch.object(http_api, "_current_web_user", return_value={"id":7,"role":"staff"}), \
+             patch.object(proof, "catalog", return_value=data):
+            first = self.client.get(url)
+            headers = {"If-None-Match": first.headers["ETag"]}
+            self.assertEqual(self.client.get(url, headers=headers).status_code, 304)
+            data["items"][0]["config"]["sku_colors"]["7"] = "#AABBCC"
+            changed = self.client.get(url, headers=headers)
+            self.assertEqual(changed.status_code, 200)
+            self.assertNotEqual(changed.headers["ETag"], first.headers["ETag"])
+        with patch.object(http_api, "_current_web_user", return_value=None):
+            self.assertEqual(self.client.get(url, headers=headers).status_code, 401)
+
     def test_roles(self):
         url = "/api/product/models/proof-library"
         with patch.object(http_api, "_current_web_user", return_value=None):

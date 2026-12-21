@@ -5,9 +5,32 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {mkdtemp,rm,readFile} from 'node:fs/promises';
 import {website} from '../scripts/proof-website.mjs';
+import {protectSession} from '../scripts/proof-session.mjs';
 import {modelLibrary} from '../scripts/proof-models.mjs';
 import {withoutGuides} from './proof-fixture.mjs';
 
+test('Encrypted sessions cannot cross between the two sites',{skip:process.platform!=='win32'},async()=>{
+  const input='{"session":"test-stub"}';
+  const blob=await protectSession(input,true);
+  assert.ok(!blob.includes('test-stub'));
+  assert.equal(await protectSession(blob,true,true),input);
+  await assert.rejects(protectSession(blob,false,true));
+});
+test('Sync revalidates the catalog, honors 304, and drops rejected sessions',async()=>{
+  let count=0;
+  const site=website('',null,async(url,{headers})=>{
+    if(url.endsWith('/login'))return Response.json({code:0},{headers:{'Set-Cookie':'session=fixture'}});
+    if(count++===0)return Response.json({code:0,data:{items:[],profile:{engine:{version:'0.186.1'}}}},{headers:{etag:'"1"'}});
+    assert.equal(headers['If-None-Match'],'"1"');
+    return new Response(null,{status:count===2?304:401});
+  });
+  const sync=()=>site.command({action:'sync'});
+  assert.deepEqual(await sync(),{login:true});
+  await site.command({action:'login',username:'test',password:'fixture'});
+  assert.deepEqual(await sync(),{items:[]});
+  await assert.rejects(sync(),/重新登录/);
+  assert.deepEqual(await sync(),{login:true});
+});
 async function setup(t,isolated=false){
   const root=await mkdtemp(join(tmpdir(),'sj-proof-site-'));
   t.after(()=>rm(root,{recursive:true,force:true}));

@@ -80,7 +80,8 @@ export async function convertBoards({page,batch,model,state,color,add}){
       return mobilePlate(args);
     },{module:'/scripts/mobile-plate.mjs',region,side,state,hex:isBag?state.bag.body:color.hex});
     const {width,height}=data;
-    if(Math.abs(width*region.board[1]/region.board[0]-height)>1)throw Error('画板比例不一致');
+    const [mmW,mmH]=region.board;
+    if(Math.abs(width*mmH-height*mmW)>Math.max(mmW,mmH))throw Error('画板比例不一致');
     if(isBag && data.blank){
       boards[side]={sizeMm:region.board,blank:true};
       continue;

@@ -16,14 +16,23 @@
     }
     if(!select.options.length)select.add(new Option(empty.name,''));
   }
-  let docBag='',docDesign='';
+  let docBag='',docDesign='',remote=null;
+  function checkRevision(model){
+    const note=$('site-note');
+    const latest=remote?.find(item=>item.spuId===model?.spuId);
+    const stale=!!(remote && model?.assetId && (!latest || latest.revision!==model.revision ||
+      latest.assetId!==model.assetId || latest.sha256!==model.sha256));
+    note.hidden=!stale;
+    note.textContent=!stale?'':latest?'网站模板已更新至 V'+latest.revision+'，新稿请重新选盒':'网站已停用此模板，仅可编辑旧稿';
+    for(const el of document.querySelectorAll('[data-action=new],[data-action=sample]'))el.disabled=busy||!model?.site||stale;
+  }
   const bagMode=$('bag-mode');
   bagMode.onchange=()=>selectModel(boxId,design);
   function selectModel(id,mode){
     const model=models.find(m=>m.id===id && (m.site||m.id===docModel))||
       models.find(m=>m.site)||models.find(m=>m.id===docModel)||empty;
     $('box').value=model.id;
-    for(const el of document.querySelectorAll('[data-action=new],[data-action=sample]'))el.disabled=busy||!model.site;
+    checkRevision(model);
     $('box').disabled=busy||!model.id;
     $('bag-row').hidden=!model.id;
     if(!model.id){
@@ -45,7 +54,7 @@
       loadPalette();
     }
     $('box').title=model.name;
-    design=model.mode==='mapped'?'mapped':model.shared?(mode||model.mode||'shared'):'individual';
+    design=model.mode==='mapped'?'mapped':model.shared&&model.mode!=='individual'?(mode||'shared'):'individual';
     const bag=bagMode.value;
     const total=(model.total||2+(design==='shared'?Math.min(1,model.count):model.count))+(bag==='shared'?1:bag?2:0);
     $('bag-add').hidden=!doc||docModel!==boxId||!bag||!!docBag||docDesign!==design;
@@ -63,7 +72,7 @@
     $('design').hidden=model.count<2;
     for(const button of document.querySelectorAll('[data-design]')){
       button.setAttribute('aria-pressed',String(button.dataset.design===design));
-      button.disabled=busy || (button.dataset.design==='shared' && !model.shared);
+      button.disabled=busy || (button.dataset.design==='shared' && (!model.shared||model.mode==='individual'));
     }
   }
   const readCatalog=proofCatalog(cep);
@@ -103,14 +112,15 @@
     const choices=palette?.colors||[];
     const matching=choices.filter(p=>p.hex===color);
     const preset=sku?choices.find(p=>p.key===sku):matching.length===1?matching[0]:null;
-    if(preset){
+    const changed=!useDefault && sku && color && palette && preset?.hex!==color;
+    if(preset && !changed){
       sku=preset.key;
       $('color').value=preset.hex;
     }
     $('tone').textContent=preset?preset.label:color?'自定':'';
     const info=$('palette-info');
     if(palette && !info.dataset.notice){
-      info.textContent=(preset?.code||palette.productCode)+' · 后台配色';
+      info.textContent=changed?'网站配色已变更，稿件保持原色':(preset?.code||palette.productCode)+' · 后台配色';
     }
     for(const b of $('swatches').children) b.setAttribute('aria-pressed',String(b.dataset.key===sku));
   }
@@ -128,7 +138,7 @@
       button.style.backgroundColor=hex; button.dataset.hex=hex; button.dataset.key=key;
       button.disabled=busy;
       button.onclick=()=>{
-        sku=key;useDefault=false;tone();modified=true;
+        sku=key;$('color').value=hex;useDefault=false;tone();modified=true;
         if(doc && docModel===boxId) run('apply');
       };
       $('swatches').appendChild(button);
@@ -279,11 +289,9 @@
     if(same) loadPalette();
     if(loading) await loading;
     message(name+' · 已选用');
-  },lock,loadPalette);
+  },lock,loadPalette,
+    items=>{remote=items;checkRevision(models.find(m=>m.id===boxId));});
   if($('show-publish')&&typeof website==='function'){
-    const checkBridge=()=>website({action:'capabilities'}).then(r=>{$('show-publish').hidden=!r.designTest;}).catch(()=>{});
-    checkBridge();
-    window.addEventListener('focus',()=>{if($('show-publish').hidden&&!busy)checkBridge();});
     let ready,order,source,pending;
     const mode=$('publish-mode');
     const receiptKey=()=> 'sj:design-test:'+source.doc.split(':').pop();
@@ -375,11 +383,12 @@
       message('已发布 '+result.orderNo+' · V'+result.versionNo);
     });
   }
-  const refresh=()=>{if(!busy&&!loading)loadPalette();run('status');};
+  const refresh=()=>{website.sync();run('status');};
   window.addEventListener('focus',refresh);
   document.querySelector('[data-action=status]').onclick=refresh;
   if(cep){
-    const sync=setInterval(()=>{if(!document.hidden && !busy && !loading) loadPalette();},30000);
+    website.sync();
+    const sync=setInterval(website.sync,2500);
     window.addEventListener('unload',()=>clearInterval(sync));
     const timer=setInterval(()=>{
       if(!document.hidden && !busy) void refreshModels(false);

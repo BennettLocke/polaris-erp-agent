@@ -1,9 +1,9 @@
-function proofWebsite(cep,choose,lock,refreshPalette){
+function proofWebsite(cep,choose,lock,refreshPalette,catalogChanged){
   const $=id=>document.getElementById(id);
   const url='http://127.0.0.1:5188/__proof/website';
   const launcher=null;
   const connect=$('connect');
-  let items=[],working=false;
+  let items=[],working=false,background,starting,next=0,delay=5000;
   function status(state){
     connect.dataset.state=state;
     connect.querySelector('span').textContent=({
@@ -30,7 +30,10 @@ function proofWebsite(cep,choose,lock,refreshPalette){
       return await res.json();
     }finally{clearTimeout(timer);}
   }
-  async function bridge(start){
+  function bridge(start){
+    return starting??=connectBridge(start).finally(()=>{starting=null;});
+  }
+  async function connectBridge(start){
     let ready;
     try{ready=await send({action:'ready'});}
     catch(e){
@@ -70,6 +73,7 @@ function proofWebsite(cep,choose,lock,refreshPalette){
     info(list.children.length?'':text?'没有匹配的盒型':'暂无已启用的打样模型');
   }
   async function request(body,start=false){
+    if(background && body.action!=='sync')await background;
     if(!cep?.getSystemPath || !window.cep?.fs?.readFile) throw Error('请在 Illustrator 面板中使用网站选盒');
     const ready=await bridge(start);
     if(body.action==='capabilities')return ready;
@@ -81,6 +85,34 @@ function proofWebsite(cep,choose,lock,refreshPalette){
     if(data.error && !(data.login && start))throw Error(data.error);
     return data;
   }
+  function updateList(data){
+    const login=!!data.login;
+    status(login?'login':'online');
+    $('site-auth').hidden=!login;
+    $('site-search').hidden=login;
+    items=data.items||[];
+    catalogChanged(login?null:items);
+    if(login){
+      $('site-list').textContent=''; $('site-query').value='';
+      info(data.error||'',!!data.error);
+    }else render();
+    if(!document.body.classList.contains('publishing'))refreshPalette();
+    delay=5000;
+    next=Date.now()+30000;
+  }
+  request.sync=()=>{
+    if(!cep||working||background||Date.now()<next||document.hidden||
+       document.body.matches('.busy,.publishing'))return;
+    if(connect.dataset.state!=='online')status('connecting');
+    background=request({action:'sync'},true).then(data=>{
+      if(!data.login&&!Array.isArray(data.items))throw Error('网站未返回盒型列表');
+      if(!working)updateList(data);
+    }).catch(()=>{
+      if(!working)status('offline');
+      next=Date.now()+delay;
+      delay=Math.min(delay*2,60000);
+    }).finally(()=>{background=null;});
+  };
   async function run(action,item){
     if(working)return;
     working=true;
@@ -97,12 +129,7 @@ function proofWebsite(cep,choose,lock,refreshPalette){
       $('site-password').value='';
       const data=await request(body,true);
       if(action==='logout'||data.login){
-        status('login');
-        $('site-auth').hidden=false;
-        $('site-search').hidden=true;
-        items=[]; $('site-list').textContent=''; $('site-query').value='';
-        info(data.error||'',!!data.error);
-        if(action==='list') refreshPalette();
+        updateList({...data,login:true});
         return;
       }
       if(data.id){
@@ -110,12 +137,7 @@ function proofWebsite(cep,choose,lock,refreshPalette){
         await choose(data);
         expand(false);
       } else if(data.items){
-        status('online');
-        $('site-auth').hidden=true;
-        $('site-search').hidden=false;
-        items=data.items;
-        render();
-        refreshPalette();
+        updateList(data);
       }else{
         throw Error('网站未返回盒型列表，请重试');
       }
