@@ -15,7 +15,7 @@ async function ready(){
     const res=await fetch(home+'/__proof/website',{method:'POST',headers:{Origin:'null'},
       body:JSON.stringify({action:'ready'}),redirect:'error',signal:AbortSignal.timeout(1200)});
     const info=await res.json();
-    return res.ok && info?.ready===true && !!info.designTest===test;
+    return res.ok && info?.ready===true && !!info.designTest===test && (!test||info.adminLogin===true);
   } catch {return false;}
 }
 if(!await ready()){

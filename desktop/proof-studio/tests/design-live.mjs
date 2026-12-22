@@ -1,4 +1,4 @@
-// Synthetic two-version roundtrip. Only loopback or the explicitly provisioned test site.
+// Synthetic two-version roundtrip. Local fixtures only; never read website credentials.
 import {mkdtemp,readFile,writeFile,rm,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -9,9 +9,14 @@ import {modelLibrary} from '../scripts/proof-models.mjs';
 import {website} from '../scripts/proof-website.mjs';
 import {PNG} from 'pngjs';
 import assert from 'node:assert/strict';
-const dest=process.argv[2], remote=process.argv[3];
-const url=remote?'https://ai.513sjbz.com/design-test/':'http://127.0.0.1:18759/';
-const password=remote?(await readFile(join(remote,'employee.txt'),'utf8')).trim().split(/\r?\n/).pop():'local-fixture';
+const dest=process.argv[2];
+assert.ok(dest && !process.argv[3],'Only a local output directory is accepted');
+const url='http://127.0.0.1:18759/';
+const account={username:'editor',password:'fixture'};
+const login='https://ai.513sjbz.com/api/web-auth/design-login';
+function localLogin(opts){
+  return fetch('http://127.0.0.1:8080/api/web-auth/design-login',opts);
+}
 const root=await mkdtemp(join(tmpdir(),'sj-test-'));
 const server=await createServer({configFile:false,publicDir:false,server:{host:'127.0.0.1',port:0,hmr:false}});
 let browser;
@@ -29,11 +34,12 @@ try{
   await p.goto(base+'/test.html');
   const library=modelLibrary(root);
   const site=website(root,library,async (path,opts)=>{
+    if(path===login)return localLogin(opts);
     if(path.startsWith('https://img.513sjbz.com/product_models/'))return new Response(await readFile('public/models/xiyue-half.glb'));
     assert.ok(path.startsWith('https://ai.513sjbz.com/design-test/'));
     return fetch(path.replace('https://ai.513sjbz.com/design-test/',url),opts);
   },()=>base);
-  const {items}=await site.command({action:'login',username:'proof-admin',password});
+  const {items}=await site.command({action:'login',...account});
   const {id}=await site.command({action:'import',...items[0]});
   const model=await library.get(id);
   const {catalogVersion}=await site.command({action:'prepare',model:id,skuKey:'10',hex:'#C11515'});
@@ -55,8 +61,19 @@ try{
     console.log(order.orderNo,order.versionNo);
     assert.equal(order.versionNo,second?2:1);
   }
-  await p.goto(url);
-  await p.fill('#username','proof-admin');await p.fill('#password',password);await p.click('#login button');
+  await p.route('https://ai.513sjbz.com/**',async route=>{
+    const req=route.request();
+    const target=new URL(req.url());
+    const base=req.url()===login?'http://127.0.0.1:8080/':url;
+    const headers={...req.headers(),origin:url.slice(0,-1)};
+    const path=target.pathname.replace(/^\/(design-test\/)?/,'')+target.search;
+    const res=await route.fetch({url:base+path,headers,maxRedirects:0});
+    const responseHeaders=res.headers();
+    if(responseHeaders['set-cookie'])responseHeaders['set-cookie']=responseHeaders['set-cookie'].replace('Path=/','Path=/; Secure');
+    await route.fulfill({response:res,headers:responseHeaders});
+  });
+  await p.goto('https://ai.513sjbz.com/design-test/');
+  await p.fill('#username',account.username);await p.fill('#password',account.password);await p.click('#login button');
   const row=p.locator('tr').filter({hasText:order.orderNo});
   await row.locator('button').click();
   await p.waitForSelector('#stage img');

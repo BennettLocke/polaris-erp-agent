@@ -357,7 +357,10 @@ class AuthService(BusinessService):
             },
         }
 
-    def login_web_user(self, *, username: str, password: str) -> dict:
+    def is_web_admin(self, user: dict | None) -> bool:
+        return bool(user and (self.is_admin(user) or role_code(user.get("role")) == "admin"))
+
+    def login_web_user(self, *, username: str, password: str, admin_only: bool = False) -> dict:
         username = str(username or "").strip()
         password = str(password or "")
         if not username or not password:
@@ -367,6 +370,8 @@ class AuthService(BusinessService):
             return {"code": 401, "msg": "账号或密码不正确", "_http_status": 401}
         if str(user.get("approval_status") or "") != "approved" or int(user.get("is_active") or 0) != 1:
             return {"code": 403, "msg": "账号还在审批中，请联系管理员通过后再登录", "_http_status": 403}
+        if admin_only and not self.is_web_admin(user):
+            return {"code": 403, "msg": "仅限北极星网站管理员登录", "_http_status": 403}
         if not self.web_user_can_access_admin(user):
             return {"code": 403, "msg": "当前账号没有后台访问权限", "_http_status": 403}
         self.db.execute(

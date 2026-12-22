@@ -24,8 +24,8 @@ if(test){
     const path=join(source,name);
     const data=readFileSync(path,'utf8').replaceAll('com.sjbz.proof',bundle).replaceAll('5188','5298')
       .replaceAll('/SJBZ-Proof','/Adobe/SJBZ-Proof-Test').replaceAll('SJBZProof','SJBZTestProof')
-      .replaceAll('肆计包装','肆计包装设计').replaceAll('2.3.0','2.3.1')
-      .replaceAll('北极星','测试站').replace('礼盒打样 <small>','肆计包装设计 <small>');
+      .replaceAll('肆计包装','肆计包装设计').replaceAll('2.3.0','2.3.2')
+      .replaceAll('北极星账号','北极星管理员账号').replace('礼盒打样 <small>','肆计包装设计 <small>');
     writeFileSync(path,data);
   }
 }

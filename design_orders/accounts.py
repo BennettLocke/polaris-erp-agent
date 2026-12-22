@@ -31,10 +31,10 @@ if __name__=="__main__":
     if args.install:
         provision(args.install,sys.stdin.buffer.read().decode("utf8").strip())
     elif args.local:
-        provision(args.local,"proof-admin:测试设计师:"+fingerprint("local-fixture")+":"+fingerprint("local-token"))
+        provision(args.local,"proof-admin:测试设计师:"+"0"*64+":"+fingerprint("local-token"))
     elif args.new:
-        password, token = secrets.token_urlsafe(24), secrets.token_urlsafe(32)
+        token = secrets.token_urlsafe(32)
         args.new.mkdir(parents=True,exist_ok=False)
-        (args.new/"employee.txt").write_text("https://ai.513sjbz.com/design-test/\nproof-admin\n"+password+"\n",encoding="utf8")
         (args.new/"mini-token.txt").write_text(token+"\n",encoding="utf8")
-        (args.new/"account.hash").write_text("proof-admin:测试设计师:"+fingerprint(password)+":"+fingerprint(token)+"\n",encoding="utf8")
+        # Preserve the legacy four-column file layout; the password field is unused.
+        (args.new/"account.hash").write_text("proof-admin:测试设计师:"+"0"*64+":"+fingerprint(token)+"\n",encoding="utf8")

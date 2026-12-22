@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {normalizePalette} from './proof-palette.mjs';
 import {modelId} from './proof-models.mjs';
 import {protectSession} from './proof-session.mjs';
+import {adminLogin} from '../design/admin-login.js';
 
 const asset=/^https:\/\/img\.513sjbz\.com\/product_models\/[\w/-]+\.glb$/i;
 const clean=s=>String(s).replace(/[\x00-\x1f|/\\]/g,' ').trim().slice(0,58);
@@ -23,7 +24,7 @@ async function replace(path,data){
 
 export function website(root,library,request=fetch,studioBase=null){
   const api=studioBase?'https://ai.513sjbz.com/design-test/api/':'https://ai.513sjbz.com/api/';
-  const sessionPath=join(root,'website-session.bin');
+  const sessionPath=join(root,studioBase?'website-admin-session.bin':'website-session.bin');
   const persist=process.platform==='win32' && request===fetch;
   let session='',expires=0,cache,until=0,pending,etag='',epoch=0,restored;
   async function clear(){
@@ -53,6 +54,7 @@ export function website(root,library,request=fetch,studioBase=null){
     if(generation!==epoch)throw Error('登录状态已变更');
     if(r.status===401 || r.status===403){
       if(session===cookie) await clear();
+      if(studioBase)throw Error(r.status===403?'仅限北极星网站管理员登录':'请重新登录北极星');
       throw Error(r.status===403?'本账号无后台权限':path.endsWith('/login')?'账号或密码不正确':'请重新登录北极星');
     }
     if(listing && r.status===304 && cache)return cache;
@@ -60,7 +62,8 @@ export function website(root,library,request=fetch,studioBase=null){
     if(generation!==epoch)throw Error('登录状态已变更');
     if(!r.ok || result?.code!==0) throw Error(studioBase&&result?.msg|| (path.endsWith('/login')?'北极星登录失败，请检查账号密码':'网站暂时无法读取'));
     if(listing)etag=r.headers.get('etag')||'';
-    const next=r.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
+    const next=r.headers.getSetCookie().map(v=>v.split(';')[0])
+      .filter(v=>!studioBase||v.startsWith('sj_proof_test=')).join('; ');
     if(next && cookie===session) session=next;
     return result.data;
   }
@@ -160,7 +163,10 @@ export function website(root,library,request=fetch,studioBase=null){
     if(action==='login'){
       await clear();
       if(!username || !password) throw Error('请输入账号和密码');
-      await call('web-auth/login',{username,password});
+      const generation=epoch;
+      const auth=studioBase?await adminLogin(request,username,password):{username,password};
+      if(generation!==epoch)throw Error('登录状态已变更');
+      await call('web-auth/login',auth);
       expires=Date.now()+8*3600000;
     }
     if(!['login','list','sync','import'].includes(action)) throw Error('操作无效');
@@ -202,7 +208,7 @@ export function website(root,library,request=fetch,studioBase=null){
       chunks.push(part);
     }
     const body=JSON.parse(Buffer.concat(chunks).toString());
-    if(body?.action==='ready') return reply(200,{ready:true,...(studioBase?{designTest:true}:{})});
+    if(body?.action==='ready') return reply(200,{ready:true,...(studioBase?{designTest:true,adminLogin:true}:{})});
     if(body?.key!==key) return reply(403,{error:'面板连接已过期，请重试'});
     if(working) return reply(409,{error:'正在读取网站，请稍后再试'});
     working=true;

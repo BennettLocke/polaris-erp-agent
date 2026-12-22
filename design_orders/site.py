@@ -1,6 +1,8 @@
 """Employee web API and isolated test entry point. No public/share routes."""
 import hmac
+import json
 import time
+from http.client import HTTPConnection, HTTPException
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -80,6 +82,29 @@ def register(app, archive, staff, prefix=""):
         return send_file(archive.files/spec["sha256"], mimetype=spec["mime"], conditional=False, etag=False)
 
 
+def verify_admin(ticket):
+    # Only ERP can validate this ticket. No website session, credentials or DB access here.
+    conn = HTTPConnection("127.0.0.1", 8080, timeout=4)
+    try:
+        conn.request("POST", "/api/web-auth/design-verify", json.dumps({"ticket":ticket}),
+                     headers={"Content-Type":"application/json"})
+        response = conn.getresponse()
+        if response.status in (401, 403):
+            raise Rejected("请重新登录北极星" if response.status == 401 else "仅限北极星网站管理员登录",
+                           "LOGIN_REQUIRED" if response.status == 401 else "FORBIDDEN", response.status)
+        if response.status == 200:
+            result = json.loads(response.read(8192))
+            identity = result["data"]
+            uid, name = identity["id"], identity["designer"]
+            if result["code"] == 0 and type(uid) is int and uid > 0 and isinstance(name,str) and name.strip():
+                return f"web:{uid}", name.strip()
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        pass
+    finally:
+        conn.close()
+    raise Rejected("网站验证暂时不可用，请稍后重试", "AUTH_UNAVAILABLE", 503)
+
+
 def create(root, public, origin):
     root = Path(root).resolve()
     app = Flask(__name__, static_folder=None)
@@ -89,8 +114,8 @@ def create(root, public, origin):
                       PERMANENT_SESSION_LIFETIME=8*3600, MAX_CONTENT_LENGTH=20*1024*1024)
     archive = Archive(root)
     prefix = PREFIX if origin.startswith("https:") else ""
-    accounts = {line.split(":")[0]:line.split(":")[1:] for line in
-                (root/"accounts").read_text(encoding="utf8").splitlines()}
+    mini_tokens = {token:(uid, name) for uid, name, _, token in
+                   (line.split(":") for line in (root/"accounts").read_text(encoding="utf8").splitlines())}
 
     @app.before_request
     def isolate():
@@ -117,26 +142,29 @@ def create(root, public, origin):
         if mini:
             require(request.headers.get("X-SJ-Client") == "miniapp", "仅限测试员工", "FORBIDDEN", 403)
             key = sha(request.headers.get("X-SJ-Token","").encode())
-            uid = next((k for k,(_,_,t) in accounts.items() if hmac.compare_digest(t,key)), None)
-        else:
-            uid = session.get("uid")
-        require(uid in accounts, "请登录设计单测试站", "LOGIN_REQUIRED", 401)
-        name, pwd, _ = accounts[uid]
-        require(mini or session.get("generation") == pwd[:12], "登录已失效", "LOGIN_REQUIRED", 401)
-        require(uid=="proof-admin","仅限测试管理员","FORBIDDEN",403)
-        return uid,name
+            actor = next((v for t,v in mini_tokens.items() if hmac.compare_digest(t,key)), None)
+            require(actor and actor[0]=="proof-admin", "只读令牌无效", "LOGIN_REQUIRED", 401)
+            return actor
+        ticket = session.get("admin_ticket")
+        require(ticket, "请用北极星网站管理员账号登录", "LOGIN_REQUIRED", 401)
+        try:
+            return verify_admin(ticket)
+        except Rejected as exc:
+            if exc.status in (401,403):
+                session.clear()
+            raise
 
     @app.post("/api/web-auth/login")
     def login():
-        body = request.get_json(silent=True)
-        require(isinstance(body,dict) and isinstance(body.get("username"),str) and isinstance(body.get("password"),str))
-        uid = body["username"]
-        digest = sha(body["password"].encode())
-        require(uid in accounts and hmac.compare_digest(accounts[uid][1], digest), "请使用独立测试账号", "LOGIN_REQUIRED", 401)
         session.clear()
+        body = request.get_json(silent=True) if 0 < (request.content_length or 0) <= 4096 else None
+        ticket = body.get("ticket") if isinstance(body,dict) else None
+        require(isinstance(ticket,str) and 0 < len(ticket) <= 1024 and ticket.isascii(),
+                "请用新版插件或刷新网页，使用北极星网站管理员账号登录", "LOGIN_REQUIRED", 401)
+        _, name = verify_admin(ticket)
         session.permanent = True
-        session.update(uid=uid,generation=digest[:12])
-        return jsonify(code=0,data=dict(designer=accounts[uid][0]))
+        session["admin_ticket"] = ticket
+        return jsonify(code=0,data=dict(designer=name))
 
     @app.post("/api/web-auth/logout")
     def logout():

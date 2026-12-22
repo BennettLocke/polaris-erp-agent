@@ -1,4 +1,5 @@
 import {createIcons,PackageOpen,LogOut,ChevronLeft,ChevronRight,Search,Box,X,RotateCcw,RefreshCw} from 'lucide';
+import {adminLogin} from './admin-login.js';
 createIcons({icons:{PackageOpen,LogOut,ChevronLeft,ChevronRight,Search,Box,X,RotateCcw,RefreshCw}});
 const $=q=>document.querySelector(q), dialog=$('dialog');
 const date=d=>new Date(d).toLocaleString('zh-CN',{hour12:false});
@@ -22,7 +23,7 @@ function login(show){
 }
 async function api(path,body={}){
   const r=await fetch('./api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error'});
-  if(r.status===401)login(true);
+  if(r.status===401||r.status===403)login(true);
   const j=await r.json();
   if(j.code!==0)throw Error(j.msg||'加载失败');
   return j.data;
@@ -162,7 +163,8 @@ $('#close').onclick=()=>dialog.close();
 for(const b of document.querySelectorAll('[data-side]'))b.onclick=guard(()=>side(b.dataset.side));
 $('#login').onsubmit=guard(async e=>{
   e.preventDefault();const password=$('#password').value;$('#password').value='';
-  await api('web-auth/login',{username:$('#username').value,password});await list();
+  const auth=await adminLogin(fetch,$('#username').value,password);
+  await api('web-auth/login',auth);await list();
 });
 $('#filter').onsubmit=guard(e=>{e.preventDefault();page=1;return list();});
 $('#status').onchange=$('#designer').onchange=()=>$('#filter').requestSubmit();

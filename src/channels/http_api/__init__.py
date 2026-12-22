@@ -17,6 +17,7 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import quote, urlparse, urljoin
 from flask import Flask, Request, request, jsonify, Response, send_from_directory, session, redirect
+from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 from src.services.bag_import_limits import (
@@ -558,6 +559,8 @@ def _admin_auth_guard():
     public_paths = {
         "/screen",
         "/api/web-auth/login",
+        "/api/web-auth/design-login",
+        "/api/web-auth/design-verify",
         "/api/web-auth/register",
         "/api/web-auth/me",
         "/api/web-auth/logout",
@@ -2479,6 +2482,52 @@ def web_auth_login():
     except Exception as e:
         logger.error(f"后台登录异常: {e}")
         return jsonify({"code": 500, "msg": f"登录异常: {e}"}), 500
+
+
+@app.post("/api/web-auth/design-login")
+@app.post("/api/web-auth/design-verify")
+def design_admin_auth():
+    """Issue a scoped design ticket, never an ERP session or a miniapp token."""
+    def reply(status, msg="", **data):
+        response = jsonify(code=0 if status == 200 else status, msg=msg, data=data)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response, status
+
+    body = request.get_json(silent=True) if 0 < (request.content_length or 0) <= 8192 else None
+    if not isinstance(body, dict):
+        return reply(400, "登录请求无效")
+    login = request.path.endswith("/design-login")
+    signer = URLSafeTimedSerializer(app.secret_key, salt="sj-design-admin-v1")
+    try:
+        auth = get_auth_service()
+        if login:
+            if not all(isinstance(body.get(k), str) for k in ("username", "password")):
+                return reply(400, "请输入网站账号和密码")
+            result = auth.login_web_user(username=body["username"], password=body["password"], admin_only=True)
+            if result["code"] != 0:
+                return reply(result["_http_status"], result["msg"])
+            uid = result["data"]["session_user_id"]
+        else:
+            ticket = body.get("ticket")
+            if not isinstance(ticket, str) or not 0 < len(ticket) <= 1024 or not ticket.isascii():
+                return reply(401, "请重新登录北极星")
+            uid, stamp = signer.loads(ticket, max_age=8 * 3600)
+        user = auth.current_web_user(uid)
+        if not auth.is_web_admin(user):
+            return reply(403, "仅限北极星网站管理员登录")
+        # Invalidate issued tickets on password reset without disclosing the password hash.
+        key = app.secret_key.encode() if isinstance(app.secret_key, str) else app.secret_key
+        current = hmac.digest(key, ("design-password:" + user["password_hash"]).encode(), "sha256").hex()
+        if login:
+            return reply(200, ticket=signer.dumps([uid, current]))
+        if not hmac.compare_digest(stamp, current):
+            return reply(401, "请重新登录北极星")
+        return reply(200, id=uid, designer=user.get("display_name") or user["username"])
+    except BadData:
+        return reply(401, "请重新登录北极星")
+    except Exception:
+        logger.error("设计单管理员验证服务异常")
+        return reply(503, "网站验证暂时不可用")
 
 
 @app.route("/api/web-auth/logout", methods=["POST", "GET"])

@@ -176,7 +176,7 @@ def test_three_box_bag_snapshots_and_legacy(tmp_path):
     assert a.detail(first)["manifest"]==snap
 
 
-def test_employee_only(tmp_path):
+def test_employee_only(tmp_path, monkeypatch):
     a,b,png=setup(tmp_path)
     provision(tmp_path,"proof-admin:测试设计师:"+sha(b"test")+":"+sha(b"employee"))
     app=create(tmp_path,tmp_path,"http://localhost")
@@ -184,7 +184,15 @@ def test_employee_only(tmp_path):
     assert client.post("/api/design/list",json={}).status_code==401
     assert client.post("/api/web-auth/login",json=dict(username="proof-admin",password="test"),
                        headers={"Origin":"https://evil.invalid"}).status_code==403
-    assert client.post("/api/web-auth/login",json=dict(username="proof-admin",password="test")).status_code==200
+    assert client.post("/api/web-auth/login",json=dict(username="proof-admin",password="test")).status_code==401
+    with client.session_transaction() as old:
+        old.update(uid="proof-admin", generation=sha(b"test")[:12])
+    assert client.post("/api/design/list",json={}).status_code==401
+    def verify(ticket):
+        assert ticket=="fixture"
+        return "web:42","网站管理员"
+    monkeypatch.setattr("design_orders.site.verify_admin", verify)
+    assert client.post("/api/web-auth/login",json=dict(ticket="fixture")).status_code==200
     url = "/api/product/models/proof-library"
     headers = {"If-None-Match": client.get(url).headers["ETag"]}
     assert client.get(url,headers=headers).status_code == 304
@@ -196,6 +204,7 @@ def test_employee_only(tmp_path):
     x=client.post(base+"start",json=b).json["data"]
     assert client.post(base+"upload/"+x["batchId"]+"/frontMask",data=png,content_type="image/png").status_code==200
     receipt=client.post(base+"commit",json=x).json["data"]
+    assert client.post("/api/design/list",json={}).json["data"]["items"][0]["designer"]=="网站管理员"
     url=client.post("/api/design/detail",json=receipt).json["data"]["manifest"]["resources"]["frontArt"]["url"]
     assert client.get(url).data==png
     assert client.get(url+"0").status_code==410

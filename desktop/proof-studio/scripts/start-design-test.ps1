@@ -3,7 +3,7 @@ $studio = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 function Ready {
   try {
     $data = Invoke-RestMethod 'http://127.0.0.1:5298/__proof/website' -Method Post -Headers @{Origin='null'} -Body '{"action":"ready"}' -TimeoutSec 2
-    return $data.designTest -eq $true
+    return $data.designTest -eq $true -and $data.adminLogin -eq $true
   } catch { return $false }
 }
 if (!(Ready)) {

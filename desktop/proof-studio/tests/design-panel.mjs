@@ -9,16 +9,16 @@ const site='http://127.0.0.1:5298/__proof/website';
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||'C:/Program Files/Google/Chrome/Application/chrome.exe'});
 try {
   const ready=await fetch(site,{method:'POST',headers:{Origin:'null'},body:JSON.stringify({action:'ready'})});
-  assert.equal((await ready.json()).designTest,true);
+  assert.equal((await ready.json()).adminLogin,true);
   const key=await readFile(join(root,'website-key.txt'),'utf8');
-  const [,,password]=(await readFile(join(process.argv[2],'employee.txt'),'utf8')).trim().split(/\r?\n/);
   async function send(params){
     const r=await fetch(site,{method:'POST',headers:{Origin:'null'},body:JSON.stringify({...params,key})});
     const data=await r.json();
     assert.ok(r.ok,data.error);
     return data;
   }
-  const {items}=await send({action:'login',username:'proof-admin',password});
+  const {items}=await send({action:'list'});
+  assert.ok(items?.length,'请先在肆计包装设计中使用网站管理员账号登录');
   const {id}=await send({...items[0],action:'import'});
   const file=await readFile(join(root,'models',id+'.txt'),'utf8');
   const p=await browser.newPage({viewport:{width:318,height:730}});
@@ -52,5 +52,4 @@ try {
   await p.click('#commit');await p.waitForFunction(()=>document.querySelector('#status').textContent.includes('SYNTHETIC'));
   assert.deepEqual(errors,[]);
   console.log('Installed panel: site login, real GLB import, SKU, host stub, publish form OK');
-  await send({action:'logout'});
 }finally{await browser.close();}

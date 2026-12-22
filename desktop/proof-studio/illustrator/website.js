@@ -51,6 +51,8 @@ function proofWebsite(cep,choose,lock,refreshPalette,catalogChanged){
     }
     if(ready?.ready!==true || !!ready.designTest!==(new URL(url).port==='5298'))
       throw Error('预览服务与当前面板不匹配，未连接');
+    if(ready.designTest && ready.adminLogin!==true)
+      throw Error('请重启本地预览服务，再使用网站管理员账号登录');
     $('show-publish').hidden=!ready.designTest;
     return ready;
   }

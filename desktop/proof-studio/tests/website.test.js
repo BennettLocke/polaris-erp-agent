@@ -51,8 +51,23 @@ async function setup(t,isolated=false){
       downloads++;
       return new Response(glb);
     }
-    if(url.endsWith('/login')) return Response.json({code:0},{headers:{'Set-Cookie':'session=stub; HttpOnly'}});
-    assert.equal(options.headers.Cookie,'session=stub');
+    if(isolated && url==='https://ai.513sjbz.com/api/web-auth/design-login'){
+      assert.equal(options.credentials,'omit');
+      assert.equal(options.redirect,'error');
+      assert.equal(options.headers.Cookie,undefined);
+      assert.deepEqual(JSON.parse(options.body),{username:'test',password:'fixture'});
+      return Response.json({code:0,data:{ticket:'scoped'}},{headers:{'Set-Cookie':'session=erp'}});
+    }
+    const cookie=isolated?'sj_proof_test=stub':'session=stub';
+    if(url.endsWith('/login')){
+      if(isolated){
+        assert.equal(url,'https://ai.513sjbz.com/design-test/api/web-auth/login');
+        assert.deepEqual(JSON.parse(options.body),{ticket:'scoped'});
+        assert.equal(options.headers.Cookie,undefined);
+      }
+      return Response.json({code:0},{headers:{'Set-Cookie':cookie+'; HttpOnly'}});
+    }
+    assert.equal(options.headers.Cookie,cookie);
     if(isolated && url==='https://ai.513sjbz.com/design-test/api/product/models/proof-library/'+item.sha256){
       assert.equal(options.redirect,'error');
       downloads++;
@@ -64,6 +79,18 @@ async function setup(t,isolated=false){
   const use=(selected=item)=>site.command({action:'import',...selected});
   return {item,site,library,listing,downloads:()=>downloads,login,use};
 }
+test('Admin denial or missing ticket never falls back to a test password',async()=>{
+  for(const status of [403,200,503]){
+    const calls=[];
+    const site=website('',null,async url=>{
+      calls.push(url);
+      return Response.json({code:status===200?0:status},{status});
+    },()=>true);
+    await assert.rejects(site.command({action:'login',username:'staff',password:'fixture'}),/管理员|验证/);
+    assert.deepEqual(calls,['https://ai.513sjbz.com/api/web-auth/design-login']);
+    assert.deepEqual(await site.command({action:'sync'}),{login:true});
+  }
+});
 test('Isolated plugin fetches verified test GLBs only from the authenticated catalog',async t=>{
   const {login,use,downloads,item,site,library}=await setup(t,true);
   item.codes.push('SJ1046');
