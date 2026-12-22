@@ -1,0 +1,168 @@
+"""Desktop-only credentials. They are never website or miniapp sessions."""
+import hashlib
+import hmac
+import re
+import secrets
+import time
+import uuid
+from collections import OrderedDict
+from threading import Lock
+
+from flask import Blueprint, jsonify, request
+
+from src.services.business import get_auth_service
+
+studio = Blueprint("studio", __name__, url_prefix="/api/studio")
+ACCESS_LIFE = 15 * 60
+REMEMBER_LIFE = 30 * 86400
+VERSION = "0.1.0"
+_attempts = OrderedDict()
+_lock = Lock()
+
+
+def admit_login(account):
+    # Keep failed-login throttling bounded, including behind a shared reverse proxy.
+    key = digest(account.strip().casefold())
+    now = time.monotonic()
+    with _lock:
+        first, count = _attempts.pop(key, (now, 0))
+        if now - first >= 60:
+            first, count = now, 0
+        _attempts[key] = (first, count + 1)
+        if len(_attempts) > 4096:
+            _attempts.popitem(last=False)
+        return count < 10
+
+
+def digest(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def reply(status=200, msg="", **data):
+    response = jsonify(code=0 if status == 200 else status, msg=msg, data=data)
+    response.headers["Cache-Control"] = "no-store"
+    return response, status
+
+
+def operator(user):
+    return dict(id=int(user["id"]), name=user.get("display_name") or user["username"],
+                role=user.get("role") or "staff")
+
+
+def activity(cursor, record, user, action, filename=""):
+    cursor.execute(
+        """INSERT INTO studio_activity
+        (id,session_id,user_id,operator_name,device_id,action,filename,version,created_at)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (uuid.uuid4().hex, record["id"], user["id"], operator(user)["name"][:128],
+         record["device_id"], action, filename, request.headers.get("X-Studio-Version", "")[:32], int(time.time())),
+    )
+
+
+def issue(auth, user, device, computer, remember, old=None):
+    now = int(time.time())
+    access = secrets.token_urlsafe(32)
+    refresh = secrets.token_urlsafe(48)
+    record = old or {"id": uuid.uuid4().hex, "device_id": device}
+    expiry = now + (REMEMBER_LIFE if remember else 86400)
+    with auth.db.transaction() as cursor:
+        if old:
+            cursor.execute("""UPDATE studio_session SET access_digest=%s, refresh_digest=%s,
+                           last_seen=%s, expires_at=%s
+                           WHERE id=%s AND refresh_digest=%s AND revoked IS NULL AND expires_at>%s""",
+                           (digest(access), digest(refresh), now, expiry, old["id"], old["refresh_digest"], now))
+            if cursor.rowcount != 1:
+                return reply(401, "登录状态已变更，请重新登录")
+        else:
+            cursor.execute("""UPDATE studio_session SET revoked=%s
+                              WHERE user_id=%s AND device_id=%s AND revoked IS NULL""", (now, user["id"], device))
+            cursor.execute("""INSERT INTO studio_session
+              (id,user_id,device_id,device_name,access_digest,refresh_digest,credential_stamp,last_seen,expires_at)
+              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                           (record["id"], user["id"], device, computer, digest(access), digest(refresh),
+                            digest(user["password_hash"]), now, expiry))
+            activity(cursor, record, user, "login")
+    return reply(user=operator(user), access=access, refresh=refresh, expires_in=ACCESS_LIFE,
+                 expires_at=expiry, session=record["id"])
+
+
+@studio.post("/auth/login")
+@studio.post("/auth/refresh")
+@studio.post("/auth/me")
+@studio.post("/auth/logout")
+@studio.post("/devices")
+@studio.post("/devices/revoke")
+@studio.post("/activity")
+@studio.post("/version")
+def desktop():
+    body = request.get_json(silent=True) if 0 < (request.content_length or 0) <= 8192 else None
+    if not isinstance(body, dict):
+        return reply(400, "请求格式错误")
+    device = request.headers.get("X-Studio-Device", "")
+    if not re.fullmatch("[0-9a-f]{32}", device):
+        return reply(400, "设备标识无效")
+    route = request.path.removeprefix("/api/studio/")
+    auth = get_auth_service()
+    if route == "auth/login":
+        if not all(isinstance(body.get(k), str) and body[k] for k in ("username","password","device_name")):
+            return reply(400, "请输入账号、密码和设备名称")
+        if not admit_login(body["username"]):
+            return reply(429, "登录尝试过于频繁，请稍后重试")
+        result = auth.login_web_user(username=body["username"], password=body["password"])
+        if result["code"]:
+            return reply(result["_http_status"], result["msg"])
+        user = auth.current_web_user(result["data"]["session_user_id"])
+        if not user or not auth.web_user_can_access_admin(user):
+            return reply(403, "没有工作台权限")
+        with _lock:
+            _attempts.pop(digest(body["username"].strip().casefold()), None)
+        return issue(auth, user, device, body["device_name"][:80], body.get("remember") is True)
+
+    renewal = route == "auth/refresh"
+    authz = request.headers.get("Authorization", "")
+    if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{42,70}", authz):
+        return reply(401, "请登录工作台")
+    column = "refresh_digest" if renewal else "access_digest"
+    now = int(time.time())
+    rows = auth.db.query(f"""SELECT * FROM studio_session WHERE {column}=%s AND device_id=%s
+                             AND revoked IS NULL AND expires_at>%s""", (digest(authz[7:]), device, now))
+    if not rows:
+        return reply(401, "请重新登录工作台")
+    session = rows[0]
+    user = auth.current_web_user(session["user_id"])
+    if (not user or not auth.web_user_can_access_admin(user) or
+            not hmac.compare_digest(session["credential_stamp"], digest(user["password_hash"]))):
+        auth.db.execute("UPDATE studio_session SET revoked=%s WHERE id=%s", (now, session["id"]))
+        return reply(403, "账号状态或密码已变更，请重新登录")
+    if renewal:
+        return issue(auth, user, device, session["device_name"],
+                     session["expires_at"] - session["last_seen"] == REMEMBER_LIFE, session)
+    if session["last_seen"] + ACCESS_LIFE <= now:
+        return reply(401, "请续期登录")
+    if route == "auth/me":
+        return reply(user=operator(user))
+    if route == "version":
+        return reply(version=VERSION, channel="internal", editor="0.27.0")
+    if route == "devices":
+        devices = auth.db.query("""SELECT id,device_name,last_seen FROM studio_session
+                                  WHERE user_id=%s AND revoked IS NULL AND expires_at>%s
+                                  ORDER BY last_seen DESC""", (user["id"], now))
+        return reply(devices=devices)
+    if route in ("devices/revoke", "auth/logout"):
+        target = session["id"] if route == "auth/logout" else body.get("session")
+        if not isinstance(target, str) or not re.fullmatch("[0-9a-f]{32}", target):
+            return reply(400, "请选择设备")
+        with auth.db.transaction() as cursor:
+            cursor.execute("UPDATE studio_session SET revoked=%s WHERE id=%s AND user_id=%s AND revoked IS NULL",
+                           (now, target, user["id"]))
+            if cursor.rowcount:
+                activity(cursor, session, user, "logout" if target == session["id"] else "revoke")
+        return reply()
+    if route == "activity":
+        filename = body.get("filename", "")
+        if body.get("action") not in ("open", "save") or not isinstance(filename,str) or not re.fullmatch(r"[^/\\\x00-\x1f]{1,255}",filename):
+            return reply(400, "操作或文件名无效")
+        with auth.db.transaction() as cursor:
+            activity(cursor, session, user, body["action"], filename)
+        return reply()
+    return reply(404)

@@ -48,6 +48,7 @@ from src.services.business import (
 from src.services.device_voice import build_device_voice_command_response
 from src.services.device_hotwords import build_device_asr_hotwords_response
 from src.utils import get_logger
+from .studio import studio as studio_api
 
 logger = get_logger("sjagent.http_api")
 
@@ -549,8 +550,14 @@ def _miniapp_auth_guard():
     return None
 
 
+app.register_blueprint(studio_api)
+
+
 @app.before_request
 def _admin_auth_guard():
+    if request.endpoint == "studio.desktop":
+        # This blueprint validates device-bound studio credentials, never an ERP cookie.
+        return None
     if request.method == "OPTIONS":
         return None
     path = request.path or ""
