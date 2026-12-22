@@ -24,7 +24,9 @@ class Store:
         ddl = re.sub(r" ENGINE=[^;]+;", ";", ddl)
         self.conn.executescript(ddl + """
           CREATE TABLE party(id INTEGER, name TEXT);
-          CREATE TABLE product_sku(id INTEGER, spu_id INTEGER, primary_category_id INTEGER);
+          CREATE TABLE product_sku(id INTEGER, spu_id INTEGER, primary_category_id INTEGER, main_image_url TEXT);
+          CREATE TABLE product_media(id INTEGER, spu_id INTEGER, sku_id INTEGER, media_type TEXT,
+                                     is_active INTEGER, sort_order INTEGER, url TEXT);
           CREATE TABLE product_spu(id INTEGER, default_category_id INTEGER);
           CREATE TABLE product_category(id INTEGER, name TEXT);
           CREATE TABLE auth_identity(user_id INTEGER, is_enabled INTEGER, external_user_id TEXT);
@@ -72,13 +74,14 @@ def login(post, **extra):
 def test_products(client, monkeypatch):
     from src.services.business import model_proof
     db, post = client
-    db.execute("INSERT INTO product_sku VALUES(10,3,5)")
+    db.execute("INSERT INTO product_sku VALUES(10,3,5,'https://img.513sjbz.com/box.jpg')")
     db.execute("INSERT INTO product_spu VALUES(3,NULL)")
     db.execute("INSERT INTO product_category VALUES(5,'半斤礼盒')")
     entry = dict(title="喜悦", skus=[{"id": 10}], layout={"version": 3})
     calls = []
 
-    def catalog(store):
+    def catalog(store, *, workspace=False):
+        assert workspace
         calls.append(store)
         return dict(items=[entry, dict(entry, layout={"version": 4})], profile={}, renderRevision=7)
 
@@ -89,7 +92,7 @@ def test_products(client, monkeypatch):
     assert post("products", key, device="b"*32).status_code == 401
     assert post("products", session["refresh"]).status_code == 401
     assert post("products", key).json["data"] == dict(
-        items=[dict(entry, category="半斤礼盒")], profile={}, renderRevision=7)
+        items=[dict(entry, category="半斤礼盒", thumbnail="https://img.513sjbz.com/box.jpg?x-oss-process=image/resize,m_lfit,w_112,h_112/format,jpg")], profile={}, renderRevision=7)
     assert post("auth/logout", key).status_code == 200
     assert post("products", key).status_code == 401
     assert calls == [db]

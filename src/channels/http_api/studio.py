@@ -143,19 +143,26 @@ def desktop():
     if route == "auth/me":
         return reply(user=operator(user))
     if route == "products":
-        # Same published design templates as proof-library, never the admin session.
         from src.services.business import model_proof
-        data = model_proof.catalog(auth.db)
+        data = model_proof.catalog(auth.db, workspace=True)
         items = [item for item in data["items"] if item.get("layout", {}).get("version", 1) <= 3]
         ids = tuple(item["skus"][0]["id"] for item in items)
         if ids:
-            categories = {row["id"]: row["category"] for row in auth.db.query("""
-                SELECT s.id, pc.name AS category FROM product_sku s
+            details = {row["id"]: row for row in auth.db.query("""
+                SELECT s.id, pc.name AS category, COALESCE(
+                    (SELECT pm.url FROM product_media pm WHERE pm.spu_id=sp.id
+                       AND pm.sku_id IS NULL AND pm.media_type='main_image' AND pm.is_active=1
+                       ORDER BY pm.sort_order, pm.id DESC LIMIT 1), s.main_image_url) AS image
+                FROM product_sku s
                 JOIN product_spu sp ON sp.id=s.spu_id
                 LEFT JOIN product_category pc ON pc.id=COALESCE(sp.default_category_id, s.primary_category_id)
                 WHERE s.id IN (""" + ",".join(["%s"] * len(ids)) + ")", ids)}
             for item in items:
-                item["category"] = categories.get(item["skus"][0]["id"]) or "未分类"
+                detail = details.get(item["skus"][0]["id"], {})
+                item["category"] = detail.get("category") or "未分类"
+                image = (detail.get("image") or "").split("?", 1)[0]
+                if image.startswith("https://img.513sjbz.com/"):
+                    item["thumbnail"] = image + "?x-oss-process=image/resize,m_lfit,w_112,h_112/format,jpg"
         return reply(items=items, profile=data["profile"], renderRevision=data["renderRevision"])
     if route == "version":
         return reply(version=VERSION, channel="internal", editor="0.27.0")

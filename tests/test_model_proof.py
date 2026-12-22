@@ -107,6 +107,17 @@ class TestModelProof(unittest.TestCase):
                 response = self.client.get(url+"?layout="+str(version))
                 self.assertEqual(response.get_json()["data"]["items"], items[:version])
 
+    def test_workspace_includes_bound_unpublished_box_only_for_staff_editor(self):
+        db = MagicMock()
+        row = dict(id=17, spu_id=31, sha256="a"*64, title="盒型", url="test.glb",
+                   byte_size=123, materials_json="[]", model_config=None)
+        db.query.side_effect = [[row], [row], [dict(id=9, spu_id=31, sku_no="SJ1", color="红")]]
+        with patch.object(proof.model_render, "read", return_value=dict(current={}, revision=1)):
+            self.assertEqual(proof.catalog(db)["items"], [])
+            item, = proof.catalog(db, workspace=True)["items"]
+            self.assertEqual(item["assetId"], 17)
+            self.assertFalse(item["enabled"])
+
     def test_catalog_refresh_checks_access_and_tracks_palette(self):
         url = "/api/product/models/proof-library?layout=3"
         data = {"items": [{"assetId": 2, "config": {"sku_colors": {"7": "#112233"}}}]}

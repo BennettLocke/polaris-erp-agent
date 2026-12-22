@@ -312,11 +312,15 @@ def workbench(db, asset_id, body=None, actor=None):
         return dict(proof=current, config=palette(row), skuKeys=keys)
 
 
-def catalog(db):
-    rows = db.query(SELECT + ",ss.setting_value" + SOURCE +
-                    " JOIN system_setting ss ON ss.setting_key=CONCAT(%s,a.id)" +
+def catalog(db, *, workspace=False):
+    # The staff editor works from current product bindings, including models
+    # awaiting calibration. Illustrator's published library remains opt-in.
+    join = " LEFT JOIN" if workspace else " JOIN"
+    rows = db.query(SELECT + ",ss.setting_value" + SOURCE + join +
+                    " system_setting ss ON ss.setting_key=CONCAT(%s,a.id)" +
                     ACTIVE + "AND sp.status='active' ORDER BY sp.title,a.id", (PREFIX,))
-    enabled = [(row, template) for row in rows if (template := state(row))["enabled"]]
+    templates = ((row, state(row)) for row in rows)
+    enabled = [(row, template) for row, template in templates if workspace or template["enabled"]]
     groups = defaultdict(list)
     if enabled:
         ids = tuple(row["spu_id"] for row, _ in enabled)
