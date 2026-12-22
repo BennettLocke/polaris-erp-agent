@@ -21,7 +21,8 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
-import { ApiError, api } from "@/api";
+import { ApiError, api, request } from "@/api";
+import { lightingId } from "./product-model-sample-id";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -1263,12 +1264,14 @@ function SquareImageCropDialog({
 }
 
 function ProductEditorDialog({
+  lighting,
   product,
   availableCategories,
   onClose,
   onSaved
 }: {
   product: ProductItem | null;
+  lighting?:string;
   availableCategories: ProductCategory[];
   onClose: () => void;
   onSaved: (context?: ProductSaveContext) => void | Promise<void>;
@@ -1904,8 +1907,9 @@ function ProductEditorDialog({
                 <ProductModelEditor
                   model={model} proof={proof} staged={modelChanged} title={title}
                   spuId={Number(product?.spu_id)||undefined}
+                  lightingId={lighting}
                   onPersisted={saved=>{
-                    if(saved){setModelConfig(saved);setModelConfigChanged(false);}
+                    if(saved){setModelConfig(saved);setModelConfigChanged(false);window.dispatchEvent(new Event("model-calibration-change"));}
                     void queryClient.invalidateQueries({queryKey:queryKeys.products.root,refetchType:"none"});
                   }}
                   onCommit={async(config,data,now)=>{
@@ -2177,6 +2181,7 @@ function ProductCategoryFilter({
 }
 
 type ProductCardProps = {
+  staleCount?:number;
   onLabels?: (id:number) => void;
   product: ProductItem;
   actionBusy: boolean;
@@ -2435,7 +2440,7 @@ function expiredTaobaoTask(task: TaobaoExportTask): TaobaoExportTask {
   };
 }
 
-function ProductCard({ product, actionBusy, onEdit, onPrepareEdit, onToggleShelves, onExportTaobaoDetail, onExportBagImages, onDelete, onLabels }: ProductCardProps) {
+function ProductCard({ product, staleCount, actionBusy, onEdit, onPrepareEdit, onToggleShelves, onExportTaobaoDetail, onExportBagImages, onDelete, onLabels }: ProductCardProps) {
   const image = productImageUrl(product);
   const colors = productColorNames(product);
   const isListed = Number(product.system_goods_is_shelves ?? product.is_listed ?? 0) === 1;
@@ -2446,6 +2451,7 @@ function ProductCard({ product, actionBusy, onEdit, onPrepareEdit, onToggleShelv
     <Card size="sm" className="product-spu-card">
       <div className="product-spu-thumb">
         {image ? <img src={image} alt={productName} loading="lazy" /> : <span>无图</span>}
+        {!!staleCount&&<span className="product-calibration-flag" title="全局灯光已更新">需重新校色 · {staleCount}</span>}
       </div>
       <CardHeader>
         <div className="product-spu-title-copy">
@@ -2863,6 +2869,7 @@ function ProductSummaryStrip({ total, items, loading }: { total: number; items: 
 }
 
 function ProductCardGrid({
+  staleCounts,
   items,
   loading,
   actionProductId,
@@ -2877,6 +2884,7 @@ function ProductCardGrid({
   onDelete
 }: {
   items: ProductItem[];
+  staleCounts:Record<string,number>;
   onLabels?: (id:number) => void;
   loading: boolean;
   actionProductId: number;
@@ -2896,6 +2904,7 @@ function ProductCardGrid({
       {items.map((product) => (
         <ProductCard
           key={product.spu_id || product.id || product.product_id}
+          staleCount={staleCounts[String(product.spu_id)]}
           product={product}
           actionBusy={actionProductId === productActionId(product)}
           onEdit={onEdit}
@@ -2945,6 +2954,38 @@ function ProductPager({
   );
 }
 
+function useCalibrationStatus(items:ProductItem[]){
+  const [status,setStatus]=useState<{lighting?:string;counts:Record<string,number>}>({counts:{}});
+  const ids=items.map(item=>Number(item.spu_id)).filter(id=>id>0).join(",");
+  useEffect(()=>{
+    if(!ids)return;
+    let pending:AbortController;
+    function refresh(){
+      pending?.abort();
+      pending=new AbortController();
+      const {signal}=pending;
+      request<{current:{settings:object};sources?:Record<string,string[][]>}>(
+        "/api/product/models/render-profile?calibration="+ids,{cache:"no-store",signal}
+      ).then(data=>{
+        if(signal.aborted)return;
+        const lighting=lightingId(data.current.settings);
+        const counts=Object.fromEntries(Object.entries(data.sources??{}).map(([id,groups])=>
+          [id,groups.filter(group=>group.some(hash=>hash!==lighting)).length]));
+        setStatus({lighting,counts});
+      }).catch(()=>{if(!signal.aborted)setStatus({counts:{}});});
+    }
+    refresh();
+    window.addEventListener("model-calibration-change",refresh);
+    window.addEventListener("focus",refresh);
+    return ()=>{
+      pending.abort();
+      window.removeEventListener("model-calibration-change",refresh);
+      window.removeEventListener("focus",refresh);
+    };
+  },[ids,items]);
+  return status;
+}
+
 export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
   const [labelSpu,setLabelSpu] = useState<number | null>(null);
   const queryClient = useQueryClient();
@@ -2958,6 +2999,7 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
   const [quality, setQuality] = useState("");
   const [categories, setCategories] = useState<ProductCategory[]>([]);
   const [items, setItems] = useState<ProductItem[]>([]);
+  const calibration=useCalibrationStatus(items);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -3297,6 +3339,7 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
       <ProductNotice message={notice} tone="success" />
       {!!printAccount && labelSpu !== null && <LabelDialog spu={labelSpu} account={printAccount} close={()=>setLabelSpu(null)} />}
       <ProductCardGrid
+        staleCounts={calibration.counts}
         onLabels={printAccount ? setLabelSpu : undefined}
         items={items}
         loading={loading}
@@ -3339,6 +3382,7 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
         onNext={() => void loadProducts(page + 1, keyword, categoryId, productType, listedState, stockMode, quality)}
       />
       <ProductEditorDialog
+        lighting={calibration.lighting}
         product={editingProduct}
         availableCategories={categories}
         onClose={() => setEditingProduct(null)}

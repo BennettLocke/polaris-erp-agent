@@ -90,6 +90,40 @@ def read(db):
         return snapshot(cursor.fetchone())
 
 
+def calibration_sources(db, ids):
+    """Return only lighting signatures for live, sampled SKU colors on this page."""
+    from src.engine.product_model_config import project_config
+    from .model_proof import SOURCE, ACTIVE, decode
+
+    if not re.fullmatch(r"[1-9][0-9]{0,17}(?:,[1-9][0-9]{0,17}){0,199}", ids):
+        raise ValueError("商品编号无效")
+    args = tuple(map(int, ids.split(",")))
+    sql = ("SELECT b.spu_id,b.model_config,GROUP_CONCAT(s.id) AS sku_ids" + SOURCE +
+           " JOIN product_sku s ON s.spu_id=b.spu_id AND s.deleted_at IS NULL" + ACTIVE +
+           " AND b.spu_id IN (" + ",".join(["%s"] * len(args)) + ") GROUP BY b.spu_id,b.model_config")
+    result = {}
+    for row in db.query(sql, args):
+        config = decode(row["model_config"], None)
+        if not isinstance(config, dict) or not config.get("samples"):
+            continue
+        try:
+            valid = project_config(config, row["sku_ids"].split(","), include_samples=True)
+            groups = []
+            for key, pair in valid.get("samples", {}).items():
+                colors = valid.get("material_colors", {}).get(key, {})
+                lights = {r["lighting"] for pose, r in pair.items()
+                          if r.get("state") != "manual" and
+                          (pose == "closed" or (str(r["material"]) in colors and
+                           r["material"] != pair.get("closed", {}).get("material")))}
+                if lights:
+                    groups.append(sorted(lights))
+            if groups:
+                result[str(row["spu_id"])] = groups
+        except (AttributeError, TypeError, ValueError, KeyError):
+            continue
+    return result
+
+
 class Conflict(Exception):
     pass
 

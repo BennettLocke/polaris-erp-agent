@@ -4,13 +4,14 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { ProductModelConfig, ProductModelAsset, ModelSamples, LidPose } from "@/types";
 import type { Profile } from "./global-render-controls";
-import { delta, innerOverride, sampleImage, sampleSelected, signature, type Row, type Sample } from "./product-model-lids";
+import { delta, innerOverride, sampleImage, sampleSelected, type Row, type Sample } from "./product-model-lids";
 import { SampleView } from "./product-model-sample-view";
 import { productModelMaterialIndices } from "./product-model-material-selection";
 import "./product-model-compare.css";
 
 type Values = Record<string,string>;
 export type Comparison = {
+  onLighting?:(id:string)=>void; staleCount?:number;
   onOriginalColors?: (source: {asset:string;colors:Record<number,string>}) => void;
   colors: Row[]; selectedKey?: string; initial: Values; disabled: boolean;
   visible?:boolean; focus?:number; liningFocus?:number; channel:string; initialSamples?:ModelSamples;
@@ -19,11 +20,12 @@ export type Comparison = {
   setMatching: (v:boolean) => void;
 };
 type Props = {
+  published?:string; previewing?:boolean;
   comparison?: Comparison; config?: ProductModelConfig | null; ready:boolean; profile:Profile;
   pose:LidPose; changePose?:(pose:LidPose)=>void; file?:File; children:ReactNode;
 };
 
-export function PhotoCompare({comparison,config,ready,profile,pose,changePose,file,children}:Props) {
+export function PhotoCompare({comparison,config,ready,profile,pose,changePose,file,children,published,previewing}:Props) {
   const [compare,setCompare] = useState(true);
   const [message,setMessage] = useState("");
   const [processing,setProcessing] = useState(false);
@@ -50,7 +52,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
   const rows = comparison?.colors ?? [];
   const current = rows.find(row=>row.key===comparison?.selectedKey);
   const indices = productModelMaterialIndices(config).join(",");
-  const locked = !ready || !indices || processing || !!comparison?.disabled;
+  const locked = !ready || !indices || processing || !!comparison?.disabled || !!previewing;
   const displayed = compare && !!comparison?.detailImages.length;
   const values = config?.sku_colors ?? {};
   const setMatching = comparison?.setMatching;
@@ -73,7 +75,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
   const key=selected.key;
   const pair=config?.samples?.[key];
   const record=pose==="closed"?pair?.closed:innerOverride(pair?.open,pair?.closed?.material??-1,config?.material_colors?.[key]??{});
-  const stale=record && (record.lighting!==signature(JSON.stringify(profile.settings)) ||
+  const stale=record && (record.lighting!==published || previewing ||
     record.value!==(config?.material_colors?.[key]?.[record.material]??values[key])?.toUpperCase());
   function commit(next:Values,maps:Record<string,Values>,samples:ModelSamples) {
     const keys=Object.keys(next);
@@ -88,9 +90,9 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
   function stop() {
     selecting.current=false;abort.current?.abort();epoch.current++; setProcessing(false); tools.setMatching(false); setMessage("已取消");
   }
-  async function run(scope:"current"|"empty"|"all", picked:Sample|string|undefined=scope==="current"?choice:undefined) {
-    if (locked || !config) return;
-    const list = scope==="current" ? [selected] : rows.filter(r=>scope==="all" || !values[r.key]);
+  async function run(scope:"current"|"empty"|"all"|"stale", picked:Sample|string|undefined=scope==="current"?choice:undefined) {
+    if (locked || !config || (scope==="stale" && !published)) return;
+    const list = scope==="current" ? [selected] : rows.filter(r=>scope!=="empty" || !values[r.key]);
     setConfirm(false);
     if (!list.length) {setMessage("所有颜色已设置"); return;}
     const token = ++epoch.current;
@@ -101,7 +103,17 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
     abort.current=controller;
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(150000)]);
     try {
-      const {calibrate,calibratePoint}=await import("./product-model-calibration");
+      const {calibrate,calibratePoint,recalibrateSamples}=await import("./product-model-calibration");
+      if(scope==="stale"){
+        const result=await recalibrateSamples(tools.model,config,rows,tools.detailImages,published!,signal,
+          s=>{if(token===epoch.current)setMessage(s);},file);
+        if(token!==epoch.current)return;
+        signal.throwIfAborted();
+        commit(result.base,result.maps,result.samples);
+        setMessage("已重新校色 "+Object.keys(result.base).length+" 款"+
+          (result.missing.length?" · 请手动取色："+result.missing.join("、"):""));
+        return;
+      }
       if(picked){
         const channel=tools.channel==="base"?undefined:Number(tools.channel);
         if((channel!==undefined || pose==="open") && !values[key]){setMessage("请先设置外盖基础色");return;}
@@ -161,6 +173,9 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
           disabled={locked || !changed} onClick={()=>{commit({[key]:initial},{[key]:tools.initialMaps?.[key]??{}},
             {[key]:tools.initialSamples?.[key]??{}});setMessage("已恢复原色");}}><RotateCcw/></Button>
       </div>
+      {!!tools.staleCount && published && !processing &&
+        <Button type="button" size="sm" variant="outline" disabled={locked}
+          onClick={()=>void run("stale")}><RotateCcw/>按原采样重新校色 · {tools.staleCount}</Button>}
       {processing ? <Button type="button" size="sm" variant="outline" onClick={stop}><Loader2 className="product-model-preview-spin"/>停止</Button> :
       <DropdownMenu><DropdownMenuTrigger asChild>
         <Button type="button" size="sm" disabled={locked}><WandSparkles/>自动取色<ChevronDown/></Button>
@@ -202,7 +217,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
             <span>ΔE00 {delta(record.target,record.seen).toFixed(2)}</span>
           </>}
         </>}
-        <span role="status">{!indices?"请先勾选换色材质":message||(stale?"配色或灯光已变更，需重新校色":"")}</span>
+        <span role="status">{!indices?"请先勾选换色材质":previewing?"灯光预览中，请先发布或取消":message||(published&&stale?"配色或灯光已变更，需重新校色":"")}</span>
         {!choice && !stale && (record?.state==="review" || record?.state==="limit")&&<span className="mc-review">{record.state==="limit"?"当前材质色差较大，待复核":"待复核"}</span>}
       </>}
     </div>

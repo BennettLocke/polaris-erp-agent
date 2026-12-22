@@ -235,6 +235,7 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
             <div className="wb-row">模型闭盒尺寸<b>{scan?scan.dimensions.join(" × ")+" mm":"识别中"}</b></div>
             {visibility}
             <div className="wb-row">已配色<b>{Object.keys(config.sku_colors).length} / {comparison.colors.length}</b></div>
+            {!!comparison.staleCount&&<div className="wb-row mc-review">灯光已更新<b>{comparison.staleCount} 款需重新校色</b></div>}
             <div className="wb-row">设计面<b>{faces.length} 个 · 画板 {sheets} 张</b></div>
             <div className="wb-row">打样<b>{draft.enabled?"已开启":"未开启"}</b></div>
             <Button variant="outline" onClick={()=>go(1)}><Palette/>检查配色</Button>

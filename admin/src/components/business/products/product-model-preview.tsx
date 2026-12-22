@@ -64,7 +64,9 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
   const overrides = config?.material_colors?.[comparison?.selectedKey ?? ""];
   const overridesRef = useRef(overrides);
   overridesRef.current = overrides;
-  const { profile, bar } = useGlobalRender();
+  const { profile, bar, published, previewing } = useGlobalRender();
+  const onLighting=comparison?.onLighting;
+  useEffect(()=>{if(published)onLighting?.(published);},[published,onLighting]);
   const pending = useRef(profile);
   pending.current = profile;
   const materialKey = productModelMaterialIndices(config).join(",");
@@ -398,6 +400,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       <div className="product-model-preview-body" data-compare={compare}>
         {bar(phase === "ready",globalEdit)}
         <PhotoCompare comparison={comparison} config={config} ready={phase === "ready"} profile={profile}
+          previewing={previewing} published={published}
           file={file} pose={animationState && animationState.openness>.5?"open":"closed"}
           changePose={animationState ? pose=>commands.current?.seek(pose==="open"?1:0) : undefined}>
         <div className="product-model-preview-stage" data-state={phase} aria-busy={phase === "loading"}>

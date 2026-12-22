@@ -16,6 +16,24 @@ function load(module,globals={}) {
 }
 
 const {identify,sampleLid,photoId,sampleImage,innerOverride,selectedLid,matchLayout,layout} = load("product-model-lids");
+const {lightingId,signature,staleSamples} = load("product-model-sample-id");
+
+test("lighting comparisons are independent of property order and reversible, including confirmed samples",()=>{
+  const old=signature('{"exposure":0.7,"lights":[{"a":1,"b":2}]}');
+  const current=lightingId({lights:[{b:2,a:1}],exposure:.75});
+  assert.equal(lightingId({lights:[{b:2,a:1}],exposure:.7}),old);
+  const closed={material:1,lighting:old,state:"confirmed",value:"#223344"};
+  const open={...closed,material:2,value:"#556677",lighting:current};
+  const config={version:2,material_indices:[1,2],sku_colors:{a:closed.value,b:"#333333",c:closed.value},
+    material_colors:{a:{2:open.value}},samples:{a:{closed,open},b:{closed},c:{closed:{...closed,state:"manual"}}}};
+  assert.equal(staleSamples(config,undefined).length,0);
+  assert.equal(staleSamples(config,current).length,1);
+  assert.equal(staleSamples(config,current)[0].pose,"closed");
+  assert.equal(staleSamples(config,old)[0].pose,"open");
+  delete config.material_colors.a;
+  assert.equal(staleSamples(config,old).length,0);
+  assert.equal(staleSamples({...config,material_indices:[2]},current).length,0);
+});
 const orange={name:"橙色",key:"o"}, yellow={name:"黄色",key:"y"};
 const guides=[{row:orange,tone:"#F9680D"},{row:yellow,tone:"#EB9908"}];
 

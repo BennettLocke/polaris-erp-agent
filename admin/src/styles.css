@@ -2429,7 +2429,21 @@ nav button:hover {
   padding: 0 10px 10px;
 }
 
+.product-calibration-flag {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  background: #fff4da;
+  color: #85430c;
+  padding: 3px 7px;
+  border: 1px solid #efd5a2;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .product-spu-thumb {
+  position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
   overflow: hidden;

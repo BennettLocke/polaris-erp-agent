@@ -11,7 +11,8 @@ import { createBoxAnimation, animationEnvelope, createModelResources, embeddedRe
 import { createModelColorController } from "./product-model-color-config.helpers";
 import type { Profile } from "./global-render-controls";
 import { productModelMaterialIndices } from "./product-model-material-selection";
-import { delta, readLids, trimmed, signature, innerOverride, type Sample, type Row } from "./product-model-lids";
+import { delta, readLids, trimmed, innerOverride, type Sample, type Row } from "./product-model-lids";
+import { lightingId, sampleImage, staleSamples } from "./product-model-sample-id";
 import { rgb, hex, type RGB } from "./product-model-sampling";
 
 
@@ -155,7 +156,7 @@ async function setup(model:ProductModelAsset, file:File|undefined, indices:numbe
     }
     return {index,read,match:(target:string)=>optimize(target,read)};
   }
-  return {measure,lighting:signature(JSON.stringify(s))};
+  return {measure,lighting:lightingId(s)};
 }
 
 function observation(ref:Sample, material:number, lighting:string, match:{value:string;seen:string}):ModelSample {
@@ -182,6 +183,46 @@ export async function calibratePoint(model:ProductModelAsset, config:ProductMode
 }
 
 export type Calibration = {samples:ModelSamples; base:Record<string,string>; maps:Record<string,Record<string,string>>; review:string[]; missing:string[]};
+export async function recalibrateSamples(model:ProductModelAsset, config:ProductModelConfig, rows:Row[],
+  details:string[], lighting:string, signal:AbortSignal, progress:(s:string)=>void, file?:File):Promise<Calibration>{
+  const result:Calibration={samples:{},base:{},maps:{},review:[],missing:[]};
+  const cleanup:Array<()=>void>=[];
+  try {
+    const studio=await setup(model,file,productModelMaterialIndices(config),signal,cleanup);
+    if(studio.lighting!==lighting)throw Error("灯光已变化，请重新打开工作台");
+    // Keep each pose together: measuring changes the shared animation time.
+    const pending=staleSamples(config,lighting);
+    for(const pose of ["closed","open"] as const){
+      const areas=new Map<number,ReturnType<typeof studio.measure>>();
+      for(const item of pending){
+        const {key,record,separate}=item;
+        if(item.pose!==pose)continue;
+        const row=rows.find(r=>r.key===key);
+        if(!row)continue;
+        const {material}=record;
+        const name=row.name+(pose==="open"?"内盖":"外盖");
+        if(!sampleImage(details,record.image)){result.missing.push(name);continue;}
+        progress("重新校色 · "+name);
+        await new Promise(resolve=>setTimeout(resolve,0));
+        signal.throwIfAborted();
+        if(!areas.has(material))areas.set(material,studio.measure(pose==="open",[material]));
+        const area=areas.get(material);
+        if(!area){result.missing.push(name);continue;}
+        const match=area.match(record.target);
+        const sample=observation({...record,quality:record.state==="review"?0:1},material,lighting,match);
+        result.maps[key]??={...config.material_colors?.[key]};
+        result.base[key]??=config.sku_colors[key];
+        if(separate)result.maps[key][material]=sample.value;
+        else result.base[key]=sample.value;
+        result.samples[key]??={...config.samples?.[key]};
+        result.samples[key][pose]=sample;
+        if(sample.state!=="matched")result.review.push(name);
+      }
+    }
+    return result;
+  } finally {cleanup.reverse().forEach(dispose=>dispose());}
+}
+
 export async function calibrate(model:ProductModelAsset, config:ProductModelConfig, rows:Row[], details:string[],
   signal:AbortSignal, progress:(s:string)=>void, file?:File, palette=rows,
   onCandidate?:(key:string,sample:ModelSample)=>void):Promise<Calibration>{

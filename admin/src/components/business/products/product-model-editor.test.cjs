@@ -220,6 +220,7 @@ function renderEditor(props, open = true) {
     return [value, () => {}];
   }, useRef: (value) => ({ current: value }) };
   let id = 0;
+  Object.assign(context, functions("product-model-sample-id.ts", ["staleSamples"]));
   context.useId = () => `field-${id++}`;
   for (const name of ['AlertDialog','AlertDialogContent','AlertDialogHeader','AlertDialogTitle','AlertDialogDescription','AlertDialogFooter','AlertDialogCancel','AlertDialogAction','Skeleton', 'Checkbox', 'FieldSet', 'FieldLegend', 'Box', 'Palette', 'Loader2', 'Pipette', 'Trash2', 'Upload', 'X', 'Badge', 'Button', 'Empty', 'EmptyContent', 'EmptyHeader', 'EmptyTitle', 'Field', 'FieldGroup', 'FieldLabel', 'Input', 'Select', 'SelectContent', 'SelectGroup', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Suspense', 'ProductModelPreview']) context[name] = name;
   const loaded = functions('product-model-editor.tsx', [...editorFunctions, 'ModelSkuColor', 'ProductModelEditor'], context);

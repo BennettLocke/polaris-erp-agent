@@ -28,6 +28,26 @@ class DB:
 
 
 class TestGlobalRender(unittest.TestCase):
+    def test_calibration_status_groups_poses_and_ignores_manual_and_removed_colors(self):
+        closed = dict(state="confirmed", lighting="11223344", material=1, image="abababab",
+                      center=[475, 525], radius=87, target="#121212", seen="#111111", value="#123456")
+        inner = dict(closed, lighting="deadbeef", material=2, value="#654321")
+        config = dict(version=2, material_indices=[1, 2], sku_colors=dict.fromkeys("1234", "#123456"),
+                      material_colors={"1": {"2": "#654321"}},
+                      samples={"1": {"closed": closed, "open": inner},
+                               "2": {"closed": dict(closed, state="manual")},
+                               "3": {"closed": dict(closed, value="#333333")},
+                               "4": {"closed": closed}})
+
+        class Page:
+            def query(self, sql, args):
+                return [{"spu_id": args[0], "model_config": json.dumps(config), "sku_ids": "1,2,3"},
+                        {"spu_id": args[1], "model_config": None, "sku_ids": "4"}]
+
+        self.assertEqual(render.calibration_sources(Page(), "462,463"), {"462": [["11223344", "deadbeef"]]})
+        with self.assertRaises(ValueError):
+            render.calibration_sources(Page(), "462,other")
+
     def test_revision_and_recovery(self):
         db = DB()
         base = render.read(db)

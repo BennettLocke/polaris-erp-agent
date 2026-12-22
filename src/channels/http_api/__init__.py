@@ -3596,6 +3596,8 @@ def model_render_profile_api():
             if not can_edit:
                 state.pop("previous", None)
             data = {**state, "can_edit": can_edit}
+            if can_edit and "calibration" in request.args:
+                data["sources"] = model_render.calibration_sources(get_settings_service().db, request.args["calibration"])
         else:
             if not request.is_json or not request.content_length or request.content_length > 98304:
                 raise ValueError("请提交小于 96 KB 的 JSON 方案")

@@ -17,7 +17,7 @@ import type { ProductModelAsset, ProductModelConfig } from "@/types";
 import "./product-model-editor.css";
 import { chooseMaterials, productModelMaterialIndices, withProductModelMaterials } from "./product-model-material-selection";
 import { analyzer } from "./model-analysis";
-import { sampleImage } from "./product-model-sample-id";
+import { sampleImage, staleSamples } from "./product-model-sample-id";
 import { ProductModelLining } from "./product-model-lining";
 
 const ProductModelPreview = lazy(() => import("./product-proof"));
@@ -81,7 +81,7 @@ function ModelSkuColor({ name, image, status, value, inherited, active, onSelect
   return (
     <Field className="product-model-color-row" data-active={active} onFocus={onSelect} data-invalid={invalid || undefined}>
       <button type="button" className="product-model-color-name" aria-label={`预览${name}`} aria-pressed={active} disabled={disabled} onClick={onSelect}>
-        {image && <img alt="" loading="lazy" src={image} />}<span>{name}{status&&<small data-review={status.includes("复核")}>{status}</small>}</span>
+        {image && <img alt="" loading="lazy" src={image} />}<span>{name}{status&&<small data-review={status.includes("复核")||status==="需重新校色"}>{status}</small>}</span>
       </button>
       <div className="product-model-color-inputs">
         <input ref={picker} type="color" hidden value={valid ? value : inherited || "#000000"} disabled={disabled} aria-label={`${name}模型颜色取色器`} onChange={(event) => onChange(event.currentTarget.value)} />
@@ -97,6 +97,7 @@ function ModelSkuColor({ name, image, status, value, inherited, active, onSelect
 }
 
 type Props = {
+  lightingId?:string;
   title?:string;
   proof?:Settings;
   staged?:boolean;
@@ -115,7 +116,7 @@ type Props = {
   onBusyChange: (busy: boolean) => void;
 };
 
-export function ProductModelEditor({ model:bound, config, title, proof, staged, spuId, onPersisted, onCommit, colors, detailImages=[], loading = false, disabled, onChange, onConfigChange, onUploaded, onBusyChange }: Props) {
+export function ProductModelEditor({ model:bound, config, title, proof, staged, spuId, onPersisted, onCommit, colors, detailImages=[], loading = false, disabled, onChange, onConfigChange, onUploaded, onBusyChange, lightingId }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadLock = useRef(false);
   const active = useRef(true);
@@ -123,6 +124,8 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<ProductModelConfig | null>(null);
+  const [lighting,setLighting]=useState<string>();
+  const stale=new Set(staleSamples(draft??config,draft?lighting??lightingId:lightingId??lighting).map(s=>s.key));
   const [preview,setPreview]=useState<ProductModelAsset>();
   const model=preview??bound;
   const [pending,setPending]=useState<{file:File;base:ProductModelConfig}>();
@@ -272,7 +275,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
   const selectedMaterials = productModelMaterialIndices(draft);
   const review=colors.filter(({key})=>{
     const sample=draft?.samples?.[key]?.closed;
-    return sample && selectedMaterials.includes(sample.material) && (sample.state==="review"||sample.state==="limit");
+    return !stale.has(key) && sample && selectedMaterials.includes(sample.material) && (sample.state==="review"||sample.state==="limit");
   });
   const reviewing=onlyReview&&review.length>0;
   function confirmColors(keys:string[]){
@@ -334,6 +337,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
           {colors.find(c=>c.image)?.image?<img alt="" width={66} height={66} style={{objectFit:"cover",borderRadius:5}} src={colors.find(c=>c.image)?.image}/>:<Box aria-hidden="true"/>}
           <div className="product-model-meta">
             <strong>{model.file_name}</strong>
+            {!!stale.size && <span className="mc-review">灯光已更新 · {stale.size} 款需重新校色</span>}
             <span>{(model.byte_size / 1024 / 1024).toFixed(2)} MB <Badge variant="secondary">{model.animation_count ? `${model.animation_count} 段动画` : "静态模型"}</Badge></span>
             <span>{Object.keys(config?.sku_colors??{}).length} 款配色 · {settings?(settings.enabled?"打样已开启":"未开启打样")+(settings.visible===false?" · 小程序已隐藏":" · 小程序可见"):"读取设置中"}{settings?.boards.length?" · "+settings.boards.length+" 个设计面":""}</span>
           </div>
@@ -407,7 +411,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
               task.current?.abort();setPending(undefined);setMatching(false);setStatus("");
               setPreview(undefined);setUploadError("");setDraft(null);
             } }} model={model}
-            comparison={{ model, focus, liningFocus, onOriginalColors:setOriginal, detailImages, colors, selectedKey, applySamples, setMatching, initial: config?.sku_colors ?? {},
+            comparison={{ model, focus, liningFocus, onLighting:setLighting, staleCount:stale.size, onOriginalColors:setOriginal, detailImages, colors, selectedKey, applySamples, setMatching, initial: config?.sku_colors ?? {},
               channel:overrideKey, initialMaps: config?.material_colors, initialSamples:config?.samples, disabled:disabled||running }}
             config={draft} activeColor={selectedKey && isProductModelHex(draft.sku_colors[selectedKey] || "") ? draft.sku_colors[selectedKey] : undefined}>
             <FieldGroup className="product-model-config">
@@ -452,6 +456,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
                 {!colors.length ? <span className="product-model-material-empty">暂无商品颜色</span> : null}
                 <div className="wb-review">
                   <span>已配色 {configuredColors.length} / {colors.length}</span>
+                  {!!stale.size&&<span className="mc-review">灯光已更新 · {stale.size} 款需重新校色</span>}
                   {!!review.length&&<>
                     <button type="button" aria-pressed={reviewing} onClick={()=>{
                       filter(!reviewing);setChannel("base");setActiveKey(review[0].key);focusClosed(i=>i+1);
@@ -463,7 +468,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
                   </>}
                 </div>
                 {(reviewing?review:colors).map(({ key, name }) => <ModelSkuColor key={key}
-                  status={review.some(r=>r.key===key)?(draft.samples?.[key]?.closed?.state==="limit"?"复核 · 材质受限":"待复核"):
+                  status={stale.has(key)?"需重新校色":review.some(r=>r.key===key)?(draft.samples?.[key]?.closed?.state==="limit"?"复核 · 材质受限":"待复核"):
                     draft.samples?.[key]?.closed?.state==="confirmed"?"已确认":!draft.sku_colors[key]?(running?"识别中":"未识别"):undefined}
                   image={draft.samples?.[key]?.closed && sampleImage(detailImages,draft.samples[key].closed.image)}
                   name={name} active={key === selectedKey} onSelect={() => {setActiveKey(key);if(review.some(r=>r.key===key))focusClosed(i=>i+1);}}

@@ -3,6 +3,7 @@ import { History, Upload } from "lucide-react";
 import { request } from "@/api";
 import { Button } from "@/components/ui/button";
 import fallback from "./model-render-default.json";
+import { lightingId } from "./product-model-sample-id";
 
 export type Profile = typeof fallback & { settings: { reflection: { mode?: string } } };
 type State = { revision: number; current: Profile; previous?: Profile; can_edit: boolean };
@@ -41,6 +42,7 @@ export function useGlobalRender() {
     try {
       const next = await post<State>({ ...draft, revision: state.revision });
       setState(next);
+      window.dispatchEvent(new Event("model-calibration-change"));
       setDraft(undefined);
       setMessage("已应用到全部商品");
     } catch (error) { setMessage((error as Error).message); }
@@ -69,5 +71,5 @@ export function useGlobalRender() {
       </>)}
     </div>;
   }
-  return { profile: profile as Profile, bar };
+  return { profile: profile as Profile, bar, published:state && lightingId(state.current.settings), previewing:!!draft };
 }
