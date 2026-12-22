@@ -107,9 +107,30 @@ test('finishing an upload preserves the latest SKU draft rather than the upload-
 });
 
 test('regions, gold, linings and stitches are excluded from the Yanwei finish',()=>{
-  const {chooseMaterials}=functions("product-model-material-selection.ts",["chooseMaterials"]);
+  const {chooseMaterials,chooseLiningMaterials}=functions("product-model-material-selection.ts",["chooseMaterials","chooseLiningMaterials"]);
   const names=["盒身 · 内盒包纸","盒盖 · 哑光布纹","侧面 · 三角凹凸压纹","黑卡 · 哑光内衬","内托 · 香槟金卡","小盒内衬 · 柔金卡","标志 · 亮金烫箔","烫印底 · 铜金","小盒面纸 · 布纹外套","盒盖设计区域","侧面缝线"];
   assert.deepEqual(plain(chooseMaterials(names.map((name,index)=>({name,index})))),[0,1,2,8]);
+  assert.deepEqual(plain(chooseLiningMaterials(names.map((name,index)=>({name,index})))),[4]);
+  assert.deepEqual(plain(chooseLiningMaterials([{index:3,name:"内衬设计区域"},{index:7,name:"内衬"}])),[7]);
+});
+
+test('shared lining stays separate on select all, remap, reset and replacement',()=>{
+  const {withProductModelMaterials}=selection();
+  const draft={...withProductModelMaterials(config(),[1]),lining:{indices:[4],color:'#C09A63'}};
+  const all=withProductModelMaterials(draft,[0,1,2,3,4,5]);
+  assert.deepEqual(plain(all.material_indices),[0,1,2,3,5]);
+  assert.ok(editor().isProductModelConfigValid(all));
+  assert.equal(editor().isProductModelConfigValid({...all,lining:{indices:[1],color:'#C09A63'}}),false);
+  assert.equal(editor().isProductModelConfigValid({...all,lining:{indices:[4],color:'#FFF'}}),false);
+  const next=page().productModelConfigForSave(draft,[{id:'',model_key:'new_1',spec:'Orange'}]);
+  assert.deepEqual(plain(next.lining),draft.lining);
+  assert.equal(editor().replaceProductModelConfig(next,88).lining,undefined);
+  let reset;
+  const nodes=renderEditor({model:{id:9,materials:[{index:1,name:'盒盖'},{index:4,name:'内托'}]},
+    config:draft,colors:[],onDraft:v=>{reset=v;}});
+  nodes.find(n=>n.type==='ProductModelLining').props.onChange(undefined);
+  assert.equal(Object.hasOwn(reset,'lining'),false);
+  assert.deepEqual(plain(reset.sku_colors),draft.sku_colors);
 });
 
 test('HEX validation accepts only complete six-digit colors, with no color guessing', () => {
@@ -191,7 +212,7 @@ test('save rejects incomplete HEX before calling the product API', async () => {
 
 function renderEditor(props, open = true) {
   let draftHook = true;
-  const context = { require, ...selection(), MAX_MODEL_BYTES: 50 * 1024 * 1024, useEffect() {}, useState(value) {
+  const context = { require, ...selection(), ProductModelLining:'ProductModelLining', MAX_MODEL_BYTES: 50 * 1024 * 1024, useEffect() {}, useState(value) {
     if (value === null && draftHook) {
       draftHook = false;
       return [open ? props.config : null, (next) => { if (next) props.onDraft?.(next); }];

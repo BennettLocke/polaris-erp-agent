@@ -68,7 +68,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
   const pending = useRef(profile);
   pending.current = profile;
   const materialKey = productModelMaterialIndices(config).join(",");
-  useEffect(() => { commands.current?.color(productModelMaterialIndices(configRef.current), activeColor); }, [materialKey, activeColor, phase, overrides]);
+  useEffect(() => { commands.current?.color(productModelMaterialIndices(configRef.current), activeColor); }, [materialKey, activeColor, phase, overrides, config?.lining]);
   useEffect(() => { commands.current?.profile(profile); }, [profile]);
 
   useEffect(() => {
@@ -156,6 +156,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       if (cancelled) { resources.dispose(); return; }
       if (resourceFailed) throw new Error("模型内嵌资源读取失败，请重新导出 GLB 文件。");
       const modelColors = colorHelpers.createModelColorController(gltf.scene, gltf.parser.associations, gltf.parser.json);
+      if (digest) comparison?.onOriginalColors?.({asset:digest, colors:modelColors.originalColors()});
       const animation = helpers.createBoxAnimation(gltf.scene, gltf.animations);
       disposers.push(() => animation?.dispose());
       const geometry=await scan;
@@ -328,7 +329,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       resize();
       applyProfile(pending.current);
       function applyColor(index: number[], hex?: string) {
-        modelColors.apply(index, hex, overridesRef.current);
+        modelColors.apply(index, hex, overridesRef.current, configRef.current?.lining);
         const cover = result?.closed?.cover;
         if (cover) toolsRef.current?.onCoverColor?.("#" + cover.color.getHexString());
         bag?.paint();

@@ -3042,7 +3042,7 @@ class NativeDBClient:
             ON DUPLICATE KEY UPDATE
                 model_config=IF(model_asset_id=VALUES(model_asset_id), model_config,
                     IF(JSON_EXTRACT(model_config, '$.version')=2,
-                        JSON_SET(model_config, '$.asset_id', VALUES(model_asset_id),
+                        JSON_SET(JSON_REMOVE(model_config, '$.lining'), '$.asset_id', VALUES(model_asset_id),
                             '$.material_indices', JSON_ARRAY(), '$.camera_direction', NULL, '$.default_pose', 'open'),
                         JSON_SET(model_config, '$.asset_id', VALUES(model_asset_id),
                             '$.material_index', NULL, '$.camera_direction', NULL, '$.default_pose', 'open'))),

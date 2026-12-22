@@ -92,6 +92,17 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(self.save(**self.palette).status_code, 200)
         self.assertEqual(self.read()["config"]["samples"]["6"]["closed"], closed)
 
+    def test_lining_save_reopen_and_reset_keeps_the_sku_palette(self):
+        self.store.conn.execute("UPDATE product_model_asset SET materials_json=?",
+                                (json.dumps([{"index": 1}, {"index": 4, "name": "内托"}]),))
+        adjusted = dict(self.config, lining=dict(indices=[4], color="#BB9955"))
+        self.assertEqual(self.save(**dict(self.palette, config=adjusted)).status_code, 200)
+        snapshot = self.read()
+        self.assertEqual(snapshot["config"], adjusted)
+        self.assertEqual(self.save(revision=snapshot["proof"]["revision"], config=self.config,
+                                   previousConfig=adjusted, skuKeys=["6"]).status_code, 200)
+        self.assertEqual(self.read()["config"], self.config)
+
     def test_save_bag_only_while_proof_disabled(self):
         result = self.save(bag=self.bag)
         self.assertEqual(result.status_code, 200)

@@ -11,8 +11,9 @@ import "./product-model-compare.css";
 
 type Values = Record<string,string>;
 export type Comparison = {
+  onOriginalColors?: (source: {asset:string;colors:Record<number,string>}) => void;
   colors: Row[]; selectedKey?: string; initial: Values; disabled: boolean;
-  visible?:boolean; focus?:number; channel:string; initialSamples?:ModelSamples;
+  visible?:boolean; focus?:number; liningFocus?:number; channel:string; initialSamples?:ModelSamples;
   model:ProductModelAsset; detailImages:string[]; initialMaps?:Record<string,Values>;
   applySamples: (v:Values, previousDefault?:string|null, maps?:Record<string,Values>, samples?:ModelSamples) => void;
   setMatching: (v:boolean) => void;
@@ -37,6 +38,13 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
       if(comparison.focus)changePose?.("closed");
     }
   },[comparison?.focus,comparison?.visible,ready]);
+  const inspected = useRef(comparison?.liningFocus);
+  useEffect(()=>{
+    if (!ready || !comparison?.visible || inspected.current === comparison.liningFocus) return;
+    inspected.current = comparison.liningFocus;
+    changePose?.("open");
+    if (!config?.samples?.[comparison.selectedKey ?? ""]?.open) setCompare(false);
+  },[comparison?.liningFocus,comparison?.visible,ready]);
   const [confirm,setConfirm] = useState(false);
   const epoch = useRef(0);
   const rows = comparison?.colors ?? [];

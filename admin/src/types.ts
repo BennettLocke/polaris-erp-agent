@@ -682,6 +682,7 @@ export type ProductModelConfig = {
   asset_id: number;
   sku_colors: Record<string, string>;
   material_colors?: Record<string, Record<string, string>>;
+  lining?: { indices: number[]; color: string };
   default_sku_key: string | null;
   camera_direction: [number, number, number] | null;
   default_pose: "open";

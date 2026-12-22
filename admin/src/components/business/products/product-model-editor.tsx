@@ -18,6 +18,7 @@ import "./product-model-editor.css";
 import { chooseMaterials, productModelMaterialIndices, withProductModelMaterials } from "./product-model-material-selection";
 import { analyzer } from "./model-analysis";
 import { sampleImage } from "./product-model-sample-id";
+import { ProductModelLining } from "./product-model-lining";
 
 const ProductModelPreview = lazy(() => import("./product-proof"));
 const MAX_MODEL_BYTES = 50 * 1024 * 1024;
@@ -65,6 +66,8 @@ export function updateProductModelColor(config: ProductModelConfig, key: string,
 
 export function isProductModelConfigValid(config: ProductModelConfig | null) {
   if (!config) return true;
+  if (config.lining && (config.version !== 2 || !isProductModelHex(config.lining.color)
+    || !config.lining.indices.length || config.lining.indices.some(i => config.material_indices.includes(i)))) return false;
   const values = Object.values(config.sku_colors);
   return values.every(isProductModelHex) && Object.values(config.material_colors ?? {}).every(
     map => Object.values(map).every(isProductModelHex)
@@ -125,6 +128,8 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
   const [pending,setPending]=useState<{file:File;base:ProductModelConfig}>();
   const [onlyReview,filter]=useState(false);
   const [focus,focusClosed]=useState(0);
+  const [liningFocus, focusLining] = useState(0);
+  const [original, setOriginal] = useState<{asset:string;colors:Record<number,string>}>();
   const [uploadError,setUploadError]=useState("");
   const touched=useRef(new Set<string>());
   const preflight=useRef<AbortController|null>(null);
@@ -380,6 +385,10 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
                 {running&&<Button type="button" variant="outline" size="sm" onClick={()=>{task.current?.abort();setPending(undefined);setStatus("已停止校色");}}>停止</Button>}</span>}
             </div>}
             onPick={i=>{if(model.materials.some(m=>m.index===i&&!/设计区域|定位面/.test(m.name))){
+              if (draft.lining?.indices.includes(i)) {
+                document.getElementById(materialId+"-lining")?.focus();
+                return;
+              }
               if(!selectedMaterials.includes(i))setDraft(withProductModelMaterials(draft,[...selectedMaterials,i]));
               setChannel(String(i));
               document.getElementById(materialId+"-"+i)?.scrollIntoView({block:"nearest"});
@@ -398,7 +407,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
               task.current?.abort();setPending(undefined);setMatching(false);setStatus("");
               setPreview(undefined);setUploadError("");setDraft(null);
             } }} model={model}
-            comparison={{ model, focus, detailImages, colors, selectedKey, applySamples, setMatching, initial: config?.sku_colors ?? {},
+            comparison={{ model, focus, liningFocus, onOriginalColors:setOriginal, detailImages, colors, selectedKey, applySamples, setMatching, initial: config?.sku_colors ?? {},
               channel:overrideKey, initialMaps: config?.material_colors, initialSamples:config?.samples, disabled:disabled||running }}
             config={draft} activeColor={selectedKey && isProductModelHex(draft.sku_colors[selectedKey] || "") ? draft.sku_colors[selectedKey] : undefined}>
             <FieldGroup className="product-model-config">
@@ -407,19 +416,26 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
                 <div className="product-model-material-toolbar">
                   <span role="status">已选 {selectedMaterials.length} 个</span>
                   <div>
-                    <Button type="button" variant="ghost" size="sm" disabled={busy || !model.materials.length || model.materials.every(m=>/设计区域|定位面/.test(m.name)||selectedMaterials.includes(m.index))} onClick={() => setDraft(withProductModelMaterials(draft, model.materials.filter(m=>!/设计区域|定位面/.test(m.name)).map(material => material.index)))}>全选</Button>
+                    <Button type="button" variant="ghost" size="sm" disabled={busy || model.materials.every(m=>/设计区域|定位面/.test(m.name)||selectedMaterials.includes(m.index)||draft.lining?.indices.includes(m.index))} onClick={() => setDraft(withProductModelMaterials(draft, model.materials.filter(m=>!/设计区域|定位面/.test(m.name)).map(material => material.index)))}>全选</Button>
                     <Button type="button" variant="ghost" size="sm" disabled={busy || !selectedMaterials.length} onClick={() => setDraft(withProductModelMaterials(draft, []))}>清空</Button>
                   </div>
                 </div>
                 <div className="product-model-material-list">
                   {model.materials.filter(m=>!/设计区域|定位面/.test(m.name)||selectedMaterials.includes(m.index)).map((material) => <Field key={material.index} orientation="horizontal" className="product-model-material-row" data-selected={selectedMaterials.includes(material.index)} data-current={String(material.index)===overrideKey}>
-                    <Checkbox id={`${materialId}-${material.index}`} checked={selectedMaterials.includes(material.index)} disabled={busy}
+                    <Checkbox id={`${materialId}-${material.index}`} checked={selectedMaterials.includes(material.index)} disabled={busy || draft.lining?.indices.includes(material.index)}
                       onCheckedChange={(checked) => setDraft(withProductModelMaterials(draft, checked === true ? [...selectedMaterials, material.index] : selectedMaterials.filter(index => index !== material.index)))} />
                     <FieldLabel htmlFor={`${materialId}-${material.index}`}><span>{material.name.trim() || "未命名材质"}</span><span className="product-model-material-index">#{material.index}</span></FieldLabel>
                   </Field>)}
                 </div>
                 {!model.materials.length ? <span className="product-model-material-empty">此模型没有可选材质</span> : null}
               </FieldSet>
+              <ProductModelLining key={model.id} id={materialId+"-lining"} materials={model.materials}
+                original={original && original.asset===model.sha256 ? original.colors : undefined}
+                onInspect={()=>focusLining(i=>i+1)}
+                shell={selectedMaterials} value={draft.lining} disabled={busy} onChange={lining=>{
+                  const {lining: _previous, ...rest} = draft;
+                  setDraft(lining ? {...withProductModelMaterials(rest,selectedMaterials),lining} : rest);
+                }}/>
               <FieldSet className="product-model-skus">
                 <FieldLegend>商品颜色</FieldLegend>
                 {draft.version===2 && selectedMaterials.length>0 && <Select value={overrideKey} disabled={disabled||matching||running} onValueChange={setChannel}>

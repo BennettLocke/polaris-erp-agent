@@ -10,12 +10,20 @@ export function chooseMaterials(materials:Array<{index:number;name:string}>){
     && !/设计区域|定位面|封线|缝线|黑卡|内衬|内托|烫箔|烫金|标志|logo|图案|拉手|五金|装饰|文字|贴花|边框|磁铁|锁扣|底纹/i.test(name)).map(m=>m.index);
 }
 
+export function chooseLiningMaterials(materials: Array<{index:number;name:string}>) {
+  const candidates = materials.filter(m => /内托|内衬|衬里|内垫|lining|insert/i.test(m.name)
+    && !/设计区域|定位面|烫金|标志|logo/i.test(m.name));
+  const main = candidates.filter(m => !/黑卡|内盖|小盒|小罐/.test(m.name));
+  return (main.length ? main : candidates).map(m => m.index);
+}
+
 export function withProductModelMaterials(config: ProductModelConfig, indices: number[]): ProductModelConfig {
   const { version: _version, ...common } = config;
   const { material_index: _single, material_indices: _multiple, ...rest } = common as typeof common & { material_index?: number | null; material_indices?: number[] };
-  const next: ProductModelConfig = { ...rest, version: 2, material_indices: [...new Set(indices)] };
+  const next: ProductModelConfig = { ...rest, version: 2,
+    material_indices: [...new Set(indices.filter(i => !config.lining?.indices.includes(i)))] };
   if (next.material_colors) {
-    const selected = new Set(indices.map(String));
+    const selected = new Set(next.material_indices.map(String));
     next.material_colors = Object.fromEntries(Object.entries(next.material_colors).map(([key, map]) =>
       [key, Object.fromEntries(Object.entries(map).filter(([id]) => selected.has(id))) ]));
   }

@@ -46,6 +46,27 @@ test('GLB material indices control every clone without changing lining, maps or 
   assert.equal(controller.apply(99, '#123456'), false);
   assert.equal(controller.apply(0, 'red'), false);
 });
+test('one lining correction survives SKU changes and restores the original without losing texture', () => {
+  const root = new THREE.Group();
+  const materials = [1, 3, 4, 4, 5].map(index => {
+    const m = new THREE.MeshStandardMaterial({ color:'#dbbc78', normalMap:new THREE.Texture(), metalness:.4 });
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(), m));
+    return [m, {materials:index}];
+  });
+  const controller = helpers().createModelColorController(root, new Map(materials));
+  const maps = materials.map(([m])=>m.normalMap);
+  for (const hex of ['#303131','#FFA626','#FF6E2E','#6D4D43','#B36E4A',undefined]) {
+    controller.apply([1],hex,undefined,{indices:[4],color:'#C09A63'});
+    materials.forEach(([m, {materials:index}],i)=>{
+      assert.equal(m.color.getHexString(),index===4?'c09a63':index===1 && hex?hex.slice(1).toLowerCase():'dbbc78');
+      assert.equal(m.normalMap,maps[i]);
+      assert.equal(m.metalness,.4);
+    });
+  }
+  controller.apply([1],'#FFA626');
+  assert.equal(controller.originalColors()[4],'#DBBC78');
+  assert.equal(materials[2][0].color.getHexString(),'dbbc78');
+});
 test('material runtime UUIDs cannot be persisted as GLB material indices', () => {
   const { createModelColorController } = helpers();
   const material = new THREE.MeshStandardMaterial();

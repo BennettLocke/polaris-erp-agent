@@ -29,6 +29,32 @@ class MultiMaterialConfigTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_config(self.config(material_colors=bad), asset, {"new_0": "21"})
 
+    def test_shared_lining_projects_only_to_visible_colors_without_changing_shell_overrides(self):
+        asset = {"id": 7, "materials": [{"index": i} for i in range(6)]}
+        config = self.config(lining={"indices": [4, 5], "color": "#f3be75"},
+                             material_colors={"new_0": {"2": "#112233"}})
+        config["sku_colors"]["new_1"] = "#000000"
+        saved = validate_config(config, asset, {"new_0": "21", "new_1": "22"})
+        self.assertEqual(project_config(saved, ["21", "22"], include_samples=True), saved)
+        self.assertEqual(saved["lining"], {"indices": [4, 5], "color": "#F3BE75"})
+        public = project_config(saved, ["21", "22"])
+        self.assertNotIn("lining", public)
+        self.assertEqual(public["material_indices"], [0, 2, 4, 5])
+        shared = {"4": "#F3BE75", "5": "#F3BE75"}
+        self.assertEqual(public["material_colors"], {"21": shared | {"2": "#112233"}, "22": shared})
+        self.assertEqual(project_config(saved, ["22"])["material_colors"], {"22": shared})
+        self.assertEqual(saved["material_colors"], {"21": {"2": "#112233"}})
+        self.assertEqual(saved["material_indices"], [0, 2])
+
+    def test_lining_must_not_overlap_shell_or_target_guides(self):
+        asset = {"id": 7, "materials": [{"index": i} for i in range(4)] + [{"index": 4, "name": "背面设计区域"}]}
+        for indices in ([], [0], [4], [1, 1], [99], [-1], [True], "1"):
+            with self.subTest(indices=indices), self.assertRaises(ValueError):
+                validate_config(self.config(lining=dict(indices=indices, color="#123456")), asset, {"new_0": "21"})
+        for bad in (None, {}, [], dict(indices=[1], color="abc")):
+            with self.assertRaises(ValueError):
+                validate_config(self.config(lining=bad), asset, {"new_0": "21"})
+
     def test_samples_are_private_and_follow_the_actual_sku_and_material(self):
         asset = {"id": 7, "materials": [{"index": 0}, {"index": 2}]}
         point = dict(image="abc11111", lighting="def22222", center=[501, 539], radius=87,

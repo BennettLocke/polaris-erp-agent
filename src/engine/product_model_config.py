@@ -70,6 +70,34 @@ def _samples(config, colors, overrides, keys=None):
     return {"samples": result} if result else {}
 
 
+def _lining(config, allowed=None):
+    if "lining" not in config:
+        return {}
+    value = config["lining"]
+    indices = value.get("indices") if isinstance(value, dict) else None
+    if (not isinstance(indices, list) or not indices or set(value) != {"indices", "color"}
+            or not isinstance(value["color"], str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", value["color"])
+            or any(type(i) is not int or i < 0 or (allowed is not None and i not in allowed) for i in indices)
+            or len(set(indices)) != len(indices) or set(indices).intersection(config["material_indices"])):
+        if allowed is not None:
+            raise ValueError("model_config.lining requires #RRGGBB and unique non-SKU material indices")
+        return {}
+    return {"lining": {"indices": indices, "color": value["color"].upper()}}
+
+
+def render_config(config: dict) -> dict:
+    """Expand the single shared correction for existing v2 consumers, never for editing."""
+    result = {k: v for k, v in config.items() if k not in ("samples", "lining")}
+    lining = _lining(config).get("lining") if config.get("version") == 2 else None
+    if lining and config.get("sku_colors"):
+        fixed = {str(i): lining["color"] for i in lining["indices"]}
+        result["material_indices"] = [*config["material_indices"], *lining["indices"]]
+        result["material_colors"] = {
+            k: config.get("material_colors", {}).get(k, {}) | fixed for k in config["sku_colors"]
+        }
+    return result
+
+
 def project_config(config: dict | None, sku_ids: list[str], *, include_samples=False) -> dict | None:
     if config is None:
         return None
@@ -79,12 +107,15 @@ def project_config(config: dict | None, sku_ids: list[str], *, include_samples=F
     default = config.get("default_sku_key")
     fields = MULTI_FIELDS if config.get("version") == 2 else FIELDS
     overrides = _material_colors(config, colors) if config.get("version") == 2 else {}
-    if include_samples and config.get("version") == 2:
-        overrides.update(_samples(config, colors, overrides))
-    return {key: config.get(key) for key in fields} | overrides | {
+    if config.get("version") == 2:
+        overrides.update(_lining(config))
+        if include_samples:
+            overrides.update(_samples(config, colors, overrides))
+    result = {key: config.get(key) for key in fields} | overrides | {
         "sku_colors": colors,
         "default_sku_key": default if default in colors else next(iter(colors), None),
     }
+    return result if include_samples else render_config(result)
 
 
 def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict:
@@ -94,7 +125,7 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
     if type(version) is not int or version not in (1, 2):
         raise ValueError("model_config.version must be 1 or 2")
     required = FIELDS if version == 1 else MULTI_FIELDS
-    optional = {"material_colors", "samples"} if version == 2 else set()
+    optional = {"material_colors", "samples", "lining"} if version == 2 else set()
     if set(config) - optional != required:
         raise ValueError("model_config must contain exactly its version's fields")
     if type(config["asset_id"]) is not int or config["asset_id"] != asset["id"]:
@@ -143,5 +174,8 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
     if version == 2:
         values.update(_material_colors(config, mapped, sku_keys))
         values.update(_samples(config, mapped, values, sku_keys))
+        guides = {m.get("index") for m in asset["materials"] if isinstance(m, dict)
+                  and re.search("设计区域|定位面", str(m.get("name", "")))}
+        values.update(_lining(config, indices - guides))
     return {**values, "sku_colors": mapped, "default_sku_key": sku_keys.get(default),
             "camera_direction": vector}

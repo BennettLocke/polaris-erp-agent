@@ -6,6 +6,7 @@ import json
 import math
 import re
 
+from src.engine.product_model_config import render_config
 from . import model_render
 
 PREFIX = "proof_model_v1_"
@@ -331,7 +332,6 @@ def catalog(db):
         items.append(dict(**template, title=row["title"], url=row["url"], bytes=row["byte_size"],
                           codes=[s["sku_no"] for s in skus], skus=skus,
                           materials=decode(row["materials_json"], []),
-                          config={k: v for k, v in (decode(row["model_config"], {}) or {}).items()
-                                  if k != "samples"}))
+                          config=render_config(decode(row["model_config"], {}) or {})))
     render = model_render.read(db)
     return dict(items=items, profile=render["current"], renderRevision=render["revision"])
