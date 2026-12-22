@@ -93,6 +93,7 @@ def issue(auth, user, device, computer, remember, old=None):
 @studio.post("/devices")
 @studio.post("/devices/revoke")
 @studio.post("/activity")
+@studio.post("/products")
 @studio.post("/version")
 def desktop():
     body = request.get_json(silent=True) if 0 < (request.content_length or 0) <= 8192 else None
@@ -141,6 +142,21 @@ def desktop():
         return reply(401, "请续期登录")
     if route == "auth/me":
         return reply(user=operator(user))
+    if route == "products":
+        # Same published design templates as proof-library, never the admin session.
+        from src.services.business import model_proof
+        data = model_proof.catalog(auth.db)
+        items = [item for item in data["items"] if item.get("layout", {}).get("version", 1) <= 3]
+        ids = tuple(item["skus"][0]["id"] for item in items)
+        if ids:
+            categories = {row["id"]: row["category"] for row in auth.db.query("""
+                SELECT s.id, pc.name AS category FROM product_sku s
+                JOIN product_spu sp ON sp.id=s.spu_id
+                LEFT JOIN product_category pc ON pc.id=COALESCE(sp.default_category_id, s.primary_category_id)
+                WHERE s.id IN (""" + ",".join(["%s"] * len(ids)) + ")", ids)}
+            for item in items:
+                item["category"] = categories.get(item["skus"][0]["id"]) or "未分类"
+        return reply(items=items, profile=data["profile"], renderRevision=data["renderRevision"])
     if route == "version":
         return reply(version=VERSION, channel="internal", editor="0.27.0")
     if route == "devices":

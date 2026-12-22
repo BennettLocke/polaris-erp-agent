@@ -24,6 +24,9 @@ class Store:
         ddl = re.sub(r" ENGINE=[^;]+;", ";", ddl)
         self.conn.executescript(ddl + """
           CREATE TABLE party(id INTEGER, name TEXT);
+          CREATE TABLE product_sku(id INTEGER, spu_id INTEGER, primary_category_id INTEGER);
+          CREATE TABLE product_spu(id INTEGER, default_category_id INTEGER);
+          CREATE TABLE product_category(id INTEGER, name TEXT);
           CREATE TABLE auth_identity(user_id INTEGER, is_enabled INTEGER, external_user_id TEXT);
           CREATE TABLE auth_user (id INTEGER PRIMARY KEY, username TEXT, phone TEXT, display_name TEXT,
             approval_status TEXT, role TEXT, is_admin INTEGER, is_active INTEGER, linked_party_id INTEGER,
@@ -64,6 +67,32 @@ def client(monkeypatch):
 
 def login(post, **extra):
     return post("auth/login", username="designer", password="test-only", device_name="PC", **extra)
+
+
+def test_products(client, monkeypatch):
+    from src.services.business import model_proof
+    db, post = client
+    db.execute("INSERT INTO product_sku VALUES(10,3,5)")
+    db.execute("INSERT INTO product_spu VALUES(3,NULL)")
+    db.execute("INSERT INTO product_category VALUES(5,'半斤礼盒')")
+    entry = dict(title="喜悦", skus=[{"id": 10}], layout={"version": 3})
+    calls = []
+
+    def catalog(store):
+        calls.append(store)
+        return dict(items=[entry, dict(entry, layout={"version": 4})], profile={}, renderRevision=7)
+
+    monkeypatch.setattr(model_proof, "catalog", catalog)
+    session = login(post).json["data"]
+    key = session["access"]
+    assert post("products").status_code == 401
+    assert post("products", key, device="b"*32).status_code == 401
+    assert post("products", session["refresh"]).status_code == 401
+    assert post("products", key).json["data"] == dict(
+        items=[dict(entry, category="半斤礼盒")], profile={}, renderRevision=7)
+    assert post("auth/logout", key).status_code == 200
+    assert post("products", key).status_code == 401
+    assert calls == [db]
 
 
 def test_persistence(client):
