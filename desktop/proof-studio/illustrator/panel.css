@@ -45,6 +45,11 @@ button:hover {background:#505050}
 button:disabled,input:disabled {opacity:.52;cursor:default}
 button svg {width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 header button,.clear {border:0;padding:0 4px;background:transparent;color:#d8d8d8;height:24px}
+@media (max-width:290px) {
+  header .row {gap:4px}
+  header strong {font-size:13px;white-space:nowrap}
+  header button {padding-inline:2px}
+}
 #doc {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;margin-top:0}
 #doc,small,#tone,.size,output {color:#bcbcbc;font-size:11px}
 section button:not(.clear),select,.primary {flex:1}

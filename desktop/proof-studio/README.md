@@ -21,7 +21,7 @@
 
 在 Windows 独立工作区使用 Node 24，执行 npm ci。仅在本机准备 public/models/xiyue-half.glb 和原有演示素材，运行 npm test、npm run build。没有本机模型时可运行 node --test tests/mapped.test.js tests/proof-export.test.js。真实三小盒测试命令为 node tests/proof-model-browser.mjs <GLB路径>，需安装 Chrome 并创建 .tmp。
 
-用本机 .tmp/ZXPSignCmd.exe 和 node scripts/install-illustrator.mjs --upgrade 验签、备份并更新 CEP 插件。预览服务使用 npm run dev，限本机 127.0.0.1:5188。重开 Illustrator 面板，必要时重启本地预览服务。不要覆盖用户稿件或现有灯光方案。
+保留单个「肆计包装设计」面板时，用本机 .tmp/ZXPSignCmd.exe 和 node scripts/install-illustrator.mjs --design-test --upgrade 验签、备份并更新 CEP 插件。此面板使用测试站账号，预览服务为 127.0.0.1:5298。独立调光网页仍使用 npm run dev 和 127.0.0.1:5188，不需要另装插件。更新后重启 Illustrator 以刷新菜单，不要覆盖用户稿件或现有灯光方案。
 
 同步更新后台 proof-geometry 下的 mapped-faces.js 与 design-region.js 时，须同时核对本目录 src 下对应的几何实现。
 

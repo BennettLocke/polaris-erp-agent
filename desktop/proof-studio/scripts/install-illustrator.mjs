@@ -9,6 +9,8 @@ const test=process.argv.includes('--design-test');
 const bundle=test?'com.sjbz.proof.test':'com.sjbz.proof';
 const folder=join(base,bundle);
 const update=existsSync(folder);
+if(!test && !update && existsSync(join(base,'com.sjbz.proof.test')))
+  throw Error('已安装肆计包装设计，请使用 --design-test --upgrade，避免重复安装旧面板');
 if(update && (!process.argv.includes('--upgrade') || lstatSync(folder).isSymbolicLink() ||
     !readFileSync(join(folder,'CSXS','manifest.xml'),'utf8').includes('ExtensionBundleId="'+bundle+'"')))
   throw Error('已有面板，未覆盖：'+folder);
@@ -22,8 +24,8 @@ if(test){
     const path=join(source,name);
     const data=readFileSync(path,'utf8').replaceAll('com.sjbz.proof',bundle).replaceAll('5188','5298')
       .replaceAll('/SJBZ-Proof','/Adobe/SJBZ-Proof-Test').replaceAll('SJBZProof','SJBZTestProof')
-      .replaceAll('肆计包装','肆计打样测试').replaceAll('2.3.0','2.3.1')
-      .replaceAll('北极星','测试站').replace('礼盒打样 <small>','打样测试 <small>');
+      .replaceAll('肆计包装','肆计包装设计').replaceAll('2.3.0','2.3.1')
+      .replaceAll('北极星','测试站').replace('礼盒打样 <small>','肆计包装设计 <small>');
     writeFileSync(path,data);
   }
 }
