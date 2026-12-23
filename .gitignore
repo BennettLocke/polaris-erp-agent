@@ -11,10 +11,13 @@ node_modules/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
 *.tsbuildinfo
 .codex_*/
 
 # Runtime data
+*.db
+*.sqlite*
 logs/
 admin/*.log
 .tmp/
@@ -24,6 +27,10 @@ data/generated/
 exports/
 
 # Local deployment artifacts
+miniprogram/unpackage/
+miniprogram/dist/
+apps/miniprogram/unpackage/
+apps/miniprogram/dist/
 sjagent_deploy.tar.gz
 *.zip
 *.tar

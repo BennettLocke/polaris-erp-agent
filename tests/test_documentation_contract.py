@@ -30,7 +30,13 @@ class DocumentationContractTest(unittest.TestCase):
 
         self.assertIn("langgraph==0.2.60", lock_source)
         self.assertIn("flask==3.0.0", lock_source)
-        self.assertIn('openwakeword==0.6.0; platform_system == "Linux"', lock_source)
+        self.assertIn("cryptography==", lock_source)
+        requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+        device = (ROOT / "requirements-device.txt").read_text(encoding="utf-8")
+        for name in ("openwakeword", "pyalsaaudio", "webrtcvad-wheels", "pvporcupine", "sherpa-onnx"):
+            self.assertIn(f"{name}==", device)
+            self.assertNotIn(name, lock_source)
+            self.assertNotIn(name, requirements)
         self.assertNotIn(">=", lock_source)
 
     def test_ocr_runtime_dependency_is_pinned_for_server(self):

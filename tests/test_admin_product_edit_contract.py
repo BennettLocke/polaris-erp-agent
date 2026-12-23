@@ -19,7 +19,8 @@ class AdminProductEditContractTest(unittest.TestCase):
 
         self.assertIn("createProductDraft", product_source)
         self.assertIn("onCreate", toolbar_source)
-        self.assertIn("新增商品", toolbar_source)
+        self.assertIn("添加商品", toolbar_source)
+        self.assertIn("setEditingProduct(createProductDraft(", product_source)
         self.assertIn("<Plus data-icon=\"inline-start\" />", toolbar_source)
         self.assertIn("const isCreate = open && !productId", editor_source)
         self.assertIn('{isCreate ? "新增商品" : "编辑商品"}', editor_source)
@@ -35,7 +36,8 @@ class AdminProductEditContractTest(unittest.TestCase):
         page_source = product_source.split("export function ProductsPage", 1)[1]
 
         self.assertIn("type ProductSaveContext", product_source)
-        self.assertIn("const saved = await api.saveProduct(buildPayload());", editor_source)
+        self.assertRegex(editor_source, r"const payload\s*=\s*buildPayload\(\);")
+        self.assertIn("const saved = await api.saveProduct(payload);", editor_source)
         self.assertIn("onSaved({ created: isCreate, title: title.trim(), result: saved });", editor_source)
         self.assertIn("async function afterProductSaved(context?: ProductSaveContext)", page_source)
         self.assertIn("if (context?.created && context.title)", page_source)

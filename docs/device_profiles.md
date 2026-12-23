@@ -1,6 +1,6 @@
 # Device Profiles
 
-sjagent uses the same Gitee codebase on every device. Smaller devices, such as
+sjagent uses the `main` branch of [BennettLocke/polaris-erp-agent](https://github.com/BennettLocke/polaris-erp-agent/tree/main) on every device. Smaller devices, such as
 an Orange Pi desktop robot, should not fork or delete features. They should keep
 pulling the same code and use environment variables to decide what runs locally.
 
@@ -24,7 +24,7 @@ SJAGENT_ENABLE_BAG_UPLOAD=0
 BAG_UPLOAD_WORKERS=1
 ```
 
-`orangepi_desktop` still pulls bag template code from Gitee, including future
+`orangepi_desktop` still pulls bag template code from this repository, including future
 templates such as wide bag designs. With `SJAGENT_ENABLE_BAG_UPLOAD=0`, that code
 is not imported as a workflow and local uploads will not run the renderer.
 

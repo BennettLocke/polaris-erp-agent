@@ -301,6 +301,9 @@ def play_file(path: str | Path, *, device: str = "") -> None:
             except subprocess.CalledProcessError as exc:
                 last_exc = exc
                 time.sleep(0.25 * (attempt + 1))
+            except FileNotFoundError:
+                logger.warning("Skipping voice prompt playback because aplay is unavailable")
+                return
         if last_exc:
             raise last_exc
 

@@ -3,6 +3,7 @@ import wave
 import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from src.services import voice_prompts
 from src.services.voice_prompts import get_prompts
@@ -18,6 +19,12 @@ def pcm16_peak(frames: bytes) -> int:
 
 
 class VoicePromptsTests(unittest.TestCase):
+    @patch.dict("sys.modules", {"alsaaudio": None})
+    def test_play_file_without_alsa_or_aplay(self) -> None:
+        with patch.object(voice_prompts.subprocess, "run", side_effect=FileNotFoundError) as run:
+            voice_prompts.play_file("prompt.wav")
+            run.assert_called_once_with(["aplay", "-q", "prompt.wav"], check=True)
+
     def test_default_prompt_target_rms_matches_stream_tts_loudness(self) -> None:
         self.assertEqual(voice_prompts._prompt_target_rms(), 3200)
 

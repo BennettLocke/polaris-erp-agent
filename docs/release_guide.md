@@ -42,8 +42,10 @@ git push origin v0.1.0
 
 5. Create a GitHub Release from the tag and paste the matching `CHANGELOG.md` section.
 
-## Related Repositories
+## Release sources
 
-- Mini-program application: `BennettLocke/polaris-ai-erp-weapp`
+Use GitHub [BennettLocke/polaris-erp-agent](https://github.com/BennettLocke/polaris-erp-agent/tree/main) (`main`) as the single source of truth for the server, admin and mini program.
+
+- Mini-program application: [miniprogram/](../miniprogram/README.md)
 - UI component library: `BennettLocke/bennett-locke-ui`
 - Device client: `BennettLocke/polaris-xiaoxing-device`

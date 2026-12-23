@@ -21,8 +21,8 @@
 
 ## 相关仓库
 
-- 主服务端：`BennettLocke/polaris-erp-agent`
-- 小程序端：`BennettLocke/polaris-ai-erp-weapp`
+- 服务端、后台和小程序统一以 GitHub [BennettLocke/polaris-erp-agent](https://github.com/BennettLocke/polaris-erp-agent/tree/main) 的 `main` 分支为准
+- 小程序端：[miniprogram/](../miniprogram/)
 - 小星设备端：`BennettLocke/polaris-xiaoxing-device`
 - 组件库：`BennettLocke/bennett-locke-ui`
 - 后台组件库来源：`shadcn-ui/ui`

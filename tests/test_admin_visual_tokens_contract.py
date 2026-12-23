@@ -53,6 +53,9 @@ class AdminVisualTokensContractTest(unittest.TestCase):
             "#f4f4f5",
             "#fafafa",
             "#ffffff",
+            # Product calibration badge and sales search highlights.
+            "#fff4da", "#85430c", "#efd5a2",
+            "#704308", "#fff0bf",
         }
         actual_hex = {match.lower() for match in re.findall(r"#[0-9a-fA-F]{6,8}", css_source)}
         self.assertLessEqual(actual_hex, allowed_hex)

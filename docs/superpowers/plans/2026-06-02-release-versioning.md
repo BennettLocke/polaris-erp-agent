@@ -60,11 +60,7 @@ git diff --check
 
 ### Task 2: Mini Program Release Foundation
 
-**Files:**
-- Create: `Z:\肆计包装小程序\商城小程序源码\polaris-ai-erp-weapp\CHANGELOG.md`
-- Create: `Z:\肆计包装小程序\商城小程序源码\polaris-ai-erp-weapp\docs\release_guide.md`
-- Create: `Z:\肆计包装小程序\商城小程序源码\polaris-ai-erp-weapp\.github\workflows\ci.yml`
-- Modify: `Z:\肆计包装小程序\商城小程序源码\polaris-ai-erp-weapp\README.md`
+Historical plan. Mini-program releases now use [miniprogram/](../../../miniprogram/) on `BennettLocke/polaris-erp-agent` `main`.
 
 - [ ] **Step 1: Add changelog and release guide**
 
@@ -164,13 +160,7 @@ git commit -m "Add release versioning foundation"
 git push origin main
 ```
 
-Mini program:
-
-```powershell
-git add -- CHANGELOG.md docs/release_guide.md .github/workflows/ci.yml README.md
-git commit -m "Add mini program release workflow"
-git push origin main
-```
+The mini program now shares the main repository release workflow.
 
 Component library:
 

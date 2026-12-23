@@ -4,7 +4,7 @@
 
 Polaris ERP Agent is a server-side ERP, AI assistant, mini-program API, print pipeline, and React admin console for a small-batch packaging business. It centralizes products, SKUs, inventory, customers, sales orders, workflow orders, image assets, printing, analytics, and AI-assisted operations into the `sjagent_core` business database.
 
-This repository is the main server. The customer mini-program frontend and the Xiaoxing device client are separate codebases: the mini program is maintained at [BennettLocke/polaris-ai-erp-weapp](https://github.com/BennettLocke/polaris-ai-erp-weapp), and the Xiaoxing device client is maintained at [BennettLocke/polaris-xiaoxing-device](https://github.com/BennettLocke/polaris-xiaoxing-device).
+The `main` branch of [BennettLocke/polaris-erp-agent](https://github.com/BennettLocke/polaris-erp-agent/tree/main) is the single source of truth for the server, React admin and mini program. The Xiaoxing device client is maintained separately at [BennettLocke/polaris-xiaoxing-device](https://github.com/BennettLocke/polaris-xiaoxing-device).
 
 ## What This Project Solves
 
@@ -35,13 +35,11 @@ The architecture uses a **business-heavy server** and **thin clients**. React Ad
 
 ## Official Mini Program Source
 
-The customer-facing mini program is maintained as a separate GitHub repository:
+See [miniprogram/](./miniprogram/README.md) for source and build instructions.
 
-- [BennettLocke/polaris-ai-erp-weapp](https://github.com/BennettLocke/polaris-ai-erp-weapp)
+The mini program is a thin uni-app + Vue 3 client for Polaris AI Agent. It covers home, category browsing, product lists, product detail, order lookup, sales-order account entry, login/customer binding, settings, contact, and share assets. It does not connect directly to the database. Instead, `miniprogram/src/api/*.js` and `miniprogram/src/config.js` call the Polaris AI Agent service layer, mainly through `/api/mini/*` and related mini-program APIs. Product, customer, order, inventory, shelf-state, hot-product analytics, and security rules remain centralized in this server repository.
 
-The mini program is a thin uni-app + Vue 3 client for Polaris AI Agent. It covers home, category browsing, product lists, product detail, order lookup, sales-order account entry, login/customer binding, settings, contact, and share assets. It does not connect directly to the database. Instead, `src/api/*.js` and `src/config.js` call the Polaris AI Agent service layer, mainly through `/api/mini/*` and related mini-program APIs. Product, customer, order, inventory, shelf-state, hot-product analytics, and security rules remain centralized in this server repository.
-
-Server deployment does not require the mini-program source. Mini-program releases should be built from `BennettLocke/polaris-ai-erp-weapp` with uni-app / HBuilderX and pointed at the chosen backend domain through environment variables.
+Server deployment does not require the mini-program source. Mini-program releases should be built from `miniprogram/` with uni-app / HBuilderX and pointed at the chosen backend domain through environment variables.
 
 ## Xiaoxing Device Client
 

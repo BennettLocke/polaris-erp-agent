@@ -15,5 +15,5 @@ All notable changes to Polaris ERP Agent are documented here.
 ### Release Notes
 
 - This repository is an application/service repository and is versioned through Git tags and GitHub Releases.
-- The matching mini-program application is maintained in `BennettLocke/polaris-ai-erp-weapp`.
+- The matching mini-program application is now maintained in `miniprogram/` on `main`.
 - The shared UI component library is maintained in `BennettLocke/bennett-locke-ui`.

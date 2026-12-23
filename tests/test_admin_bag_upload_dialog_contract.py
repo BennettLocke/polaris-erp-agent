@@ -28,8 +28,13 @@ class AdminBagUploadDialogContractTest(unittest.TestCase):
         self.assertNotIn("setSessionSnapshot", command)
         self.assertNotIn("setFiles", command)
         products = (ROOT / "admin/src/components/business/products/products-page.tsx").read_text(encoding="utf-8")
-        self.assertIn("添加泡袋", products)
-        self.assertIn("泡袋任务", products)
+        listing = (ROOT / "admin/src/components/business/products/gift-import.tsx").read_text(encoding="utf-8")
+        self.assertIn('onCreate={() => setListing("new")}', products)
+        self.assertIn('onBagTasks={() => setListing("tasks")}', products)
+        self.assertIn('onBag={() => setBagImportMode(listing)}', products)
+        self.assertIn('onClose();onBag()', listing)
+        self.assertIn('自动上架泡袋', listing)
+        self.assertIn("泡袋任务", listing)
         self.assertIn("<BagImportDialog", products)
 
     def test_task_completion_refreshes_products_without_chat_dependency(self):
