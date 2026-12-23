@@ -4,7 +4,7 @@ import test from "node:test";
 import {
   commitSalesNumberDraft,
   parseSalesNumberDraft
-} from "../admin/src/components/business/sales-create/sales-number-input-state.ts";
+} from "../apps/admin/src/components/business/sales-create/sales-number-input-state.ts";
 
 test("an empty quantity draft stays temporary and does not replace the valid value", () => {
   assert.equal(parseSalesNumberDraft("", 1), null);

@@ -22,8 +22,8 @@ def extract_function_section(source: str, name: str) -> str:
 
 class AdminSalesNewContractTest(unittest.TestCase):
     def test_react_sales_new_page_uses_service_layer_contract(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
 
         self.assertIn("createCustomer", api_source)
         self.assertIn("/api/customer/create", api_source)
@@ -48,7 +48,7 @@ class AdminSalesNewContractTest(unittest.TestCase):
         self.assertNotIn('field: "remember_price"', app_source)
 
         line_table_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "sales-create" / "sales-line-table.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "sales-create" / "sales-line-table.tsx"
         ).read_text(encoding="utf-8")
         self.assertNotIn("记住本次价格", line_table_source)
         self.assertNotIn("remember_price", line_table_source)
@@ -56,14 +56,14 @@ class AdminSalesNewContractTest(unittest.TestCase):
         self.assertIn("sharedPriceLine", app_source)
 
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         self.assertNotIn("记住本次价格", workbench_source)
         self.assertIn("changeFieldValue", workbench_source)
         self.assertIn("candidate.spu_id", workbench_source)
 
     def test_sales_new_page_uses_shadcn_component_layer(self):
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
         section = extract_function_section(app_source, "SalesNewPage")
 
         for import_path in [

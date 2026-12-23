@@ -520,7 +520,7 @@ EmptyDescription: 先搜索商品并选择颜色。
 第一阶段拆这些：
 
 ```text
-admin/src/components/business/sales-create/
+apps/admin/src/components/business/sales-create/
   sales-customer-field.tsx
   sales-payment-fields.tsx
   sales-product-search.tsx

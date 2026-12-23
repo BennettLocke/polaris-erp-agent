@@ -4,7 +4,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ADMIN = ROOT / "admin"
+ADMIN = ROOT / "apps" / "admin"
 
 
 class AdminShadcnFoundationContractTest(unittest.TestCase):
@@ -15,8 +15,8 @@ class AdminShadcnFoundationContractTest(unittest.TestCase):
         vite_config_path = ADMIN / "vite.config.ts"
         package_path = ADMIN / "package.json"
 
-        self.assertTrue(components_path.exists(), "admin/components.json is required")
-        self.assertTrue(utils_path.exists(), "admin/src/lib/utils.ts is required")
+        self.assertTrue(components_path.exists(), "apps/admin/components.json is required")
+        self.assertTrue(utils_path.exists(), "apps/admin/src/lib/utils.ts is required")
 
         components = json.loads(components_path.read_text(encoding="utf-8"))
         aliases = components.get("aliases", {})

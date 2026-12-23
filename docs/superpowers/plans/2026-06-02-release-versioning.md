@@ -38,8 +38,8 @@ Add `.github/workflows/ci.yml` to run:
 
 ```bash
 python -m unittest discover -s tests
-python scripts/check_admin_dist.py
-cd admin && npm ci && npm run build
+python scripts/ops/check_admin_dist.py
+cd apps/admin && npm ci && npm run build
 ```
 
 Use a Python 3.11 and Node 20 GitHub Actions matrix-free workflow.
@@ -50,17 +50,17 @@ Run:
 
 ```powershell
 python -m unittest discover -s tests
-cd admin
+cd apps/admin
 npm ci
 npm run build
 cd ..
-python scripts/check_admin_dist.py
+python scripts/ops/check_admin_dist.py
 git diff --check
 ```
 
 ### Task 2: Mini Program Release Foundation
 
-Historical plan. Mini-program releases now use [miniprogram/](../../../miniprogram/) on `BennettLocke/polaris-erp-agent` `main`.
+Historical plan. Mini-program releases now use [apps/miniprogram/](../../../apps/miniprogram/) on `BennettLocke/polaris-erp-agent` `main`.
 
 - [ ] **Step 1: Add changelog and release guide**
 

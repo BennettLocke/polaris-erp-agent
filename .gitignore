@@ -19,7 +19,7 @@ node_modules/
 *.db
 *.sqlite*
 logs/
-admin/*.log
+apps/admin/*.log
 .tmp/
 data/sessions/
 data/uploads/
@@ -27,8 +27,6 @@ data/generated/
 exports/
 
 # Local deployment artifacts
-miniprogram/unpackage/
-miniprogram/dist/
 apps/miniprogram/unpackage/
 apps/miniprogram/dist/
 sjagent_deploy.tar.gz
@@ -46,5 +44,8 @@ Thumbs.db
 =1.0.0
 
 # Local TypeScript build byproducts
-admin/vite.config.js
-admin/vite.config.d.ts
+apps/admin/vite.config.js
+apps/admin/vite.config.d.ts
+
+/src/channels/http_api/admin_dist
+/artifacts/

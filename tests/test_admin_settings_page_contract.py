@@ -7,10 +7,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AdminSettingsPageContractTest(unittest.TestCase):
     def test_settings_page_owns_settings_media_and_miniapp_sections(self):
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        settings_page_path = ROOT / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx"
-        settings_index_path = ROOT / "admin" / "src" / "components" / "business" / "settings" / "index.ts"
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        settings_page_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx"
+        settings_index_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "index.ts"
         self.assertTrue(settings_page_path.exists(), "SettingsPage must live in components/business/settings")
         self.assertTrue(settings_index_path.exists(), "SettingsPage must be exported from a local index.ts")
 
@@ -96,9 +96,9 @@ class AdminSettingsPageContractTest(unittest.TestCase):
         self.assertIn("不记忆", settings_source)
 
     def test_settings_page_can_manage_categories_and_inventory_rules(self):
-        settings_source = (ROOT / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        types_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        settings_source = (ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        types_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
 
         self.assertIn("新增分类", settings_source)
         self.assertIn("编辑分类", settings_source)
@@ -120,9 +120,9 @@ class AdminSettingsPageContractTest(unittest.TestCase):
         self.assertIn("ProductCategorySavePayload", types_source)
 
     def test_settings_page_can_manage_manufacturers(self):
-        settings_source = (ROOT / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        types_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        settings_source = (ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        types_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
 
         self.assertIn('"manufacturers"', settings_source)
         self.assertIn("ManufacturersPanel", settings_source)
@@ -138,7 +138,7 @@ class AdminSettingsPageContractTest(unittest.TestCase):
         self.assertIn("ManufacturerSavePayload", types_source)
 
     def test_print_settings_has_print_preview_dialog(self):
-        settings_source = (ROOT / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
+        settings_source = (ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
         print_source = settings_source.split("function PrintSettingsPanel", 1)[1].split("function MiniappImageConfigTable", 1)[0]
 
         self.assertIn("打印预览", print_source)
@@ -154,7 +154,7 @@ class AdminSettingsPageContractTest(unittest.TestCase):
         self.assertNotIn("window.open(previewUrl", print_source)
 
     def test_media_and_miniapp_settings_are_separate_panels(self):
-        settings_source = (ROOT / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
+        settings_source = (ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
         media_source = settings_source.split("function MediaSettingsPanel", 1)[1].split("function MiniappSettingsPanel", 1)[0]
         miniapp_source = settings_source.split("function MiniappSettingsPanel", 1)[1].split("function UserPermissionsPanel", 1)[0]
 
@@ -188,9 +188,9 @@ class AdminSettingsPageContractTest(unittest.TestCase):
         self.assertNotIn("deleteProductMedia", miniapp_source)
 
     def test_media_settings_can_edit_upload_rules(self):
-        settings_source = (ROOT / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
+        settings_source = (ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
         media_source = settings_source.split("function MediaSettingsPanel", 1)[1].split("function MiniappSettingsPanel", 1)[0]
-        css_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        css_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         for token in [
             "mediaRules",
@@ -214,8 +214,8 @@ class AdminSettingsPageContractTest(unittest.TestCase):
         self.assertIn(".settings-media-rule-grid", css_source)
 
     def test_product_media_has_pending_batch_delete_boundary(self):
-        settings_source = (ROOT / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        settings_source = (ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         native_source = (ROOT / "src" / "engine" / "native_db.py").read_text(encoding="utf-8")
         media_source = settings_source.split("function MediaSettingsPanel", 1)[1].split("function MiniappSettingsPanel", 1)[0]
@@ -231,8 +231,8 @@ class AdminSettingsPageContractTest(unittest.TestCase):
         self.assertIn("spu_id IS NULL", native_source)
 
     def test_user_permissions_protect_current_admin_in_ui(self):
-        settings_source = (ROOT / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        settings_source = (ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
         user_source = settings_source.split("function UserPermissionsPanel", 1)[1].split("function PrintSettingsPanel", 1)[0]
 
         self.assertIn("currentUser={user}", app_source)
@@ -251,8 +251,8 @@ class AdminSettingsPageContractTest(unittest.TestCase):
         self.assertIn("最后一个管理员", user_source)
 
     def test_user_permissions_can_bind_existing_customer(self):
-        settings_source = (ROOT / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        settings_source = (ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         user_service_source = (ROOT / "src" / "services" / "business" / "users.py").read_text(encoding="utf-8")
         native_source = (ROOT / "src" / "engine" / "native_db.py").read_text(encoding="utf-8")

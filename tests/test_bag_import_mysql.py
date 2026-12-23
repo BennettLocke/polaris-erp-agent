@@ -11,9 +11,9 @@ import uuid
 import pymysql
 from pymysql.cursors import DictCursor
 
-from scripts.deploy_database_schema import split_sql
-from scripts.migrate_product_model_config import migrate
-from scripts.migrate_product_model_cleanup import migrate as migrate_cleanup
+from scripts.ops.deploy_database_schema import split_sql
+from scripts.migrations.migrate_product_model_config import migrate
+from scripts.migrations.migrate_product_model_cleanup import migrate as migrate_cleanup
 from src.engine.native_db import NativeDBClient
 
 

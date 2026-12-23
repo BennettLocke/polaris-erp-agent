@@ -400,8 +400,8 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 处理状态（2026-05-28）：已完成发布前静态资源检查。
 
-- 已增加 `scripts/check_admin_dist.py`，会解析 `admin_dist/index.html` 并检查 `/admin/assets/*` 引用文件存在且非空。
-- `admin/package.json` 的 `npm run build` 已串联 `npm run check:dist`，构建后自动做 hash 资源检查。
+- 已增加 `scripts/ops/check_admin_dist.py`，会解析 `admin_dist/index.html` 并检查 `/admin/assets/*` 引用文件存在且非空。
+- `apps/admin/package.json` 的 `npm run build` 已串联 `npm run check:dist`，构建后自动做 hash 资源检查。
 - 已补 `tests/test_admin_dist_contract.py` 覆盖当前 dist、缺失资源报错和构建脚本约束。
 
 ### 4.11 自动化回归缺真实构建和静态路由 smoke
@@ -409,27 +409,27 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 现状：
 
 - `tests/test_admin_*` 多数是源码字符串合同测试。
-- `admin/package.json` 只有 `dev/build/preview`，没有前端 test。
+- `apps/admin/package.json` 只有 `dev/build/preview`，没有前端 test。
 - 缺 Flask test client 对 `/admin`、静态资源、权限态的 smoke。
 
 建议发布门禁：
 
 - `python -m unittest`
-- `cd admin && npm ci && npm run build`
+- `cd apps/admin && npm ci && npm run build`
 - Flask test client 检查 `/health`、`/admin`、`/admin/login`、`admin_dist` 静态资源。
 - 浏览器 smoke 检查登录页、主要后台页面、图片资源不白屏。
 
 处理状态（2026-05-28）：已完成基础 Flask smoke，浏览器 smoke 仍保留为人工/后续自动化项。
 
-- 已增加 `scripts/smoke_http_routes.py`，不用启动真实 HTTP 服务即可检查 `/health`、根路径跳转 `/admin`、`/admin` shell、`/admin/login` shell、admin hash 静态资源和未登录 `/api/web-auth/me`。
+- 已增加 `scripts/ops/smoke_http_routes.py`，不用启动真实 HTTP 服务即可检查 `/health`、根路径跳转 `/admin`、`/admin` shell、`/admin/login` shell、admin hash 静态资源和未登录 `/api/web-auth/me`。
 - 已补 `tests/test_http_smoke_contract.py`，保证 smoke runner 覆盖核心路由。
-- 后续如接 CI，可把顺序固定为 `python -m unittest`、`cd admin && npm run build`、`python scripts/smoke_http_routes.py`。
+- 后续如接 CI，可把顺序固定为 `python -m unittest`、`cd apps/admin && npm run build`、`python scripts/ops/smoke_http_routes.py`。
 
 ### 4.12 工作台确认弹窗需要类型化
 
 证据：
 
-- `admin/src/components/business/workbench/workbench-page.tsx:1094` 使用 `flattenState(...).slice(0, 18)` 渲染普通 `Input`。
+- `apps/admin/src/components/business/workbench/workbench-page.tsx:1094` 使用 `flattenState(...).slice(0, 18)` 渲染普通 `Input`。
 - `docs/react_admin_workbench_page_development_handbook.md:278` 要求按意图渲染客户、商品、颜色、数量、仓库等字段。
 
 影响：
@@ -453,8 +453,8 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 证据：
 
-- `admin/src/components/business/settings/settings-page.tsx:1871`、`:1891` 附近可改角色/禁用账号。
-- `admin/src/App.tsx:979` 没有向 `SettingsPage` 传当前用户。
+- `apps/admin/src/components/business/settings/settings-page.tsx:1871`、`:1891` 附近可改角色/禁用账号。
+- `apps/admin/src/App.tsx:979` 没有向 `SettingsPage` 传当前用户。
 
 影响：
 
@@ -478,7 +478,7 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 证据：
 
-- `admin/src/components/business/orders/orders-page.tsx:100`、`:1088` 有分页状态但没有分页/加载更多入口。
+- `apps/admin/src/components/business/orders/orders-page.tsx:100`、`:1088` 有分页状态但没有分页/加载更多入口。
 - `tests/test_admin_order_page_contract.py:96` 反而排除了分页组件。
 - `orders-page.tsx:79` 的 `OrderFormState` 缺图片和制作/配送字段。
 - `orders-page.tsx:755` 附近表单无图片选择/上传。
@@ -504,7 +504,7 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 证据：
 
-- `admin/src/components/business/inventory/inventory-page.tsx:913` 用 `keyword` 查 SKU 流水。
+- `apps/admin/src/components/business/inventory/inventory-page.tsx:913` 用 `keyword` 查 SKU 流水。
 - `inventory-page.tsx:995` 提交调拨/盘点前只做基础校验。
 - `docs/react_admin_inventory_page_development_handbook.md:432` 要求低库存、盘点差异触发风险确认。
 
@@ -529,7 +529,7 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 证据：
 
-- `admin/src/components/business/customers/customer-detail-dialog.tsx:98` 固定 `pageSize: 20`。
+- `apps/admin/src/components/business/customers/customer-detail-dialog.tsx:98` 固定 `pageSize: 20`。
 - 销售 tab 无分页。
 
 影响：
@@ -564,7 +564,7 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 证据：
 
-- `admin/src/components/business/settings/settings-page.tsx:1387` 已加载 `image_rules`。
+- `apps/admin/src/components/business/settings/settings-page.tsx:1387` 已加载 `image_rules`。
 - `settings-page.tsx:1503` 之后主要是资产库 UI，没有上传规则编辑面板。
 - `docs/react_admin_settings_page_development_handbook.md:348` 要求资产库/上传规则双 tab。
 
@@ -577,8 +577,8 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 证据：
 
-- `admin/src/components/business/products/index.ts:1` 仍导出旧组件。
-- `admin/src/components/business/products/products-page.tsx:2270` 附近旧 `MediaPage` 仍存在。
+- `apps/admin/src/components/business/products/index.ts:1` 仍导出旧组件。
+- `apps/admin/src/components/business/products/products-page.tsx:2270` 附近旧 `MediaPage` 仍存在。
 - `products-page.tsx:2298` 仍含 `window.confirm`。
 - App 已把媒体路由导向设置页。
 
@@ -591,7 +591,7 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 证据：
 
-- `admin/src/components/business/inventory/inventory-page.tsx:257`。
+- `apps/admin/src/components/business/inventory/inventory-page.tsx:257`。
 - `inventory-page.tsx:1423` 强制 `pageCount=1`。
 
 影响：
@@ -607,7 +607,7 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 证据：
 
-- `admin/src/components/business/customers/customer-balance-action-dialog.tsx:52` 用 `unpaid_amount || total_amount` 估算。
+- `apps/admin/src/components/business/customers/customer-balance-action-dialog.tsx:52` 用 `unpaid_amount || total_amount` 估算。
 - `customer-balance-action-dialog.tsx:76` 提交不强制调整备注。
 
 建议：
@@ -620,8 +620,8 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 证据：
 
-- `admin/src/App.tsx:116`、`:119` 仍标商品/库存为“待迁移页面”。
-- `admin/src/components/layout/page-header.tsx:39` 顶部说明仍写“当前接入登录态、工作台、设置页”。
+- `apps/admin/src/App.tsx:116`、`:119` 仍标商品/库存为“待迁移页面”。
+- `apps/admin/src/components/layout/page-header.tsx:39` 顶部说明仍写“当前接入登录态、工作台、设置页”。
 
 建议：
 
@@ -645,12 +645,12 @@ sjagent 现在已经从旧后台进入“React 后台 + 服务层 + 小程序接
 
 证据：
 
-- 当前存在未跟踪 `admin/vite-workbench.err.log`、`admin/vite-workbench.out.log`。
-- `.gitignore` 只忽略根 `logs/`，没有 `admin/*.log`。
+- 当前存在未跟踪 `apps/admin/vite-workbench.err.log`、`apps/admin/vite-workbench.out.log`。
+- `.gitignore` 只忽略根 `logs/`，没有 `apps/admin/*.log`。
 
 建议：
 
-- 忽略 `admin/*.log` 或统一写入 `logs/`。
+- 忽略 `apps/admin/*.log` 或统一写入 `logs/`。
 
 ### 5.8 依赖版本只有下限
 

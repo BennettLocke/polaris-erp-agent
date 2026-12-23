@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createSalesDraftSession, salesDraftStorageKey } from "../admin/src/components/business/sales-create/sales-draft-state.ts";
+import { createSalesDraftSession, salesDraftStorageKey } from "../apps/admin/src/components/business/sales-create/sales-draft-state.ts";
 
 function memoryStorage() {
   const values = new Map();

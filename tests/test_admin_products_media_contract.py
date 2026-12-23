@@ -7,10 +7,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AdminProductsMediaContractTest(unittest.TestCase):
     def test_react_products_and_media_pages_use_native_contracts(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
 
         self.assertIn("productList", api_source)
@@ -58,7 +58,7 @@ class AdminProductsMediaContractTest(unittest.TestCase):
         self.assertIn('loading="lazy"', product_source)
         self.assertIn("media_type", product_source)
         product_index = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "index.ts"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "index.ts"
         ).read_text(encoding="utf-8")
         self.assertEqual(product_index.strip(), 'export { ProductsPage } from "./products-page";')
         self.assertIn("待绑定", product_source)
@@ -71,7 +71,7 @@ class AdminProductsMediaContractTest(unittest.TestCase):
         self.assertNotIn("MediaPage", app_source)
 
     def test_product_media_scope_does_not_leak_pending_assets_into_product_tab(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
 
         self.assertIn("includePending", api_source)
@@ -94,9 +94,9 @@ class AdminProductsMediaContractTest(unittest.TestCase):
         self.assertNotIn("rows = rows[start:start + page_size]", http_source)
 
     def test_react_admin_declares_tanstack_query_cache_layer(self):
-        package_source = (ROOT / "admin" / "package.json").read_text(encoding="utf-8")
-        main_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        package_source = (ROOT / "apps" / "admin" / "package.json").read_text(encoding="utf-8")
+        main_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
 
         self.assertIn("@tanstack/react-query", package_source)
         self.assertIn("QueryClientProvider", main_source)

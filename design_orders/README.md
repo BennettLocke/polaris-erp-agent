@@ -16,6 +16,6 @@
 
 ## 本机
 
-桌面端目录 desktop/proof-studio 执行 npm ci、npm test、node scripts/build-design-site.mjs；默认工作室的 npm run build 必须先于独立管理页构建。npm test 依赖本机准备的 public/models/xiyue-half.glb。独立面板使用 node scripts/install-illustrator.mjs --design-test，升级追加 --upgrade；运行 scripts/start-design-test.ps1 启动 127.0.0.1:5298。设计面板和 5298 服务从 2.2.0 起统一读写 %APPDATA%/Adobe/SJBZ-Proof-Test，升级后重启该服务并用网站管理员登录后重新选盒，不删除旧缓存。默认面板不启用测试发布。
+桌面端目录 apps/desktop/proof-studio 执行 npm ci、npm test、node scripts/build-design-site.mjs；默认工作室的 npm run build 必须先于独立管理页构建。npm test 依赖本机准备的 public/models/xiyue-half.glb。独立面板使用 node scripts/install-illustrator.mjs --design-test，升级追加 --upgrade；运行 scripts/start-design-test.ps1 启动 127.0.0.1:5298。设计面板和 5298 服务从 2.2.0 起统一读写 %APPDATA%/Adobe/SJBZ-Proof-Test，升级后重启该服务并用网站管理员登录后重新选盒，不删除旧缓存。默认面板不启用测试发布。
 
 仓库根目录执行 python -m pytest -q design_orders tests/test_design_admin.py。桌面端 tests/design-live.mjs <输出目录> 仅对本地模拟网站（8080）和本机临时设计站（18759）创建合成稿和 V2；设置 REPLAY_ORDER 只读已有单。tests/design-panel.mjs 使用已登录的本机面板会话验证 UI 和网站选盒，模拟宿主回调，不是 Illustrator 原生验收。

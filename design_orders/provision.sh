@@ -16,7 +16,7 @@ fi
 install -d -m 700 -o sjdesign -g sjdesign "$state"
 python3 -m venv .venv
 .venv/bin/pip install --disable-pip-version-check --no-cache-dir -q -r design_orders/requirements.txt
-studio="$base/desktop/proof-studio"
+studio="$base/apps/desktop/proof-studio"
 install -d -o sjdesign -g sjdesign "$studio/node_modules" "$studio/dist"
 runuser -u sjdesign -- npm --prefix "$studio" ci --no-audit --no-fund --ignore-scripts --registry=https://registry.npmjs.org
 (

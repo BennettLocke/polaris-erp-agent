@@ -27,7 +27,7 @@ from src.core.tools.caller import get_tool_caller
 from src.core.product_matcher import ProductMatcher
 from src.core.product_name import PRODUCT_SPECS, normalize_product_name
 from src.utils import get_logger
-from scripts.image_processor import ImageProcessor
+from scripts.render.image_processor import ImageProcessor
 from scripts.common.color_filter import COLOR_ALIASES, STANDARD_COLORS, filter_uv, extract_color_from_text
 from scripts.common.unit_converter import calculate_order_quantity, parse_unit_from_simple_desc
 
@@ -524,7 +524,7 @@ def upload_to_oss(local_path: str, caller) -> str:
     try:
         upload_result = caller.call(
             "script_call",
-            script_name="oss_uploader.py",
+            script_name="ops/oss_uploader.py",
             args=[local_path],
         )
         if isinstance(upload_result, dict):

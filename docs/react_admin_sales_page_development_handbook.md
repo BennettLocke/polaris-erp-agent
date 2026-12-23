@@ -336,7 +336,7 @@ DELETE /api/sales/<id>
 建议新增目录：
 
 ```text
-admin/src/components/business/sales-list/
+apps/admin/src/components/business/sales-list/
   index.ts
   types.ts
   sales-list-toolbar.tsx
@@ -369,7 +369,7 @@ admin/src/components/business/sales-list/
 - API 调用。
 - 把数据传给业务组件。
 
-后续如果页面继续变复杂，再拆 `admin/src/pages/sales-page.tsx`。
+后续如果页面继续变复杂，再拆 `apps/admin/src/pages/sales-page.tsx`。
 
 ## 10. 视觉标准
 
@@ -503,7 +503,7 @@ npm.cmd run build
 
 已完成：
 
-- 新增 `admin/src/components/business/sales-list/` 业务组件目录。
+- 新增 `apps/admin/src/components/business/sales-list/` 业务组件目录。
 - `SalesPage` 已改为组合业务组件，不再把销售列表、详情和删除确认都塞在 `App.tsx`。
 - 桌面端列表使用 `Table`，移动端使用紧凑 `Card`。
 - 详情使用 `Dialog + Tabs + Table`。

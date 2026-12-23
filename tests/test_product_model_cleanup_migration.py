@@ -8,12 +8,12 @@ from unittest.mock import Mock
 
 class ModelCleanupMigrationTest(unittest.TestCase):
     def test_direct_help_does_not_connect(self):
-        result = subprocess.run([sys.executable, "scripts/migrate_product_model_cleanup.py", "--help"],
+        result = subprocess.run([sys.executable, "scripts/migrations/migrate_product_model_cleanup.py", "--help"],
             cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_adds_only_missing_nullable_datetime_without_touching_history(self):
-        from scripts.migrate_product_model_cleanup import migrate
+        from scripts.migrations.migrate_product_model_cleanup import migrate
         cursor = Mock()
         cursor.fetchone.side_effect = [None, {"DATA_TYPE": "datetime", "IS_NULLABLE": "YES"}]
         self.assertTrue(migrate(cursor))
@@ -25,7 +25,7 @@ class ModelCleanupMigrationTest(unittest.TestCase):
         self.assertFalse(any("UPDATE " in sql or "DELETE " in sql or "DROP " in sql for sql in statements))
 
     def test_incompatible_column_aborts(self):
-        from scripts.migrate_product_model_cleanup import migrate
+        from scripts.migrations.migrate_product_model_cleanup import migrate
         for kind, nullable in (("varchar", "YES"), ("datetime", "NO")):
             cursor = Mock()
             cursor.fetchone.return_value = {"DATA_TYPE": kind, "IS_NULLABLE": nullable}

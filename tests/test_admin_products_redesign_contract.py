@@ -7,11 +7,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AdminProductsRedesignContractTest(unittest.TestCase):
     def test_product_page_uses_compact_filters_and_safe_actions(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
-        style_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        style_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
         toolbar_source = product_source.split("function ProductToolbar", 1)[1].split(
             "function ProductCategoryTabs", 1
         )[0]
@@ -86,7 +86,7 @@ class AdminProductsRedesignContractTest(unittest.TestCase):
 
     def test_product_page_defaults_to_listed_products(self):
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
         page_source = product_source.split("export function ProductsPage", 1)[1]
 
@@ -103,7 +103,7 @@ class AdminProductsRedesignContractTest(unittest.TestCase):
 
     def test_product_page_size_tracks_visible_grid_capacity(self):
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
 
         self.assertIn("calculateProductPageSize", product_source)
@@ -119,7 +119,7 @@ class AdminProductsRedesignContractTest(unittest.TestCase):
 
     def test_product_action_confirm_dialog_is_owned_by_page(self):
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
         card_source = product_source.split("function ProductCard", 1)[1].split(
             "function ProductActionConfirmDialog", 1

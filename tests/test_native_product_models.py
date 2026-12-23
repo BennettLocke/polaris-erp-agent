@@ -760,7 +760,7 @@ class NativeProductModelsTest(unittest.TestCase):
         self.assertRegex(schema, r"UNIQUE KEY \w+ \(model_asset_id\)")
 
     def test_deployment_tool_discovers_migration_005(self):
-        from scripts.deploy_database_schema import schema_files, table_names_from_files
+        from scripts.ops.deploy_database_schema import schema_files, table_names_from_files
 
         files = schema_files(ROOT / "database/schema", [])
         self.assertIn(ROOT / "database/schema/005_product_models.sql", files)

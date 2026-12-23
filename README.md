@@ -28,9 +28,9 @@ Polaris ERP Agent is the server-side ERP, AI assistant, mini-program API, print 
 
 ## Mini Program Source
 
-The `main` branch of [BennettLocke/polaris-erp-agent](https://github.com/BennettLocke/polaris-erp-agent/tree/main) is the single source of truth for the server, React admin and mini program. The customer-facing uni-app / Vue 3 source now lives in [`miniprogram/`](./miniprogram/), alongside the ERP and admin code in this repository. Its pages, 3D viewer, tests, and build instructions are summarized in [`miniprogram/README.md`](./miniprogram/README.md). The app reads business data through the `polaris-erp-agent` service layer and `/api/mini/*` APIs; product, customer, order, inventory, and security rules remain on the server.
+The `main` branch of [BennettLocke/polaris-erp-agent](https://github.com/BennettLocke/polaris-erp-agent/tree/main) is the single source of truth for the server, React admin and mini program. The customer-facing uni-app / Vue 3 source now lives in [`apps/miniprogram/`](./apps/miniprogram/), alongside the ERP and admin code in this repository. Its pages, 3D viewer, tests, and build instructions are summarized in [`apps/miniprogram/README.md`](./apps/miniprogram/README.md). The app reads business data through the `polaris-erp-agent` service layer and `/api/mini/*` APIs; product, customer, order, inventory, and security rules remain on the server.
 
-Server deployment does not require the mini-program source. Build and release the WeChat app from the `miniprogram/` directory with uni-app / HBuilderX.
+Server deployment does not require the mini-program source. Build and release the WeChat app from the `apps/miniprogram/` directory with uni-app / HBuilderX.
 
 ## Component System
 
@@ -40,9 +40,11 @@ Polaris also maintains a public UI component-library repository:
 
 The React admin component system is source-owned and follows shadcn/ui + Radix patterns. The UI library repository is used to align the admin console, mini-program, previews, and reusable component rules without turning the ERP server into a design-system package.
 
-The main server repository applies that design language in `admin/src/components/ui`, `admin/src/styles.css`, and the React business pages.
+The main server repository applies that design language in `apps/admin/src/components/ui`, `apps/admin/src/styles.css`, and the React business pages.
 
 ## Quick Start
+
+Open apps/admin for React, apps/miniprogram for uni-app and apps/desktop/proof-studio for the desktop client. The isolated design_orders Python service keeps its own package and deployment. Systemd and Nginx templates live under deploy/. See [admin release and rollback](docs/admin-release.md) for the CI artifact. A fresh checkout returns HTTP 503 on /admin/ until the build is available.
 
 For complete deployment instructions, use:
 
@@ -60,16 +62,16 @@ python3.11 -m venv .venv
 pip install --upgrade pip
 pip install -r requirements-lock.txt
 
-cd admin
+cd apps/admin
 npm ci
 npm run build
-cd ..
+cd ../..
 
 cp .env.example .env
 # Edit database, secret, OSS, mini-program, LLM, and print/device settings.
 
-python -m unittest discover -s tests
-python scripts/smoke_http_routes.py
+python -m pytest -q
+python scripts/ops/smoke_http_routes.py
 
 python main.py --mode http --http-host 127.0.0.1 --http-port 8080
 ```
@@ -110,9 +112,9 @@ The system is intentionally split into a **heavy server** and a **thin device cl
 Before deployment, run:
 
 ```bash
-python -m unittest discover -s tests
-cd admin && npm run build && cd ..
-python scripts/smoke_http_routes.py
+python -m pytest -q
+cd apps/admin && npm run build && cd ../..
+python scripts/ops/smoke_http_routes.py
 ```
 
 The repository includes service-layer tests, admin API contract tests, mini-program listing tests, print flow tests, inventory/sales regression checks, and static admin build validation.

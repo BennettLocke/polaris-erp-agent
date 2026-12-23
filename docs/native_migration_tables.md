@@ -233,7 +233,7 @@
 2026-05-20 已先落地商品中心，执行脚本：
 
 ```powershell
-python scripts\migrate_product_catalog.py --target-db sjagent_core
+python scripts\migrations\migrate_product_catalog.py --target-db sjagent_core
 ```
 
 当前正式商品中心表已导入新库 `sjagent_core`。新库账号只允许服务器本机访问；本地执行时通过临时 SSH 隧道连接目标库，源库仍使用旧 ShopXO/ERP 账号只读。旧 ShopXO/ERP 表未删除、未覆盖。
@@ -257,7 +257,7 @@ python scripts\migrate_product_catalog.py --target-db sjagent_core
 2026-05-20 已建业务核心表并导入第一批旧 ERP/ShopXO 数据到 `sjagent_core`，执行脚本：
 
 ```powershell
-python scripts\migrate_business_core.py --target-db sjagent_core
+python scripts\migrations\migrate_business_core.py --target-db sjagent_core
 ```
 
 | 表 | 导入数量 | 说明 |

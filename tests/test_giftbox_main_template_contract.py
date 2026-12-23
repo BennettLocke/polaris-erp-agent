@@ -10,7 +10,7 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEMPLATE_DIR = ROOT / "scripts" / "giftbox_main_template"
+TEMPLATE_DIR = ROOT / "scripts" / "render" / "giftbox_main_template"
 
 
 class GiftboxMainTemplateContractTest(unittest.TestCase):
@@ -62,7 +62,7 @@ class GiftboxMainTemplateContractTest(unittest.TestCase):
         self.assertNotIn('|| "Alibaba PuHuiTi 3.0"', source)
 
     def test_renderer_loads_noto_cjk_font_files_explicitly(self):
-        source = (ROOT / "scripts" / "bag_template" / "render_svg_resvg.js").read_text(encoding="utf-8")
+        source = (ROOT / "scripts" / "render" / "bag_template" / "render_svg_resvg.js").read_text(encoding="utf-8")
 
         self.assertIn("resolveFontFiles", source)
         self.assertIn("NotoSansCJK-Regular.ttc", source)

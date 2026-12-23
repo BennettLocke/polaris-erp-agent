@@ -6,7 +6,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKBENCH = ROOT / "admin/src/components/business/workbench"
+WORKBENCH = ROOT / "apps/admin/src/components/business/workbench"
 
 
 class AdminBagUploadDialogContractTest(unittest.TestCase):
@@ -27,8 +27,8 @@ class AdminBagUploadDialogContractTest(unittest.TestCase):
         self.assertNotIn("sendMessage", command)
         self.assertNotIn("setSessionSnapshot", command)
         self.assertNotIn("setFiles", command)
-        products = (ROOT / "admin/src/components/business/products/products-page.tsx").read_text(encoding="utf-8")
-        listing = (ROOT / "admin/src/components/business/products/gift-import.tsx").read_text(encoding="utf-8")
+        products = (ROOT / "apps/admin/src/components/business/products/products-page.tsx").read_text(encoding="utf-8")
+        listing = (ROOT / "apps/admin/src/components/business/products/gift-import.tsx").read_text(encoding="utf-8")
         self.assertIn('onCreate={() => setListing("new")}', products)
         self.assertIn('onBagTasks={() => setListing("tasks")}', products)
         self.assertIn('onBag={() => setBagImportMode(listing)}', products)
@@ -40,7 +40,7 @@ class AdminBagUploadDialogContractTest(unittest.TestCase):
     def test_task_completion_refreshes_products_without_chat_dependency(self):
         source = self.source("workbench-page.tsx")
         self.assertNotIn("function completeBagUpload(", source)
-        products_dir = ROOT / "admin/src/components/business/products"
+        products_dir = ROOT / "apps/admin/src/components/business/products"
         products = (products_dir / "products-page.tsx").read_text(encoding="utf-8")
         complete = products.split("<BagImportDialog", 1)[1].split("/> : null}", 1)[0]
         self.assertIn("onCommitted", complete)
@@ -104,13 +104,13 @@ class AdminBagUploadDialogContractTest(unittest.TestCase):
 
     def test_scoped_css_uses_existing_project_tokens(self):
         css = self.source("bag-upload-dialog.css")
-        global_css = (ROOT / "admin/src/styles.css").read_text(encoding="utf-8")
+        global_css = (ROOT / "apps/admin/src/styles.css").read_text(encoding="utf-8")
         referenced = set(re.findall(r"var\((--[\w-]+)", css))
         declared = set(re.findall(r"(--[\w-]+)\s*:", global_css))
         self.assertFalse(referenced - declared, f"Undefined tokens: {referenced - declared}")
 
     def test_api_types_match_batch_contract(self):
-        types = (ROOT / "admin/src/types.ts").read_text(encoding="utf-8")
+        types = (ROOT / "apps/admin/src/types.ts").read_text(encoding="utf-8")
         for name in ["BagType", "BagUploadOptions", "BagUploadResult", "BagUploadSuccess", "BagUploadFailure"]:
             self.assertIn(f"export type {name}", types)
         result = types.split("export type BagUploadResult =", 1)[1].split("};", 1)[0]
@@ -118,7 +118,7 @@ class AdminBagUploadDialogContractTest(unittest.TestCase):
             self.assertIn(field, result)
 
     def test_failure_filename_is_optional_and_preferred_over_cleaned_title(self):
-        types = (ROOT / "admin/src/types.ts").read_text(encoding="utf-8")
+        types = (ROOT / "apps/admin/src/types.ts").read_text(encoding="utf-8")
         failure = types.split("export type BagUploadFailure =", 1)[1].split("};", 1)[0]
         self.assertIn("filename?: string", failure)
         source = self.source("bag-upload-dialog.tsx")
@@ -131,7 +131,7 @@ class AdminBagUploadDialogContractTest(unittest.TestCase):
             self.skipTest("Node is required for frontend helper contract tests")
         test = WORKBENCH / "bag-upload-dialog.test.cjs"
         self.assertTrue(test.exists())
-        completed = subprocess.run([node, "--test", test.relative_to(ROOT / "admin").as_posix()], cwd=ROOT / "admin", capture_output=True, text=True, encoding="utf-8", timeout=60)
+        completed = subprocess.run([node, "--test", test.relative_to(ROOT / "apps" / "admin").as_posix()], cwd=ROOT / "apps" / "admin", capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
 
 

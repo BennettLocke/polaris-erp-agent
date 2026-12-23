@@ -110,7 +110,6 @@ React 后台 / 小程序兼容 API / Agent 工具 / 打印代理
 | 仓库列表 | `/api/warehouse/list`, `/api/warehouses`, Agent `warehouse_list` | `InventoryService.warehouse_list()` | 已统一 |
 | 首页汇总 | `/api/dashboard/summary` | `DashboardService.summary()` | 已统一 |
 | 右侧最近业务记录 | `/api/orders/recent` | `DashboardService.recent_orders()` | 已统一 |
-| 屏幕仪表盘汇总/待配送 | `/api/screen/dashboard` | `DashboardService.summary()` / `DashboardService.pending_delivery_count()` | 已统一 |
 
 ## 6. 允许暂留的直接数据库调用
 
@@ -144,7 +143,7 @@ python -m py_compile src\channels\http_api\__init__.py
 git diff --check
 Flask test client: /admin, /admin/login
 Flask test client: /api/mini/goods/category, /api/mini/search/index, /api/mini/search/datalist, /api/mini/home, /api/mini/user/center, /api/mini/goods/detail?id=12
-Flask test client: /api/dashboard/summary, /api/orders/recent, /api/screen/dashboard
+Flask test client: /api/dashboard/summary, /api/orders/recent
 Flask test client: /api/web-auth/me, /api/web-auth/users, /api/auth/me
 Flask test client: /api/customers, /api/customers/<id>/sales, /api/customers/<id>/balance-ledger, /api/sales/cards, /api/sales/<id>/detail
 Flask test client: /api/users, /api/customers
@@ -199,7 +198,6 @@ Flask test client: /api/users, /api/customers
 - `/api/product/categories` 不再直接调用 `_native_db().product_categories()`。已完成。
 - `/api/dashboard/summary` 不再直接调用 `_native_db().dashboard_summary()`。已完成。
 - `/api/orders/recent` 不再调用 Agent 工具兜一圈。已完成。
-- `/api/screen/dashboard` 的汇总和待配送统计走 `DashboardService`。已完成。
 - `/api/mini/home` 的首页设计和商品货架聚合走 `MiniAppService`。已完成。
 - `/api/mini/user/center` 的订单流/销售单统计走 `MiniAppService`。已完成。
 - `/admin` 商品页、库存页、工作台可用。
@@ -261,4 +259,4 @@ Flask test client: /api/users, /api/customers
 - React API client 统一处理 `code`、`401`、`403`。
 - 登录页和工作台能用现有接口 smoke。
 
-状态：已完成基础底座。源码在 `admin/`，构建产物在 `src/channels/http_api/admin_dist/`，Flask 使用 `/admin` 作为唯一后台页面入口。
+状态：已完成基础底座。源码在 `apps/admin/`，构建产物在 `src/channels/http_api/admin_dist/`，Flask 使用 `/admin` 作为唯一后台页面入口。

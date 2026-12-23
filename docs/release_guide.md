@@ -16,12 +16,9 @@ This repository is the main Polaris AI Agent server application. It is not publi
 Run these commands from the repository root:
 
 ```bash
-python -m unittest discover -s tests
-cd admin
-npm ci
-npm run build
-cd ..
-python scripts/check_admin_dist.py
+python scripts/ops/package_admin_dist.py
+python -m pytest -q
+python scripts/ops/check_admin_dist.py
 git diff --check
 ```
 
@@ -46,6 +43,8 @@ git push origin v0.1.0
 
 Use GitHub [BennettLocke/polaris-erp-agent](https://github.com/BennettLocke/polaris-erp-agent/tree/main) (`main`) as the single source of truth for the server, admin and mini program.
 
-- Mini-program application: [miniprogram/](../miniprogram/README.md)
+- Mini-program application: [apps/miniprogram/](../apps/miniprogram/README.md)
 - UI component library: `BennettLocke/bennett-locke-ui`
 - Device client: `BennettLocke/polaris-xiaoxing-device`
+
+[Admin release and rollback](admin-release.md)

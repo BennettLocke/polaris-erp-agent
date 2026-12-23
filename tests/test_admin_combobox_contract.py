@@ -7,12 +7,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AdminComboboxContractTest(unittest.TestCase):
     def test_react_admin_has_shadcn_style_combobox_foundation(self):
-        component_path = ROOT / "admin" / "src" / "components" / "ui" / "combobox.tsx"
-        compatibility_path = ROOT / "admin" / "src" / "components" / "combobox.tsx"
+        component_path = ROOT / "apps" / "admin" / "src" / "components" / "ui" / "combobox.tsx"
+        compatibility_path = ROOT / "apps" / "admin" / "src" / "components" / "combobox.tsx"
         customer_field_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "sales-create" / "sales-customer-field.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "sales-create" / "sales-customer-field.tsx"
         ).read_text(encoding="utf-8")
-        css_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        css_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertTrue(component_path.exists())
         self.assertTrue(compatibility_path.exists())

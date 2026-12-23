@@ -55,7 +55,7 @@ def payload(f,unit,main,details):
 
 
 def publish(db,row,data):
-    from scripts.oss_uploader import OSSUploader
+    from scripts.ops.oss_uploader import OSSUploader
     from src.core.config import get_config
     from .bag_import_store import number_lock
     tid,rev = row["id"],row["revision"]

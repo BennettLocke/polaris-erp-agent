@@ -34,9 +34,9 @@ class MiniappImageConfigContractTest(unittest.TestCase):
 
     def test_admin_image_config_is_grouped_and_only_exposes_needed_fields(self):
         page_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "miniapp-images" / "miniapp-images-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "miniapp-images" / "miniapp-images-page.tsx"
         ).read_text(encoding="utf-8")
-        type_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        type_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
 
         self.assertIn("ImageConfigTable", page_source)
         self.assertIn("visibleAssetScenes", page_source)
@@ -58,10 +58,10 @@ class MiniappImageConfigContractTest(unittest.TestCase):
 
     def test_settings_page_can_add_and_delete_home_banners(self):
         page_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx"
         ).read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        type_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        type_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
 
         self.assertIn("createMiniappImageAsset", api_source)
         self.assertIn("deleteMiniappImageAsset", api_source)

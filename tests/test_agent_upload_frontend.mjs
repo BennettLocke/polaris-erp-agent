@@ -3,11 +3,11 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import ts from '../admin/node_modules/typescript/lib/typescript.js';
-import { build } from '../admin/node_modules/esbuild/lib/main.js';
+import ts from '../apps/admin/node_modules/typescript/lib/typescript.js';
+import { build } from '../apps/admin/node_modules/esbuild/lib/main.js';
 
 const bundled = await build({
-  entryPoints: [fileURLToPath(new URL('../admin/src/api.ts', import.meta.url))],
+  entryPoints: [fileURLToPath(new URL('../apps/admin/src/api.ts', import.meta.url))],
   bundle: true, write: false, format: 'esm', platform: 'node',
 });
 const { api } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`);
@@ -82,7 +82,7 @@ test('design image batch rejects ZIP files and totals above 100MB', async () => 
 
 function workbenchFunction(name, context) {
   const source = ts.createSourceFile('page.tsx', readFileSync(
-    new URL('../admin/src/components/business/workbench/workbench-page.tsx', import.meta.url), 'utf8'
+    new URL('../apps/admin/src/components/business/workbench/workbench-page.tsx', import.meta.url), 'utf8'
   ), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let found;
   function visit(node) {

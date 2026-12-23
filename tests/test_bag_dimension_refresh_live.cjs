@@ -40,7 +40,7 @@ const output = path.join(os.tmpdir(), 'sjagent-dimension-refresh');
     }}));
     const batch = await json(await context.request.post(`${base}/api/product/bag-import/batches`, {multipart:{
       request_id:crypto.randomUUID(), bag_type:'岩茶', price:'18', is_listed:'1',
-      files:{name:'尺寸标注验证.png',mimeType:'image/png',buffer:fs.readFileSync(path.join(__dirname,'../scripts/bag_template/SJ0506-raw-standard.png'))}
+      files:{name:'尺寸标注验证.png',mimeType:'image/png',buffer:fs.readFileSync(path.join(__dirname,'../scripts/render/bag_template/SJ0506-raw-standard.png'))}
     }}));
     await ready(batch.id);
     const originalPoints = structuredClone(item.auto_quad_points);

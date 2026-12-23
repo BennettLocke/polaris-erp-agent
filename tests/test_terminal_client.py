@@ -10,7 +10,7 @@ pytestmark = pytest.mark.skipif(os.name!="nt",reason="Windows desktop")
 def agent(monkeypatch,tmp_path):
     root=Path(__file__).parents[1]
     monkeypatch.syspath_prepend(str(root/".deps"))
-    monkeypatch.syspath_prepend(str(root/"scripts"/"print_terminal"))
+    monkeypatch.syspath_prepend(str(root/"scripts"/"print" / "print_terminal"))
     import agent
     monkeypatch.setattr(agent,"RECEIPT",tmp_path/"receipt.json")
     monkeypatch.setattr(agent.label_device,"devices",lambda:["USB"])

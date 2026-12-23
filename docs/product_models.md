@@ -26,12 +26,12 @@
 
 ### Model Deletion Upgrade
 
-Before activating this update, run `python scripts/migrate_product_model_cleanup.py`.
+Before activating this update, run `python scripts/migrations/migrate_product_model_cleanup.py`.
 This idempotent MySQL 5.7-compatible migration adds only nullable
 `product_model_asset.storage_deleted_at`; existing product/model rows are not rewritten.
-Install `scripts/systemd/sjagent-product-model-cleanup.service` and `.timer` under
+Install `deploy/systemd/sjagent-product-model-cleanup.service` and `.timer` under
 `/etc/systemd/system/`, then enable the timer. It retries failed committed deletions
-every five minutes via `scripts/cleanup_product_models.py --limit 100`.
+every five minutes via `scripts/ops/cleanup_product_models.py --limit 100`.
 Successful OSS deletion is acknowledged in `storage_deleted_at`.
 Only the allowlisted `product_models/YYYYMMDD/<random-id>.glb` object is removed;
 images, SKU colors, prices and stock are not cleanup targets. Existing unbound
@@ -114,7 +114,7 @@ view while retaining SKU colors; unbinding still clears the whole config.
 
 Changing `005_product_models.sql` only covers fresh installs. Before starting
 this backend on an existing installation, explicitly run
-`scripts/migrate_product_model_config.py`. It checks `INFORMATION_SCHEMA.COLUMNS`
+`scripts/migrations/migrate_product_model_config.py`. It checks `INFORMATION_SCHEMA.COLUMNS`
 and adds only the missing nullable JSON column. It never rewrites bindings or
 config data, and is never called during application startup or normal saves.
 MySQL 5.7 syntax is used; MariaDB's nullable LONGTEXT JSON representation is also
@@ -124,10 +124,10 @@ DDL may acquire a metadata lock; use the existing backup/deployment procedure.
 For the disposable local database, run from the release checkout:
 
 ```powershell
-C:\Python314\python.exe scripts/migrate_product_model_config.py --host 127.0.0.1 --port 13319 --database sjagent_model_test --user root
+C:\Python314\python.exe scripts/migrations/migrate_product_model_config.py --host 127.0.0.1 --port 13319 --database sjagent_model_test --user root
 ```
 
-`python -m scripts.migrate_product_model_config` is supported too. For a real
+`python -m scripts.migrations.migrate_product_model_config` is supported too. For a real
 installation, explicitly select the intended connection using the existing
 schema tool's environment variables or CLI flags. Do not put passwords in shell
 history. Reruns report `already present; unchanged`; do not drop the column as
@@ -138,7 +138,7 @@ a rollback, since that would destroy saved config data.
 模型以 `product_models/YYYYMMDD/<uuid>.glb` 保存，Content-Type 为 `model/gltf-binary`。使用现有后端 OSS 配置，密钥不会交给浏览器。无需图片处理、裁剪或重新烘焙。
 
 1. Back up the target database using the existing deployment procedure. Review `005_product_models.sql`, then apply only this schema with the repository schema tool's `--only 005_product_models` option. Do not run unrelated initialization or seed endpoints.
-2. Include `scripts/nginx/product-model-upload.conf` in the existing HTTPS server block and validate Nginx before reload. The model route allows 51 MiB multipart bodies; other upload limits remain unchanged.
+2. Include `deploy/nginx/product-model-upload.conf` in the existing HTTPS server block and validate Nginx before reload. The model route allows 51 MiB multipart bodies; other upload limits remain unchanged.
 3. `SJAGENT_MAX_MODEL_UPLOAD_BYTES` defaults to `52428800`. Keep frontend, application and proxy limits aligned if changing it.
 4. Preserve existing OSS CORS rules. Add GET/HEAD access for the exact admin origin and development origin. Verify `Access-Control-Allow-Origin` and `Vary: Origin` at the actual CDN/model URL, not only at the bucket endpoint. Cross-origin preview requests omit credentials.
 5. Build the admin bundle and deploy it with the backend/schema change. No GLB files, temporary databases, credentials or local preview fixtures belong in Git.
@@ -152,7 +152,7 @@ python -m pytest tests/test_product_models.py tests/test_product_model_api.py te
 C:\Python314\python.exe -m pytest tests/test_product_model_config.py tests/test_product_model_config_migration.py tests/test_miniapp_product_listing_contract.py -q
 $env:SJAGENT_RUN_MODEL_MYSQL_TESTS='1'
 C:\Python314\python.exe -m pytest tests/test_product_model_mysql_integration.py -q
-node --test admin/src/components/business/products/product-model-upload.test.cjs admin/src/components/business/products/product-model-preview.test.cjs
+node --test apps/admin/src/components/business/products/product-model-upload.test.cjs apps/admin/src/components/business/products/product-model-preview.test.cjs
 ```
 
 The opt-in `tests/test_product_model_mysql_integration.py` accepts only the disposable database `sjagent_model_test` at `127.0.0.1:13319`; it never uses production connection settings. Set `SJAGENT_RUN_MODEL_MYSQL_TESTS=1` to run against that prepared instance. It verifies real product saves, new-key-to-SKU mapping, config replacement/reset, visible mini colors/defaults, pruning deleted colors, migration rerun preservation, two-color sharing, replacement, unbinding, cross-SPU rejection, cleanup retry and rollback after a later save failure or invalid config. Tests create and remove only their own product/asset fixtures; existing demo bindings remain in place.

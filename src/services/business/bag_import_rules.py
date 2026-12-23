@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 
 from PIL import Image, ImageOps
-from scripts.bag_template.bag_dimensions import resolve_bag_dimensions
+from scripts.render.bag_template.bag_dimensions import resolve_bag_dimensions
 from src.services.bag_import_limits import MAX_BAG_IMPORT_IMAGE_BYTES, MAX_BAG_IMPORT_IMAGE_PIXELS
 
 from src.skills.bag_upload.workflow import BagUploadWorkflow, parse_bag_upload_options
@@ -215,7 +215,7 @@ def transform_source(source: Path, target_path: Path, *, rotation=0, crop=None, 
             image = image.rotate(-rotation, expand=True)
         if quad_points:
             import numpy as np
-            from scripts.bag_template.prepare_bag_image_v2 import warp_to_target
+            from scripts.render.bag_template.prepare_bag_image_v2 import warp_to_target
             rect = np.array([[point["x"] * (image.width - 1), point["y"] * (image.height - 1)] for point in quad_points], dtype=np.float32)
             image = Image.fromarray(warp_to_target(np.asarray(image), rect, target_w=target[0], target_h=target[1], ordered=True))
         if crop:

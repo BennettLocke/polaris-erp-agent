@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HTTP_API_SOURCE = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
-SMOKE_SOURCE = (ROOT / "scripts" / "smoke_http_routes.py").read_text(encoding="utf-8")
+SMOKE_SOURCE = (ROOT / "scripts" / "ops" / "smoke_http_routes.py").read_text(encoding="utf-8")
 README_SOURCE = (ROOT / "README.md").read_text(encoding="utf-8")
 
 

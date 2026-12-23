@@ -26,7 +26,7 @@
 通用部署脚本：
 
 ```powershell
-python scripts\deploy_database_schema.py --database sjagent_core
+python scripts\ops\deploy_database_schema.py --database sjagent_core
 ```
 
 如果新库只允许服务器本机访问，本地可以先开 SSH 隧道，再指定本地端口：
@@ -37,7 +37,7 @@ $env:SJAGENT_CORE_DB_PORT='13306'
 $env:SJAGENT_CORE_DB_NAME='sjagent_core'
 $env:SJAGENT_CORE_DB_USER='sjagent_core'
 $env:SJAGENT_CORE_DB_PASSWORD='<从安全位置填入>'
-python scripts\deploy_database_schema.py --database sjagent_core
+python scripts\ops\deploy_database_schema.py --database sjagent_core
 ```
 
 部署脚本会创建 `schema_deploy_log`，记录每次跑过哪些 SQL 文件和校验值。脚本可以重复执行，所有业务表都是 `CREATE TABLE IF NOT EXISTS`。
@@ -46,8 +46,8 @@ python scripts\deploy_database_schema.py --database sjagent_core
 
 | 脚本 | 作用 |
 |---|---|
-| `scripts/migrate_product_catalog.py` | 从旧 ShopXO/ERP 导入商品中心 |
-| `scripts/migrate_business_core.py` | 从旧 ShopXO/ERP 导入仓库、客户/供应商、用户身份、库存余额和初始库存流水 |
+| `scripts/migrations/migrate_product_catalog.py` | 从旧 ShopXO/ERP 导入商品中心 |
+| `scripts/migrations/migrate_business_core.py` | 从旧 ShopXO/ERP 导入仓库、客户/供应商、用户身份、库存余额和初始库存流水 |
 
 推荐顺序：
 

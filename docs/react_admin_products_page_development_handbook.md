@@ -29,15 +29,15 @@
 
 当前 `/admin/products` 和 `/admin/media` 已完成第一轮结构拆分：
 
-- `admin/src/App.tsx` 只负责路由并导入 `ProductsPage`、`MediaPage`。
-- `ProductsPage`、`MediaPage`、`ProductEditorDialog`、`ImageAssetPickerDialog` 已迁到 `admin/src/components/business/products/products-page.tsx`。
+- `apps/admin/src/App.tsx` 只负责路由并导入 `ProductsPage`、`MediaPage`。
+- `ProductsPage`、`MediaPage`、`ProductEditorDialog`、`ImageAssetPickerDialog` 已迁到 `apps/admin/src/components/business/products/products-page.tsx`。
 - `ProductToolbar`、`ProductCategoryFilter`、`ProductCardGrid`、`ProductCard`、`ProductPager` 已先拆成命名组件。
 - 商品列表已开始使用 `Card`、`Badge`、`Tabs`、`Pagination`、`Skeleton`、`Empty`。
 - `ProductEditorDialog` 已改成 `Dialog + Tabs + Field + Table + Select + Switch`，不再是一条长滚动旧表单；商品编辑弹窗已收紧尺寸，只保留底部保存动作。
 - `ImageAssetPickerDialog` 已改成 `Dialog + Tabs + Input + Button + ScrollArea + Empty/Skeleton`。
 - 下一步再把这些组件继续拆成独立文件，并补齐上架、下架、删除等风险动作。
 
-当前已接入的前端 API 在 `admin/src/api.ts`：
+当前已接入的前端 API 在 `apps/admin/src/api.ts`：
 
 | 动作 | 前端方法 | 后端入口 |
 | --- | --- | --- |
@@ -647,7 +647,7 @@ MiniAppService.goods_detail()
 新增目录：
 
 ```text
-admin/src/components/business/products/
+apps/admin/src/components/business/products/
   index.ts
   types.ts
   utils.ts
@@ -815,7 +815,7 @@ npm.cmd run build
 
 交付：
 
-- `admin/src/components/business/products/` 目录。
+- `apps/admin/src/components/business/products/` 目录。
 - `ProductsPage`、`ProductCardGrid`、`ProductCard`、`ProductToolbar`。
 - `App.tsx` 只导入和渲染 `ProductsPage`。
 - 契约测试确认 `App.tsx` 不再包含 `function ProductsPage`。

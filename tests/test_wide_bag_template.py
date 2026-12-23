@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 
 from PIL import Image, ImageOps
 
-from scripts.bag_template import batch_generate as renderer
+from scripts.render.bag_template import batch_generate as renderer
 
 
 NS = {"s": "http://www.w3.org/2000/svg"}

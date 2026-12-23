@@ -15,7 +15,7 @@ from src.core.nodes.image_workflow import (
     propagate_batch_customer_context,
     propagate_batch_goods_context,
 )
-from scripts.image_processor import Frame
+from scripts.render.image_processor import Frame
 from src.channels.http_api.__init__ import _sanitize_pending_state
 from src.skills.workflow_order.workflow import WorkflowOrderWorkflow
 

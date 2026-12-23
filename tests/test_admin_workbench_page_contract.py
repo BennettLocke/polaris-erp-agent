@@ -34,11 +34,11 @@ def extract_function_section(source: str, name: str) -> str:
 
 class AdminWorkbenchPageContractTest(unittest.TestCase):
     def test_admin_home_is_ai_workbench_not_dashboard(self):
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        types_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
-        workbench_page_path = ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
-        workbench_index_path = ROOT / "admin" / "src" / "components" / "business" / "workbench" / "index.ts"
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        types_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        workbench_page_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+        workbench_index_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "index.ts"
 
         self.assertTrue(workbench_page_path.exists(), "WorkbenchPage must live in components/business/workbench")
         self.assertTrue(workbench_index_path.exists(), "WorkbenchPage must be exported from a local index.ts")
@@ -81,12 +81,12 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
             self.assertIn(endpoint, api_source)
 
     def test_workbench_reads_hot_products_for_dashboard_preview(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        types_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        types_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
-        styles_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        styles_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertIn("AnalyticsHotProduct", types_source)
         self.assertIn("AnalyticsHotProductsResult", types_source)
@@ -101,7 +101,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_refreshes_dashboard_summary_realtime(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         workbench_section = extract_function_section(workbench_source, "WorkbenchPage")
 
@@ -114,7 +114,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_new_session_resets_conversation_state(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         new_session_section = extract_function_section(workbench_source, "createNewSession")
 
@@ -134,7 +134,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_only_renders_real_image_urls_as_images(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         image_line_section = extract_function_section(workbench_source, "isImageLine")
 
@@ -145,9 +145,9 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_shows_ordered_image_attachment_thumbnails(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
-        styles_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        styles_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertIn("function WorkbenchAttachmentPreview", workbench_source)
         self.assertIn("URL.createObjectURL(file)", workbench_source)
@@ -159,9 +159,9 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_attachment_thumbnails_open_a_centered_image_dialog(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
-        styles_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        styles_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertIn("function WorkbenchAttachmentImageDialog", workbench_source)
         self.assertIn('className="workbench-attachment-image-dialog"', workbench_source)
@@ -176,9 +176,9 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_uses_dialog_input_and_agent_sections(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
-        styles_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        styles_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         for component_name in [
             "WorkbenchPage",
@@ -250,14 +250,14 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_purchase_result_has_scoped_copy_button(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
-        styles_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        styles_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
         result_table_section = extract_function_section(workbench_source, "ResultLineTable")
         extract_section = extract_function_section(workbench_source, "extractPurchaseResult")
         message_section = extract_function_section(workbench_source, "MessageBubble")
         copy_button_section = (
-            ROOT / "admin" / "src" / "components" / "business" / "purchase-result" / "purchase-result-copy-button.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "purchase-result" / "purchase-result-copy-button.tsx"
         ).read_text(encoding="utf-8")
         result_dialog_section = extract_function_section(workbench_source, "WorkbenchResultDialog")
 
@@ -279,9 +279,9 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_confirm_dialog_uses_typed_business_sections(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
-        styles_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        styles_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
         dialog_section = extract_function_section(workbench_source, "AgentConfirmDialog")
 
         for symbol in [
@@ -317,7 +317,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_upload_keeps_image_visible_in_user_message(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         upload_section = extract_function_section(workbench_source, "uploadImageFile")
@@ -339,12 +339,12 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
         self.assertIn("session.save_turn(upload_user_text, response_text)", http_source)
 
     def test_workbench_inventory_result_uses_inventory_cards(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        types_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        types_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
-        styles_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        styles_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertIn("WorkbenchInventoryCard", types_source)
         self.assertIn("InventoryCardsResult", types_source)
@@ -358,12 +358,12 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
         self.assertIn(".workbench-inventory-card", styles_source)
 
     def test_workbench_inventory_result_uses_dedicated_lookup_dialog(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        types_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        types_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
-        styles_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        styles_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertIn("WorkbenchInventoryLookupRow", types_source)
         self.assertIn("InventoryLookupResult", types_source)
@@ -390,7 +390,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_inventory_lookup_ignores_session_warehouse_when_message_unspecified(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         lookup_query = extract_function_section(workbench_source, "inventoryLookupQueryFromMessage")
 
@@ -400,7 +400,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_inventory_lookup_dialog_fills_default_warehouses_when_unscoped(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         table_section = extract_function_section(workbench_source, "InventoryLookupTable")
 
@@ -412,7 +412,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_inventory_dialog_prefers_table_rows_from_agent_response(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         load_section = extract_function_section(workbench_source, "loadInventoryLookupForMessage")
 
@@ -424,10 +424,10 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
         self.assertIn("inventoryLookupFromResponse(", extract_function_section(workbench_source, "resultFromHistory"))
 
     def test_workbench_prefers_backend_inventory_lookup_payload(self):
-        types_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        types_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         send_section = extract_function_section(workbench_source, "sendTextMessage")
 
@@ -438,7 +438,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_image_workflow_confirm_skips_empty_root_section(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         confirm_sections = extract_function_section(workbench_source, "buildConfirmSections")
 
@@ -449,7 +449,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_failed_image_correction_shows_global_customer_and_each_preview(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         confirm_sections = extract_function_section(workbench_source, "buildConfirmSections")
         confirm_dialog = extract_function_section(workbench_source, "AgentConfirmDialog")
@@ -466,7 +466,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_image_sales_confirm_reads_nested_order_params_customer(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         confirm_sections = extract_function_section(workbench_source, "buildConfirmSections")
 
@@ -478,7 +478,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_confirm_dialog_displays_warehouse_names_instead_of_numeric_ids(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         confirm_sections = extract_function_section(workbench_source, "buildConfirmSections")
         dialog_section = extract_function_section(workbench_source, "AgentConfirmDialog")
@@ -497,7 +497,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
 
     def test_workbench_sales_confirm_uses_product_warehouse_select_only(self):
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
         confirm_sections = extract_function_section(workbench_source, "buildConfirmSections")
         editor_section = extract_function_section(workbench_source, "ConfirmSectionEditor")

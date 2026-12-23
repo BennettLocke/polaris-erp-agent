@@ -24,7 +24,7 @@
 
 ## 2. 当前代码现状
 
-当前客户页仍在 `admin/src/App.tsx` 内：
+当前客户页仍在 `apps/admin/src/App.tsx` 内：
 
 - `CustomersPage`
 - `CustomerDetailDialog`
@@ -33,7 +33,7 @@
 - `payTypeOptions`
 - `monthOptions`
 
-当前已接入的前端 API 在 `admin/src/api.ts`：
+当前已接入的前端 API 在 `apps/admin/src/api.ts`：
 
 | 动作 | 前端方法 | 后端入口 |
 | --- | --- | --- |
@@ -72,7 +72,7 @@
 - shadcn style：`new-york`
 - base：`radix`
 - import alias：`@`
-- UI 目录：`admin/src/components/ui`
+- UI 目录：`apps/admin/src/components/ui`
 
 本页参考组件：
 
@@ -821,7 +821,7 @@ PDF 内容必须包含：
 新增目录：
 
 ```text
-admin/src/components/business/customers/
+apps/admin/src/components/business/customers/
   index.ts
   types.ts
   utils.ts
@@ -993,7 +993,7 @@ tests/test_admin_customers_page_redesign_contract.py
 
 测试内容：
 
-- `admin/src/components/business/customers/` 目录存在。
+- `apps/admin/src/components/business/customers/` 目录存在。
 - `App.tsx` 从 `@/components/business/customers` 引入客户页。
 - 客户业务组件使用 `Button`、`Badge`、`Card`、`Dialog`、`Tabs`、`Table`、`Pagination`、`Empty`、`Skeleton`。
 - 客户业务组件不包含旧 class：`primary-action`、`ghost-action`、`status-badge`、`panel`。
@@ -1023,7 +1023,7 @@ tests/test_admin_customer_cards_contract.py
 
 ### 阶段 2：拆客户业务组件
 
-- 新建 `admin/src/components/business/customers/`。
+- 新建 `apps/admin/src/components/business/customers/`。
 - 从 `App.tsx` 移出客户页相关组件。
 - 保持现有 API 调用不变。
 - 页面功能先保持现状可用。
@@ -1120,7 +1120,7 @@ tests/test_admin_customer_cards_contract.py
 
 本轮已完成客户页第一版 React/shadcn 迁移：
 
-- 新增 `admin/src/components/business/customers/`。
+- 新增 `apps/admin/src/components/business/customers/`。
 - `CustomersPage` 从 `App.tsx` 拆出，`App.tsx` 只保留路由入口。
 - 客户列表改为 `Toolbar + Card + Badge + Button + DropdownMenu + Empty + Skeleton + Pagination`。
 - 客户页头部计数对齐销售单页，计数放在右侧动作区，不再把“共 N 个客户”当成页面主标题徽章。

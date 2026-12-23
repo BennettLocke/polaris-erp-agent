@@ -14,7 +14,7 @@ def register_print_terminals(app):
             return api._web_auth_required_response()
         if not api._has_permission("设置", user):
             return api._permission_denied("设置")
-        path = Path(__file__).resolve().parents[3] / "scripts/print_terminal/SijiPrintSetup.exe"
+        path = Path(__file__).resolve().parents[3] / "scripts/print/print_terminal/SijiPrintSetup.exe"
         if not path.is_file():
             return jsonify(code=404, msg="暂无可用的终端安装包"), 404
         response = send_file(path, as_attachment=True, mimetype="application/octet-stream", conditional=True)

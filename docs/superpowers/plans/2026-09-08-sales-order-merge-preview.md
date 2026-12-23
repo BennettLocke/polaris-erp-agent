@@ -154,14 +154,14 @@ git commit -m "feat: return seven day sales merge candidates"
 ### Task 3: Add frontend types, API, and selection dialog
 
 **Files:**
-- Modify: `admin/src/types.ts`
-- Modify: `admin/src/api.ts`
-- Modify: `admin/src/components/business/sales-list/types.ts`
-- Create: `admin/src/components/business/sales-list/sales-merge-dialog.tsx`
-- Modify: `admin/src/components/business/sales-list/sales-order-detail-dialog.tsx`
-- Modify: `admin/src/components/business/sales-list/index.ts`
-- Modify: `admin/src/App.tsx`
-- Modify: `admin/src/styles.css`
+- Modify: `apps/admin/src/types.ts`
+- Modify: `apps/admin/src/api.ts`
+- Modify: `apps/admin/src/components/business/sales-list/types.ts`
+- Create: `apps/admin/src/components/business/sales-list/sales-merge-dialog.tsx`
+- Modify: `apps/admin/src/components/business/sales-list/sales-order-detail-dialog.tsx`
+- Modify: `apps/admin/src/components/business/sales-list/index.ts`
+- Modify: `apps/admin/src/App.tsx`
+- Modify: `apps/admin/src/styles.css`
 - Modify: `tests/test_admin_sales_actions_contract.py`
 
 - [ ] **Step 1: Write failing frontend contract assertions**
@@ -218,26 +218,26 @@ The same action remains unavailable for canceled/deleted preview cards.
 
 Run: `python -m unittest tests.test_admin_sales_actions_contract`
 
-Run: `cd admin && npm run build`
+Run: `cd apps/admin && npm run build`
 
 Expected: tests and build pass.
 
 - [ ] **Step 7: Commit selection UI**
 
 ```bash
-git add admin/src tests/test_admin_sales_actions_contract.py src/channels/http_api/admin_dist
+git add apps/admin/src tests/test_admin_sales_actions_contract.py
 git commit -m "feat: add sales merge selection dialog"
 ```
 
 ### Task 4: Build the dedicated preview, print, and PNG download
 
 **Files:**
-- Modify: `admin/package.json`
-- Modify: `admin/package-lock.json`
-- Create: `admin/src/components/business/sales-list/sales-merge-preview-page.tsx`
-- Modify: `admin/src/components/business/sales-list/index.ts`
-- Modify: `admin/src/App.tsx`
-- Modify: `admin/src/styles.css`
+- Modify: `apps/admin/package.json`
+- Modify: `apps/admin/package-lock.json`
+- Create: `apps/admin/src/components/business/sales-list/sales-merge-preview-page.tsx`
+- Modify: `apps/admin/src/components/business/sales-list/index.ts`
+- Modify: `apps/admin/src/App.tsx`
+- Modify: `apps/admin/src/styles.css`
 - Modify: `tests/test_admin_sales_actions_contract.py`
 
 - [ ] **Step 1: Add failing preview assertions**
@@ -254,7 +254,7 @@ self.assertNotIn("reduceMergedItems", preview_source)
 
 - [ ] **Step 2: Install the DOM capture dependency**
 
-Run: `cd admin && npm install html-to-image`
+Run: `cd apps/admin && npm install html-to-image`
 
 Expected: `package.json` and lockfile include `html-to-image`.
 
@@ -295,14 +295,14 @@ Use `@page { size: A5 landscape; margin: 6mm; }`, repeat `<thead>` naturally on 
 
 Run: `python -m unittest tests.test_admin_sales_actions_contract`
 
-Run: `cd admin && npm run build`
+Run: `cd apps/admin && npm run build`
 
 Expected: tests pass and Vite emits production assets.
 
 - [ ] **Step 7: Commit preview functionality**
 
 ```bash
-git add admin/package.json admin/package-lock.json admin/src tests/test_admin_sales_actions_contract.py src/channels/http_api/admin_dist
+git add apps/admin/package.json apps/admin/package-lock.json apps/admin/src tests/test_admin_sales_actions_contract.py
 git commit -m "feat: add printable sales merge preview"
 ```
 
@@ -329,7 +329,7 @@ Expected: all tests pass.
 
 Run: `python -m compileall -q src tests/test_sales_merge_preview_contract.py`
 
-Run: `cd admin && npm run build`
+Run: `cd apps/admin && npm run build`
 
 Run: `git diff --check`
 

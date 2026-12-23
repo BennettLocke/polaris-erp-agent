@@ -24,13 +24,13 @@ from src.services.business import get_product_service
 from src.services.bag_archive import MAX_BAG_MEMBER_BYTES, validate_bag_archive
 from src.skills.base import BaseWorkflow
 from src.utils import get_logger
-from scripts.bag_template.bag_dimensions import bag_target_size, resolve_bag_dimensions
+from scripts.render.bag_template.bag_dimensions import bag_target_size, resolve_bag_dimensions
 
 logger = get_logger("sjagent.skills.bag_upload")
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-BAG_TEMPLATE_DIR = PROJECT_ROOT / "scripts" / "bag_template"
+BAG_TEMPLATE_DIR = PROJECT_ROOT / "scripts" / "render" / "bag_template"
 BAG_PREPARE_SCRIPT = BAG_TEMPLATE_DIR / "prepare_bag_image_v2.py"
 BAG_GENERATE_SCRIPT = BAG_TEMPLATE_DIR / "batch_generate.py"
 BAG_GENERATED_DIR = PROJECT_ROOT / "data" / "generated" / "bag_upload"
@@ -597,7 +597,7 @@ class BagUploadWorkflow(BaseWorkflow):
         return f"{stem[:80]}{suffix}"
 
     def _upload_to_oss(self, path: Path) -> dict:
-        from scripts.oss_uploader import OSSUploader
+        from scripts.ops.oss_uploader import OSSUploader
         from src.core.config import get_config
 
         result = OSSUploader(get_config().oss_config).upload(str(path))

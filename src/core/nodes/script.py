@@ -37,7 +37,7 @@ def script_execute_node(state: AgentState) -> AgentState:
 
 def run_print_script(scripts_path: Path, sales_id: str) -> None:
     """执行打印脚本"""
-    script = scripts_path / "print_task.py"
+    script = scripts_path / "print" / "print_task.py"
     if not script.exists():
         logger.warning(f"打印脚本不存在: {script}")
         return

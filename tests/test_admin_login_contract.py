@@ -3,7 +3,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_SOURCE = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+APP_SOURCE = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
 
 
 class AdminLoginContractTests(unittest.TestCase):

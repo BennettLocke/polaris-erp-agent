@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
-from scripts.bag_template import batch_generate as renderer
+from scripts.render.bag_template import batch_generate as renderer
 from PIL import Image, ImageChops, ImageOps
 
 NS = {"s": "http://www.w3.org/2000/svg"}

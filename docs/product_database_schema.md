@@ -295,7 +295,7 @@
 
 ## 15. 当前落地状态
 
-2026-05-20 已新增脚本 `scripts/migrate_product_catalog.py`，用于创建商品中心表并从旧 ShopXO/ERP 表导入商品数据。
+2026-05-20 已新增脚本 `scripts/migrations/migrate_product_catalog.py`，用于创建商品中心表并从旧 ShopXO/ERP 表导入商品数据。
 
 | 项目 | 当前结果 | 说明 |
 |---|---:|---|

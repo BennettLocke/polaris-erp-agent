@@ -68,9 +68,9 @@
 
 已验证：本机独立 MariaDB 和模拟 OSS 环境下的草稿权限、重复保存、替换、取消、分类停用、超时、删除重试、批量下载；Edge 1366×850 与 390×850 操作；前端生产构建及静态资源检查。Linux 实际沙箱通过 EPS 测试，合成测试稿输出 4000×2000 JPG。尚未用正式 OSS 和用户实际印刷稿验收。
 
-1. 核对生产分支及未提交改动，先备份代码、Nginx 配置和数据库。勿覆盖现有服务器定制。核实核心库目标后使用 `python scripts/deploy_database_schema.py --only 007_design_cases.sql --dry-run`，核对三张新表后再去掉 `--dry-run` 执行。
+1. 核对生产分支及未提交改动，先备份代码、Nginx 配置和数据库。勿覆盖现有服务器定制。核实核心库目标后使用 `python scripts/ops/deploy_database_schema.py --only 007_design_cases.sql --dry-run`，核对三张新表后再去掉 `--dry-run` 执行。
 2. 核实 Python 依赖、Ghostscript、bubblewrap、prlimit、字体、非特权用户命名空间。以应用运行账号执行 `SJAGENT_RUN_CASE_EPS_TESTS=1 python -m unittest tests.test_case_render`。运行账号为 root 时，子进程必须可降权到 nobody。
 3. 验证 OSS 身份对案例前缀有私有写入、读取、删除权限，匿名直连 OSS 应被拒绝。共享 CDN 可能有回源权限，必须验证未登录者拿不到图片明文，禁止将未加密的预览写入 OSS。
-4. 在管理域名的 server 块引入 `scripts/nginx/design-case-upload.conf`，核实 upstream，检查配置后重载。仅草稿上传允许 51 MiB 请求体，其中 1 MiB 为表单余量。
-5. 发布前后端及构建产物，重启服务。安装 `scripts/systemd/sjagent-case-cleanup.service` 和同名 timer 到 systemd 目录，保持服务账号、HOME、环境和项目路径一致。执行 `systemctl daemon-reload`、`systemctl enable --now sjagent-case-cleanup.timer`。
+4. 在管理域名的 server 块引入 `deploy/nginx/design-case-upload.conf`，核实 upstream，检查配置后重载。仅草稿上传允许 51 MiB 请求体，其中 1 MiB 为表单余量。
+5. 发布前后端及构建产物，重启服务。安装 `deploy/systemd/sjagent-case-cleanup.service` 和同名 timer 到 systemd 目录，保持服务账号、HOME、环境和项目路径一致。执行 `systemctl daemon-reload`、`systemctl enable --now sjagent-case-cleanup.timer`。
 6. 用无敏感信息的测试稿验证上传、预览、取消、保存、下载、删除，核对临时目录和 OSS。检查 `systemctl list-timers sjagent-case-cleanup.timer` 及 `journalctl -u sjagent-case-cleanup.service`，确认无持续积压。若需回滚，恢复原应用和配置，保留已保存的案例表和正式图片。

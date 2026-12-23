@@ -35,11 +35,11 @@ The architecture uses a **business-heavy server** and **thin clients**. React Ad
 
 ## Official Mini Program Source
 
-See [miniprogram/](./miniprogram/README.md) for source and build instructions.
+See [apps/miniprogram/](./apps/miniprogram/README.md) for source and build instructions.
 
-The mini program is a thin uni-app + Vue 3 client for Polaris AI Agent. It covers home, category browsing, product lists, product detail, order lookup, sales-order account entry, login/customer binding, settings, contact, and share assets. It does not connect directly to the database. Instead, `miniprogram/src/api/*.js` and `miniprogram/src/config.js` call the Polaris AI Agent service layer, mainly through `/api/mini/*` and related mini-program APIs. Product, customer, order, inventory, shelf-state, hot-product analytics, and security rules remain centralized in this server repository.
+The mini program is a thin uni-app + Vue 3 client for Polaris AI Agent. It covers home, category browsing, product lists, product detail, order lookup, sales-order account entry, login/customer binding, settings, contact, and share assets. It does not connect directly to the database. Instead, `apps/miniprogram/src/api/*.js` and `apps/miniprogram/src/config.js` call the Polaris AI Agent service layer, mainly through `/api/mini/*` and related mini-program APIs. Product, customer, order, inventory, shelf-state, hot-product analytics, and security rules remain centralized in this server repository.
 
-Server deployment does not require the mini-program source. Mini-program releases should be built from `miniprogram/` with uni-app / HBuilderX and pointed at the chosen backend domain through environment variables.
+Server deployment does not require the mini-program source. Mini-program releases should be built from `apps/miniprogram/` with uni-app / HBuilderX and pointed at the chosen backend domain through environment variables.
 
 ## Xiaoxing Device Client
 
@@ -82,15 +82,15 @@ This component library is not required for server deployment. It is the design-s
 
 Relationship with this main repository:
 
-- `admin/src/components/ui` contains the React admin components actually used by the ERP console.
-- `admin/src/styles.css` carries admin visual tokens, layout density, and business-page styling.
+- `apps/admin/src/components/ui` contains the React admin components actually used by the ERP console.
+- `apps/admin/src/styles.css` carries admin visual tokens, layout density, and business-page styling.
 - The component library keeps mini-program and preview components aligned through naming, copy, component states, example counts, and acceptance rules.
 - New or redesigned components should be proven in the component library first, then the stable visual and interaction rules can be applied to the React admin.
 
 Why this works well for Polaris:
 
 - **Consistent visual language**: every admin page uses the same buttons, cards, dialogs, tables, filters, and status badges.
-- **Maintainable source-owned UI**: components live in `admin/src/components/ui/` and can evolve with the business.
+- **Maintainable source-owned UI**: components live in `apps/admin/src/components/ui/` and can evolve with the business.
 - **Accessible primitives**: Dialog, AlertDialog, Select, DropdownMenu, Tabs, and related interactions are powered by Radix primitives.
 - **Good fit for an ERP console**: composable components support dense operational pages without drifting into marketing-page design.
 - **Mini-program alignment**: uni-app components keep the customer-facing mini-program close to the admin visual system.
@@ -98,14 +98,18 @@ Why this works well for Polaris:
 ## Repository Layout
 
 ```text
-admin/                         React admin source
+apps/miniprogram/               uni-app
+apps/desktop/proof-studio/      Desktop
+design_orders/                 Python service
+deploy/                         systemd, nginx
+apps/admin/                     React admin source
 src/channels/http_api/          Flask HTTP API and admin_dist static assets
 src/services/business/          Product, inventory, customer, sales, settings, mini-program services
 src/engine/native_db.py         sjagent_core database access layer
 src/core/                       Agent, tools, config, skill dispatch
 src/skills/                     Business skill workflows
 scripts/                        Deployment, migration, print, image, voice, and check scripts
-scripts/sjautoprint/            Windows local print-agent installer
+scripts/print/sjautoprint/            Windows local print-agent installer
 database/                       Database schema and migration SQL
 docs/                           API contracts, page handbooks, database docs, deployment notes, audit reports
 tests/                          Unit, contract, and regression tests
@@ -126,7 +130,7 @@ sudo apt-get install -y fonts-noto-cjk
 If a Windows machine needs to receive centralized print tasks, install the bundled `sjAutoPrint` service. Replace `<repo-path>` with the checkout path:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File <repo-path>\scripts\sjautoprint\install_sjautoprint.ps1
+powershell -ExecutionPolicy Bypass -File <repo-path>\scripts\print\sjautoprint\install_sjautoprint.ps1
 ```
 
 ## Quick Deployment
@@ -165,18 +169,17 @@ Use `requirements.txt` for development if needed. Prefer `requirements-lock.txt`
 ### 3. Build React Admin
 
 ```bash
-cd /opt/sjagent/admin
-npm ci
-npm run build
-cd /opt/sjagent
+python scripts/ops/package_admin_dist.py
 ```
+
+Build locally or in CI. Install the matching [release artifact](docs/admin-release.md) on the server.
 
 The build is written to `src/channels/http_api/admin_dist`. The build script validates that `index.html` references existing JS/CSS assets.
 
 ### 4. Install Bag Template Dependencies
 
 ```bash
-cd /opt/sjagent/scripts/bag_template
+cd /opt/sjagent/scripts/render/bag_template
 npm ci --omit=dev
 cd /opt/sjagent
 ```
@@ -225,9 +228,9 @@ For a fresh environment, create the `sjagent_core` database and tables, then imp
 ### 7. Verify Locally
 
 ```bash
-python -m unittest discover -s tests
-python scripts/smoke_http_routes.py
-python scripts/check_admin_dist.py
+python -m pytest -q
+python scripts/ops/smoke_http_routes.py
+python scripts/ops/check_admin_dist.py
 ```
 
 ### 8. Start the Service
@@ -299,9 +302,8 @@ git fetch origin
 git pull --ff-only origin main
 . .venv/bin/activate
 pip install -r requirements-lock.txt
-cd admin && npm ci && npm run build && cd ..
-python -m unittest discover -s tests
-python scripts/smoke_http_routes.py
+# Activate the approved artifact as described in docs/admin-release.md
+python scripts/ops/smoke_http_routes.py
 sudo systemctl restart sjagent.service
 sudo systemctl is-active sjagent.service
 ```
@@ -320,4 +322,4 @@ sudo systemctl is-active sjagent.service
 - Frontend code handles presentation and interaction only. Business rules belong in `src/services/business`.
 - React Admin uses the Radix/shadcn-style component system. Details and confirmations should use centered dialogs.
 - API routes should delegate to business services instead of duplicating rules.
-- Before deployment, run `python -m unittest discover -s tests`, `npm run build`, and `python scripts/smoke_http_routes.py`.
+- Before deployment, run `python -m pytest -q`, `npm run build`, and `python scripts/ops/smoke_http_routes.py`.

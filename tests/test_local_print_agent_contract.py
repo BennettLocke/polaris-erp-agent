@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_local_print_agent():
-    module_path = ROOT / "scripts" / "local_print_agent.py"
+    module_path = ROOT / "scripts" / "print" / "local_print_agent.py"
     spec = importlib.util.spec_from_file_location("local_print_agent_contract", module_path)
     module = importlib.util.module_from_spec(spec)
     assert spec and spec.loader
@@ -61,7 +61,7 @@ class LocalPrintAgentContractTest(unittest.TestCase):
         self.assertEqual(config["service_name"], "sjAutoPrint")
 
     def test_sjautoprint_service_files_are_kept_in_source(self):
-        service_dir = ROOT / "scripts" / "sjautoprint"
+        service_dir = ROOT / "scripts" / "print" / "sjautoprint"
 
         expected_files = [
             "README.md",
