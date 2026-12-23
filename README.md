@@ -21,21 +21,16 @@ Polaris ERP Agent is the server-side ERP, AI assistant, mini-program API, print 
 | Repository | Purpose |
 | --- | --- |
 | [BennettLocke/polaris-erp-agent](https://github.com/BennettLocke/polaris-erp-agent) | Main server, React admin, ERP APIs, AI workflows, database access, print tasks, and deployment scripts. |
-| [BennettLocke/polaris-ai-erp-weapp](https://github.com/BennettLocke/polaris-ai-erp-weapp) | Customer-facing WeChat / uni-app mini program: home, categories, product detail, order lookup, account binding, and customer-service entry points. |
 | [BennettLocke/polaris-xiaoxing-device](https://github.com/BennettLocke/polaris-xiaoxing-device) | Xiaoxing Orange Pi client: wake word, microphone capture, ASR/TTS forwarding, local `/screen`, systemd services, install/update scripts, and device smoke tests. |
 | [BennettLocke/bennett-locke-ui](https://github.com/BennettLocke/bennett-locke-ui) | Polaris UI component library used to align admin, mini-program, preview, and reusable interaction patterns. |
 | [shadcn-ui/ui](https://github.com/shadcn-ui/ui) | The React admin component system is based on shadcn/ui patterns: source-owned components, Radix primitives, semantic tokens, and composable UI blocks. |
 | [radix-ui/primitives](https://github.com/radix-ui/primitives) | Low-level accessible primitives behind dialogs, menus, selects, tabs, switches, and other interaction components. |
 
-## Official Mini Program Source
+## Mini Program Source
 
-The customer-facing mini program is maintained as its own public repository:
+The customer-facing uni-app / Vue 3 source now lives in [`miniprogram/`](./miniprogram/), alongside the ERP and admin code in this repository. Its pages, 3D viewer, tests, and build instructions are summarized in [`miniprogram/README.md`](./miniprogram/README.md). The app reads business data through the `polaris-erp-agent` service layer and `/api/mini/*` APIs; product, customer, order, inventory, and security rules remain on the server.
 
-- [BennettLocke/polaris-ai-erp-weapp](https://github.com/BennettLocke/polaris-ai-erp-weapp)
-
-It is a thin uni-app + Vue 3 client for Polaris AI Agent. It covers home, category browsing, product lists, product detail, order lookup, sales-order account pages, login/binding, settings, contact, and share assets. Business data comes from the `polaris-erp-agent` service layer and `/api/mini/*` APIs, while product, customer, order, inventory, shelf-state, hot-product, balance, and security rules remain on the server.
-
-Server deployment does not require the mini-program source. Mini-program releases should be built from `BennettLocke/polaris-ai-erp-weapp` with uni-app / HBuilderX and pointed at the chosen backend domain through environment variables.
+Server deployment does not require the mini-program source. Build and release the WeChat app from the `miniprogram/` directory with uni-app / HBuilderX.
 
 ## Component System
 

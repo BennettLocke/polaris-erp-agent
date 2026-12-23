@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "three": "0.186.1",
+  "environment": "RoomEnvironment",
+  "sigma": 0.04,
+  "size": 128,
+  "width": 384,
+  "height": 512,
+  "rawBytes": 1572864,
+  "compressedBytes": 341817,
+  "compressedSha256": "e09d90ad846c465768e2e2a88253b5c113b13fc5dd6fce03508610a4b6f83226",
+  "sha256": "939b4597f9e575809348035c12f1470988fcfe101baa686e39e943220ec46cbb"
+}

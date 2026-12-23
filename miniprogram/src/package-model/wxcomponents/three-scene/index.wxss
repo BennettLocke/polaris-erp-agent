@@ -1,0 +1,46 @@
+:host { display: block; width: 100%; height: 100%; }
+.three-scene { position: relative; width: 100%; height: 100%; }
+.surface { display: block; width: 100%; height: 100%; }
+.model-preview__top { position: absolute; top: 12px; left: 8px; right: 8px; height: 64px; text-align: center; background-color: transparent; }
+.model-preview__colors { width: 100%; height: 64px; overflow-x: scroll; overflow-y: hidden; }
+.model-preview__color-track { display: inline-block; min-width: 100%; height: 64px; white-space: nowrap; }
+.model-color { display: inline-flex; flex-direction: column; align-items: center; vertical-align: top; min-width: 44px; height: 64px; margin: 0 4px; }
+.model-color__ring { box-sizing: border-box; width: 32px; height: 32px; padding: 3px; border: 2px solid transparent; border-radius: 50%; }
+.model-color--selected .model-color__ring { border-color: #000; }
+.model-color__swatch { width: 22px; height: 22px; border-radius: 50%; }
+.model-color__label { margin-top: 8px; color: rgba(113,113,122,.72); font-size: 12px; line-height: 16px; white-space: nowrap; }
+.model-preview__actions { position: absolute; bottom: 8px; height: 48px; }
+.model-preview__box { right: 0; width: 29%; }
+.model-preview__ar { left: 0; width: 29%; }
+.model-preview__collapse { left: 29%; width: 42%; }
+.model-preview__reset { position: absolute; top: 6px; right: 4px; width: 48px; height: 48px; }
+.has-ar-entry .model-preview__top { left: 52px; right: 52px; }
+.model-tool { display: flex; align-items: center; justify-content: center; color: #52525b; background-color: transparent; }
+.model-tool__icon { flex-shrink: 0; width: 19px; height: 19px; margin: 0 3px; }
+.model-preview__reset .model-tool__icon { width: 22px; height: 22px; }
+.model-tool__label { flex-shrink: 0; font-size: 14px; line-height: 22px; white-space: nowrap; }
+@media (max-width: 340px) {
+  .model-tool__label { font-size: 13px; }
+  .model-tool__icon { width: 17px; height: 17px; margin: 0 2px; }
+}
+.is-ar .model-color__label { color: rgba(255,255,255,.86); }
+.is-ar .model-preview__top { background-color: rgba(0,0,0,.22); border-radius: 8px; }
+.ar-header { position: absolute; left: 0; right: 0; height: 48px; background-color: rgba(255,255,255,.9); }
+.ar-back { position: absolute; left: 4px; top: 0; width: 44px; height: 48px; display: flex; align-items: center; justify-content: center; }
+.ar-back__icon { width: 24px; height: 24px; }
+.probe-stop { position: absolute; left: 8px; top: 0; min-width: 72px; height: 48px; line-height: 48px; text-align: center; font-size: 14px; color: #27272a; }
+.probe-title { position: absolute; left: 92px; right: 112px; top: 12px; height: 24px; font-size: 13px; line-height: 24px; color: #52525b; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ar-title { position: absolute; left: 56px; right: 112px; top: 12px; height: 24px; line-height: 24px; font-size: 15px; color: #18181b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-loading { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: #ededee; }
+.ar-loading__center { position: absolute; top: 50%; left: 50%; width: 200px; height: 112px; margin-left: -100px; margin-top: -32px; text-align: center; }
+.ar-loading__ring { position: absolute; left: 68px; top: 0; width: 62px; height: 62px; border-radius: 50%; border: 1px solid rgba(24,24,27,.12); border-top-color: #52525b; animation: ar-ring 1.2s linear infinite; }
+.ar-loading__cube { position: absolute; left: 87px; top: 19px; width: 26px; height: 26px; }
+.ar-loading__text { position: absolute; top: 84px; left: 0; width: 200px; height: 24px; color: #71717a; font-size: 13px; line-height: 24px; }
+.ar-status, .ar-scale { position: absolute; left: 16px; right: 16px; padding: 8px; color: #fff; text-align: center; background-color: rgba(0,0,0,.45); border-radius: 4px; font-size: 13px; line-height: 20px; }
+.ar-scale { font-size: 12px; padding: 4px 8px; }
+.ar-scale__label { height: 22px; line-height: 22px; white-space: nowrap; }
+.ar-action { position: absolute; width: 31%; min-height: 48px; display: flex; align-items: center; justify-content: center; background-color: rgba(255,255,255,.9); border-radius: 6px; color: #27272a; }
+.ar-action--open { left: 2%; }
+.ar-action--place { left: 34.5%; }
+.ar-action--scale { right: 2%; }
+@keyframes ar-ring { to { transform: rotate(360deg); } }

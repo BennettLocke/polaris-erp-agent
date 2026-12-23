@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "three": "0.186.1",
+  "environment": "SoftStudio",
+  "sigma": 0.04,
+  "size": 256,
+  "width": 768,
+  "height": 1024,
+  "rawBytes": 6291456,
+  "compressedBytes": 832009,
+  "sha256": "9e900408bae837c7406843432fd1bca9a0079e795a19a4be8527251b45ec66fc"
+}

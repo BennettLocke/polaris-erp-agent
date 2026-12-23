@@ -1,0 +1,86 @@
+<view class="three-scene {{arAvailable ? 'has-ar-entry' : ''}} {{mode === 'ar' ? 'is-ar' : ''}}" hidden="{{sceneHidden}}">
+  <canvas id="surface" type="webgl2" class="surface" hidden="{{sceneHidden}}" disable-scroll="{{true}}"
+    catchtouchstart="onTouch" catchtouchmove="onTouch" catchtouchend="onTouch" catchtouchcancel="onTouch" binderror="onCanvasError" />
+  <cover-view class="model-preview__top" style="top: {{mode === 'ar' ? topInset + 58 : 12}}px;" hidden="{{!runtimeInfo || !controlsVisible || !colors.length}}">
+    <cover-view class="model-preview__colors">
+      <cover-view class="model-preview__color-track">
+        <cover-view wx:for="{{colors}}" wx:key="skuKey"
+          class="model-color {{skuKey === item.skuKey ? 'model-color--selected' : ''}}"
+          data-sku="{{item.skuKey}}" aria-role="button" aria-label="{{item.label}}" catchtap="onColorTap">
+          <cover-view class="model-color__ring">
+            <cover-view class="model-color__swatch" style="background-color: {{item.hex}};" />
+          </cover-view>
+          <cover-view class="model-color__label">{{item.label}}</cover-view>
+        </cover-view>
+      </cover-view>
+    </cover-view>
+  </cover-view>
+  <cover-view class="model-preview__actions model-preview__box model-tool"
+    hidden="{{mode === 'ar' || !runtimeInfo || !controlsVisible || !runtimeInfo.hasAnimation}}"
+    data-action="{{openAction === 'close' ? 'close' : 'open'}}" aria-role="button" aria-label="{{openAction === 'close' ? '合上' : '打开'}}" catchtap="onControlTap">
+    <cover-image class="model-tool__icon" src="{{openAction === 'close' ? '/static/icons/lucide/model-box-cover.png' : '/static/icons/lucide/model-box-open-cover.png'}}" />
+    <cover-view class="model-tool__label">{{openAction === 'close' ? '合上' : '打开'}}</cover-view>
+  </cover-view>
+  <cover-view class="model-preview__actions model-preview__collapse model-tool"
+    hidden="{{mode === 'ar' || !runtimeInfo || !controlsVisible}}" data-action="collapse" aria-role="button" aria-label="收起模型" catchtap="onControlTap">
+    <cover-image class="model-tool__icon" src="/static/icons/lucide/model-circle-arrow-up-cover.png" />
+    <cover-view class="model-tool__label">收起模型</cover-view>
+    <cover-image class="model-tool__icon" src="/static/icons/lucide/model-circle-arrow-up-cover.png" />
+  </cover-view>
+  <cover-view class="model-preview__reset model-tool"
+    hidden="{{mode === 'ar' || !runtimeInfo || !controlsVisible}}" data-action="reset" aria-role="button" aria-label="重置" catchtap="onControlTap">
+    <cover-image class="model-tool__icon" src="/static/icons/lucide/model-reset-cover.png" />
+  </cover-view>
+  <cover-view class="model-preview__actions model-preview__ar model-tool"
+    hidden="{{mode === 'ar' || !arAvailable || !runtimeInfo || !controlsVisible}}" data-action="ar" aria-role="button" aria-label="AR 实景" catchtap="onControlTap">
+    <cover-image class="model-tool__icon" src="/static/icons/lucide/model-box-cover.png" />
+    <cover-view class="model-tool__label">AR 实景</cover-view>
+  </cover-view>
+  <block wx:if="{{mode === 'probe'}}">
+    <cover-view class="ar-loading" hidden="{{!!runtimeInfo}}" catchtouchstart="onOverlayTouch" catchtouchmove="onOverlayTouch">
+      <cover-view class="ar-loading__center">
+        <cover-view class="ar-loading__ring" />
+        <cover-image class="ar-loading__cube" src="/static/icons/lucide/model-box-cover.png" />
+        <cover-view class="ar-loading__text">等待实时相机画面</cover-view>
+      </cover-view>
+    </cover-view>
+    <cover-view class="ar-header" style="top: {{topInset}}px;">
+      <cover-view class="probe-stop" data-action="probe-stop" aria-role="button" aria-label="结束测试" catchtap="onControlTap">结束测试</cover-view>
+      <cover-view class="probe-title">{{probeForce ? '兼容测试（实验）' : '标准 V2 测试'}}</cover-view>
+    </cover-view>
+    <cover-view class="ar-status" style="bottom: {{bottomInset + 28}}px;">{{probeStatus}}</cover-view>
+  </block>
+  <block wx:if="{{mode === 'ar'}}">
+    <cover-view class="ar-loading" hidden="{{!!runtimeInfo}}" catchtouchstart="onOverlayTouch" catchtouchmove="onOverlayTouch">
+      <cover-view class="ar-loading__center">
+        <cover-view class="ar-loading__ring" />
+        <cover-image class="ar-loading__cube" src="/static/icons/lucide/model-box-cover.png" />
+        <cover-view class="ar-loading__text">正在准备 AR 实景</cover-view>
+      </cover-view>
+    </cover-view>
+    <cover-view class="ar-header" style="top: {{topInset}}px;">
+      <cover-view class="ar-back" data-action="back" aria-role="button" aria-label="返回商品" catchtap="onControlTap">
+        <cover-image class="ar-back__icon" src="/static/icons/lucide/model-back-cover.png" />
+      </cover-view>
+      <cover-view class="ar-title">{{title}}</cover-view>
+    </cover-view>
+    <cover-view class="ar-status" style="bottom: {{bottomInset + 128}}px;" hidden="{{!runtimeInfo || !arStatus}}">{{arStatus}}</cover-view>
+    <cover-view class="ar-scale" style="bottom: {{bottomInset + 82}}px;" hidden="{{!runtimeInfo}}">
+      <cover-view class="ar-scale__label">{{arScaleLabel}}</cover-view>
+    </cover-view>
+    <cover-view class="ar-action ar-action--open" style="bottom: {{bottomInset + 20}}px;" hidden="{{!runtimeInfo || !controlsVisible || !runtimeInfo.hasAnimation}}"
+      data-action="{{openAction === 'close' ? 'close' : 'open'}}" aria-role="button" catchtap="onControlTap">
+      <cover-image class="model-tool__icon" src="{{openAction === 'close' ? '/static/icons/lucide/model-box-cover.png' : '/static/icons/lucide/model-box-open-cover.png'}}" />
+      <cover-view class="model-tool__label">{{openAction === 'close' ? '合上' : '打开'}}</cover-view>
+    </cover-view>
+    <cover-view class="ar-action ar-action--place" style="bottom: {{bottomInset + 20}}px;" hidden="{{!runtimeInfo || !controlsVisible}}"
+      data-action="re-place" aria-role="button" aria-label="重新摆放" catchtap="onControlTap">
+      <cover-image class="model-tool__icon" src="/static/icons/lucide/model-reset-cover.png" />
+      <cover-view class="model-tool__label">重新摆放</cover-view>
+    </cover-view>
+    <cover-view class="ar-action ar-action--scale" style="bottom: {{bottomInset + 20}}px;" hidden="{{!runtimeInfo || !controlsVisible}}"
+      data-action="scale-reset" aria-role="button" catchtap="onControlTap">
+      <cover-view class="model-tool__label">恢复原尺寸</cover-view>
+    </cover-view>
+  </block>
+</view>

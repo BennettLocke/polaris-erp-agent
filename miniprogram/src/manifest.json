@@ -1,0 +1,32 @@
+{
+    "name" : "肆计包装",
+    "appid" : "__UNI__18A7DFD",
+    "description" : "肆计包装自有商城小程序",
+    "versionName" : "0.1.0",
+    "versionCode" : 10,
+    "transformPx" : false,
+    "mp-weixin" : {
+        "appid" : "wx5fb2a0f7e3207b29",
+        "setting" : {
+            "urlCheck" : true,
+            "es6" : true,
+            "enhance" : true,
+            "minified" : true,
+            "ignoreDevUnusedFiles" : false,
+            "ignoreUploadUnusedFiles" : false
+        },
+        "usingComponents" : true,
+        "nativeTags" : ["sj-three-scene"],
+        "lazyCodeLoading" : "requiredComponents",
+        "__usePrivacyCheck__" : true,
+        "permission" : {
+            "scope.camera" : {
+                "desc" : "仅用于你主动开启的 AR 实景预览，在本机识别平面并展示产品，不保存或上传相机画面"
+            }
+        }
+    },
+    "networkTimeout" : {
+        "request" : 10000,
+        "downloadFile" : 10000
+    }
+}
