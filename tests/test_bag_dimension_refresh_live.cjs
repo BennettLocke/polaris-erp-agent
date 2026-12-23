@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { chromium } = require(process.argv[2] || 'C:/Users/chuji/Downloads/glb-preview/node_modules/playwright');
+const { chromium } = require(process.argv[2] || 'playwright');
 const base = 'http://127.0.0.1:5186';
 const output = path.join(os.tmpdir(), 'sjagent-dimension-refresh');
 

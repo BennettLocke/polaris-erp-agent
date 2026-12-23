@@ -160,7 +160,7 @@ def create(root, public, origin):
         body = request.get_json(silent=True) if 0 < (request.content_length or 0) <= 4096 else None
         ticket = body.get("ticket") if isinstance(body,dict) else None
         require(isinstance(ticket,str) and 0 < len(ticket) <= 1024 and ticket.isascii(),
-                "请用新版插件或刷新网页，使用北极星网站管理员账号登录", "LOGIN_REQUIRED", 401)
+                "请打开肆计设计软件或刷新网页，使用北极星网站管理员账号登录", "LOGIN_REQUIRED", 401)
         _, name = verify_admin(ticket)
         session.permanent = True
         session["admin_ticket"] = ticket

@@ -7,7 +7,7 @@ import { dirname } from 'node:path';
 import { build } from 'esbuild';
 import { parse, compileTemplate } from '@vue/compiler-sfc';
 
-const require = createRequire('C:/Users/chuji/Downloads/glb-preview/package.json');
+const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const root = new URL('../', import.meta.url), out = new URL('../.tmp/ar-device-validation/', import.meta.url);
 await mkdir(out, { recursive: true });

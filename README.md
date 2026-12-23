@@ -44,7 +44,7 @@ The main server repository applies that design language in `apps/admin/src/compo
 
 ## Quick Start
 
-Open apps/admin for React, apps/miniprogram for uni-app and apps/desktop/proof-studio for the desktop client. The isolated design_orders Python service keeps its own package and deployment. Systemd and Nginx templates live under deploy/. See [admin release and rollback](docs/admin-release.md) for the CI artifact. A fresh checkout returns HTTP 503 on /admin/ until the build is available.
+Open apps/admin for React and apps/miniprogram for uni-app. The Adobe Illustrator plug-in has been retired. Use siji-studio for desktop design. The design order viewer and catalog tools live in design_orders/web. The isolated design_orders Python service keeps its own package and deployment. Systemd and Nginx templates live under deploy/. See [admin release and rollback](docs/admin-release.md) for the CI artifact. A fresh checkout returns HTTP 503 on /admin/ until the build is available.
 
 For complete deployment instructions, use:
 

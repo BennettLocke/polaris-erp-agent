@@ -217,7 +217,7 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
         }} onBlurCapture={()=>setTyping(false)}>
           <div className="wb-actions">
             <div className="wb-row">
-              <h3>{["模型信息","材质与配色","设计区域","Illustrator 打样","贴合检查","全局灯光","提袋设计"][tab]}</h3>
+              <h3>{["模型信息","材质与配色","设计区域","设计打样","贴合检查","全局灯光","提袋设计"][tab]}</h3>
               {onPersist&&actions[tab]&&<Button type="button" size="sm" disabled={saveLocked||(!typing&&!changes[tab]&&!firstBag&&!firstArea)}
                 onClick={()=>void save("section")}><Save/>{actions[tab]}</Button>}
             </div>

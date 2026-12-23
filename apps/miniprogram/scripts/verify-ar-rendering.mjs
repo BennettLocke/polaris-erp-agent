@@ -7,7 +7,7 @@ import { build } from 'esbuild';
 import { normalizeProductModel } from '../src/utils/product-model.js';
 import { fileURLToPath } from 'node:url';
 
-const require = createRequire('C:/Users/chuji/Downloads/glb-preview/package.json');
+const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const out = new URL('../.tmp/ar-validation/', import.meta.url);
 await mkdir(out, { recursive: true });

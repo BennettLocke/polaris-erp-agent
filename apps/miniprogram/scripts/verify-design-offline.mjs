@@ -9,7 +9,7 @@ import { openOffline } from './design-offline.mjs';
 import { checkWxEngine } from './design-wx-check.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(require.resolve('playwright', { paths: [process.cwd(), process.env.PROOF_STUDIO || (process.env.USERPROFILE + '/Downloads/glb-preview')] }));
+const { chromium } = require('playwright');
 const offline = await openOffline(process.argv[2]);
 const { client, manifest: m } = offline;
 const out = resolve(process.argv[3] || (process.env.USERPROFILE + '/Documents/Codex/礼盒设计单/小程序联调结果/SJ1045-V1'));

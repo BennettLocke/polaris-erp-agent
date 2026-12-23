@@ -1,4 +1,4 @@
-"""Confirmed MediaKit enlargement of one local Illustrator selection."""
+"""Confirmed MediaKit enlargement of a selected image."""
 
 import re
 from contextlib import ExitStack

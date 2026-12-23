@@ -1,4 +1,4 @@
-"""Illustrator CEP panel, authenticated via the regular web login."""
+"""Design image tools, authenticated via the regular web login."""
 
 from flask import jsonify, request, send_file
 from pymysql.err import MySQLError

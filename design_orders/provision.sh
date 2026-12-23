@@ -16,11 +16,11 @@ fi
 install -d -m 700 -o sjdesign -g sjdesign "$state"
 python3 -m venv .venv
 .venv/bin/pip install --disable-pip-version-check --no-cache-dir -q -r design_orders/requirements.txt
-studio="$base/apps/desktop/proof-studio"
-install -d -o sjdesign -g sjdesign "$studio/node_modules" "$studio/dist"
-runuser -u sjdesign -- npm --prefix "$studio" ci --no-audit --no-fund --ignore-scripts --registry=https://registry.npmjs.org
+web="$base/design_orders/web"
+install -d -o sjdesign -g sjdesign "$web/node_modules" "$web/dist"
+runuser -u sjdesign -- npm --prefix "$web" ci --no-audit --no-fund --ignore-scripts --registry=https://registry.npmjs.org
 (
-    cd "$studio"
+    cd "$web"
     runuser -u sjdesign -- node scripts/build-design-site.mjs
 )
 # The isolated user only receives the approved SKU, public model and current rig data.

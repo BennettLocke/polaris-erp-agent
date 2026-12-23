@@ -250,7 +250,7 @@ def settings(db, asset_id, body=None, actor=None, *, cursor=None, spu_id=None):
             (setting_key,setting_value,note,updated_by_user_id,created_at,updated_at)
             VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE
             setting_value=VALUES(setting_value),updated_by_user_id=VALUES(updated_by_user_id),
-            updated_at=VALUES(updated_at)""", (key, encoded, "Illustrator 设计打样", actor, now, now))
+            updated_at=VALUES(updated_at)""", (key, encoded, "设计打样", actor, now, now))
         cur.execute("""INSERT INTO system_setting_log
             (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
                     (key, row.get("setting_value"), encoded, actor, now))
@@ -314,7 +314,7 @@ def workbench(db, asset_id, body=None, actor=None):
 
 def catalog(db, *, workspace=False):
     # The staff editor works from current product bindings, including models
-    # awaiting calibration. Illustrator's published library remains opt-in.
+    # awaiting calibration. The published proof library remains opt-in.
     join = " LEFT JOIN" if workspace else " JOIN"
     rows = db.query(SELECT + ",ss.setting_value" + SOURCE + join +
                     " system_setting ss ON ss.setting_key=CONCAT(%s,a.id)" +

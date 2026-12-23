@@ -1,4 +1,4 @@
-// Shared with glb-preview: keep physical board and contour calculations identical.
+// Shared with design_orders/web: keep physical board and contour calculations identical.
 import { Matrix4, Vector3 } from 'three';
 
 export const REGION_NAMES={front:'正面设计区域',back:'背面设计区域'};
@@ -212,7 +212,7 @@ export function resolveRegions(root,faces,helpers=namedRegions(root)) {
 }
 
 // Intersect with the original boundary, never expand into embossed trim.
-// Four margins in millimetres, measured from the full Illustrator board.
+// Four margins in millimetres, measured from the full artboard.
 export function frontWindow(region,margins) {
   if(!Array.isArray(margins) || margins.length!==4 ||
     margins.some(v=>!Number.isFinite(v) || v<0 || v>1000 || Math.abs(v*100-Math.round(v*100))>1e-6))

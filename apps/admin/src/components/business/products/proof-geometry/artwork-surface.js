@@ -1,4 +1,4 @@
-// Shared with glb-preview: keep physical board and contour calculations identical.
+// Shared with design_orders/web: keep physical board and contour calculations identical.
 import { Box2, Float32BufferAttribute, Matrix4, Triangle, Vector2, Vector3, MathUtils } from 'three';
 
 // Named rigid parts in the Xiyue export. Directions are local to each moving mesh.

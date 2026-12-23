@@ -171,7 +171,7 @@ const sectionItems: Array<{
   { key: "media", label: "图片资产", desc: "商品图资产库", icon: Images },
   { key: "case-categories", label: "案例分类", desc: "分类名称、排序和启用状态", icon: FolderTree },
   { key: "miniapp", label: "小程序设置", desc: "轮播、分类、导航", icon: Smartphone },
-  { key: "ai-models", label: "AI 模型", desc: "业务模型及 Illustrator 设计助手", icon: Cpu },
+  { key: "ai-models", label: "AI 模型", desc: "业务模型及 设计助手", icon: Cpu },
   { key: "users", label: "用户权限", desc: "账号角色和启用", icon: Users },
   { key: "print", label: "打印", desc: "销售单与商品价签", icon: Printer }
 ];

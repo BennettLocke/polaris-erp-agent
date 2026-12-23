@@ -1,4 +1,4 @@
-"""The Illustrator bridge must never publish files or return a provider secret."""
+"""The design API must never publish files or return a provider secret."""
 
 import io
 from unittest.mock import MagicMock, Mock

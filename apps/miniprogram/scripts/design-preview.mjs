@@ -11,14 +11,15 @@ import { parse, compileTemplate } from '@vue/compiler-sfc';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const threeHash = '2ab523358238923db1d0a737122ceb3abfa820c018105f45e4178265cdecb21f';
 const models = [
-  ['15', process.env.DESIGN_HALF || process.env.USERPROFILE + '/Downloads/glb-preview/public/models/xiyue-half.glb',
+  ['15', process.env.DESIGN_HALF,
     'cfe36c8537611662037f57233baf437ab30a278f248eb94ddd8fce725ade3e43'],
-  ['16', process.env.DESIGN_THREE || process.env.APPDATA + '/SJBZ-Proof/models/' + threeHash + '.glb', threeHash],
+  ['16', process.env.DESIGN_THREE, threeHash],
 ];
 
 export async function startPreview(port, offline, inspect = false) {
   const files = new Map();
   for (const [id, path, hash] of offline ? [] : models) {
+    if (!path) throw Error('Set DESIGN_HALF and DESIGN_THREE to the local sample GLBs');
     const data = await readFile(path);
     if (createHash('sha256').update(data).digest('hex') !== hash) throw Error('Wrong sample GLB ' + id);
     files.set('/models/' + id, data);
