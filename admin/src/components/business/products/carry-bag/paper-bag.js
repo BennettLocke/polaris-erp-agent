@@ -1,9 +1,9 @@
 import {
   Box3, BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, PlaneGeometry, Vector3,
 } from 'three';
-import { addHandles, STRAP } from './bag-handles.js';
+import { addHandles, bagUnit, defaultStrap, STRAP } from './bag-handles.js';
 import { bagPaper, lidSurface } from './bag-paper.js';
-export { STRAP };
+export { defaultStrap, STRAP };
 
 export const BAG_ALLOWANCE = { width: 15, height: 30, depth: 10 };
 
@@ -53,12 +53,12 @@ export function bagDimensions(box, extra = BAG_ALLOWANCE) {
 // All vertices are in mm, with the origin at the centre of the base. Front faces -Z.
 export function createPaperBag(dimensions, allowance = BAG_ALLOWANCE, options = {}) {
   const { width, height, depth } = dimensions;
-  const strap = { ...STRAP, ...options.strap };
+  const strap = { ...(options.strap?.length == null ? defaultStrap(dimensions) : STRAP), ...options.strap };
   const finish = { mode: 'cover', ...options.finish };
   const group = new Group();
   group.name = '手提袋';
   const w = width / 2, d = depth / 2, h = height;
-  const unit = Math.min(1, width / 190, height / 155, depth / 32);
+  const unit = bagUnit(dimensions);
   const thickness = .48 * unit;
   const { paper, fold, wrap, borrowed } = bagPaper(options.source, finish);
   const liner = new MeshStandardMaterial({ roughness: .9 });

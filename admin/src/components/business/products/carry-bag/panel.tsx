@@ -1,13 +1,16 @@
 import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Scan } from "../workbench-scene";
-import { BAG_ALLOWANCE, STRAP, bagDimensions, type BagSettings } from "./paper-bag.js";
+import { BAG_ALLOWANCE, STRAP, defaultStrap, bagDimensions, type BagSettings } from "./paper-bag.js";
 import "./panel.css";
 
-export const defaultBag: BagSettings = {
-  view: "both", strap: STRAP, extra: BAG_ALLOWANCE, margins:[50,50,50,50],
-  finish: { mode: "cover", roughness: .79, metalness: 0 }
-};
+export function defaultBag(box?: Scan["box"]): BagSettings {
+  return {
+    view: "both", strap: box ? defaultStrap(bagDimensions(box)) : STRAP,
+    extra: BAG_ALLOWANCE, margins:[50,50,50,50],
+    finish: { mode: "cover", roughness: .79, metalness: 0 }
+  };
+}
 
 function slider(label: string, value: number, min: number, max: number, change: (n: number) => void, step = 1) {
   return <div className="wb-bag-slider">
@@ -91,7 +94,7 @@ export function BagPanel({ scan, cover, value, change }: {
     </div>
     {inside && <>
       {slider("织带宽度", strap.width, 12, 45, width => handles({ width }))}
-      {slider("单条全长", strap.length, 360, 720, length => handles({ length }))}
+      {slider("单条全长", strap.length, Math.min(360, strap.length, Math.max(240, defaultStrap(dims).length - 60)), 720, length => handles({ length }))}
     </>}
     {swatch(inside ? "织带" : "提绳", strap.color, color => handles({ color }))}
     {swatch(inside ? "铆钉" : "扣眼", strap.metal, metal => handles({ metal }))}
@@ -100,7 +103,7 @@ export function BagPanel({ scan, cover, value, change }: {
         <div key={key}>{slider(label, extra[key], 2, max, n => change({ ...value, extra: { ...extra, [key]: n } }))}</div>)}
     </details>
     <div className="wb-row"><small>四边留白 · mm</small>
-      <Button type="button" size="sm" variant="outline" onClick={() => change(defaultBag)}><RotateCcw/>恢复默认</Button>
+      <Button type="button" size="sm" variant="outline" onClick={() => change({ ...defaultBag(scan.box), view })}><RotateCcw/>恢复默认</Button>
     </div>
   </div>;
 }

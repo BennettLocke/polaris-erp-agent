@@ -162,7 +162,7 @@ def validate_bag(bag):
     strap, finish = bag["strap"], bag["finish"]
     check(isinstance(strap, dict) and set(strap) == {"type", "width", "length", "color", "metal"})
     check(strap["type"] in ("inside", "cord") and number(strap["width"], 12, 45) and
-          number(strap["length"], 360, 720) and color(strap["color"]) and color(strap["metal"]))
+          number(strap["length"], 240, 720) and color(strap["color"]) and color(strap["metal"]))
     check(isinstance(finish, dict) and set(finish) == {"mode", "roughness", "metalness"})
     check(finish["mode"] in ("cover", "color", "custom") and number(finish["roughness"], 0, 1)
           and number(finish["metalness"], 0, 1))
