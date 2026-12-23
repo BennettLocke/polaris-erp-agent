@@ -40,7 +40,7 @@ v0.4 修订重点：
 
 当前 `/admin/inventory` 还是占位页：
 
-- `admin/src/App.tsx` 已有 `inventory` 路由和侧边栏入口。
+- `apps/admin/src/App.tsx` 已有 `inventory` 路由和侧边栏入口。
 - `pageMap.inventory` 仍显示“后续迁移库存明细、日志、出入库、盘点、调拨”。
 - `api.ts` 目前只接了 `api.warehouses()`，还没有库存余额、流水、出入库、盘点、调拨等前端方法。
 - 后端 `InventoryService` 已经具备库存查询、库存明细、库存日志、进货、调拨、盘点、仓库列表能力。
@@ -106,7 +106,7 @@ v0.4 修订重点：
 
 ## 4. shadcn/Radix 组件映射
 
-库存页必须沿用当前 React 后台的 shadcn/Radix 风格，组件来源以 `admin/src/components/ui` 为准。
+库存页必须沿用当前 React 后台的 shadcn/Radix 风格，组件来源以 `apps/admin/src/components/ui` 为准。
 
 | 页面需求 | 组件 | 使用规则 |
 | --- | --- | --- |
@@ -567,7 +567,7 @@ React 接入前，库存动作路由要把服务层结果归一成稳定数据�
 
 ## 11. 前端 API 和类型计划
 
-需要在 `admin/src/types.ts` 增加：
+需要在 `apps/admin/src/types.ts` 增加：
 
 ```ts
 export type InventoryBalance = {
@@ -617,7 +617,7 @@ export type InventoryLedgerItem = {
 - `InventoryActionResult`
 - `InventorySummary`
 
-需要在 `admin/src/api.ts` 增加：
+需要在 `apps/admin/src/api.ts` 增加：
 
 | 前端方法 | 后端入口 |
 | --- | --- |
@@ -654,7 +654,7 @@ export type InventoryActionPayload = {
 建议新增目录：
 
 ```text
-admin/src/components/business/inventory/
+apps/admin/src/components/business/inventory/
   index.ts
   inventory-page.tsx
   inventory-toolbar.tsx

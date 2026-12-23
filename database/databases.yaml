@@ -29,7 +29,7 @@ databases:
       password: SJAGENT_CORE_DB_PASSWORD
     default_name: sjagent_core
     schema_dir: database/schema
-    deploy_script: scripts/deploy_database_schema.py
+    deploy_script: scripts/ops/deploy_database_schema.py
     owns:
       - product_catalog
       - customer_supplier
@@ -41,11 +41,11 @@ databases:
 
 commands:
   deploy_core_schema:
-    windows: python scripts\deploy_database_schema.py --database sjagent_core
-    linux: python scripts/deploy_database_schema.py --database sjagent_core
+    windows: python scripts\ops\deploy_database_schema.py --database sjagent_core
+    linux: python scripts/ops/deploy_database_schema.py --database sjagent_core
   import_product_catalog:
-    windows: python scripts\migrate_product_catalog.py --target-db sjagent_core
-    linux: python scripts/migrate_product_catalog.py --target-db sjagent_core
+    windows: python scripts\migrations\migrate_product_catalog.py --target-db sjagent_core
+    linux: python scripts/migrations/migrate_product_catalog.py --target-db sjagent_core
   import_business_core:
-    windows: python scripts\migrate_business_core.py --target-db sjagent_core
-    linux: python scripts/migrate_business_core.py --target-db sjagent_core
+    windows: python scripts\migrations\migrate_business_core.py --target-db sjagent_core
+    linux: python scripts/migrations/migrate_business_core.py --target-db sjagent_core

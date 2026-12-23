@@ -3,9 +3,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
-const ts = require("../admin/node_modules/typescript");
+const ts = require("../apps/admin/node_modules/typescript");
 
-const root = path.join(__dirname, "../admin/src/components/business/purchase-result");
+const root = path.join(__dirname, "../apps/admin/src/components/business/purchase-result");
 function load(name, dependencies = {}, globals = {}) {
   const filename = path.join(root, name);
   assert.ok(fs.existsSync(filename), `Missing implementation: ${filename}`);

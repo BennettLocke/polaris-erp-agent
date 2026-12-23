@@ -113,7 +113,7 @@ class Store:
 class SqlTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from scripts.deploy_database_schema import split_sql
+        from scripts.ops.deploy_database_schema import split_sql
         from tests.test_bag_import_mysql import disposable_database
         db = cls.db = disposable_database()
         cls.addClassCleanup(db._get_connection().close)

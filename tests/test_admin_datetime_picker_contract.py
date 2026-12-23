@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AdminDateTimePickerContractTest(unittest.TestCase):
     def test_date_time_picker_uses_readable_chinese_copy(self):
-        source = (ROOT / "admin" / "src" / "components" / "ui" / "date-time-picker.tsx").read_text(encoding="utf-8")
+        source = (ROOT / "apps" / "admin" / "src" / "components" / "ui" / "date-time-picker.tsx").read_text(encoding="utf-8")
 
         self.assertIn("选择开单时间", source)
         self.assertIn("现在", source)

@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AdminDataPageContractTest(unittest.TestCase):
     def test_admin_navigation_exposes_data_page(self):
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
 
         self.assertIn('"data"', app_source)
         self.assertIn('{ key: "data", label: "数据"', app_source)
@@ -16,11 +16,11 @@ class AdminDataPageContractTest(unittest.TestCase):
         self.assertIn("<DataPage />", app_source)
 
     def test_data_page_api_and_component_contract(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        types_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
-        page_path = ROOT / "admin" / "src" / "components" / "business" / "data" / "data-page.tsx"
-        index_path = ROOT / "admin" / "src" / "components" / "business" / "data" / "index.ts"
-        styles_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        types_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        page_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "data" / "data-page.tsx"
+        index_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "data" / "index.ts"
+        styles_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertTrue(page_path.exists(), "DataPage must live in components/business/data")
         self.assertTrue(index_path.exists(), "DataPage must be exported from data/index.ts")

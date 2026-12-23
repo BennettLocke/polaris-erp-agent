@@ -27,7 +27,7 @@ def disposable_db():
 @unittest.skipUnless(os.getenv("SJAGENT_RUN_MODEL_MYSQL_TESTS") == "1", "requires guarded loopback database")
 class BagImportServiceTest(unittest.TestCase):
     def setUp(self):
-        from scripts.migrate_bag_import import migrate
+        from scripts.migrations.migrate_bag_import import migrate
         from src.services.business.bag_import import BagImportService
         self.db = disposable_db()
         with self.db.cursor() as cursor:

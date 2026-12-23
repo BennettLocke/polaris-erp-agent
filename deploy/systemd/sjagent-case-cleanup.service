@@ -1,0 +1,10 @@
+[Unit]
+Description=Clean up abandoned case renders and retired JPGs
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/sjagent
+ExecStart=/opt/sjagent/.venv/bin/python /opt/sjagent/scripts/ops/cleanup_design_cases.py
+TimeoutStartSec=10min
+UMask=0077

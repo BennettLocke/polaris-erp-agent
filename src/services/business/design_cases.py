@@ -108,7 +108,7 @@ def serialize(row):
 
 
 def bucket():
-    from scripts.oss_uploader import OSSUploader
+    from scripts.ops.oss_uploader import OSSUploader
     from src.core.config import get_config
     return OSSUploader(get_config().oss_config)._get_bucket()
 

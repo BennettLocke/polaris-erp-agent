@@ -6,9 +6,9 @@ ROOT = Path(__file__).resolve().parents[1]
 NATIVE_SOURCE = (ROOT / "src" / "engine" / "native_db.py").read_text(encoding="utf-8")
 SERVICE_SOURCE = (ROOT / "src" / "services" / "business" / "sales.py").read_text(encoding="utf-8")
 HTTP_SOURCE = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
-API_SOURCE = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+API_SOURCE = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
 DETAIL_DIALOG_SOURCE = (
-    ROOT / "admin" / "src" / "components" / "business" / "sales-list" / "sales-order-detail-dialog.tsx"
+    ROOT / "apps" / "admin" / "src" / "components" / "business" / "sales-list" / "sales-order-detail-dialog.tsx"
 ).read_text(encoding="utf-8")
 
 

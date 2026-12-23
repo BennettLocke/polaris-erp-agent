@@ -8,9 +8,9 @@ ROOT = Path(__file__).resolve().parents[1]
 class AdminInventoryPageContractTest(unittest.TestCase):
     def test_inventory_stock_number_click_opens_stocktake_with_original_quantity(self):
         inventory_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
         ).read_text(encoding="utf-8")
-        style_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        style_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         matrix_section = inventory_source.split("function InventoryOverviewMatrix", 1)[1].split("function InventoryBalanceTable", 1)[0]
         balance_section = inventory_source.split("function InventoryBalanceTable", 1)[1].split("function InventoryLedgerTable", 1)[0]
@@ -30,13 +30,13 @@ class AdminInventoryPageContractTest(unittest.TestCase):
         self.assertIn(".inventory-stocktake-origin", style_source)
 
     def test_inventory_ledger_uses_exact_filters_and_risk_confirmation(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        inventory_page_path = ROOT / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        inventory_page_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
         inventory_source = inventory_page_path.read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         service_source = (ROOT / "src" / "services" / "business" / "inventory.py").read_text(encoding="utf-8")
         db_source = (ROOT / "src" / "engine" / "native_db.py").read_text(encoding="utf-8")
-        style_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        style_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertIn("skuId?: number | string", api_source)
         self.assertIn("spuId?: number | string", api_source)
@@ -110,9 +110,9 @@ class AdminInventoryPageContractTest(unittest.TestCase):
         self.assertIn(".inventory-risk-grid", style_source)
 
     def test_inventory_status_filter_is_server_side_paginated(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         inventory_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
         ).read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         service_source = (ROOT / "src" / "services" / "business" / "inventory.py").read_text(encoding="utf-8")
@@ -134,11 +134,11 @@ class AdminInventoryPageContractTest(unittest.TestCase):
         self.assertIn("stock_status == \"negative\"", db_source)
 
     def test_inventory_action_dialog_searches_product_level_sku_candidates(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         inventory_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
         ).read_text(encoding="utf-8")
-        style_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        style_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
         dialog_section = inventory_source.split("function InventoryActionDialog", 1)[1].split("function InventoryRiskConfirmDialog", 1)[0]
 
         self.assertIn("pageSize?: number", api_source)
@@ -157,9 +157,9 @@ class AdminInventoryPageContractTest(unittest.TestCase):
         self.assertIn(".inventory-action-result-meta", style_source)
 
     def test_inventory_overview_pages_by_product_to_keep_colors_together(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         inventory_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
         ).read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         service_source = (ROOT / "src" / "services" / "business" / "inventory.py").read_text(encoding="utf-8")
@@ -177,18 +177,18 @@ class AdminInventoryPageContractTest(unittest.TestCase):
         self.assertIn("sp.id IN", db_source)
 
     def test_react_inventory_page_follows_inventory_handbook_contract(self):
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        type_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
-        inventory_page_path = ROOT / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
-        inventory_index_path = ROOT / "admin" / "src" / "components" / "business" / "inventory" / "index.ts"
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        type_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        inventory_page_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "inventory" / "inventory-page.tsx"
+        inventory_index_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "inventory" / "index.ts"
         self.assertTrue(inventory_page_path.exists(), "InventoryPage must live in components/business/inventory")
         self.assertTrue(inventory_index_path.exists(), "InventoryPage must be exported from a local index.ts")
         inventory_source = inventory_page_path.read_text(encoding="utf-8")
         inventory_index = inventory_index_path.read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         db_source = (ROOT / "src" / "engine" / "native_db.py").read_text(encoding="utf-8")
-        style_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        style_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertIn('from "./components/business/inventory"', app_source)
         self.assertIn("<InventoryPage currentUser={user} />", app_source)
@@ -302,9 +302,9 @@ class AdminInventoryPageContractTest(unittest.TestCase):
             self.assertNotIn('"data": result})', action_source)
 
     def test_sales_inventory_mutations_invalidate_inventory_queries(self):
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
         workbench_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "workbench" / "workbench-page.tsx"
         ).read_text(encoding="utf-8")
 
         sales_create_source = app_source.split("async function submitSalesOrderAfterStockReady", 1)[1].split(

@@ -582,7 +582,7 @@ class WorkflowSalesLinkingTest(unittest.TestCase):
         def save_batch(rows, *, batch_id):
             self.assertEqual(workflow.caller.calls, [
                 ("product_info", {"product_id": 88}),
-                ("script_call", {"script_name": "oss_uploader.py", "args": ["C:/temp/design-1.png"]}),
+                ("script_call", {"script_name": "ops/oss_uploader.py", "args": ["C:/temp/design-1.png"]}),
             ])
             self.assertEqual(rows[0]["order_images"], ["https://example.test/corrected.png"])
             return {"code": 0, "data": [{"id": 456}]}

@@ -73,15 +73,15 @@ class ModelCleanupTest(unittest.TestCase):
 
     def test_retry_command_help_and_timer_are_standalone(self):
         root = Path(__file__).resolve().parents[1]
-        result = subprocess.run([sys.executable, "scripts/cleanup_product_models.py", "--help"], cwd=root, capture_output=True, text=True)
+        result = subprocess.run([sys.executable, "scripts/ops/cleanup_product_models.py", "--help"], cwd=root, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        service = (root / "scripts/systemd/sjagent-product-model-cleanup.service").read_text()
-        timer = (root / "scripts/systemd/sjagent-product-model-cleanup.timer").read_text()
+        service = (root / "deploy/systemd/sjagent-product-model-cleanup.service").read_text()
+        timer = (root / "deploy/systemd/sjagent-product-model-cleanup.timer").read_text()
         self.assertIn("cleanup_product_models.py", service)
         self.assertIn("OnUnitActiveSec=", timer)
 
     def test_retry_command_reports_status_and_failure_exit_code_without_secrets(self):
-        from scripts.cleanup_product_models import main
+        from scripts.ops.cleanup_product_models import main
         for status, expected in (("deleted", 0), ("not_required", 0), ("pending", 1)):
             output = io.StringIO()
             with patch("src.engine.native_db.get_native_db_client", return_value=self.db), \

@@ -75,13 +75,13 @@ PNG 文件名就是商品名。支持下面这些编号格式：
 ## 相关文件
 
 - 智能体流程：`src/skills/bag_upload/workflow.py`
-- 上传弹窗：`admin/src/components/business/workbench/bag-upload-dialog.tsx`
+- 上传弹窗：`apps/admin/src/components/business/workbench/bag-upload-dialog.tsx`
 - 独立上传接口：`src/channels/http_api/__init__.py`
-- 预处理脚本：`scripts/bag_template/prepare_bag_image_v2.py`
-- 主图/详情页生成脚本：`scripts/bag_template/batch_generate.py`
-- resvg 渲染器：`scripts/bag_template/render_svg_resvg.js`
-- 手动调参网页：`scripts/bag_template/bag_manual_adjust.html`
-- 示例标准图：`scripts/bag_template/SJ0506-raw-standard.png`
+- 预处理脚本：`scripts/render/bag_template/prepare_bag_image_v2.py`
+- 主图/详情页生成脚本：`scripts/render/bag_template/batch_generate.py`
+- resvg 渲染器：`scripts/render/bag_template/render_svg_resvg.js`
+- 手动调参网页：`scripts/render/bag_template/bag_manual_adjust.html`
+- 示例标准图：`scripts/render/bag_template/SJ0506-raw-standard.png`
 
 ## 部署要求
 
@@ -117,16 +117,16 @@ location = /api/product/bag-upload {
 }
 ```
 
-仓库中提供同内容的 `scripts/nginx/bag-upload.conf`，可在站点 `server` 块内使用 `include /opt/sjagent/scripts/nginx/bag-upload.conf;`，不要同时配置两份相同的 location。
+仓库中提供同内容的 `deploy/nginx/bag-upload.conf`，可在站点 `server` 块内使用 `include /opt/sjagent/deploy/nginx/bag-upload.conf;`，不要同时配置两份相同的 location。
 
 调整 ZIP 配额后同步更新该入口额度并预留 1MB；先运行 `nginx -t`，通过后再 reload。不要只改反代而遗漏应用额度。批量处理中断或超时后先核对已生成的商品，再重试，避免重复新增。
 
-回归检查：`python -m unittest tests.test_bag_upload_limits tests.test_bag_upload_dialog_api tests.test_bag_upload_categories tests.test_admin_bag_upload_dialog_contract -q`；前端安装依赖后执行 `node --test tests/test_agent_upload_frontend.mjs`。新弹窗的校验、重复提交锁和 multipart 测试也可通过 `node --test admin/src/components/business/workbench/bag-upload-dialog.test.cjs` 单独运行。
+回归检查：`python -m unittest tests.test_bag_upload_limits tests.test_bag_upload_dialog_api tests.test_bag_upload_categories tests.test_admin_bag_upload_dialog_contract -q`；前端安装依赖后执行 `node --test tests/test_agent_upload_frontend.mjs`。新弹窗的校验、重复提交锁和 multipart 测试也可通过 `node --test apps/admin/src/components/business/workbench/bag-upload-dialog.test.cjs` 单独运行。
 
 在服务器上需要：
 
 ```bash
-cd /opt/sjagent/scripts/bag_template
+cd /opt/sjagent/scripts/render/bag_template
 npm ci --omit=dev
 apt-get install -y fonts-noto-cjk
 fc-cache -f

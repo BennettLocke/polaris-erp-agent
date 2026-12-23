@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 from PIL import Image
 
-from scripts.bag_template import batch_generate as renderer
+from scripts.render.bag_template import batch_generate as renderer
 from src.services.business.bag_import_rules import WIDE_TEMPLATE_VERSION, outdated_wide_preview
 from tests.test_wide_bag_template import CUSTOM, NS
 

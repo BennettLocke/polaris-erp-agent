@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from PIL import Image
-from scripts.bag_template.bag_dimensions import bag_target_size, resolve_bag_dimensions
+from scripts.render.bag_template.bag_dimensions import bag_target_size, resolve_bag_dimensions
 
 from src.utils import get_logger
 from src.skills.bag_upload.workflow import BAG_TYPES
@@ -22,7 +22,7 @@ logger = get_logger("sjagent.bag_import")
 
 class BagImportService(BagImportStore):
     def upload_asset(self, path, key):
-        from scripts.oss_uploader import OSSUploader
+        from scripts.ops.oss_uploader import OSSUploader
         from src.core.config import get_config
         result = OSSUploader(get_config().oss_config).upload(str(path), remote_path=key, content_type="image/png")
         if not isinstance(result, dict) or result.get("error") or result.get("path") != key or not result.get("url"):
@@ -33,7 +33,7 @@ class BagImportService(BagImportStore):
         """Only this attempt's deterministic keys; never touch existing product assets."""
         if not re.fullmatch(r"[a-f0-9]{32}", item_id) or type(revision) is not int or revision < 1:
             raise ValueError("无效的泡袋对象范围")
-        from scripts.oss_uploader import OSSUploader
+        from scripts.ops.oss_uploader import OSSUploader
         from src.core.config import get_config
         uploader = OSSUploader(get_config().oss_config)
         complete = True

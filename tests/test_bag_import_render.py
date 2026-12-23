@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from src.skills.bag_upload import workflow
-from scripts.bag_template.prepare_bag_image_v2 import load_image, warp_to_target
+from scripts.render.bag_template.prepare_bag_image_v2 import load_image, warp_to_target
 
 
 @unittest.skipUnless(os.getenv("SJAGENT_RUN_BAG_RENDER_TESTS") == "1", "requires local Node/resvg renderer")

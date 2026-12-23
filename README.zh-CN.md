@@ -35,11 +35,11 @@ Polaris ERP Agent 解决的是包装业务日常运营里的几个核心问题�
 
 ## 小程序端
 
-小程序源码和构建说明见 [miniprogram/](./miniprogram/README.md)。
+小程序源码和构建说明见 [apps/miniprogram/](./apps/miniprogram/README.md)。
 
-小程序基于 uni-app + Vue 3，负责首页、分类、商品列表、商品详情、订单查询、销售单入口、登录/客户绑定、设置、联系咨询和分享资源等客户侧体验。它不直连数据库，而是通过 `miniprogram/src/api/*.js` 和 `miniprogram/src/config.js` 调用 Polaris AI Agent 服务层，主要消费 `/api/mini/*` 以及相关小程序接口。商品、客户、订单、库存、上下架、热销统计和安全鉴权仍由本仓库服务端统一负责。
+小程序基于 uni-app + Vue 3，负责首页、分类、商品列表、商品详情、订单查询、销售单入口、登录/客户绑定、设置、联系咨询和分享资源等客户侧体验。它不直连数据库，而是通过 `apps/miniprogram/src/api/*.js` 和 `apps/miniprogram/src/config.js` 调用 Polaris AI Agent 服务层，主要消费 `/api/mini/*` 以及相关小程序接口。商品、客户、订单、库存、上下架、热销统计和安全鉴权仍由本仓库服务端统一负责。
 
-服务端部署不依赖小程序源码；小程序发布时，应从 `miniprogram/` 构建，并通过环境变量指向目标后端域名。
+服务端部署不依赖小程序源码；小程序发布时，应从 `apps/miniprogram/` 构建，并通过环境变量指向目标后端域名。
 
 ## 小星设备端
 
@@ -82,15 +82,15 @@ React 后台的组件体系源自 [shadcn-ui/ui](https://github.com/shadcn-ui/ui
 
 主仓库和组件库的关系是：
 
-- 主仓库 `admin/src/components/ui` 是 React 后台实际使用的组件落地点。
-- 主仓库 `admin/src/styles.css` 承接后台整体视觉变量、布局密度和业务页面样式。
+- 主仓库 `apps/admin/src/components/ui` 是 React 后台实际使用的组件落地点。
+- 主仓库 `apps/admin/src/styles.css` 承接后台整体视觉变量、布局密度和业务页面样式。
 - 组件库负责沉淀小程序和网页预览组件，保持命名、文案、组件状态、示例数量和验收规则统一。
 - 新增或重做组件时，先在组件库验证 CSS / uni-app / preview，再把成熟的视觉和交互规则同步到主仓库后台页面。
 
 这套组件方案的优点：
 
 - **统一风格**：后台所有页面使用同一套按钮、卡片、弹窗、表格、筛选器和状态徽章。
-- **可维护**：组件源码在 `admin/src/components/ui/`，可以按 Polaris 后台的真实业务场景调整。
+- **可维护**：组件源码在 `apps/admin/src/components/ui/`，可以按 Polaris 后台的真实业务场景调整。
 - **无障碍基础好**：Dialog、AlertDialog、Select、DropdownMenu、Tabs 等交互由 Radix primitives 提供。
 - **适合运营系统**：组合式组件便于做密集型后台页面，不会变成营销页或花哨展示页。
 - **小程序协同**：组件库的 uni-app 组件能让小程序页面和后台业务视觉保持一致。
@@ -98,14 +98,18 @@ React 后台的组件体系源自 [shadcn-ui/ui](https://github.com/shadcn-ui/ui
 ## 目录结构
 
 ```text
-admin/                         React 后台源码
+apps/miniprogram/               uni-app
+apps/desktop/proof-studio/      Desktop
+design_orders/                 Python service
+deploy/                         systemd, nginx
+apps/admin/                     React 后台源码
 src/channels/http_api/          Flask HTTP API 和 admin_dist 静态资源
 src/services/business/          商品、库存、客户、销售、设置、小程序等业务服务层
 src/engine/native_db.py         sjagent_core 数据访问层
 src/core/                       智能体、工具、配置、技能调度
 src/skills/                     业务技能工作流
 scripts/                        部署、迁移、打印、图片、语音和检查脚本
-scripts/sjautoprint/            Windows 本地打印代理安装包
+scripts/print/sjautoprint/            Windows 本地打印代理安装包
 database/                       数据库建表和迁移 SQL
 docs/                           API 合同、页面项目书、数据库说明、部署和审计文档
 tests/                          单元测试、合同测试和回归测试
@@ -126,7 +130,7 @@ sudo apt-get install -y fonts-noto-cjk
 Windows 打印端如果需要自动接收服务器打印任务，可安装本仓库自带的 `sjAutoPrint`。请将命令里的路径替换为你的实际仓库路径：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File <repo-path>\scripts\sjautoprint\install_sjautoprint.ps1
+powershell -ExecutionPolicy Bypass -File <repo-path>\scripts\print\sjautoprint\install_sjautoprint.ps1
 ```
 
 ## 快速部署
@@ -157,18 +161,17 @@ pip install -r requirements-lock.txt
 ### 3. 构建 React 后台
 
 ```bash
-cd /opt/sjagent/admin
-npm ci
-npm run build
-cd /opt/sjagent
+python scripts/ops/package_admin_dist.py
 ```
+
+开发机或 CI 构建。生产环境按[后台发布与回滚](docs/admin-release.md)安装同版本的发布包。
 
 构建产物会输出到 `src/channels/http_api/admin_dist`。构建脚本会自动检查 `index.html` 引用的 JS/CSS 是否存在。
 
 ### 4. 安装泡袋模板依赖
 
 ```bash
-cd /opt/sjagent/scripts/bag_template
+cd /opt/sjagent/scripts/render/bag_template
 npm ci --omit=dev
 cd /opt/sjagent
 ```
@@ -217,9 +220,9 @@ WECHAT_MINIAPP_SECRET=replace-with-miniapp-secret
 ### 7. 本地验证
 
 ```bash
-python -m unittest discover -s tests
-python scripts/smoke_http_routes.py
-python scripts/check_admin_dist.py
+python -m pytest -q
+python scripts/ops/smoke_http_routes.py
+python scripts/ops/check_admin_dist.py
 ```
 
 ### 8. 启动服务
@@ -285,7 +288,7 @@ docker compose logs -f sjagent
 
 正式网站统一走 GitHub：开发工作区测试、构建并提交 → GitHub `main` → 服务器按已确认的提交快进拉取。发布边界见 [AGENTS.md](AGENTS.md)。
 
-1. 在独立工作区从最新版本开始，执行测试。后台有变动时在该工作区的 `admin/` 运行 `npm ci` 和 `npm run build`，检查入口和新资源，保留旧版仍需的资源。逐项审核提交内容，推送后记录 GitHub 上确认的完整 SHA。
+1. 在独立工作区从最新版本开始测试，审核提交内容并记录批准的完整 SHA。按[后台发布与回滚](docs/admin-release.md)准备对应的 CI 产物。首次迁移须先隔离旧静态目录，避免快进删除在线资源。
 2. 在服务器执行以下预检。核对 origin 是本仓库、当前在 main，留存上一版 SHA。发现未同步的业务改动先核实；本机配置及运行数据不得进入提交，若与发布清单重叠必须停止。发布前备份受影响文件，涉及数据库另做备份。
 
 ```bash
@@ -310,7 +313,7 @@ git diff --name-status HEAD origin/main
   git merge-base --is-ancestor HEAD "$RELEASE_SHA"
   git merge --ff-only "$RELEASE_SHA"
   test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
-  .venv/bin/python scripts/check_admin_dist.py
+  # 按 docs/admin-release.md 切换到已校验的后台发布包后再执行烟测
 )
 ```
 
@@ -330,4 +333,4 @@ git diff --name-status HEAD origin/main
 - 前端只负责展示和交互，库存、余额、上下架、删除回滚等规则必须走服务层。
 - 新后台统一使用 React + Radix/shadcn 风格组件，详情和确认优先使用中间弹窗。
 - 业务接口必须落到 `src/services/business`，避免在路由和页面里重复写规则。
-- 上线前至少执行 `python -m unittest discover -s tests`、`npm run build`、`python scripts/smoke_http_routes.py`。
+- 上线前至少执行 `python -m pytest -q`、`npm run build`、`python scripts/ops/smoke_http_routes.py`。

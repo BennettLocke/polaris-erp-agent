@@ -214,7 +214,7 @@ def test_size_limits_and_read_errors(tmp_path):
 
 @pytest.fixture
 def uploader(monkeypatch):
-    module = importlib.import_module("scripts.oss_uploader")
+    module = importlib.import_module("scripts.ops.oss_uploader")
     monkeypatch.setattr(module, "oss2", Mock())
     obj = module.OSSUploader({"domain": "https://cdn.example", "upload_path": "order/{date}/{uniqid}.jpg"})
     obj._bucket = Mock()

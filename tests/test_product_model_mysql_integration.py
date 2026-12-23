@@ -13,13 +13,13 @@ from unittest.mock import patch
 import pymysql
 from pymysql.cursors import DictCursor
 
-from scripts.deploy_database_schema import split_sql
+from scripts.ops.deploy_database_schema import split_sql
 from src.engine.native_db import NativeDBClient
 from src.services.business.products import ProductService
 from src.channels import http_api
 from tests.test_product_models import document, glb
-from scripts.migrate_product_model_config import migrate
-from scripts.migrate_product_model_cleanup import migrate as migrate_cleanup
+from scripts.migrations.migrate_product_model_config import migrate
+from scripts.migrations.migrate_product_model_cleanup import migrate as migrate_cleanup
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class AdminProductEditContractTest(unittest.TestCase):
     def test_product_page_has_create_product_entrypoint(self):
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
         toolbar_source = product_source.split("function ProductToolbar", 1)[1].split(
             "function ProductQuickFilters", 1
@@ -28,7 +28,7 @@ class AdminProductEditContractTest(unittest.TestCase):
 
     def test_created_product_is_revealed_after_save(self):
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
         editor_source = product_source.split("function ProductEditorDialog", 1)[1].split(
             "function ProductToolbar", 1
@@ -46,10 +46,10 @@ class AdminProductEditContractTest(unittest.TestCase):
         self.assertIn('await loadProducts(1, context.title, "", "", "unlisted", "", "");', page_source)
 
     def test_react_product_editor_uses_product_service_contract(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         picker_source = product_source.split("function ImageAssetPickerDialog", 1)[1].split(
@@ -61,8 +61,8 @@ class AdminProductEditContractTest(unittest.TestCase):
         crop_source = product_source.split("function SquareImageCropDialog", 1)[1].split(
             "function ProductEditorDialog", 1
         )[0]
-        type_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
-        style_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        type_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        style_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertIn("productDetail", api_source)
         self.assertIn("/api/product/${id}", api_source)
@@ -155,12 +155,12 @@ class AdminProductEditContractTest(unittest.TestCase):
 
     def test_product_editor_can_bind_manufacturer_to_spu(self):
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
         editor_source = product_source.split("function ProductEditorDialog", 1)[1].split(
             "function ProductToolbar", 1
         )[0]
-        type_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        type_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
 
         self.assertIn("manufacturerId", editor_source)
         self.assertIn("setManufacturerId", editor_source)
@@ -172,9 +172,9 @@ class AdminProductEditContractTest(unittest.TestCase):
         self.assertIn("default_supplier_id?:", type_source)
 
     def test_product_image_picker_supports_multi_upload_scoped_tabs_and_detail_multi_select(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
         picker_source = product_source.split("function ImageAssetPickerDialog", 1)[1].split(
             "function SquareImageCropDialog", 1
@@ -203,10 +203,10 @@ class AdminProductEditContractTest(unittest.TestCase):
 
     def test_product_detail_images_support_drag_reorder_and_centered_preview(self):
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
         package_source = (
-            ROOT / "admin" / "package.json"
+            ROOT / "apps" / "admin" / "package.json"
         ).read_text(encoding="utf-8")
         editor_source = product_source.split("function ProductEditorDialog", 1)[1].split(
             "function ProductToolbar", 1

@@ -129,7 +129,7 @@ class BagArchiveSafetyTests(unittest.TestCase):
             self.assertEqual(validate.call_args.kwargs, {'max_member_bytes': 100 * 1024**2})
 
     def test_nginx_only_bag_import_prefix_gets_501_mib(self):
-        config = (Path(__file__).resolve().parents[1] / 'scripts/nginx/bag-upload.conf').read_text()
+        config = (Path(__file__).resolve().parents[1] / 'deploy/nginx/bag-upload.conf').read_text()
         blocks = config.split('location ')
         for block in blocks[1:]:
             expected = '501m' if block.startswith('^~ /api/product/bag-import/') else '101m'

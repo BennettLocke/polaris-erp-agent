@@ -48,7 +48,7 @@ class MiniappProductListingContractTest(unittest.TestCase):
 
     def test_grouped_admin_products_use_spu_level_listing_state(self):
         native_source = (ROOT / "src" / "engine" / "native_db.py").read_text(encoding="utf-8")
-        admin_source = (ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx").read_text(encoding="utf-8")
+        admin_source = (ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx").read_text(encoding="utf-8")
 
         product_list_start = native_source.index("def product_list")
         categories_start = native_source.index("def product_categories")

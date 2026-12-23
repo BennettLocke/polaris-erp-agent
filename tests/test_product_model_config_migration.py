@@ -8,13 +8,13 @@ from unittest.mock import Mock
 
 class ModelConfigMigrationTest(unittest.TestCase):
     def test_direct_script_invocation_supports_help_without_database_access(self):
-        result = subprocess.run([sys.executable, "scripts/migrate_product_model_config.py", "--help"],
+        result = subprocess.run([sys.executable, "scripts/migrations/migrate_product_model_config.py", "--help"],
             cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--database", result.stdout)
 
     def test_adds_only_missing_nullable_json_column_and_rerun_does_not_write(self):
-        from scripts.migrate_product_model_config import migrate
+        from scripts.migrations.migrate_product_model_config import migrate
         cursor = Mock()
         cursor.fetchone.side_effect = [None, {"DATA_TYPE": "json", "IS_NULLABLE": "YES"}]
         self.assertTrue(migrate(cursor))
@@ -26,7 +26,7 @@ class ModelConfigMigrationTest(unittest.TestCase):
         self.assertFalse(any("UPDATE " in sql or "DROP " in sql for sql in statements))
 
     def test_incompatible_existing_column_stops_without_rewrite(self):
-        from scripts.migrate_product_model_config import migrate
+        from scripts.migrations.migrate_product_model_config import migrate
         cursor = Mock()
         cursor.fetchone.return_value = {"DATA_TYPE": "varchar", "IS_NULLABLE": "NO"}
         with self.assertRaises(ValueError):

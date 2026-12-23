@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote_to_bytes
 
-from scripts.oss_uploader import OSSUploader
+from scripts.ops.oss_uploader import OSSUploader
 from src.core.config import get_config
 
 MAX_MODEL_BYTES = 50 * 1024 * 1024

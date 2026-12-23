@@ -7,13 +7,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AdminOrderPageContractTest(unittest.TestCase):
     def test_react_order_page_follows_order_handbook_contract(self):
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        type_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
-        order_page_path = ROOT / "admin" / "src" / "components" / "business" / "orders" / "orders-page.tsx"
-        order_index_path = ROOT / "admin" / "src" / "components" / "business" / "orders" / "index.ts"
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        type_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        order_page_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "orders" / "orders-page.tsx"
+        order_index_path = ROOT / "apps" / "admin" / "src" / "components" / "business" / "orders" / "index.ts"
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
-        style_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        style_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
         self.assertTrue(order_page_path.exists(), "OrdersPage must live in components/business/orders")
         self.assertTrue(order_index_path.exists(), "OrdersPage must be exported from a local index.ts")
         order_source = order_page_path.read_text(encoding="utf-8")
@@ -152,10 +152,10 @@ class AdminOrderPageContractTest(unittest.TestCase):
         self.assertIn('request.args.get("filter"', http_source)
 
     def test_order_form_can_save_images_made_and_delivery_fields(self):
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        type_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        type_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
         order_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "orders" / "orders-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "orders" / "orders-page.tsx"
         ).read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         service_source = (ROOT / "src" / "services" / "business" / "workflow.py").read_text(encoding="utf-8")

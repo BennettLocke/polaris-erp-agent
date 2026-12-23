@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AdminVisualTokensContractTest(unittest.TestCase):
     def test_react_admin_uses_local_component_visual_tokens(self):
-        css_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        css_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         for required in [
             '--sj-font-sans: "PingFang SC", "PingFang TC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;',

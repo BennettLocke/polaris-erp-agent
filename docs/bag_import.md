@@ -32,17 +32,17 @@ and are cleaned without deleting pre-existing product media.
 Back up the database and preserve production-only working changes first. Run:
 
 ```sh
-.venv/bin/python scripts/migrate_bag_import.py
-cd scripts/bag_template && npm ci --ignore-scripts && cd ../..
-.venv/bin/python scripts/check_admin_dist.py
+.venv/bin/python scripts/migrations/migrate_bag_import.py
+npm --prefix scripts/render/bag_template ci --ignore-scripts
+.venv/bin/python scripts/ops/check_admin_dist.py
 ```
 
 The migration adds only `bag_import_batch` and `bag_import_item`; existing
 products, prices, stock and orders are not rewritten. It can be run repeatedly.
-The already included `scripts/nginx/bag-upload.conf` grants the new prefix a
+The already included `deploy/nginx/bag-upload.conf` grants the new prefix a
 501MiB request envelope for this prefix; validate Nginx before reloading it.
 
-Install `scripts/systemd/sjagent-bag-import.service` into `/etc/systemd/system`,
+Install `deploy/systemd/sjagent-bag-import.service` into `/etc/systemd/system`,
 then reload systemd, enable/start the worker and restart the API. The API process
 does not execute rendering. The separate worker polls durable task rows and
 recovers unfinished rendering/previously confirmed publication after restart.

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from src.skills.bag_upload.workflow import BAG_TYPES, BagUploadWorkflow, parse_bag_upload_options
 from .listing_terms import check_supplier, cost_value, supplier_id
-from scripts.bag_template.bag_dimensions import resolve_bag_dimensions
+from scripts.render.bag_template.bag_dimensions import resolve_bag_dimensions
 from .base import BusinessService
 from .products import ProductService
 from .bag_import_rules import automatic_quad, create_editor_preview, edit_item, existing_code, filename_title, outdated_wide_preview, prepared_fingerprint, remember_prepared, safe_file, validate_source

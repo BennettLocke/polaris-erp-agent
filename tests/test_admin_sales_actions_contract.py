@@ -3,7 +3,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ADMIN = ROOT / "admin" / "src"
+ADMIN = ROOT / "apps" / "admin" / "src"
 SALES_LIST = ADMIN / "components" / "business" / "sales-list"
 
 

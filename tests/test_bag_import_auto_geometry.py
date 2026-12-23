@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from scripts.bag_template import prepare_bag_image_v2 as prepare_script
+from scripts.render.bag_template import prepare_bag_image_v2 as prepare_script
 from src.services.business import bag_import_rules as rules
 from src.skills.bag_upload import workflow
 

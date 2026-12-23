@@ -564,7 +564,6 @@ def _admin_auth_guard():
     if request.headers.get("X-SJ-Client") == "miniapp":
         return None
     public_paths = {
-        "/screen",
         "/api/web-auth/login",
         "/api/web-auth/design-login",
         "/api/web-auth/design-verify",
@@ -575,7 +574,6 @@ def _admin_auth_guard():
     if (
         path in public_paths
         or path.startswith("/api/auth/")
-        or path.startswith("/api/screen/")
         or path.startswith("/api/device/")
         or path.startswith("/api/miniapp-design/assets/")
         or path == "/api/miniapp/config"
@@ -2589,30 +2587,10 @@ def admin_app(subpath: str = ""):
         return send_from_directory(ADMIN_DIST_DIR / "assets", subpath.removeprefix("assets/"))
     index_file = ADMIN_DIST_DIR / "index.html"
     if not index_file.exists():
-        return Response("React 后台还没有构建，请先在 admin 目录执行 npm.cmd run build。", status=503, mimetype="text/plain")
+        return Response("React 后台还没有构建，请在开发机的 apps/admin 目录执行 npm run build，或安装对应版本的 admin_dist 发布包。", status=503, mimetype="text/plain")
     response = send_from_directory(ADMIN_DIST_DIR, "index.html")
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
-
-
-@app.route("/screen", methods=["GET"])
-def screen_page():
-    """Orange Pi 480x320 kiosk page."""
-    from src.channels.http_api.screen import get_screen_html
-
-    response = Response(get_screen_html(), content_type="text/html; charset=utf-8")
-    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Expires"] = "0"
-    return response
-
-
-@app.route("/api/screen/assets/<path:filename>", methods=["GET"])
-def screen_assets(filename: str):
-    """Serve screen-only visual assets."""
-    from src.channels.http_api.screen import SCREEN_ASSETS_DIR
-
-    return send_from_directory(SCREEN_ASSETS_DIR, filename)
 
 
 @app.route("/api/miniapp-design/assets/<path:filename>", methods=["GET"])
@@ -2620,34 +2598,6 @@ def miniapp_design_assets(filename: str):
     """Serve ShopXO-style miniapp designer visual assets."""
     assets_dir = Path(__file__).resolve().parent / "miniapp_design_assets"
     return send_from_directory(assets_dir, filename)
-
-
-@app.route("/api/screen/state", methods=["GET", "POST"])
-def screen_state_api():
-    """Shared state for the Orange Pi screen and voice loop."""
-    from src.services.screen_state import get_screen_state, update_screen_state
-
-    if request.method == "GET":
-        return jsonify({"code": 0, "data": get_screen_state()})
-    body = request.get_json(silent=True) or {}
-    status = body.get("status") or body.get("expression") or "idle"
-    role = body.get("role")
-    text = body.get("text") or body.get("message")
-    display = body.get("display") if isinstance(body.get("display"), dict) else None
-    reset = bool(body.get("reset"))
-    return jsonify(
-        {
-            "code": 0,
-            "data": update_screen_state(
-                status=status,
-                role=role,
-                text=text,
-                display=display,
-                source="screen-api",
-                reset=reset,
-            ),
-        }
-    )
 
 
 @app.route("/api/device/voice/command", methods=["POST"])
@@ -2681,76 +2631,6 @@ def device_asr_hotwords_api():
         return jsonify({"code": 0, "data": _safe_json(result)})
     except Exception as e:
         logger.error(f"设备 ASR 热词生成失败: {e}")
-        return jsonify({"code": 500, "msg": str(e)}), 500
-
-
-def _screen_dashboard_payload() -> dict:
-    now = time.time()
-    summary = get_dashboard_service().summary()
-    sales_cards, _sales_total = _db_sales_cards("", 1, 4, None)
-    workflow_cards, _workflow_total = _db_workflow_orders("", 1, 6, "active")
-    inventory_rows = get_inventory_service().search(keyword="", only_in_stock=True, limit=900)
-    inventory_cards = _inventory_cards(inventory_rows if isinstance(inventory_rows, list) else [], 12)
-    low_inventory = [card for card in inventory_cards if int(card.get("total_stock") or 0) <= 30][:4]
-    if not low_inventory:
-        low_inventory = inventory_cards[-4:]
-    pending_delivery_count = get_dashboard_service().pending_delivery_count()
-
-    recent = []
-    for card in workflow_cards[:3]:
-        recent.append(
-            {
-                "title": f"{card.get('customer_name') or '客户'} {card.get('goods_name') or ''}".strip(),
-                "sub": f"{card.get('goods_color') or ''} x{card.get('order_quantity') or 0} · {card.get('status_text') or ''}",
-                "tag": "订单",
-                "class": "ok" if int(card.get("is_made") or 0) else "warn",
-            }
-        )
-    sales_items = [
-        {
-            "title": card.get("product_summary") or card.get("sales_no") or "销售单",
-            "sub": f"{card.get('customer_name') or '客户'} · {card.get('date_text') or ''}",
-            "value": str(card.get("total_quantity") or card.get("buy_number_count") or ""),
-        }
-        for card in sales_cards
-    ]
-    inventory_items = [
-        {
-            "title": card.get("title") or "商品",
-            "sub": f"{card.get('piece_text') or ''} · 库存 {card.get('total_stock') or 0}",
-            "tag": "LOW" if int(card.get("total_stock") or 0) <= 30 else "OK",
-            "class": "warn" if int(card.get("total_stock") or 0) <= 30 else "ok",
-        }
-        for card in low_inventory[:4]
-    ]
-    order_items = []
-    for card in workflow_cards[:6]:
-        order_items.append(
-            {
-                "customer_name": card.get("customer_name") or "客户",
-                "goods_name": f"{card.get('goods_name') or ''} {card.get('goods_color') or ''}".strip(),
-                "status_text": card.get("status_text") or "",
-                "status_tag": "待做" if not int(card.get("is_made") or 0) else "完成",
-            }
-        )
-    return {
-        "summary": summary,
-        "recent": recent,
-        "sales": sales_items,
-        "inventory": inventory_items,
-        "inventory_total": len(inventory_cards),
-        "orders": order_items,
-        "pending_delivery_count": pending_delivery_count,
-        "updated_at": int(now),
-    }
-
-@app.route("/api/screen/dashboard", methods=["GET"])
-def screen_dashboard_api():
-    """Compact live data for the 480x320 screen page."""
-    try:
-        return jsonify({"code": 0, "data": _screen_dashboard_payload()})
-    except Exception as e:
-        logger.warning(f"小屏业务数据查询失败: {e}")
         return jsonify({"code": 500, "msg": str(e)}), 500
 
 
@@ -2798,10 +2678,7 @@ def chat():
         return jsonify({"code": 400, "msg": "message is required"}), 400
 
     try:
-        from src.services.screen_state import update_screen_state
 
-        update_screen_state(status="listen", role="user", text=message, source="web-chat")
-        update_screen_state(status="processing", role="assistant", text="正在处理...", source="web-chat")
         response = _agent.run(
             user_input=message,
             user_id=user_id,
@@ -2813,7 +2690,6 @@ def chat():
             keyword=_normalize_inventory_keyword(message),
             warehouse_id=_inventory_lookup_warehouse_id_from_text(message),
         )
-        update_screen_state(status="talk", role="assistant", text=response_text, source="web-chat")
         return jsonify({
             "code": 0,
             "data": {
@@ -2824,12 +2700,6 @@ def chat():
             }
         })
     except Exception as e:
-        try:
-            from src.services.screen_state import update_screen_state
-
-            update_screen_state(status="error", role="assistant", text=f"处理异常：{e}", source="web-chat")
-        except Exception:
-            pass
         logger.error(f"Agent 调用异常: {e}")
         return jsonify({"code": 500, "msg": str(e)}), 500
 
@@ -2929,16 +2799,12 @@ def chat_stream():
 
     def generate():
         try:
-            from src.services.screen_state import update_screen_state
 
-            update_screen_state(status="listen", role="user", text=message, source="web-chat")
-            update_screen_state(status="processing", role="assistant", text="正在处理...", source="web-chat")
             response = _agent.run(
                 user_input=message,
                 user_id=user_id,
                 session_id=session_id,
             )
-            update_screen_state(status="talk", role="assistant", text=str(response or ""), source="web-chat")
             # 分 token 发送（按自然段落分割，避免单字碎片）
             for line in response.split("\n"):
                 if line.strip():
@@ -2948,12 +2814,6 @@ def chat_stream():
                 yield f"data: {json.dumps({'type': 'token', 'text': token_text}, ensure_ascii=False)}\n\n"
             yield f"data: {json.dumps({'type': 'done', 'session_id': session_id}, ensure_ascii=False)}\n\n"
         except Exception as e:
-            try:
-                from src.services.screen_state import update_screen_state
-
-                update_screen_state(status="error", role="assistant", text=f"处理异常：{e}", source="web-chat")
-            except Exception:
-                pass
             logger.error(f"Agent 流式调用异常: {e}")
             yield f"data: {json.dumps({'type': 'error', 'text': str(e)}, ensure_ascii=False)}\n\n"
 
@@ -3325,7 +3185,7 @@ def workflow_image_upload():
         return jsonify({"code": 400, "msg": str(e)}), 400
 
     try:
-        from scripts.oss_uploader import OSSUploader
+        from scripts.ops.oss_uploader import OSSUploader
         from src.core.config import get_config
 
         result = OSSUploader(get_config().oss_config).upload(str(save_path))
@@ -5503,7 +5363,7 @@ def product_upload_api():
             _delete_local_upload(save_path, "非法商品图片")
             return jsonify({"code": 400, "msg": str(e)}), 400
 
-        from scripts.oss_uploader import OSSUploader
+        from scripts.ops.oss_uploader import OSSUploader
         from src.core.config import get_config
 
         result = OSSUploader(get_config().oss_config).upload(str(save_path))
@@ -5584,7 +5444,7 @@ def product_crop_square_api():
         if not save_path.exists() or save_path.stat().st_size <= 0:
             return jsonify({"code": 400, "msg": "裁切图片生成失败"}), 400
 
-        from scripts.oss_uploader import OSSUploader
+        from scripts.ops.oss_uploader import OSSUploader
         from src.core.config import get_config
 
         result = OSSUploader(get_config().oss_config).upload(str(save_path))
@@ -5629,7 +5489,7 @@ def miniapp_image_config_upload_api():
             _delete_local_upload(save_path, "非法小程序配置图片")
             return jsonify({"code": 400, "msg": str(e)}), 400
 
-        from scripts.oss_uploader import OSSUploader
+        from scripts.ops.oss_uploader import OSSUploader
         from src.core.config import get_config
 
         result = OSSUploader(get_config().oss_config).upload(str(save_path))

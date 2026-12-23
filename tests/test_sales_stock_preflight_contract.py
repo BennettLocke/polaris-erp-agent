@@ -3,7 +3,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_SOURCE = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8-sig")
+APP_SOURCE = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8-sig")
 HTTP_SOURCE = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
 INVENTORY_SERVICE_SOURCE = (ROOT / "src" / "services" / "business" / "inventory.py").read_text(encoding="utf-8")
 SALES_SERVICE_SOURCE = (ROOT / "src" / "services" / "business" / "sales.py").read_text(encoding="utf-8")

@@ -1,5 +1,5 @@
 -- Product catalog schema owned by sjagent_core.
--- This file is schema-only; product data import is handled by scripts/migrate_product_catalog.py.
+-- This file is schema-only; product data import is handled by scripts/migrations/migrate_product_catalog.py.
 
 CREATE TABLE IF NOT EXISTS product_unit (
     id BIGINT UNSIGNED NOT NULL,

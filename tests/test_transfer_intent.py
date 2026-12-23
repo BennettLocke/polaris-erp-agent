@@ -19,7 +19,7 @@ def test_transfer_fast_extract_real_conversation():
     assert result["from"] == "百鑫"
     assert result["to"] == "自己店里"
     assert result["products"] == [
-        {"name": "【岩彩】 一两", "quantity": 8, "unit": "套", "color": "橙色"}
+        {"name": "岩彩 一两", "quantity": 8, "unit": "套", "color": "橙色"}
     ]
     assert not engine._is_order_request("调货 【岩彩】一两 橙色 8套  百鑫仓库到自己店里")
 
@@ -31,7 +31,7 @@ def test_transfer_answer_params_merges_pending_question():
     result = engine._extract_answer_params("transfer", "【岩彩】一两 橙色 8套", partial)
 
     assert result["products"] == [
-        {"name": "【岩彩】 一两", "quantity": 8, "unit": "套", "color": "橙色"}
+        {"name": "岩彩 一两", "quantity": 8, "unit": "套", "color": "橙色"}
     ]
 
 

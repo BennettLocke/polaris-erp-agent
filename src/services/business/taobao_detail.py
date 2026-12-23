@@ -34,8 +34,8 @@ ProgressCallback = Callable[[str, int, str], None]
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DATA_PATH = ROOT / "assets" / "taobao_detail" / "default-product-data.json"
 TEMPLATE_PATH = ROOT / "assets" / "taobao_detail" / "detail-template.html"
-RENDER_SCRIPT_PATH = ROOT / "scripts" / "taobao_detail" / "render_taobao_detail.mjs"
-GIFTBOX_MAIN_SCRIPT_PATH = ROOT / "scripts" / "giftbox_main_template" / "generate.js"
+RENDER_SCRIPT_PATH = ROOT / "scripts" / "render" / "taobao_detail" / "render_taobao_detail.mjs"
+GIFTBOX_MAIN_SCRIPT_PATH = ROOT / "scripts" / "render" / "giftbox_main_template" / "generate.js"
 
 TAOBAO_IMAGE_WIDTH = 800
 DETAIL_SLICE_NAMES = [
@@ -298,7 +298,7 @@ def _dimension_text(dimensions: dict) -> str:
 def recognize_dimensions_from_images(image_urls: list[str], image_fetcher: ImageFetcher = _download_image) -> dict:
     """Recognize only product size text from product images via OCR."""
     try:
-        from scripts.image_processor import ImageProcessor
+        from scripts.render.image_processor import ImageProcessor
     except Exception as exc:
         logger.warning(f"尺寸识别 OCR 初始化失败: {exc}")
         return {}
@@ -691,7 +691,7 @@ class TaobaoDetailExportService:
     def _upload_detail_images(self, paths: list[Path]) -> list[str]:
         uploader = self.uploader
         if uploader is None:
-            from scripts.oss_uploader import OSSUploader
+            from scripts.ops.oss_uploader import OSSUploader
 
             uploader = OSSUploader(get_config().oss_config)
         urls: list[str] = []

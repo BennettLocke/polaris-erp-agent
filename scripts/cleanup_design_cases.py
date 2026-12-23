@@ -1,22 +1,6 @@
-"""Run from the same account and environment as the web application."""
+"""Compatibility entry point for existing systemd units."""
 from pathlib import Path
-import sys
-
-from dotenv import load_dotenv
-
-
-def main():
-    root = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(root))
-    load_dotenv(root / ".env")
-    from src.engine.native_db import get_native_db_client
-    from src.services.business.design_cases import DesignCases, reap_sources
-
-    reap_sources()
-    pending = DesignCases(get_native_db_client()).sweep()
-    print(f"Pending case image deletions: {pending}")
-    return int(bool(pending))
-
+import runpy
 
 if __name__ == "__main__":
-    sys.exit(main())
+    runpy.run_path(str(Path(__file__).with_name("ops") / Path(__file__).name), run_name="__main__")

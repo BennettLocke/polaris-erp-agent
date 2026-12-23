@@ -1,5 +1,6 @@
 *.sh text eol=lf
 .gitattributes text eol=lf
-scripts/*.conf text eol=lf
+deploy/**/*.conf text eol=lf
+deploy/systemd/* text eol=lf
+scripts/**/*.py text eol=lf
 scripts/*.py text eol=lf
-scripts/touch_ft6336.py text eol=lf

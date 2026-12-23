@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # 复制源码
 COPY . .
-RUN cd scripts/bag_template && npm ci --omit=dev
+RUN cd scripts/render/bag_template && npm ci --omit=dev
 
 # 创建日志目录
 RUN mkdir -p logs

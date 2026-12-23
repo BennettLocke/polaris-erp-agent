@@ -8,9 +8,9 @@ ROOT = Path(__file__).resolve().parents[1]
 class AdminCustomerCardsContractTest(unittest.TestCase):
     def test_customer_detail_exposes_auditable_price_history(self):
         detail_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "customers" / "customer-detail-dialog.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "customers" / "customer-detail-dialog.tsx"
         ).read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         db_source = (ROOT / "src" / "engine" / "native_db.py").read_text(encoding="utf-8")
 
@@ -31,7 +31,7 @@ class AdminCustomerCardsContractTest(unittest.TestCase):
     def test_customer_balance_action_dialog_validates_settlement_and_adjustment(self):
         dialog_source = (
             ROOT
-            / "admin"
+            / "apps" / "admin"
             / "src"
             / "components"
             / "business"
@@ -51,13 +51,13 @@ class AdminCustomerCardsContractTest(unittest.TestCase):
         self.assertIn("required={isAdjust}", dialog_source)
 
     def test_customer_detail_sales_records_are_paginated_and_filterable(self):
-        customers_dir = ROOT / "admin" / "src" / "components" / "business" / "customers"
+        customers_dir = ROOT / "apps" / "admin" / "src" / "components" / "business" / "customers"
         detail_source = (customers_dir / "customer-detail-dialog.tsx").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         service_source = (ROOT / "src" / "services" / "business" / "customers.py").read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         db_source = (ROOT / "src" / "engine" / "native_db.py").read_text(encoding="utf-8")
-        css_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        css_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         for token in [
             "salesPage",
@@ -89,11 +89,11 @@ class AdminCustomerCardsContractTest(unittest.TestCase):
         self.assertIn(".sales-page-count", css_source)
 
     def test_customer_page_uses_shadcn_customer_components(self):
-        customers_dir = ROOT / "admin" / "src" / "components" / "business" / "customers"
-        badge_path = ROOT / "admin" / "src" / "components" / "ui" / "badge.tsx"
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
-        css_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        customers_dir = ROOT / "apps" / "admin" / "src" / "components" / "business" / "customers"
+        badge_path = ROOT / "apps" / "admin" / "src" / "components" / "ui" / "badge.tsx"
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        css_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         service_source = (ROOT / "src" / "services" / "business" / "customers.py").read_text(encoding="utf-8")
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         customer_sources = "\n".join(

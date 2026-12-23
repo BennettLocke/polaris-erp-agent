@@ -299,9 +299,9 @@ class TaobaoDetailExportServiceTest(TestCase):
 class TaobaoDetailExportContractTest(TestCase):
     def test_backend_route_and_frontend_entry_are_wired(self):
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
 
         self.assertIn('/api/product/<int:product_id>/taobao-detail-export', http_source)
@@ -323,9 +323,9 @@ class TaobaoDetailExportContractTest(TestCase):
     def test_optional_main_image_export_is_wired_through_job_and_dialog(self):
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         jobs_source = (ROOT / "src" / "services" / "business" / "taobao_detail_jobs.py").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
 
         self.assertIn('request.files.get("main_image")', http_source)
@@ -345,8 +345,8 @@ class TaobaoDetailExportContractTest(TestCase):
     def test_export_job_progress_and_batch_status_are_wired(self):
         http_source = (ROOT / "src" / "channels" / "http_api" / "__init__.py").read_text(encoding="utf-8")
         jobs_source = (ROOT / "src" / "services" / "business" / "taobao_detail_jobs.py").read_text(encoding="utf-8")
-        api_source = (ROOT / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
-        types_source = (ROOT / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
+        api_source = (ROOT / "apps" / "admin" / "src" / "api.ts").read_text(encoding="utf-8")
+        types_source = (ROOT / "apps" / "admin" / "src" / "types.ts").read_text(encoding="utf-8")
 
         self.assertIn('^/api/product/taobao-detail-export/jobs$', http_source)
         self.assertIn('request.args.get("ids"', http_source)
@@ -359,9 +359,9 @@ class TaobaoDetailExportContractTest(TestCase):
 
     def test_frontend_uses_task_panel_instead_of_auto_download_polling(self):
         product_source = (
-            ROOT / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
+            ROOT / "apps" / "admin" / "src" / "components" / "business" / "products" / "products-page.tsx"
         ).read_text(encoding="utf-8")
-        styles_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        styles_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertIn("TaobaoExportTaskPanel", product_source)
         self.assertIn("TAOBAO_EXPORT_TASK_STORAGE_KEY", product_source)
@@ -400,7 +400,7 @@ class TaobaoDetailExportJobSnapshotTest(TestCase):
 
     def test_export_uses_original_playwright_renderer_contract(self):
         service_source = (ROOT / "src" / "services" / "business" / "taobao_detail.py").read_text(encoding="utf-8")
-        renderer_source = (ROOT / "scripts" / "taobao_detail" / "render_taobao_detail.mjs").read_text(encoding="utf-8")
+        renderer_source = (ROOT / "scripts" / "render" / "taobao_detail" / "render_taobao_detail.mjs").read_text(encoding="utf-8")
         template_source = (ROOT / "assets" / "taobao_detail" / "detail-template.html").read_text(encoding="utf-8")
 
         self.assertIn("OriginalTaobaoDetailRenderer", service_source)

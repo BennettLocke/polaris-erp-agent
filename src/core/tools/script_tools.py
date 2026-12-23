@@ -98,10 +98,10 @@ def oss_upload(local_path: str) -> dict:
     Returns:
         {"url": "https://...", "path": "order/xxx.jpg"}
     """
-    return script_call("oss_uploader.py", args=[local_path])
+    return script_call("ops/oss_uploader.py", args=[local_path])
 
 
 @tool("run_print_task", "执行打印任务")
 def run_print_task(sales_id: int) -> dict:
     """执行打印任务脚本"""
-    return script_call("print_task.py", args=[str(sales_id)])
+    return script_call("print/print_task.py", args=[str(sales_id)])

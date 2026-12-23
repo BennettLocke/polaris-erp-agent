@@ -7,11 +7,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AdminSidebarContractTest(unittest.TestCase):
     def test_react_admin_uses_composable_sidebar_foundation(self):
-        sidebar_path = ROOT / "admin" / "src" / "components" / "ui" / "sidebar.tsx"
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
-        app_shell_source = (ROOT / "admin" / "src" / "components" / "layout" / "app-shell.tsx").read_text(encoding="utf-8")
-        app_sidebar_source = (ROOT / "admin" / "src" / "components" / "layout" / "app-sidebar.tsx").read_text(encoding="utf-8")
-        css_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        sidebar_path = ROOT / "apps" / "admin" / "src" / "components" / "ui" / "sidebar.tsx"
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        app_shell_source = (ROOT / "apps" / "admin" / "src" / "components" / "layout" / "app-shell.tsx").read_text(encoding="utf-8")
+        app_sidebar_source = (ROOT / "apps" / "admin" / "src" / "components" / "layout" / "app-sidebar.tsx").read_text(encoding="utf-8")
+        css_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertTrue(sidebar_path.exists())
         sidebar_source = sidebar_path.read_text(encoding="utf-8")
@@ -76,8 +76,8 @@ class AdminSidebarContractTest(unittest.TestCase):
             self.assertIn(css_class, css_source)
 
     def test_sidebar_visual_contract_follows_shadcn_reference(self):
-        app_source = (ROOT / "admin" / "src" / "components" / "layout" / "app-sidebar.tsx").read_text(encoding="utf-8")
-        css_source = (ROOT / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
+        app_source = (ROOT / "apps" / "admin" / "src" / "components" / "layout" / "app-sidebar.tsx").read_text(encoding="utf-8")
+        css_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         for token in [
             "--sj-sidebar-width: 256px;",
@@ -101,12 +101,12 @@ class AdminSidebarContractTest(unittest.TestCase):
         self.assertIn('<SidebarMenu className="sidebar-workspace-menu">', app_source)
         self.assertIn('<SidebarMenuButton className="sidebar-workspace-button"', app_source)
         self.assertIn("ChevronsUpDown", app_source)
-        self.assertIn("data-slot", (ROOT / "admin" / "src" / "components" / "ui" / "sidebar.tsx").read_text(encoding="utf-8"))
+        self.assertIn("data-slot", (ROOT / "apps" / "admin" / "src" / "components" / "ui" / "sidebar.tsx").read_text(encoding="utf-8"))
         self.assertNotIn('className="brand"', app_source)
 
     def test_react_admin_extracts_layout_components(self):
-        layout_dir = ROOT / "admin" / "src" / "components" / "layout"
-        app_source = (ROOT / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
+        layout_dir = ROOT / "apps" / "admin" / "src" / "components" / "layout"
+        app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
 
         expected_files = {
             "app-shell.tsx": ["AppShell", "AppShellProps"],

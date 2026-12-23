@@ -4,7 +4,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { chromium } = require(process.env.SJAGENT_PLAYWRIGHT_PATH || "playwright");
 const admin = path.resolve(__dirname, "../admin");
-const profile = require("../admin/src/components/business/products/model-render-default.json");
+const profile = require("../apps/admin/src/components/business/products/model-render-default.json");
 
 async function inspect(page, label) {
   const pixels = await page.locator(".product-model-preview-canvas canvas").evaluate(async canvas => {

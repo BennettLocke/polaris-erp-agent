@@ -32,9 +32,9 @@
 
 | 功能 | 现状 | 主要文件 |
 | --- | --- | --- |
-| 设置页 | 已有基础版，但还在 `admin/src/SettingsPage.tsx`，内部使用较多原生 `button/input/select` 和旧样式类 | `admin/src/SettingsPage.tsx` |
-| 小程序图片 | 已有独立页面，维护轮播图、商品分类图标、底部导航图标 | `admin/src/components/business/miniapp-images/miniapp-images-page.tsx` |
-| 图片资产 | 已有独立页面，代码在商品页文件底部，支持分类筛选、分页、删除 | `admin/src/components/business/products/products-page.tsx` 的 `MediaPage` |
+| 设置页 | 已有基础版，但还在 `apps/admin/src/SettingsPage.tsx`，内部使用较多原生 `button/input/select` 和旧样式类 | `apps/admin/src/SettingsPage.tsx` |
+| 小程序图片 | 已有独立页面，维护轮播图、商品分类图标、底部导航图标 | `apps/admin/src/components/business/miniapp-images/miniapp-images-page.tsx` |
+| 图片资产 | 已有独立页面，代码在商品页文件底部，支持分类筛选、分页、删除 | `apps/admin/src/components/business/products/products-page.tsx` 的 `MediaPage` |
 
 当前接口已经具备:
 
@@ -140,7 +140,7 @@ SettingsPage
 建议新建目录:
 
 ```text
-admin/src/components/business/settings/
+apps/admin/src/components/business/settings/
   index.ts
   settings-page.tsx
   settings-shell.tsx
@@ -159,7 +159,7 @@ admin/src/components/business/settings/
   print-settings-panel.tsx
 ```
 
-保留 `admin/src/SettingsPage.tsx` 作为兼容导出也可以，但最终业务实现应放到 `components/business/settings/`，避免根目录继续变大。
+保留 `apps/admin/src/SettingsPage.tsx` 作为兼容导出也可以，但最终业务实现应放到 `components/business/settings/`，避免根目录继续变大。
 
 组件职责:
 
@@ -183,7 +183,7 @@ admin/src/components/business/settings/
 
 ## 6. shadcn/Radix 组件使用
 
-组件来源以 `admin/src/components/ui` 为准。继续沿用当前 React 后台的 shadcn/Radix 风格。
+组件来源以 `apps/admin/src/components/ui` 为准。继续沿用当前 React 后台的 shadcn/Radix 风格。
 
 | 场景 | 组件 | 规则 |
 | --- | --- | --- |
@@ -511,7 +511,7 @@ function routeFromLocation(): RouteKey {
 
 ## 10. API 客户端调整
 
-`admin/src/api.ts` 已有大部分方法。后续实现时建议补齐统一命名:
+`apps/admin/src/api.ts` 已有大部分方法。后续实现时建议补齐统一命名:
 
 ```ts
 settingsNumber(): Promise<NumberSequenceSettings>

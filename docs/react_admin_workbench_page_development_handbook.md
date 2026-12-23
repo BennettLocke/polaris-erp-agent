@@ -399,7 +399,7 @@ type BusinessHistoryItem = {
 
 ## 5. 组件使用规范
 
-组件必须沿用当前 React + Radix/shadcn 体系，以 `admin/src/components/ui` 为准。
+组件必须沿用当前 React + Radix/shadcn 体系，以 `apps/admin/src/components/ui` 为准。
 
 | 页面需求 | 组件 | 使用规则 |
 | --- | --- | --- |
@@ -502,7 +502,7 @@ useBusinessHistory()
 
 ### 7.2 API client
 
-在 `admin/src/lib/api.ts` 增加或补齐:
+在 `apps/admin/src/lib/api.ts` 增加或补齐:
 
 ```ts
 agentChat(payload)
@@ -566,7 +566,7 @@ buildInventoryResultFromResponse(response)
 ## 8. 文件结构建议
 
 ```text
-admin/src/components/business/workbench/
+apps/admin/src/components/business/workbench/
   workbench-page.tsx
   workbench-status-strip.tsx
   conversation-panel.tsx

@@ -9,7 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from scripts.bag_template import batch_generate as renderer
+from scripts.render.bag_template import batch_generate as renderer
 
 
 NS = {"s": "http://www.w3.org/2000/svg"}
@@ -27,7 +27,7 @@ CUSTOM_DIMENSIONS = (
 
 
 def dimension_api():
-    spec = importlib.util.find_spec("scripts.bag_template.bag_dimensions")
+    spec = importlib.util.find_spec("scripts.render.bag_template.bag_dimensions")
     if spec is None:
         raise AssertionError("shared bag_dimensions utility is missing")
     return importlib.import_module(spec.name)
