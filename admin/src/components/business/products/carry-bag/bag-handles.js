@@ -4,7 +4,7 @@ import {
   TorusGeometry, TubeGeometry, Vector3,
 } from 'three';
 
-export const STRAP = { type: 'inside', width: 22, length: 450, color: '#442808', metal: '#000000' };
+export const STRAP = { type: 'inside', width: 20, length: 450, color: '#442808', metal: '#000000' };
 
 function wovenCotton() {
   // Two warp threads per repeat. Alternate the raised thread at each crossing.
@@ -25,7 +25,15 @@ function wovenCotton() {
   return map;
 }
 
-function strapCurve(spacing, depth, tail, width, length, unit) {
+export function bagUnit({width, height, depth}) {
+  return Math.min(1, width / 190, height / 155, depth / 32);
+}
+
+function strapPath(dimensions, requestedWidth) {
+  const unit = bagUnit(dimensions);
+  const spacing = Math.min(90, dimensions.width * .247);
+  const depth = dimensions.depth / 2, tail = 36 * unit;
+  const width = Math.min(requestedWidth, dimensions.width * .22, dimensions.depth * .83);
   const anchor = depth - 2.4 * unit;
   const crown = Math.min(anchor, Math.max(depth * .46, width / 2 + 1.5 * unit));
   function path(rise) {
@@ -37,6 +45,18 @@ function strapCurve(spacing, depth, tail, width, length, unit) {
       new Vector3(spacing, -tail, anchor),
     ]);
   }
+  return { path, spacing, bandWidth: width };
+}
+
+export function defaultStrap(dimensions) {
+  // Rise above the rim in mm. Measure the same spline used to render both hidden ends.
+  const rise = Math.max(80, Math.min(200, (dimensions.width + dimensions.height) / 4));
+  const { path } = strapPath(dimensions, STRAP.width);
+  const length = Math.max(240, Math.min(720, Math.round(path(rise).getLength())));
+  return { ...STRAP, length };
+}
+
+function strapCurve(path, length) {
   // Solve for the rise, keeping the requested cut length inclusive of the two hidden ends.
   let low = 0, high = length / 2;
   for (let i = 0; i < 14; i++) {
@@ -98,9 +118,8 @@ export function addHandles(add, { width, height, depth }, unit, options) {
     fabric.map = fabric.bumpMap = weave;
     fabric.vertexColors = true;
     fabric.bumpScale = .16;
-    const bandWidth = Math.min(options.width, width * .22, depth * .83);
-    const spacing = Math.min(90, width * .247);
-    const curve = strapCurve(spacing, d, 36 * unit, bandWidth, options.length, unit);
+    const { path, spacing, bandWidth } = strapPath({width, height, depth}, options.width);
+    const curve = strapCurve(path, options.length);
     const band = wovenBand(curve, bandWidth, unit);
     const radius = Math.min(6.6 * unit, bandWidth * .32);
     const cap = new SphereGeometry(radius, 36, 20);

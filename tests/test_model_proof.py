@@ -27,7 +27,11 @@ class TestModelProof(unittest.TestCase):
         saved = proof.validate(self.state, dict(self.body, bag=bag))
         self.assertEqual(saved["bag"], bag)
         self.assertEqual(proof.validate(saved, self.body)["bag"], bag)
-        for change in [dict(margins=[50,150,50,150]),dict(margins=[-1,0,0,0]),dict(view="bag"),
+        small = dict(bag, dimensions=dict(width=145, height=120, depth=50),
+                     strap=dict(bag["strap"], width=20, length=240))
+        self.assertEqual(proof.validate_bag(small), small)
+        for change in [dict(strap=dict(bag["strap"], length=239)), dict(strap=dict(bag["strap"], length=721)),
+                       dict(margins=[50,150,50,150]),dict(margins=[-1,0,0,0]),dict(view="bag"),
                        dict(strap=dict(bag["strap"], metal="red")),dict(version=True),
                        dict(extra=dict(bag["extra"], depth=80)),dict(dimensions=dict(bag["dimensions"],height=float("nan"))),
                        dict(finish=dict(bag["finish"], mode="custom"))]:

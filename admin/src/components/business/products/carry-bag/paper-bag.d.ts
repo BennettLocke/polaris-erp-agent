@@ -17,6 +17,7 @@ export type BagSettings = {
   body?: string;
 };
 export type BagTemplate = Omit<BagSettings, "view"> & {version:1;dimensions:Dimensions};
+export function defaultStrap(dimensions: Dimensions): Strap;
 export const STRAP: Strap;
 export const BAG_ALLOWANCE: Dimensions;
 export function measureClosedBox(root: Object3D): ClosedBox | null;

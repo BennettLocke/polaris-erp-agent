@@ -11,7 +11,7 @@ import {sameBoard} from "./proof-geometry/proof-material.js";
 import {ModelViewport} from "./product-model-preview";
 import type {Comparison} from "./product-model-compare";
 import {Boundary,Edges,startView} from "./workbench-boundary";
-import {bounds,clip,defaultCut,layout,matchesSheet,type Face,type Cut,type Settings,type Pattern} from "./workbench-layout";
+import {bounds,clip,defaultCut,initialCut,layout,matchesSheet,type Face,type Cut,type Settings,type Pattern} from "./workbench-layout";
 import type {Scan} from "./workbench-scene";
 import type {Changes} from "./workbench-save";
 
@@ -43,17 +43,17 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
   const faces=edit?.faces??scan?.faces??[],index=Math.min(selected,Math.max(0,faces.length-1)),face=faces[index];
   const compatible=useMemo(()=>!scan||scan.faces.slice(3).every(f=>sameBoard(scan.faces[2],f)),[scan]);
   const initial=useMemo<Draft>(()=>({
-    bag:s.bag?{...s.bag,view:"both"}:defaultBag,
+    bag:s.bag?{...s.bag,view:"both"}:defaultBag(scan?.box),
     faces:scan?.faces??[],
     links:(scan?.faces??[]).map((f,i)=>s.layout?.placements.find(p=>p.face===f.key)?.sheet??(s.mode==="shared"&&compatible&&i>=2?"inner1":f.key)),
-    cuts:(scan?.faces??[]).map((f,i)=>s.layout?.surfaces.find(r=>r.id===f.key)?.cut??defaultCut(f,i?undefined:s.margins)),
+    cuts:(scan?.faces??[]).map((f,i)=>initialCut(f,s,i)),
     mode:!scan?.faces.length||scan.error||s.mode==="mapped"?"mapped":compatible?s.mode:"individual",visible:s.visible!==false,enabled:s.enabled
   }),[s,scan,compatible]);
   const draft=edit??initial,cut=draft.cuts[index];
   const bag=useMemo(()=>({...draft.bag,view:bagView}),[draft.bag,bagView]);
   function setBag(next:BagSettings){
     setBagView(next.view);
-    if(next.view!==bagView && next!==defaultBag)return;
+    if(next.view!==bagView)return;
     update({bag:{...next,view:"both"}});
   }
   const base=saved??initial;
