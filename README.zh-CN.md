@@ -4,7 +4,7 @@
 
 北极星 Polaris ERP Agent 是一套面向小批量包装业务的自有 ERP 后台与智能体服务端。它把商品、SKU、库存、客户、销售单、订单流程、图片资产、打印、小程序接口、数据看板和 AI 工作台统一到 `sjagent_core` 业务库，并通过 `/admin` React 后台提供日常运营入口。
 
-这个仓库是主服务端。小程序前端源码和小星设备端源码都不直接放在这个仓库里：小程序端独立维护在 [BennettLocke/polaris-ai-erp-weapp](https://github.com/BennettLocke/polaris-ai-erp-weapp)，小星设备端源码独立维护在 [BennettLocke/polaris-xiaoxing-device](https://github.com/BennettLocke/polaris-xiaoxing-device)。
+服务端、React 后台和小程序统一以 GitHub [BennettLocke/polaris-erp-agent](https://github.com/BennettLocke/polaris-erp-agent/tree/main) 的 `main` 分支为准。小星设备端源码独立维护在 [BennettLocke/polaris-xiaoxing-device](https://github.com/BennettLocke/polaris-xiaoxing-device)。
 
 ## 项目定位
 
@@ -35,13 +35,11 @@ Polaris ERP Agent 解决的是包装业务日常运营里的几个核心问题�
 
 ## 小程序端
 
-北极星智能体的小程序端独立维护在 GitHub 仓库：
+小程序源码和构建说明见 [miniprogram/](./miniprogram/README.md)。
 
-- [BennettLocke/polaris-ai-erp-weapp](https://github.com/BennettLocke/polaris-ai-erp-weapp)
+小程序基于 uni-app + Vue 3，负责首页、分类、商品列表、商品详情、订单查询、销售单入口、登录/客户绑定、设置、联系咨询和分享资源等客户侧体验。它不直连数据库，而是通过 `miniprogram/src/api/*.js` 和 `miniprogram/src/config.js` 调用 Polaris AI Agent 服务层，主要消费 `/api/mini/*` 以及相关小程序接口。商品、客户、订单、库存、上下架、热销统计和安全鉴权仍由本仓库服务端统一负责。
 
-小程序基于 uni-app + Vue 3，负责首页、分类、商品列表、商品详情、订单查询、销售单入口、登录/客户绑定、设置、联系咨询和分享资源等客户侧体验。它不直连数据库，而是通过 `src/api/*.js` 和 `src/config.js` 调用 Polaris AI Agent 服务层，主要消费 `/api/mini/*` 以及相关小程序接口。商品、客户、订单、库存、上下架、热销统计和安全鉴权仍由本仓库服务端统一负责。
-
-服务端部署不依赖小程序源码；小程序发布时，应从 `BennettLocke/polaris-ai-erp-weapp` 构建，并通过环境变量指向目标后端域名。
+服务端部署不依赖小程序源码；小程序发布时，应从 `miniprogram/` 构建，并通过环境变量指向目标后端域名。
 
 ## 小星设备端
 

@@ -205,7 +205,8 @@ class ImageCorrectionPendingTests(unittest.TestCase):
             service.return_value.find_saved_batch.return_value = []
             service.return_value.save_orders_batch.return_value = {"code": 0, "data": [{"id": 99}]}
             lookup.return_value.find_saved_batch.return_value = []
-            self.assertEqual(self.post().status_code, 500)
+            with patch.dict(http_api.app.config, PROPAGATE_EXCEPTIONS=False):
+                self.assertEqual(self.post().status_code, 500)
             service.return_value.save_orders_batch.assert_called_once()
             lookup.return_value.find_saved_batch.return_value = [{"id": 99}]
             cancelled = self.post(execute="cancel")

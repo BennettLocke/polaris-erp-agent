@@ -71,6 +71,6 @@ def disabled_feature_reply(feature: str) -> str:
     }
     label = labels.get(feature, feature)
     return (
-        f"{label}在这台设备上没有启用。代码仍会跟随 Gitee 更新，"
+        f"{label}在这台设备上没有启用。代码仍会跟随 GitHub main 更新，"
         "需要使用时把对应功能开关打开即可。"
     )

@@ -28,7 +28,7 @@ Polaris ERP Agent is the server-side ERP, AI assistant, mini-program API, print 
 
 ## Mini Program Source
 
-The customer-facing uni-app / Vue 3 source now lives in [`miniprogram/`](./miniprogram/), alongside the ERP and admin code in this repository. Its pages, 3D viewer, tests, and build instructions are summarized in [`miniprogram/README.md`](./miniprogram/README.md). The app reads business data through the `polaris-erp-agent` service layer and `/api/mini/*` APIs; product, customer, order, inventory, and security rules remain on the server.
+The `main` branch of [BennettLocke/polaris-erp-agent](https://github.com/BennettLocke/polaris-erp-agent/tree/main) is the single source of truth for the server, React admin and mini program. The customer-facing uni-app / Vue 3 source now lives in [`miniprogram/`](./miniprogram/), alongside the ERP and admin code in this repository. Its pages, 3D viewer, tests, and build instructions are summarized in [`miniprogram/README.md`](./miniprogram/README.md). The app reads business data through the `polaris-erp-agent` service layer and `/api/mini/*` APIs; product, customer, order, inventory, and security rules remain on the server.
 
 Server deployment does not require the mini-program source. Build and release the WeChat app from the `miniprogram/` directory with uni-app / HBuilderX.
 
