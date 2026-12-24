@@ -54,6 +54,15 @@ class WorkflowService(BusinessService):
     ) -> tuple[list[dict], int]:
         return self.db.workflow_orders(keyword=keyword, page=page, page_size=page_size, status_filter=status_filter, customer_id=customer_id)
 
+    def uv_reminder_summary(
+        self,
+        *,
+        date_str: str,
+        scope: str = "all",
+        limit: int = 20,
+    ) -> dict:
+        return self.db.uv_reminder_summary(date_str=date_str, scope=scope, limit=limit)
+
     def detail(self, order_id: int) -> dict:
         rows = self.db.query(
             "SELECT * FROM workflow_order WHERE id=%s AND deleted_at IS NULL LIMIT 1",
