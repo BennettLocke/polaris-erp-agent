@@ -1,0 +1,137 @@
+"""Authenticated Studio customer lookup, publishing and version-scoped downloads."""
+import hmac
+import os
+import re
+import time
+from functools import lru_cache
+from pathlib import Path
+
+from flask import current_app, request, send_file, url_for
+
+from design_orders.archive import Rejected, require, resource
+from design_orders.studio_archive import StudioArchive
+
+
+def number(value, maximum=2**63-1):
+    require(isinstance(value, str) and re.fullmatch(r"[0-9]{1,19}", value)
+            and 0 < int(value) <= maximum, "数字参数无效")
+    return int(value)
+
+
+def pagination():
+    args = request.args
+    return number(args.get("page", "1"), 100000), number(args.get("page_size", args.get("limit", "20")), 100)
+
+
+def display(row):
+    phone = re.sub(r"\D", "", row["phone"] or "")
+    return dict(customerId=row["id"], name=row["name"] or f"客户#{row['id']}",
+                contactName=row["contact_name"] or "", phoneMasked="****"+phone[-4:] if len(phone)>4 else "")
+
+
+CUSTOMERS = " FROM party WHERE kind='customer' AND deleted_at IS NULL"
+FIELDS = "SELECT id,name,contact_name,phone"
+
+
+def customer(db, cid):
+    require(type(cid) is int and 0 < cid < 2**63, "客户编号无效")
+    rows = db.query(FIELDS+CUSTOMERS+" AND id=%s", (cid,))
+    require(rows, "客户不存在", "NOT_FOUND", 404)
+    return display(rows[0])
+
+
+def customers(db):
+    page, size = pagination()
+    keyword = request.args.get("keyword", "").strip()
+    require(len(keyword) <= 100)
+    query, args = CUSTOMERS, []
+    if keyword:
+        like = "%"+keyword+"%"
+        digits = re.sub(r"\D", "", keyword)
+        query += " AND (name LIKE %s OR contact_name LIKE %s OR phone LIKE %s OR phone_normalized LIKE %s)"
+        args = [like, like, like, "%"+digits+"%" if digits else like]
+    total = db.query("SELECT COUNT(*) AS total"+query, args)[0]["total"]
+    rows = db.query(FIELDS+query+" ORDER BY name,id LIMIT %s OFFSET %s", args+[size,(page-1)*size])
+    return dict(items=list(map(display, rows)), total=total, page=page, pageSize=size)
+
+
+@lru_cache(maxsize=1)
+def archive(root):
+    require(root and Path(root).is_absolute(), "未配置独立设计归档目录", "UNAVAILABLE", 503)
+    return StudioArchive(root)
+
+
+def upload(store, actor):
+    filename = request.args.get("filename", "")
+    require(re.fullmatch(r"[^/\\\x00-\x1f]{1,240}", filename), "文件名无效")
+    mime = {".png": "image/png", ".vectorcraft": "application/octet-stream"}.get(Path(filename).suffix.lower())
+    require(mime and request.mimetype == mime, "文件类型不匹配", "INVALID_TYPE", 415)
+    require(request.content_length, "需要非空文件及 Content-Length")
+    if mime == "image/png":
+        require(request.content_length <= 20*1024*1024, "PNG 超过 20 MiB", "TOO_LARGE", 413)
+    return store.stage(actor, request.get_data(cache=False), mime)
+
+
+def signature(actor, vid, rid, until):
+    key = current_app.secret_key
+    return hmac.digest(key.encode() if isinstance(key, str) else key, f"studio:{actor}:{vid}:{rid}:{until}".encode(), "sha256").hex()
+
+
+def detail(store, actor, vid):
+    data = store.snapshot(vid)
+    manifest = data["manifest"]
+    until = int(time.time())+600
+
+    def sign(rid, spec):
+        spec.update(expiresAt=until, url=url_for("studio.desktop", version_id=vid, resource_id=rid,
+                                                 until=until, sig=signature(actor, vid, rid, until)))
+
+    for rid, spec in manifest["resources"].items():
+        sign(rid, spec)
+    if manifest.get("schema") == "studio-v1":
+        sign("source", manifest["source"])
+    return data
+
+
+def download(store, actor, vid, rid):
+    until = request.args.get("until", 0, type=int)
+    require(time.time() < until <= time.time()+601 and
+            hmac.compare_digest(request.args.get("sig", "").encode(), signature(actor, vid, rid, until).encode()),
+            "请刷新资源链接", "RESOURCE_EXPIRED", 410)
+    manifest = store.snapshot(vid)["manifest"]
+    source = rid == "source" and manifest.get("schema") == "studio-v1"
+    spec = manifest["source"] if source else manifest["resources"].get(rid)
+    resource(spec and store.valid(spec))
+    response = send_file(store.files/spec["sha256"], mimetype=spec["mime"], as_attachment=source,
+                         download_name=vid+".vectorcraft" if source else None, conditional=False, etag=False)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+def dispatch(db, user, route, params, reply):
+    try:
+        if route == "customers":
+            return reply(**customers(db))
+        if "customer_id" in params:
+            return reply(**customer(db, number(params["customer_id"])))
+        actor = "studio:"+str(user["id"])
+        store = archive(os.environ.get("SJAGENT_STUDIO_ARCHIVE"))
+        if route == "designs/upload":
+            return reply(**upload(store, actor))
+        if route == "designs/publish":
+            require(request.content_length and request.is_json)
+            body = request.get_json(silent=True)
+            require(isinstance(body, dict))
+            client = customer(db, body.get("customerId"))
+            return reply(**store.publish_studio(actor, user["name"], body, client))
+        if route == "designs/history":
+            cid = number(request.args["customer_id"]) if "customer_id" in request.args else None
+            return reply(**store.history(cid, request.args.get("product_code"), *pagination()))
+        if "resource_id" in params:
+            return download(store, actor, params["version_id"], params["resource_id"])
+        return reply(**detail(store, actor, params["version_id"]))
+    except Rejected as exc:
+        return reply(exc.status, str(exc))
+    except (ValueError, RecursionError):
+        return reply(400, "请求格式错误")

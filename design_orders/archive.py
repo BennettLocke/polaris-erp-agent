@@ -184,8 +184,12 @@ class Archive:
             if not any(row["name"] == "status" for row in c.execute("PRAGMA table_info(design_order)")):
                 c.execute("""ALTER TABLE design_order ADD COLUMN status TEXT NOT NULL
                              DEFAULT 'published' CHECK(status IN ('published','disabled'))""")
-            if c.execute("PRAGMA user_version").fetchone()[0] < 3:
-                c.execute("PRAGMA user_version=3")
+            if not any(row["name"] == "customer_id" for row in c.execute("PRAGMA table_info(design_order)")):
+                c.execute("ALTER TABLE design_order ADD COLUMN customer_id INTEGER CHECK(customer_id > 0)")
+            c.execute("CREATE INDEX IF NOT EXISTS design_customer ON design_order(customer_id,id)")
+            c.execute("CREATE INDEX IF NOT EXISTS design_product ON design_version(product_code,order_id,seq)")
+            if c.execute("PRAGMA user_version").fetchone()[0] < 4:
+                c.execute("PRAGMA user_version=4")
 
     @contextmanager
     def connection(self, write=False):
@@ -299,22 +303,26 @@ class Archive:
                     png(image, spec)
                     if rid.endswith(("Mask","Art")):
                         resource(image[25] == 6 and image[24] == 8)
-            now,vid = instant(),opaque()
-            if current:
-                oid,number,seq = current["id"],current["number"],current["seq"]+1
-                c.execute("UPDATE design_order SET current_version=?,updated_at=? WHERE id=?", (vid,now,oid))
-            else:
-                oid,seq = opaque(),1
-                number = "DS"+now[:10].replace("-","")+oid[:10].upper()
-                c.execute("INSERT INTO design_order(id,number,customer,owner,current_version,updated_at) VALUES(?,?,?,?,?,?)",
-                          (oid,number,text(body["customer"]),actor,vid,now))
-            result = dict(orderId=oid,orderNo=number,versionId=vid,versionNo=seq,publishedAt=now)
-            manifest.update(versionId=vid, versionNo=seq, publishedAt=now)
-            c.execute("INSERT INTO design_version VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                      (vid,oid,seq,internal,manifest["title"],product,manifest["boxLabel"],manifest["color"]["label"],
-                       actor,designer,now,source,encode(manifest)))
-            c.execute("UPDATE design_batch SET receipt=?,payload='{}' WHERE id=?", (encode(result),batch))
-            return result
+            return self.append_version(c, actor, designer, current, body, manifest, internal, product, source, batch)
+
+    def append_version(self, c, actor, designer, current, body, manifest, internal, product, source, batch,
+                       customer_id=None):
+        now,vid = instant(),opaque()
+        if current:
+            oid,number,seq = current["id"],current["number"],current["seq"]+1
+            c.execute("UPDATE design_order SET current_version=?,updated_at=? WHERE id=?", (vid,now,oid))
+        else:
+            oid,seq = opaque(),1
+            number = "DS"+now[:10].replace("-","")+oid[:10].upper()
+            c.execute("INSERT INTO design_order(id,number,customer,owner,current_version,updated_at,customer_id) VALUES(?,?,?,?,?,?,?)",
+                      (oid,number,text(body["customer"],255),actor,vid,now,customer_id))
+        result = dict(orderId=oid,orderNo=number,versionId=vid,versionNo=seq,publishedAt=now)
+        manifest.update(versionId=vid, versionNo=seq, publishedAt=now)
+        c.execute("INSERT INTO design_version VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (vid,oid,seq,internal,manifest["title"],product,manifest["boxLabel"],manifest["color"]["label"],
+                   actor,designer,now,source,encode(manifest)))
+        c.execute("UPDATE design_batch SET receipt=?,payload='{}' WHERE id=?", (encode(result),batch))
+        return result
 
     def order(self, c, oid):
         row = c.execute(self.summary+" WHERE o.id=?", (text(oid),)).fetchone()

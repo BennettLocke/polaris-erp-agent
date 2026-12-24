@@ -133,6 +133,10 @@ class WorkbenchUploadRequest(Request):
     @property
     def max_content_length(self):
         # Flask 3.0 has no per-request limit setter. Leave other routes unchanged.
+        if self.path == "/api/studio/designs/upload":
+            return 64 * 1024 * 1024
+        if self.path == "/api/studio/designs/publish":
+            return 256 * 1024
         if self.path == "/api/product/gift-import":
             return 91 * 1024 * 1024
         if self.path == "/api/cases/drafts":
@@ -160,6 +164,8 @@ def _request_size_guard():
 
 @app.errorhandler(413)
 def _upload_too_large(error):
+    if request.endpoint == "studio.desktop":
+        return jsonify(code=413, msg="Studio request too large", data={}), 413
     image_mb = MAX_IMAGE_UPLOAD_BYTES / (1024 * 1024)
     if request.path == "/api/product/gift-import":
         return jsonify({"code": 413, "msg": "礼盒图片或 ZIP 每批最多 90MB"}), 413

@@ -155,3 +155,107 @@ def test_throttle_and_reject_foreign_authority(client):
     assert post("activity", action="save", user_id=42, filename="demo.eps").status_code == 401
     assert post("auth/me", token="x"*43).status_code == 401
     assert post("devices").status_code == 401
+
+
+@pytest.fixture
+def publishing(client, tmp_path, monkeypatch):
+    db, post = client
+    monkeypatch.setenv("SJAGENT_STUDIO_ARCHIVE", str(tmp_path))
+    db.conn.executescript("""
+        ALTER TABLE party ADD COLUMN kind TEXT;
+        ALTER TABLE party ADD COLUMN deleted_at TEXT;
+        ALTER TABLE party ADD COLUMN contact_name TEXT;
+        ALTER TABLE party ADD COLUMN phone TEXT;
+        ALTER TABLE party ADD COLUMN phone_normalized TEXT;
+        INSERT INTO party VALUES
+        (1,'A','customer',NULL,'Tom','13812345678','13812345678'),
+        (2,'A','customer',NULL,'Bob',NULL,NULL),
+        (3,'A','customer','2026','Bob',NULL,NULL),
+        (4,'A','supplier',NULL,'Bob',NULL,NULL);
+    """)
+    access = login(post).json["data"]["access"]
+    headers = {"X-Studio-Device":"a"*32, "Authorization":"Bearer "+access}
+    http = erp.app.test_client()
+
+    def call(path, **kw):
+        path = path if path.startswith("/") else "/api/studio/"+path
+        return http.open(path, method="POST" if "data" in kw or "json" in kw else "GET",
+                         headers=kw.pop("headers", headers), **kw)
+    return call
+
+
+def test_customer_lookup(publishing):
+    call = publishing
+    assert call("customers", headers={}).status_code == 400
+    assert call("customers", headers={"X-Studio-Device":"a"*32}).status_code == 401
+    assert call("customers?limit=1&page=2").json["data"] == dict(
+        page=2, pageSize=1, total=2, items=[dict(customerId=2,name="A",contactName="Bob",phoneMasked="")])
+    row = call("customers/1").json["data"]
+    assert row == dict(customerId=1,name="A",contactName="Tom",phoneMasked="****5678")
+    for keyword in ("Tom","138-1234"):
+        assert call("customers?keyword="+keyword+"&page_size=1").json["data"]["items"] == [row]
+    for cid in ("3","4","5"):
+        assert call("customers/"+cid).json == dict(code=404,msg="客户不存在",data={})
+    for path in ("customers/0","customers?page_size=101","customers?page=x","designs/history?customer_id=-1"):
+        assert call(path).status_code == 400
+
+
+def test_studio_publish(publishing, tmp_path):
+    from io import BytesIO
+    from PIL import Image
+    call = publishing
+    upload = "designs/upload?filename="
+    source = b"v"*30000
+    image = BytesIO()
+    Image.new("RGB", (20,30)).save(image, format="PNG")
+    assert call(upload+"x.png", data=source, content_type="image/png").status_code == 422
+    for filename in ("a.exe","a.png"):
+        assert call(upload+filename, data=source, content_type="application/octet-stream").status_code == 415
+    assert call(upload+"x.png", data=b"x", content_type="image/png",
+                environ_overrides={"CONTENT_LENGTH":str(65*1024*1024)}).status_code == 413
+    src = call(upload+"a.vectorcraft", data=source, content_type="application/octet-stream").json["data"]
+    png = call(upload+"a.png", data=image.getvalue(), content_type="image/png").json["data"]
+    body = dict(customerId=1, templateId="spu:9", designRevision="d"*64, requestId="one",
+                productCode="X", source=src["uploadId"], render3d=png["uploadId"],
+                faces={"front":png["uploadId"], "back":png["uploadId"]},
+                sku={"id":8}, process={"foil":True,"layout":"x"*9000}, note="印金")
+
+    def publish(**changes):
+        return call("designs/publish", json={**body, **changes})
+
+    assert publish(customerId=3).status_code == 404
+    assert publish(customerId=True).status_code == 400
+    assert publish(source=png["uploadId"]).status_code == 422
+    assert publish(source="unknown").status_code == 403
+    assert publish(faces={}).status_code == 400
+    assert publish(note="x"*262144).status_code == 413
+    with sqlite3.connect(tmp_path/"archive.sqlite3") as c:
+        c.execute("UPDATE studio_upload SET actor='studio:99'")
+    assert publish().status_code == 403
+    with sqlite3.connect(tmp_path/"archive.sqlite3") as c:
+        c.execute("UPDATE studio_upload SET actor='studio:42'")
+    first = publish().json["data"]
+    assert first["versionNo"] == 1 and publish().json["data"] == first
+    assert publish(note="changed").status_code == 409
+    body.update(requestId="two", orderId=first["orderId"], baseVersionId=first["versionId"], productCode="Y")
+    assert publish(customerId=2).status_code == 409
+    assert publish().json["data"]["versionNo"] == 2
+    assert publish(requestId="three").status_code == 409
+    assert call("designs/history?customer_id=2").json["data"]["total"] == 0
+    assert call("designs/history?page_size=1").json["data"]["total"] == 2
+    rows = call("designs/history?customer_id=1&product_code=X").json["data"]["items"]
+    assert [r["versionId"] for r in rows] == [first["versionId"]]
+    assert call("designs/versions/missing").status_code == 404
+    manifest = call("designs/versions/"+first["versionId"]).json["data"]["manifest"]
+    for key in ("customerId","sku","process","templateId","designRevision","note"):
+        assert manifest[key] == body[key]
+    url = manifest["source"]["url"]
+    assert call(url).data == source
+    assert call(url+"0").status_code == 410
+    assert call(url, headers={"X-Studio-Device":"a"*32}).status_code == 401
+    assert "source" not in manifest["resources"]
+    for key in [manifest["render3d"], *manifest["faces"].values()]:
+        assert call(manifest["resources"][key]["url"]).data == image.getvalue()
+    with sqlite3.connect(tmp_path/"archive.sqlite3") as c:
+        c.execute("UPDATE studio_upload SET expires=0")
+    assert publish(requestId="four", baseVersionId=rows[0]["currentVersionId"]).status_code == 410

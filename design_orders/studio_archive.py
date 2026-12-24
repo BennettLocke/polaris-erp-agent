@@ -1,0 +1,103 @@
+"""Private Studio orders. Only preview images belong in the viewer resource map."""
+import json
+import re
+import time
+
+from .archive import Archive, conflict, encode, opaque, png, require, resource, sha, text
+
+
+class StudioArchive(Archive):
+    def stage(self, actor, data, mime):
+        spec = dict(bytes=len(data), sha256=sha(data), mime=mime)
+        if mime == "image/png":
+            width = int.from_bytes(data[16:20], "big")
+            height = int.from_bytes(data[20:24], "big")
+            resource(0 < width <= 16384 and 0 < height <= 16384 and width * height <= 24_000_000)
+            spec.update(width=width, height=height)
+            png(data, spec)
+        self.put(data, mime)
+        uid, now = opaque(), int(time.time())
+        with self.connection(True) as c:
+            c.execute("DELETE FROM studio_upload WHERE expires<=?", (now,))
+            c.execute("INSERT INTO studio_upload VALUES(?,?,?,?)", (uid, actor, now+3600, encode(spec)))
+        return dict(uploadId=uid, expiresAt=now+3600, **spec)
+
+    def resolve(self, c, actor, uid, mime):
+        row = c.execute("SELECT spec,expires FROM studio_upload WHERE id=? AND actor=?",
+                        (text(uid), actor)).fetchone()
+        require(row, "上传凭据无效", "FORBIDDEN", 403)
+        require(row["expires"] > time.time(), "上传已过期", "RESOURCE_EXPIRED", 410)
+        spec = json.loads(row["spec"])
+        resource(spec["mime"] == mime)
+        return spec
+
+    def publish_studio(self, actor, designer, body, customer):
+        key = text(body.get("requestId"))
+        digest = sha(encode(body).encode())
+        product = text(body.get("productCode"))
+        title = text(body.get("title", product))
+        faces = body.get("faces")
+        require(isinstance(faces, dict) and 1 <= len(faces) <= 64 and
+                all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", k) for k in faces))
+        require(all(isinstance(body.get(k, {}), dict) for k in ("sku", "process")))
+        note = body.get("note", "")
+        require(isinstance(note, str) and len(note) <= 2000)
+        manifest = dict(schema="studio-v1", customerId=customer["customerId"], productCode=product,
+                        templateId=text(body.get("templateId")), designRevision=text(body.get("designRevision")),
+                        title=title, boxLabel=product, color={"label": ""}, sku=body.get("sku", {}),
+                        process=body.get("process", {}), note=note, render3d="render3d",
+                        faces={k: "face_"+k for k in faces}, resources={})
+        with self.connection(True) as c:
+            prior = c.execute("SELECT * FROM design_batch WHERE actor=? AND request_id=?", (actor,key)).fetchone()
+            if prior:
+                conflict(prior["digest"] == digest and prior["receipt"])
+                return json.loads(prior["receipt"])
+            current = None
+            if "orderId" in body:
+                current = self.order(c, body["orderId"])
+                conflict(current["customer_id"] == customer["customerId"] and current["status"] == "published"
+                         and current["current_version"] == body.get("baseVersionId"))
+            else:
+                require("baseVersionId" not in body)
+            manifest["source"] = self.resolve(c, actor, body.get("source"), "application/octet-stream")
+            resources = manifest["resources"]
+            resources["render3d"] = self.resolve(c, actor, body.get("render3d"), "image/png")
+            for face, uid in faces.items():
+                resources["face_"+face] = self.resolve(c, actor, uid, "image/png")
+            unique = {spec["sha256"]: spec for spec in [manifest["source"], *resources.values()]}
+            require(sum(spec["bytes"] for spec in unique.values()) <= 256*1024*1024,
+                    "版本资源超过 256 MiB", "TOO_LARGE", 413)
+            resource(all(self.valid(spec) for spec in unique.values()))
+            batch = opaque()
+            c.execute("INSERT INTO design_batch VALUES(?,?,?,?,?,?,NULL)", (batch,actor,key,digest,"{}",0))
+            return self.append_version(c, actor, designer, current, {"customer": customer["name"]},
+                                       manifest, title, product, None, batch, customer["customerId"])
+
+    query = """ FROM design_version v JOIN design_order o ON o.id=v.order_id """
+    fields = """SELECT o.id AS orderId,o.number AS orderNo,o.customer_id AS customerId,
+              o.customer AS customerName,v.id AS versionId,v.seq AS versionNo,v.product_code AS productCode,
+              v.title,v.designer,v.published_at AS publishedAt,o.current_version AS currentVersionId"""
+
+    def history(self, customer, product, page, size):
+        filters, args = [], []
+        if customer is not None:
+            filters.append("o.customer_id=?")
+            args.append(customer)
+        if product is not None:
+            filters.append("v.product_code=?")
+            args.append(text(product))
+        query = self.query + (" WHERE "+" AND ".join(filters) if filters else "")
+        with self.connection() as c:
+            c.execute("BEGIN")
+            total = c.execute("SELECT COUNT(*)"+query, args).fetchone()[0]
+            rows = c.execute(self.fields+query+" ORDER BY v.published_at DESC,v.id LIMIT ? OFFSET ?",
+                             args+[size,(page-1)*size])
+            return dict(items=[dict(r) for r in rows], total=total, page=page, pageSize=size)
+
+    def snapshot(self, vid):
+        with self.connection() as c:
+            row = c.execute(self.fields+",v.manifest"+self.query+" WHERE v.id=?", (text(vid),)).fetchone()
+        require(row, "版本不存在", "VERSION_UNAVAILABLE", 404)
+        data = dict(row)
+        data["manifest"] = json.loads(data["manifest"])
+        return data

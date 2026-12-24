@@ -95,14 +95,24 @@ def issue(auth, user, device, computer, remember, old=None):
 @studio.post("/activity")
 @studio.post("/products")
 @studio.post("/version")
-def desktop():
-    body = request.get_json(silent=True) if 0 < (request.content_length or 0) <= 8192 else None
-    if not isinstance(body, dict):
-        return reply(400, "请求格式错误")
+@studio.get("/customers")
+@studio.get("/customers/<customer_id>")
+@studio.post("/designs/upload")
+@studio.post("/designs/publish")
+@studio.get("/designs/history")
+@studio.get("/designs/versions/<version_id>")
+@studio.get("/designs/file/<version_id>/<resource_id>")
+def desktop(**params):
+    route = request.path.removeprefix("/api/studio/")
+    extended = route.startswith(("customers", "designs/"))
+    body = {}
+    if not extended:
+        body = request.get_json(silent=True) if 0 < (request.content_length or 0) <= 8192 else None
+        if not isinstance(body, dict):
+            return reply(400, "请求格式错误")
     device = request.headers.get("X-Studio-Device", "")
     if not re.fullmatch("[0-9a-f]{32}", device):
         return reply(400, "设备标识无效")
-    route = request.path.removeprefix("/api/studio/")
     auth = get_auth_service()
     if route == "auth/login":
         if not all(isinstance(body.get(k), str) and body[k] for k in ("username","password","device_name")):
@@ -140,6 +150,9 @@ def desktop():
                      session["expires_at"] - session["last_seen"] == REMEMBER_LIFE, session)
     if session["last_seen"] + ACCESS_LIFE <= now:
         return reply(401, "请续期登录")
+    if extended:
+        from .studio_publish import dispatch
+        return dispatch(auth.db, operator(user), route, params, reply)
     if route == "auth/me":
         return reply(user=operator(user))
     if route == "products":
