@@ -97,9 +97,11 @@ Why this works well for Polaris:
 
 ## Repository Layout
 
+The Adobe Illustrator plug-in has been retired. Use siji-studio for desktop design.
+
 ```text
 apps/miniprogram/               uni-app
-apps/desktop/proof-studio/      Desktop
+design_orders/web/             Design order viewer and catalog tools
 design_orders/                 Python service
 deploy/                         systemd, nginx
 apps/admin/                     React admin source

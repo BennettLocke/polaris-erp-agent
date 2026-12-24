@@ -3071,7 +3071,7 @@ class NativeDBClient:
         if cursor.fetchone():
             raise ValueError("Bound model assets cannot be deleted")
         if asset.get("proof_history"):
-            return []  # Published Illustrator documents still reference the original GLB.
+            return []  # Published designs still reference the original GLB.
         now = _now()
         cursor.execute("UPDATE product_model_asset SET deleted_at=%s, updated_at=%s WHERE id=%s",
                        (now, now, asset_id))

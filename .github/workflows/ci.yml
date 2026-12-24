@@ -35,6 +35,13 @@ jobs:
         working-directory: apps/admin
         run: npm ci
 
+      - name: Test and build the independent design order viewer
+        working-directory: design_orders/web
+        run: |
+          npm ci
+          npm test
+          npm run build
+
       - name: Install CJK fonts for bag template measurements
         run: |
           sudo apt-get update

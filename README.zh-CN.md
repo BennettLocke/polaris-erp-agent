@@ -97,9 +97,11 @@ React 后台的组件体系源自 [shadcn-ui/ui](https://github.com/shadcn-ui/ui
 
 ## 目录结构
 
+Adobe Illustrator 插件已下线。桌面设计统一使用肆计设计软件（siji-studio）。
+
 ```text
 apps/miniprogram/               uni-app
-apps/desktop/proof-studio/      Desktop
+design_orders/web/             Design order viewer and catalog tools
 design_orders/                 Python service
 deploy/                         systemd, nginx
 apps/admin/                     React 后台源码

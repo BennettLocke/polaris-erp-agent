@@ -248,7 +248,7 @@ export function AiModelsPanel({ isAdmin }: { isAdmin: boolean }) {
             </span>
           </section>
           <section className="ai-design">
-            <h3>Illustrator 设计助手</h3>
+            <h3>设计助手</h3>
             {providerKeys.map((id) => {
               const p = providers[id],
                 c = data.connections[id];

@@ -72,7 +72,7 @@ const { designSnapshot, checkPng } = await import('../src/utils/design-snapshot.
 const client = connectStaff(live ? (await readFile(process.env.SJ_DESIGN_TOKEN_FILE,'utf8')).trim() : 'fixture');
 const out = resolve('.tmp',live ? 'design-staff-live' : 'design-staff-mock');
 const require = createRequire(import.meta.url);
-const { chromium } = require(require.resolve('playwright', { paths: [process.cwd(), process.env.PROOF_STUDIO || (process.env.USERPROFILE + '/Downloads/glb-preview')] }));
+const { chromium } = require('playwright');
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', args:['--enable-unsafe-swiftshader'] });
 async function compareFinishes(page,proof,size,baseline) {
   const decode = url => PNG.sync.read(Buffer.from(url.split(',')[1],'base64')).data;

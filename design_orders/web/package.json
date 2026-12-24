@@ -1,0 +1,17 @@
+{
+  "name": "design-orders-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-design-site.mjs",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "lucide": "^1.63.0",
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "vite": "8.3.5"
+  }
+}

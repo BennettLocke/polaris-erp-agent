@@ -11,7 +11,7 @@ from pathlib import Path
 from .archive import Archive, encode, require, sha
 
 HERE = Path(__file__).resolve().parent
-STUDIO = HERE.parent/"desktop"/"proof-studio"
+WEB = HERE/"web"
 SOFT = dict(version=1,three="0.186.1",environment="SoftStudio",sigma=.04,size=256,width=768,height=1024,
             rawBytes=6291456,compressedBytes=832009,sha256="9e900408bae837c7406843432fd1bca9a0079e795a19a4be8527251b45ec66fc")
 ROOM = dict(version=1,three="0.186.1",environment="RoomEnvironment",sigma=.04,size=128,width=384,height=512,
@@ -40,7 +40,7 @@ def prepare_template(archive, item, glb, common):
     require(len(model)==item["bytes"] and sha(model)==item["sha256"])
     files = dict(common, model=archive.put(model,"model/gltf-binary"))
     geometry = subprocess.run(["node","scripts/design-template.mjs",str(cached.resolve())],
-                              cwd=STUDIO, check=True, input=encode(item).encode(),capture_output=True,timeout=60)
+                              cwd=WEB, check=True, input=encode(item).encode(),capture_output=True,timeout=60)
     return dict(**json.loads(geometry.stdout),files=files)
 
 

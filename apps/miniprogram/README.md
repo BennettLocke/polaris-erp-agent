@@ -71,3 +71,7 @@ npm run build:mp-weixin
 - 小程序合法域名需要包含 `https://ai.513sjbz.com` 和图片域名 `https://img.513sjbz.com`。
 - 分享图优先由页面 canvas 生成临时图；静态分享图只作为兜底资源保留在 `src/static/share/`。
 - `docs/`、`dist/`、`node_modules/`、`.tmp/`、本地环境文件和开发工具私有配置不提交。
+
+## 设计预览脚本
+
+本机浏览器验证需单独安装 Playwright，可在本目录执行 `npm install --no-save --package-lock=false --legacy-peer-deps playwright`。运行需要两个样例的预览时，用环境变量 DESIGN_HALF、DESIGN_THREE 分别指定本机 GLB 文件路径，脚本会核对摘要。离线预览不需要这两个变量。

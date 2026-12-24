@@ -1,4 +1,4 @@
-// Shared by the admin scanner and the local Illustrator bridge.
+// Shared by the admin scanner and the design order viewer.
 import { Triangle, Vector2, Vector3 } from 'three';
 import { regionName } from './design-region.js';
 

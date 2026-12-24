@@ -3,7 +3,7 @@ import UPNG from 'upng-js';
 import { proofGeometry } from './faces.js';
 
 // Same print shader as the local proof studio. Image preparation (including
-// Illustrator opacity and the clip mask) is done once, outside the phone.
+// artwork opacity and the clip mask) is done once, outside the phone.
 const uniforms = `
   uniform vec3 sjAxis;
   uniform vec2 sjBoard;

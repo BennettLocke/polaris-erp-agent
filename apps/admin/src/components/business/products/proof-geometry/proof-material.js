@@ -1,4 +1,4 @@
-// Shared with glb-preview: keep physical board and contour calculations identical.
+// Shared with design_orders/web: keep physical board and contour calculations identical.
 import * as T from 'three';
 import { faceFrame, findSurfaces } from './artwork-surface.js';
 import { boxPanels, namedRegions, regionName, resolveRegions } from './design-region.js';

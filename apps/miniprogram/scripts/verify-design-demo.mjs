@@ -9,14 +9,14 @@ import { checkWxEngine } from './design-wx-check.mjs';
 import { sampleProof } from '../src/api/design-demo.js';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(require.resolve('playwright', { paths: [process.cwd(), process.env.PROOF_STUDIO || (process.env.USERPROFILE + '/Downloads/glb-preview')] }));
+const { chromium } = require('playwright');
 const out = fileURLToPath(new URL('../.tmp/design-demo/', import.meta.url));
 await mkdir(out, { recursive: true });
 const server = await startPreview(0);
 const url = 'http://127.0.0.1:' + server.address().port;
 // Read an optional local SJBZ4 test export in memory only. It must match the
 // validated 3-box template, and must never be exposed on the HTTP server.
-async function illustratorPlates(folder) {
+async function artworkPlates(folder) {
   const raw = await readFile(resolve(folder, 'proof.txt'), 'utf8');
   const [format,,color,strength,gloss,height,levels,template,layout] = raw.trim().split('|');
   assert.equal(format, 'SJBZ4');
@@ -254,7 +254,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.print')?.naturalWidth > 0);
   assert.equal(await page.locator('.choice').count(),2);
   if (process.argv[2]) {
-    const images = await illustratorPlates(resolve(process.argv[2]));
+    const images = await artworkPlates(resolve(process.argv[2]));
     const requests = new Set();
     await page.route('**/static/proof/*.png', route => {
       const key = route.request().url().split('/').pop();
