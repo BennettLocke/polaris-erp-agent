@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS design_order (
   id TEXT PRIMARY KEY,
   number TEXT NOT NULL UNIQUE,
   customer TEXT NOT NULL,
+  customer_id INTEGER CHECK(customer_id > 0),
   owner TEXT NOT NULL,
   current_version TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -34,6 +35,13 @@ CREATE TRIGGER IF NOT EXISTS design_immutable BEFORE UPDATE ON design_version
 BEGIN SELECT RAISE(ABORT,'immutable design version'); END;
 CREATE TRIGGER IF NOT EXISTS design_keep BEFORE DELETE ON design_version
 BEGIN SELECT RAISE(ABORT,'immutable design version'); END;
+CREATE TABLE IF NOT EXISTS studio_upload (
+  id TEXT PRIMARY KEY,
+  actor TEXT NOT NULL,
+  expires INTEGER NOT NULL,
+  spec TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS studio_upload_expiry ON studio_upload(expires);
 CREATE TABLE IF NOT EXISTS design_batch (
   id TEXT PRIMARY KEY,
   actor TEXT NOT NULL,

@@ -223,3 +223,29 @@ def test_employee_only(tmp_path, monkeypatch):
     assert other.post(base+"commit",json=x,headers=headers).status_code==401
     assert other.post("/api/mini/design/share",json={},headers=headers).status_code==404
     assert other.get("/api/product/models/proof-library").status_code==401
+
+
+def test_customer_upgrade_preserves_legacy_immutable_versions(tmp_path):
+    archive, body, png = setup(tmp_path)
+    batch = archive.start("staff", body)
+    archive.upload("staff", batch["batchId"], "frontArt", png)
+    first = archive.publish("staff", "甲", batch)
+    before = archive.detail(first)
+    with archive.connection(True) as db:
+        db.executescript("""
+            DROP INDEX design_customer;
+            DROP INDEX design_product;
+            ALTER TABLE design_order DROP COLUMN customer_id;
+            PRAGMA user_version=3;
+        """)
+    for _ in range(2):
+        reopened = Archive(tmp_path)
+        assert reopened.detail(first) == before
+        with reopened.connection(True) as db:
+            assert db.execute("SELECT customer_id FROM design_order").fetchone()[0] is None
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+            for index in ("design_customer", "design_product"):
+                assert db.execute(f"PRAGMA index_info({index})").fetchall()
+            for sql in ("UPDATE design_version SET title='changed'", "DELETE FROM design_version"):
+                with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+                    db.execute(sql)
