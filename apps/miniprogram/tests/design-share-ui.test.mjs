@@ -1,0 +1,381 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { PNG } from 'pngjs';
+import {
+  canManageDesigns,
+  createDesignAdmin,
+  customerFilter,
+  formatTime,
+  listQuery,
+  shareRow,
+} from '../src/api/design-admin.js';
+import {
+  designMessage,
+  failureFrom,
+  isResourceStale,
+  isShareGone,
+  SHARE_MESSAGES,
+} from '../src/api/design-api.js';
+import {
+  createShareViewer,
+  previewPath,
+  SHARE_CARD_IMAGE,
+  shareCard,
+  validShareToken,
+} from '../src/api/design-share.js';
+import { openManagedPreview, previewEntry, previewMode } from '../src/utils/design-preview-entry.js';
+import { designSnapshot, faceName } from '../src/utils/design-snapshot.js';
+
+const TOKEN = 'A'.repeat(43);
+const enc = value => new TextEncoder().encode(JSON.stringify(value)).buffer;
+const ok = data => ({ statusCode: 200, data: { code: 0, msg: '', data } });
+const sha256 = buf => createHash('sha256').update(new Uint8Array(buf)).digest('hex');
+
+function makePng(width = 4, height = 3) {
+  const png = new PNG({ width, height });
+  png.data.fill(255);
+  const buf = PNG.sync.write(png);
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+}
+
+function mockApi(handler) {
+  const calls = [];
+  return {
+    calls,
+    api: {
+      request(options) {
+        calls.push(options);
+        const result = handler(options, calls.length);
+        queueMicrotask(() => {
+          if (result?.networkError) options.fail({ errMsg: 'request:fail' });
+          else options.success(result);
+        });
+        return { abort() {} };
+      },
+    },
+  };
+}
+
+function mockFs() {
+  const files = new Map();
+  let removed = false;
+  return {
+    files,
+    get removed() { return removed; },
+    api: {
+      env: { USER_DATA_PATH: '/sandbox' },
+      getFileSystemManager: () => ({
+        mkdirSync() {},
+        writeFileSync(path, data) { files.set(path, data); },
+        rmdirSync() { removed = true; },
+      }),
+    },
+  };
+}
+
+test('formal admin access works independent of demo/staff build and rejects non-admins', () => {
+  assert.equal(canManageDesigns('', { role: 'admin', is_admin: 1 }), false);
+  assert.equal(canManageDesigns('tok', null), false);
+  assert.equal(canManageDesigns('tok', { role: 'customer', is_admin: 0 }), false);
+  assert.equal(canManageDesigns('tok', { role: 'staff', is_admin: 0 }), false);
+  assert.equal(canManageDesigns('tok', { role: 'admin' }), true);
+  assert.equal(canManageDesigns('tok', { role_code: 'ADMIN' }), true);
+  assert.equal(canManageDesigns('tok', { role: 'staff', is_admin: 1 }), true);
+  assert.equal(canManageDesigns('tok', { isAdmin: true }), true);
+
+  const myPage = readFileSync(new URL('../src/components/SjMyPage.vue', import.meta.url), 'utf8');
+  assert.match(myPage, /canManageDesigns/);
+  assert.doesNotMatch(myPage, /canManageDesignDemo/);
+  assert.match(myPage, /设计单管理/);
+});
+
+test('admin filter query maps numeric customer IDs, exact snapshot names, status and keyword', () => {
+  assert.deepEqual(customerFilter(''), {});
+  assert.deepEqual(customerFilter(' 1024 '), { customer_id: '1024' });
+  assert.deepEqual(customerFilter('0012'), { customer: '0012' });
+  assert.deepEqual(customerFilter('云涧茶舍'), { customer: '云涧茶舍' });
+  assert.deepEqual(
+    listQuery({ keyword: '  岩茶 ', status: 'published', customer: '10', page: 2, pageSize: 50 }),
+    { customer_id: '10', status: 'published', keyword: '岩茶', page: 2, page_size: 50 },
+  );
+  assert.deepEqual(
+    listQuery({ keyword: '', status: 'all', customer: '丹霞茶业' }),
+    { customer: '丹霞茶业', page: 1, page_size: 20 },
+  );
+  assert.equal(formatTime(1797710400), '2026-12-20 04:00');
+  assert.equal(formatTime('2026-12-21T07:31:14.440638+00:00'), '2026-12-21 15:31');
+});
+
+test('admin client sends Bearer session, manages versions and shares, and refreshes expired signed files', async () => {
+  const png = makePng(6, 4);
+  const digest = sha256(png);
+  const future = Math.floor(Date.now() / 1000) + 600;
+  const expired = Math.floor(Date.now() / 1000) - 10;
+  const manifest = (url, expiresAt) => ({
+    schema: 'studio-v1',
+    title: '山岚礼盒',
+    versionId: 'v1',
+    versionNo: 1,
+    publishedAt: '2026-12-21T07:31:14Z',
+    templateId: 'box-1',
+    designRevision: 'r1',
+    render3d: 'render3d',
+    faces: { front: 'face_front' },
+    resources: {
+      render3d: { mime: 'image/png', bytes: png.byteLength, sha256: digest, width: 6, height: 4, url, expiresAt },
+      face_front: { mime: 'image/png', bytes: png.byteLength, sha256: digest, width: 6, height: 4, url, expiresAt },
+    },
+  });
+
+  let detailHits = 0;
+  const { calls, api } = mockApi((req) => {
+    if (req.url.endsWith('/api/mini/designs') && req.method === 'GET') {
+      return ok({ items: [{ orderId: 'o1', versionId: 'v2' }], total: 1, page: 1, pageSize: 20 });
+    }
+    if (req.url.endsWith('/api/mini/designs/o1') && req.method === 'GET') {
+      detailHits++;
+      const url = detailHits === 1
+        ? '/api/mini/designs/file/v1/render3d?until=1&sig=old'
+        : '/api/mini/designs/file/v1/render3d?until=9&sig=fresh';
+      return ok({
+        order: { orderId: 'o1', status: 'published' },
+        history: [{ versionId: 'v2', versionNo: 2 }, { versionId: 'v1', versionNo: 1 }],
+        manifest: manifest(url, detailHits === 1 ? expired : future),
+      });
+    }
+    if (req.url.includes('/api/mini/designs/file/v1/render3d?until=9&sig=fresh')) {
+      return { statusCode: 200, data: png };
+    }
+    if (req.url.endsWith('/api/mini/designs/o1/shares') && req.method === 'POST') {
+      return ok({ shareId: 's1', versionId: 'v1', token: TOKEN, createdAt: future - 600, expiresAt: future + 3600, status: 'active' });
+    }
+    if (req.url.endsWith('/api/mini/designs/o1/shares') && req.method === 'GET') {
+      return ok({ items: [{ shareId: 's1', versionId: 'v1', createdAt: future - 600, expiresAt: future + 3600, revokedAt: null, status: 'active' }], total: 1, page: 1, pageSize: 20 });
+    }
+    if (req.url.endsWith('/api/mini/designs/o1/shares/s1/revoke') && req.method === 'POST') {
+      return ok({ shareId: 's1', status: 'revoked', revokedAt: future });
+    }
+    return { statusCode: 404, data: { code: 404, error: 'VERSION_UNAVAILABLE', msg: 'not found' } };
+  });
+
+  const admin = createDesignAdmin({ api, token: () => 'mini-session-token' });
+  const list = await admin.list({ customer: '10', status: 'published', keyword: '山岚' });
+  assert.equal(list.total, 1);
+  assert.equal(calls[0].header.Authorization, 'Bearer mini-session-token');
+  assert.equal(calls[0].header['X-SJ-Client'], 'miniapp');
+
+  const detail = await admin.detail({ orderId: 'o1', versionId: 'v1' });
+  assert.equal(detail.manifest.versionId, 'v1');
+  const downloaded = await admin.viewer(detail).download('v1', 'render3d', detail.manifest.resources.render3d);
+  assert.equal(downloaded.byteLength, png.byteLength);
+  assert.equal(detailHits, 2);
+
+  await assert.rejects(() => admin.createShare('o1', { ttlSeconds: 0 }), { code: 'INVALID_INPUT' });
+  await assert.rejects(() => admin.createShare('o1', { ttlSeconds: 31 * 86400 }), { code: 'INVALID_INPUT' });
+  const created = await admin.createShare('o1', { versionId: 'v1', ttlSeconds: 7 * 86400 });
+  assert.equal(created.token, TOKEN);
+  const tokens = new Map([[created.shareId, created.token]]);
+  const shareList = await admin.listShares('o1');
+  const row = shareRow(shareList.items[0], { versions: { v1: 1 }, tokens });
+  assert.equal(row.forwardable, true);
+  assert.equal(row.versionNo, 1);
+  assert.equal(shareRow(shareList.items[0], { versions: { v1: 1 }, tokens: new Map() }).forwardable, false);
+  assert.equal(shareRow({ ...shareList.items[0], expiresAt: 100 }, { now: 200000, tokens }).status, 'expired');
+
+  const revoked = await admin.revokeShare('o1', 's1');
+  assert.equal(revoked.status, 'revoked');
+  admin.close();
+  await assert.rejects(() => admin.list(), { code: 'LOGIN_REQUIRED' });
+});
+
+test('shareCard emits read-only preview path only for live tokens and never targets storefront', () => {
+  const future = Math.floor(Date.now() / 1000) + 3600;
+  assert.equal(validShareToken(TOKEN), true);
+  assert.equal(validShareToken('short'), false);
+  assert.equal(previewPath(TOKEN), '/pages/design/preview?s=' + TOKEN);
+
+  const live = shareCard({ title: '云涧三茗', token: TOKEN, share: { status: 'active', expiresAt: future } });
+  assert.equal(live.path, '/pages/design/preview?s=' + TOKEN);
+  assert.equal(live.imageUrl, SHARE_CARD_IMAGE);
+  assert.match(live.title, /云涧三茗/);
+
+  for (const bad of [
+    { title: '云涧三茗', token: '', share: { status: 'active', expiresAt: future } },
+    { title: '云涧三茗', token: TOKEN, share: { status: 'revoked', expiresAt: future } },
+    { title: '云涧三茗', token: TOKEN, share: { status: 'active', expiresAt: 1 } },
+    { title: '云涧三茗', token: 'bad-token', share: { status: 'active', expiresAt: future } },
+  ]) {
+    const fallback = shareCard(bad);
+    assert.equal(fallback.path, '/pages/design/preview?s=invalid');
+    assert.equal(fallback.title, '设计分享已失效');
+  }
+});
+
+test('anonymous share viewer never sends auth, maps gone errors verbatim, and re-resolves on RESOURCE_EXPIRED', async () => {
+  for (const [status, code] of [
+    [404, 'SHARE_NOT_FOUND'],
+    [410, 'SHARE_REVOKED'],
+    [410, 'SHARE_EXPIRED'],
+    [410, 'SHARE_DISABLED'],
+  ]) {
+    const err = failureFrom(status, { code: status, error: code, msg: 'ignored server detail' });
+    assert.equal(err.code, code);
+    assert.equal(isShareGone(err), true);
+    assert.equal(designMessage(err), SHARE_MESSAGES[code]);
+  }
+  const binaryExpired = failureFrom(410, enc({ code: 410, error: 'RESOURCE_EXPIRED', msg: '资源已过期' }));
+  assert.equal(binaryExpired.code, 'RESOURCE_EXPIRED');
+  assert.equal(isResourceStale(binaryExpired), true);
+
+  const png = makePng(8, 6);
+  const digest = sha256(png);
+  const future = Math.floor(Date.now() / 1000) + 600;
+  let resolveCount = 0;
+  let fileCount = 0;
+  const { calls, api } = mockApi((req) => {
+    assert.equal(req.header.Authorization, undefined);
+    assert.equal(req.header['X-SJ-Token'], undefined);
+    assert.equal(req.header['X-SJ-Client'], 'miniapp');
+    if (req.url.endsWith('/api/mini/design-share/resolve')) {
+      resolveCount++;
+      const url = `/api/mini/design-share/file/sid1/v1/face_front?until=${future}&sig=sig${resolveCount}`;
+      return ok({
+        expiresAt: future + 3600,
+        manifest: {
+          schema: 'studio-v1',
+          title: '客户只读稿',
+          versionId: 'v1',
+          versionNo: 1,
+          publishedAt: '2026-12-21T07:31:14Z',
+          templateId: 'box-1',
+          designRevision: 'rev-1',
+          render3d: 'render3d',
+          faces: { front: 'face_front' },
+          resources: {
+            render3d: { mime: 'image/png', bytes: png.byteLength, sha256: digest, width: 8, height: 6, url: `/api/mini/design-share/file/sid1/v1/render3d?until=${future}&sig=sig${resolveCount}`, expiresAt: future },
+            face_front: { mime: 'image/png', bytes: png.byteLength, sha256: digest, width: 8, height: 6, url, expiresAt: future },
+          },
+        },
+      });
+    }
+    fileCount++;
+    if (fileCount === 1) {
+      return { statusCode: 410, data: enc({ code: 410, error: 'RESOURCE_EXPIRED', msg: '资源已过期，请重新打开设计稿' }) };
+    }
+    return { statusCode: 200, data: png };
+  });
+
+  await assert.rejects(() => createShareViewer('invalid-short', { api }).resolve(), { code: 'SHARE_NOT_FOUND' });
+  assert.equal(calls.length, 0);
+
+  const share = createShareViewer(TOKEN, { api });
+  const resolved = await share.resolve();
+  const fs = mockFs();
+  const snap = designSnapshot(share.viewer(resolved), resolved.manifest, fs.api);
+  assert.equal(snap.proof.studio, true);
+  assert.equal(snap.proof.boards[0].name, '正面');
+  const flatPath = await snap.flat(0);
+  const renderPath = await snap.render();
+  assert.ok(fs.files.has(flatPath));
+  assert.ok(fs.files.has(renderPath));
+  assert.equal(resolveCount, 2);
+  assert.equal(fileCount, 3);
+  snap.dispose();
+  assert.equal(fs.removed, true);
+});
+
+test('studio-v1 face names and legacy schemaVersion 1 3D scene snapshot both work', async () => {
+  assert.equal(faceName('front'), '正面');
+  assert.equal(faceName('inner2'), '内衬 2');
+  assert.equal(faceName('custom_face'), 'custom_face');
+
+  const png = makePng(4, 4);
+  const pngSha = sha256(png);
+  const glb = new Uint8Array([103, 108, 84, 70]).buffer;
+  const profile = enc({ exposure: 1 });
+  const env = new Uint8Array([1, 2, 3, 4]).buffer;
+  const payloads = {
+    model: glb,
+    profile,
+    environment: env,
+    frontFlat: png,
+    backFlat: png,
+    frontArt: png,
+    frontMask: png,
+    backArt: png,
+    backMask: png,
+  };
+  const spec = (id, mime, extra = {}) => ({
+    mime,
+    bytes: payloads[id].byteLength,
+    sha256: sha256(payloads[id]),
+    ...extra,
+  });
+  const legacyManifest = {
+    schemaVersion: 1,
+    versionId: 'v-legacy',
+    versionNo: 2,
+    title: '旧单礼盒',
+    boxLabel: '喜悦 · 半斤',
+    color: { label: '红色', skuKey: '10', hex: '#C11515', indices: [1, 2], overrides: {} },
+    model: { assetId: 15, glb: 'model', closedAt: 'end', defaultPose: 'closed' },
+    render: { engine: 'three@0.186.1', renderRevision: 1, profile: 'profile', environment: 'environment', environmentMeta: {} },
+    finish: { uvHeightMm: 0.2, uvGlossPct: 50, grainContrast: 0.3, manualStrengthBaked: true, multiplyOpacityBaked: true },
+    faceToBoard: { front: 'front', back: 'back' },
+    boards: {
+      front: { sizeMm: [350, 223], flat: 'frontFlat', art: 'frontArt', mask: 'frontMask', multiply: null },
+      back: { sizeMm: [350, 223], flat: 'backFlat', art: 'backArt', mask: 'backMask', multiply: null },
+    },
+    layout: {
+      version: 2,
+      surfaces: [
+        { id: 'front', board: [350, 223], holes: [], binding: { node: 1, mesh: 1, primitive: 0 } },
+        { id: 'back', board: [350, 223], holes: [], binding: { node: 2, mesh: 2, primitive: 0 } },
+      ],
+      placements: [
+        { face: 'front', sheet: 'front', matrix: [1, 0, 0, 1, 0, 0] },
+        { face: 'back', sheet: 'back', matrix: [1, 0, 0, 1, 0, 0] },
+      ],
+    },
+    resources: {
+      model: spec('model', 'model/gltf-binary'),
+      profile: spec('profile', 'application/json'),
+      environment: spec('environment', 'application/octet-stream'),
+      frontFlat: spec('frontFlat', 'image/png', { width: 4, height: 4 }),
+      backFlat: spec('backFlat', 'image/png', { width: 4, height: 4 }),
+      frontArt: spec('frontArt', 'image/png', { width: 4, height: 4 }),
+      frontMask: spec('frontMask', 'image/png', { width: 4, height: 4 }),
+      backArt: spec('backArt', 'image/png', { width: 4, height: 4 }),
+      backMask: spec('backMask', 'image/png', { width: 4, height: 4 }),
+    },
+  };
+
+  const fs = mockFs();
+  const viewer = { active: true, download: async (_vid, id) => payloads[id] };
+  const snap = designSnapshot(viewer, legacyManifest, fs.api);
+  assert.equal(snap.proof.studio, false);
+  const flat0 = await snap.flat(0);
+  const scene = await snap.scene();
+  assert.ok(fs.files.has(flat0));
+  assert.ok(fs.files.has(scene.path));
+  assert.equal(scene.config.asset_id, 15);
+  assert.equal(scene.config.sku_colors['10'], '#C11515');
+  assert.ok(scene.config.proof.plates.front.files.frontArt);
+  snap.dispose();
+});
+
+test('previewMode restricts admin/staff views to one-shot manager navigation and isolates forged links', () => {
+  const stack = [{ route: 'pages/design/index' }, { route: 'pages/design/preview' }];
+  let navigated = '';
+  openManagedPreview({ navigateTo({ url }) { navigated = url; } }, { admin: '1', orderId: 'o1', versionId: 'v1' });
+  assert.equal(navigated, '/pages/design/preview?admin=1&orderId=o1&versionId=v1');
+  const params = Object.fromEntries(new URL(navigated, 'https://local').searchParams);
+  assert.deepEqual(previewEntry(params, stack), { managed: true });
+  assert.equal(previewMode(params, true, false), 'admin');
+  assert.equal(previewMode(params, false, false), 'share');
+  assert.equal(previewMode({ ...params, s: TOKEN }, true, false), 'share');
+  assert.equal(previewMode({ staff: '1', orderId: 'o1' }, true, false), 'share');
+  assert.equal(previewMode({ staff: '1', orderId: 'o1' }, true, true), 'staff');
+});

@@ -1,12 +1,13 @@
-import { failure, validId } from '../api/design-staff.js';
+import { designError as failure, validId } from '../api/design-api.js';
 
 const size = a => Array.isArray(a) && a.length === 2 && a.every(n => Number.isFinite(n) && n > 0);
 const sameSize = (a,b) => size(a) && size(b) && a.every((n,i) => n === b[i]);
-const image = r => r?.mime === 'image/png' && Number.isInteger(r.width) && Number.isInteger(r.height)
-  && r.width > 0 && r.height > 0 && r.width * r.height <= 4096 * 2048;
+const LEGACY_PIXELS = 4096 * 2048, STUDIO_PIXELS = 24000000;
+const image = (r, max = LEGACY_PIXELS) => r?.mime === 'image/png' && Number.isInteger(r.width) && Number.isInteger(r.height)
+  && r.width > 0 && r.height > 0 && r.width * r.height <= max;
 
-export function checkPng(buffer, r) {
-  if (!image(r) || buffer.byteLength < 33) throw failure();
+export function checkPng(buffer, r, max) {
+  if (!image(r, max) || buffer.byteLength < 33) throw failure();
   const view = new DataView(buffer);
   if (view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a ||
       view.getUint32(16) !== r.width || view.getUint32(20) !== r.height) throw failure();
@@ -42,7 +43,46 @@ export function temporaryFiles(api = wx) {
   };
 }
 
+const FACE_NAMES = { front: '正面', back: '背面', left: '左侧', right: '右侧', top: '顶面', bottom: '底面',
+  lid: '盒盖', inside: '内部', inner: '内衬' };
+export function faceName(key) {
+  if (FACE_NAMES[key]) return FACE_NAMES[key];
+  const [, base, n] = /^(.*?)(\d+)$/.exec(key) || [];
+  return base && FACE_NAMES[base] ? FACE_NAMES[base] + ' ' + n : key;
+}
+
+// Studio orders archive a rendered image and one PNG per face, but no model (docs/mini-design-share.md).
+function studioSnapshot(client, manifest, api) {
+  const { versionId, resources, faces } = manifest;
+  if (manifest.render3d !== 'render3d' || !validId(versionId) || !Number.isInteger(manifest.versionNo) || !manifest.title ||
+      !faces || typeof faces !== 'object' || !resources || !image(resources.render3d, STUDIO_PIXELS)) throw failure();
+  const card = (key, resource, name) => {
+    const r = resources[resource];
+    if (!validId(resource) || !image(r, STUDIO_PIXELS)) throw failure();
+    return { id: key, resource, name, size: [r.width, r.height], src: '' };
+  };
+  const boards = Object.entries(faces).map(([key, id]) => card(key, id, faceName(key)));
+  if (!boards.length) throw failure();
+  const proof = { studio: true, title: manifest.title, version: manifest.versionNo, label: manifest.boxLabel || '',
+    colorName: manifest.color?.label || '', boards, render: card('render3d', 'render3d', '效果图'), model: null };
+  const files = temporaryFiles(api);
+  const save = id => files.save(id, async () => {
+    if (!client.active) throw failure('LOGIN_REQUIRED');
+    const data = await client.download(versionId, id, resources[id]);
+    checkPng(data, resources[id], STUDIO_PIXELS);
+    return data;
+  });
+  return {
+    proof,
+    dispose: files.dispose,
+    flat: i => save(boards[i].resource),
+    render: () => save('render3d'),
+    scene: () => Promise.reject(failure()),
+  };
+}
+
 export function designSnapshot(client, manifest, api) {
+  if (manifest?.schema === 'studio-v1') return studioSnapshot(client, manifest, api);
   const { versionId, boards, color, faceToBoard, model, layout, resources, render, finish } = manifest;
   if (manifest.schemaVersion !== 1 || !validId(versionId) || !Number.isInteger(manifest.versionNo) ||
       !manifest.title || !manifest.boxLabel || layout?.version !== 2 || layout.surfaces?.length !== 2 ||
@@ -53,7 +93,7 @@ export function designSnapshot(client, manifest, api) {
     if (!validId(sheet) || !validId(b?.flat) || !image(resources[b.flat]) || !size(b.sizeMm)) throw failure();
     return { id, name:id === 'front' ? '正面' : '背面', size:b.sizeMm, src:'' };
   });
-  const proof = { title:manifest.title, version:manifest.versionNo, label:manifest.boxLabel, colorName:color.label,
+  const proof = { studio: false, title:manifest.title, version:manifest.versionNo, label:manifest.boxLabel, colorName:color.label,
     skuKey:color.skuKey, boards:entries, model:{ id:model.assetId, config:{} } };
   const files = temporaryFiles(api);
   const save = (id, suffix) => files.save(id, async () => {
