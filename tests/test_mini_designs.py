@@ -1,0 +1,156 @@
+import hashlib
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from design_orders.test_archive import setup
+from design_orders.archive import Rejected
+from design_orders.sharing import preview
+from design_orders.studio_archive import StudioArchive
+from src.channels import http_api as api
+from src.services.business import auth
+
+BASE = "/api/mini/designs"
+RESOLVE = "/api/mini/design-share/resolve"
+ADMIN = {"Authorization": "Bearer official", "X-SJ-Client": "miniapp"}
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    sessions = {auth.token_hash(role): dict(id=i, role=role, is_active=1, approval_status="approved")
+                for i, role in enumerate(("admin", "staff", "customer", "guest"), 1)}
+    sessions[auth.token_hash("official")] = dict(sessions[auth.token_hash("admin")], id=5)
+    db = SimpleNamespace(query=lambda sql, args: [sessions[args[0]]] if args[0] in sessions else [])
+    service = auth.AuthService(db=db)
+    monkeypatch.setattr(auth, "_TOKEN_CACHE", {})
+    monkeypatch.setattr(service, "ensure_session_table", lambda: None)
+    monkeypatch.setattr(api, "get_auth_service", lambda: service)
+    monkeypatch.setenv("SJAGENT_STUDIO_ARCHIVE", str(tmp_path))
+    legacy, draft, png = setup(tmp_path)
+    catalog = legacy.catalog()
+    catalog["files"].update(profile=legacy.put(b"{}", "application/json"),
+                            environment=legacy.put(b"lighting", "application/octet-stream"))
+    (tmp_path/"catalog.json").write_text(json.dumps(catalog), encoding="utf8")
+    batch = legacy.start("a", draft)
+    legacy.upload("a", batch["batchId"], "frontArt", png)
+    old = legacy.publish("a", "privateDesigner", batch)
+    store = StudioArchive(tmp_path)
+    image = store.stage("a", png, "image/png")["uploadId"]
+    source = store.stage("a", b"private.vectorcraft", "application/octet-stream")["uploadId"]
+    data = dict(requestId="1", productCode="P", title="First", templateId="box", designRevision="rev",
+                note="privateNote", sku={"secret": "privateSku"}, process={"secret": "privateProcess"},
+                faces={"front": image}, render3d=image, source=source)
+    customer = dict(customerId=10, name="privateCustomer")
+    first = store.publish_studio("a", "privateDesigner", data, customer)
+    latest = store.publish_studio("a", "privateDesigner", dict(data, requestId="2", title="Second",
+        orderId=first["orderId"], baseVersionId=first["versionId"]), customer)
+    return SimpleNamespace(client=api.app.test_client(), sessions=sessions, store=store, png=png,
+                           old=old, first=first, latest=latest, path=BASE+"/"+first["orderId"])
+
+
+def test_live_auth_and_filters(env):
+    c = env.client
+    for path in [BASE, env.path, env.path+"/shares"]:
+        assert c.get(path).status_code == 401
+        assert c.get(path, headers={"X-SJ-Client": "miniapp"}).status_code == 401
+        for role in ("staff", "customer", "guest"):
+            assert c.get(path, headers={"Authorization": "Bearer "+role}).status_code == 403
+    assert c.post(env.path+"/shares", json={}).status_code == 401
+    assert c.post(env.path+"/shares/xx/revoke", headers={"X-SJ-Token":"staff"}).status_code == 403
+    result = c.get(BASE+"?customer_id=10&status=published", headers=ADMIN).json["data"]
+    assert result["total"] == 1 and result["items"][0]["customerId"] == 10
+    assert c.get(BASE+"?customer=客户甲", headers=ADMIN).json["data"]["total"] == 1
+    assert c.get(BASE+"?status=disabled", headers=ADMIN).json["data"]["total"] == 0
+    assert c.get(BASE+"?status=bad", headers=ADMIN).status_code == 400
+    d = c.get(env.path+"?version_id="+env.first["versionId"], headers=ADMIN).json["data"]
+    assert [v["versionNo"] for v in d["history"]] == [2, 1]
+    assert d["manifest"]["note"] == "privateNote" and "source" not in d["manifest"]
+    url = d["manifest"]["resources"]["face_front"]["url"]
+    assert c.get(url).status_code == 401
+    assert c.get(url, headers=ADMIN).data == env.png
+    assert c.get(url, headers={"X-SJ-Token":"admin"}).status_code == 403
+    env.sessions[auth.token_hash("official")]["role"] = "staff"
+    assert c.get(env.path, headers=ADMIN).status_code == 403
+    del env.sessions[auth.token_hash("official")]
+    assert c.get(env.path, headers=ADMIN).status_code == 401
+
+
+def test_link_isolation_and_revocation(env):
+    c, path = env.client, env.path+"/shares"
+    assert c.post(path, headers=ADMIN, json={"versionId":env.old["versionId"]}).status_code == 404
+    for ttl in (True, 0, 2592001):
+        assert c.post(path, headers=ADMIN, json={"ttlSeconds":ttl}).status_code == 400
+    result = c.post(path, headers=ADMIN, json={"versionId":env.first["versionId"]})
+    assert "no-store" in result.headers["Cache-Control"]
+    link = result.json["data"]
+    token, sid = link["token"], link["shareId"]
+    with env.store.connection() as db:
+        row = db.execute("SELECT * FROM design_share").fetchone()
+        assert row["token_digest"] == hashlib.sha256(token.encode()).digest()
+        assert token not in str(dict(row))
+    listing = c.get(path, headers=ADMIN).json["data"]["items"]
+    assert listing[0]["status"] == "active" and "token" not in str(listing)
+    body = dict(token=token, versionId=env.old["versionId"])
+    response = c.post(RESOLVE, json=body, headers={"X-SJ-Client":"miniapp"})
+    m = response.json["data"]["manifest"]
+    assert set(m) == set("schema title versionId versionNo publishedAt templateId designRevision render3d faces resources".split())
+    assert m["title"] == "First" and "private" not in str(m) and token not in str(m)
+    assert set(m["resources"]) == {"render3d", "face_front"}
+    url = m["resources"]["face_front"]["url"]
+    assert c.get(url).data == env.png
+    for before, after in [("face_front","source"), ("face_front","render3d"), (sid,"other"),
+                          (m["versionId"],env.old["versionId"])]:
+        assert c.get(url.replace(before, after)).status_code == 403
+    assert c.get("/api/studio/designs/file/"+m["versionId"]+"/source",
+                 headers={"X-Studio-Device": "a"*32}).status_code == 401
+    assert c.post(BASE+"/"+env.old["orderId"]+"/shares/"+sid+"/revoke", headers=ADMIN).status_code == 404
+    revoke = path+"/"+sid+"/revoke"
+    assert c.post(revoke, headers=ADMIN).json == c.post(revoke, headers=ADMIN).json
+    assert c.get(path, headers=ADMIN).json["data"]["items"][0]["status"] == "revoked"
+    for r in [c.post(RESOLVE, json=body), c.get(url)]:
+        assert r.status_code == 410 and r.json["error"] == "SHARE_REVOKED"
+
+
+def test_inactive_links(env):
+    c = env.client
+    for value in [None, "wrong", "x"*43]:
+        assert c.post(RESOLVE, json=dict(token=value)).json["error"] == "SHARE_NOT_FOUND"
+    path = env.path+"/shares"
+    link = c.post(path, headers=ADMIN, json={}).json["data"]
+    assert link["versionId"] == env.latest["versionId"]
+    body = {"token":link["token"]}
+    url = c.post(RESOLVE, json=body).json["data"]["manifest"]["resources"]["render3d"]["url"]
+    with env.store.connection(True) as db:
+        db.execute("UPDATE design_order SET status='disabled'")
+    assert c.post(path, headers=ADMIN, json={}).status_code == 409
+    assert c.get(url).json["error"] == "SHARE_DISABLED"
+    with env.store.connection(True) as db:
+        db.execute("UPDATE design_share SET created_at=1,expires_at=2")
+    assert c.post(RESOLVE, json=body).json["error"] == c.get(url).json["error"] == "SHARE_EXPIRED"
+
+
+def test_legacy_scene(env):
+    c = env.client
+    path = BASE+"/"+env.old["orderId"]
+    assert c.get(path, headers=ADMIN).json["data"]["manifest"]["schemaVersion"] == 1
+    link = c.post(path+"/shares", headers=ADMIN, json={}).json["data"]
+    m = c.post(RESOLVE, json={"token":link["token"]}).json["data"]["manifest"]
+    assert "private" not in str(m) and "export" not in m and "internalName" not in m
+    for key, expected in [("model", b"glb"), ("profile", b"{}"), ("environment", b"lighting"),
+                          ("frontFlat", env.png), ("backMask", env.png)]:
+        assert c.get(m["resources"][key]["url"]).data == expected
+
+
+def test_projection_rejects_source_aliases_and_drops_unlisted_fields(env):
+    m = env.store.snapshot(env.first["versionId"])["manifest"]
+    m["resources"]["source"] = m["source"]
+    m["resources"]["render3d"]["note"] = "privateNote"
+    safe = preview(m)
+    assert "privateNote" not in str(safe) and "source" not in safe["resources"]
+    m["resources"]["render3d"] = dict(m["source"], mime="image/png")
+    with pytest.raises(Rejected):
+        preview(m)
+    m["faces"]["front"] = "source"
+    with pytest.raises(Rejected):
+        preview(m)

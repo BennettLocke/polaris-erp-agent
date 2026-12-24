@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS design_batch (
   receipt TEXT,
   UNIQUE(actor,request_id)
 );
--- Phase 3: links resolve via order.current_version, not issued_version.
+-- Public links pin issued_version. Publishing another draft never changes a link.
 CREATE TABLE IF NOT EXISTS design_share (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES design_order(id),

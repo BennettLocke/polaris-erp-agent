@@ -347,7 +347,7 @@ class Archive:
 
     def listing(self, body):
         page,size = body.get("page",1),body.get("pageSize",20)
-        require(all(type(n) is int for n in (page,size)) and 1<=page<=100000 and 1<=size<=80)
+        require(all(type(n) is int for n in (page,size)) and 1<=page<=100000 and 1<=size<=100)
         require(body.get("status") in (None,"","all","published","disabled"))
         keyword = str(body.get("keyword","")).strip()[:100]
         filters,params = [],[]
@@ -358,10 +358,14 @@ class Archive:
             cols = ["number","customer","designer","title","internal_name","product_code","box_label","color_label"]
             filters.append("("+ " OR ".join("instr(lower("+k+"),lower(?))" for k in cols)+")")
             params.extend([keyword]*len(cols))
-        for k in ("designer","product_code"):
+        if body.get("customerId") is not None:
+            require(type(body["customerId"]) is int and 0 < body["customerId"] < 2**63)
+            filters.append("o.customer_id=?")
+            params.append(body["customerId"])
+        for k in ("designer","product_code","customer"):
             if body.get(k):
                 filters.append(k+"=?")
-                params.append(text(body[k]))
+                params.append(text(body[k], 255 if k == "customer" else 80))
         search = self.summary + (" WHERE "+" AND ".join(filters) if filters else "")
         with self.connection() as c:
             c.execute("BEGIN")

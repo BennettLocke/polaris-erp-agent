@@ -1,0 +1,170 @@
+"""Version-pinned link grants for the private archive."""
+import hashlib
+import json
+import re
+import secrets
+import time
+
+from .archive import opaque, require, resource
+
+
+def digest(token):
+    return hashlib.sha256(token.encode("ascii")).digest()
+
+
+def create(store, actor, oid, body):
+    ttl = body.get("ttlSeconds", 7 * 86400)
+    require(type(ttl) is int and 1 <= ttl <= 30 * 86400, "分享时长须为 1 至 2592000 秒")
+    token, sid = secrets.token_urlsafe(32), opaque()
+    with store.connection(True) as c:
+        order = store.order(c, oid)
+        require(order["status"] == "published", "设计单已停用", "ORDER_DISABLED", 409)
+        vid = store.version(c, oid, body.get("versionId", order["current_version"]))["id"]
+        now = int(time.time())
+        c.execute("""INSERT INTO design_share(id,order_id,issued_version,token_digest,scope,
+                     created_by,request_id,created_at,expires_at) VALUES(?,?,?,?,'link',?,?,?,?)""",
+                  (sid, oid, vid, digest(token), actor, opaque(), now, now+ttl))
+        event(c, sid, vid, "create", now)
+    return dict(shareId=sid, versionId=vid, token=token, createdAt=now, expiresAt=now+ttl, status="active")
+
+
+def event(c, sid, vid, action, now):
+    c.execute("INSERT INTO design_share_event(share_id,version_id,action,occurred_at) VALUES(?,?,?,?)",
+              (sid, vid, action, now))
+
+
+def listing(store, oid, page, size):
+    with store.connection() as c:
+        c.execute("BEGIN")
+        order = store.order(c, oid)
+        query = " FROM design_share WHERE order_id=? AND scope='link'"
+        total = c.execute("SELECT count(*)"+query, (oid,)).fetchone()[0]
+        rows = c.execute("""SELECT id AS shareId,issued_version AS versionId,created_at AS createdAt,
+                            expires_at AS expiresAt,revoked_at AS revokedAt"""+query+
+                         " ORDER BY created_at DESC,id LIMIT ? OFFSET ?", (oid, size, (page-1)*size))
+        now = time.time()
+        items = []
+        for row in rows:
+            status = ("revoked" if row["revokedAt"] is not None else
+                      "expired" if row["expiresAt"] <= now else
+                      "disabled" if order["status"] != "published" else "active")
+            items.append(dict(row, status=status))
+    return dict(items=items, total=total, page=page, pageSize=size)
+
+
+def revoke(store, actor, oid, sid):
+    with store.connection(True) as c:
+        row = c.execute("""SELECT issued_version,revoked_at FROM design_share
+                           WHERE id=? AND order_id=? AND scope='link'""", (sid, oid)).fetchone()
+        require(row, "分享不存在", "SHARE_NOT_FOUND", 404)
+        when = row["revoked_at"]
+        if when is None:
+            when = int(time.time())
+            c.execute("UPDATE design_share SET revoked_at=?,revoked_by=? WHERE id=?", (when, actor, sid))
+            event(c, sid, row["issued_version"], "revoke", when)
+    return dict(shareId=sid, status="revoked", revokedAt=when)
+
+
+def resolve(store, *, token=None, sid=None):
+    if sid is None:
+        require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", token),
+                "分享不存在，请检查链接", "SHARE_NOT_FOUND", 404)
+        clause, value = "s.token_digest=?", digest(token)
+    else:
+        # Only after verifying a signed resource URL.
+        clause, value = "s.id=?", sid
+    with store.connection() as c:
+        row = c.execute("""SELECT s.id,s.revoked_at,s.expires_at,o.status,v.manifest
+                           FROM design_share s JOIN design_order o ON o.id=s.order_id
+                           JOIN design_version v ON v.order_id=o.id AND v.id=s.issued_version
+                           WHERE s.scope='link' AND """+clause, (value,)).fetchone()
+    require(row, "分享不存在，请检查链接", "SHARE_NOT_FOUND", 404)
+    require(row["revoked_at"] is None, "分享已撤销，请联系分享人", "SHARE_REVOKED", 410)
+    require(row["expires_at"] > time.time(), "分享已过期，请联系分享人", "SHARE_EXPIRED", 410)
+    require(row["status"] == "published", "设计稿已停用，请联系分享人", "SHARE_DISABLED", 410)
+    return row["id"], row["expires_at"], preview(json.loads(row["manifest"]))
+
+
+def pick(data, fields):
+    return {k: data[k] for k in fields.split() if k in data}
+
+
+def placement(data):
+    return dict(sheets=[pick(s, "id size") for s in data.get("sheets", [])],
+                placements=[pick(p, "face sheet matrix") for p in data.get("placements", [])])
+
+
+def bag_preview(bag, allowed):
+    carry = pick(bag, "version enabled printed mode body board size outline units generator margins faceToBoard")
+    if not bag["enabled"]:
+        return carry
+    carry.update(placement(bag))
+    carry["boards"] = boards(bag["boards"], allowed)
+    for key, fields in (("dimensions", "width height depth"), ("extra", "width height depth"),
+                        ("closedBox", "length width height"), ("strap", "type width length color metal"),
+                        ("finish", "mode roughness metalness"), ("handle", "bandWidth length diameter")):
+        if key in bag:
+            carry[key] = pick(bag[key], fields)
+    if "avoid" in bag:
+        carry["avoid"] = dict(bottomCreaseY=bag["avoid"]["bottomCreaseY"],
+                              hardware=[pick(h, "x y radius") for h in bag["avoid"]["hardware"]])
+    # Legacy bag source describes UV coordinates, never a file descriptor.
+    source = carry["source"] = pick(bag["source"], "node mesh primitive material hex")
+    source["basis"] = {k: pick(v, "center right up") for k, v in bag["source"].get("basis", {}).items()
+                       if re.fullmatch(r"uv[0-9]*", k)}
+    return carry
+
+
+def preview(m):
+    """Project both metadata and allowed downloads from the same immutable snapshot."""
+    out = pick(m, "title versionId versionNo publishedAt")
+    allowed = {}
+    if m.get("schema") == "studio-v1":
+        out.update(pick(m, "schema templateId designRevision render3d faces"))
+        resource(m["render3d"] == "render3d" and all(
+            re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", k) and v == "face_"+k
+            for k, v in m["faces"].items()))
+        allowed = dict.fromkeys(["render3d", *m["faces"].values()], "image/png")
+    else:
+        resource(m.get("schemaVersion") == 1)
+        out.update(pick(m, "schemaVersion boxLabel cover mode faceToBoard"))
+        out["color"] = pick(m["color"], "label skuKey hex indices overrides")
+        out["model"] = pick(m["model"], "assetId templateRevision glb closedAt durationSec defaultPose autoOpen autoRotate")
+        out["finish"] = pick(m["finish"], "uvHeightMm uvGlossPct manualGrainPct autoOpacityPct "
+                                          "grainContrast manualStrengthBaked multiplyOpacityBaked")
+        render = out["render"] = pick(m["render"], "engine renderRevision profile environment")
+        render["environmentMeta"] = pick(m["render"]["environmentMeta"],
+            "version three environment sigma size width height rawBytes compressedBytes sha256")
+        layout = out["layout"] = pick(m["layout"], "version")
+        layout.update(placement(m["layout"]))
+        layout["surfaces"] = []
+        for face in m["layout"].get("surfaces", []):
+            surface = pick(face, "id board outline holes")
+            surface["binding"] = pick(face["binding"], "node mesh primitive nodeName space units center right up normal")
+            layout["surfaces"].append(surface)
+        allowed = {"model": "model/gltf-binary", "profile": "application/json",
+                   "environment": "application/octet-stream"}
+        out["boards"] = boards(m["boards"], allowed)
+        if "carryBag" in m:
+            out["carryBag"] = bag_preview(m["carryBag"], allowed)
+    resources = out["resources"] = {}
+    for rid, mime in allowed.items():
+        spec = m["resources"].get(rid)
+        if spec is None and rid in ("profile", "environment"):
+            continue
+        resource(spec and spec["mime"] == mime and re.fullmatch("[0-9a-f]{64}", spec["sha256"])
+                 and spec["sha256"] != m.get("source", {}).get("sha256"))
+        resources[rid] = pick(spec, "mime sha256 bytes width height")
+    return out
+
+
+def boards(mapping, allowed):
+    result = {}
+    for name, board in mapping.items():
+        result[name] = pick(board, "sizeMm blank art flat mask multiply")
+        for slot in ("art", "flat", "mask", "multiply"):
+            rid = board.get(slot)
+            if rid:
+                resource(rid == name+slot.capitalize())
+                allowed[rid] = "image/png"
+    return result

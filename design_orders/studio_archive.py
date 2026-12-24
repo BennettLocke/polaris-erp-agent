@@ -7,6 +7,14 @@ from .archive import Archive, conflict, encode, opaque, png, require, resource, 
 
 
 class StudioArchive(Archive):
+    @staticmethod
+    def info(row):
+        data = Archive.info(row)
+        # Test-site placeholders do not describe production link grants.
+        for key in ("shareStatus", "actions", "thumbnail"):
+            data.pop(key)
+        return dict(data, customerId=row["customer_id"])
+
     def stage(self, actor, data, mime):
         spec = dict(bytes=len(data), sha256=sha(data), mime=mime)
         if mime == "image/png":
