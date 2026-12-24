@@ -7,7 +7,7 @@ import math
 import re
 
 from src.engine.product_model_config import render_config
-from . import model_render
+from . import model_render, studio_design
 
 PREFIX = "proof_model_v1_"
 SELECT = """SELECT a.id,a.sha256,a.byte_size,a.url,a.materials_json,
@@ -28,11 +28,18 @@ def decode(raw, fallback):
         return fallback
 
 
-def state(row):
+def _bound_settings(row):
     saved = decode(row.get("setting_value"), {})
     if (saved and saved.get("sha256") == row["sha256"] and saved.get("spuId") == row["spu_id"]
             and saved.get("assetId") == row["id"]):
         return saved
+    return {"revision": saved.get("revision", 0)}
+
+
+def state(row):
+    saved = _bound_settings(row)
+    if "assetId" in saved:
+        return {k: v for k, v in saved.items() if k != "_studio"}
     return dict(enabled=False, revision=saved.get("revision", 0), assetId=row["id"],
                 sha256=row["sha256"], spuId=row["spu_id"], margins=[0]*4, boards=[], mode="shared")
 
@@ -64,8 +71,9 @@ def validate_layout(layout, boards, mode):
 
     mapped = mode == "mapped"
     check(isinstance(layout, dict) and layout.get("version") == (3 if mapped else 2))
+    check(layout.get("boardBasis", "full") in ("full", "trimmed"))
     if mapped:
-        check(set(layout) == {"version", "surfaces", "sheets", "placements"})
+        check(set(layout) - {"boardBasis"} == {"version", "surfaces", "sheets", "placements"})
         refs = layout["placements"]
         check(isinstance(refs, list) and len(refs) == len(boards))
         labels, targets, owners = set(), set(), {}
@@ -132,7 +140,10 @@ def validate_layout(layout, boards, mode):
             check((mapped or cut == owner["cut"]) and holes == owner["holes"]
                   and outer.hausdorff_distance(Polygon(owner["outline"])) <= .01)
     check(layout.get("sheets") == sheets and layout.get("placements") == placements)
-    return dict(version=layout["version"], surfaces=surfaces, sheets=sheets, placements=placements)
+    result = dict(version=layout["version"], surfaces=surfaces, sheets=sheets, placements=placements)
+    if "boardBasis" in layout:
+        result["boardBasis"] = layout["boardBasis"]
+    return result
 
 
 def validate_bag(bag):
@@ -245,7 +256,9 @@ def settings(db, asset_id, body=None, actor=None, *, cursor=None, spu_id=None):
             return current
         new["revision"] += 1
         now = datetime.now()
-        encoded = json.dumps(new, separators=(",", ":"))
+        previous = _bound_settings(row).get("_studio", {})
+        meta = studio_design.metadata(current, new, previous, now)
+        encoded = json.dumps(dict(new, _studio=meta), separators=(",", ":"))
         cur.execute("""INSERT INTO system_setting
             (setting_key,setting_value,note,updated_by_user_id,created_at,updated_at)
             VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE
@@ -316,7 +329,12 @@ def catalog(db, *, workspace=False):
     # The staff editor works from current product bindings, including models
     # awaiting calibration. The published proof library remains opt-in.
     join = " LEFT JOIN" if workspace else " JOIN"
-    rows = db.query(SELECT + ",ss.setting_value" + SOURCE + join +
+    fields = "" if not workspace else """,
+        ss.updated_at AS proof_updated, a.created_at AS asset_created,
+        sp.product_type,sp.length_mm,sp.width_mm,sp.height_mm,sp.updated_at AS product_updated,
+        (SELECT JSON_ARRAYAGG(old.id) FROM product_model_asset old
+         WHERE old.origin_spu_id=b.spu_id AND old.id<>a.id) AS previous_ids"""
+    rows = db.query(SELECT + ",ss.setting_value" + fields + SOURCE + join +
                     " system_setting ss ON ss.setting_key=CONCAT(%s,a.id)" +
                     ACTIVE + "AND sp.status='active' ORDER BY sp.title,a.id", (PREFIX,))
     templates = ((row, state(row)) for row in rows)
@@ -337,5 +355,8 @@ def catalog(db, *, workspace=False):
                           codes=[s["sku_no"] for s in skus], skus=skus,
                           materials=decode(row["materials_json"], []),
                           config=render_config(decode(row["model_config"], {}) or {})))
+        if workspace:
+            meta = _bound_settings(row).get("_studio", {})
+            studio_design.enrich(items[-1], row, meta, decode(row.get("previous_ids"), []))
     render = model_render.read(db)
     return dict(items=items, profile=render["current"], renderRevision=render["revision"])
