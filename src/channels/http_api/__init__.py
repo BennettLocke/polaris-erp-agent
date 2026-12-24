@@ -593,6 +593,7 @@ def _admin_auth_guard():
         or path == "/api/miniapp/config"
         or path.startswith("/api/mini/")
         or path.startswith("/api/print-agent/")
+        or path == "/api/workflow/orders/uv-reminder-summary"
     ):
         return None
     if path.startswith("/api/"):
@@ -918,6 +919,36 @@ def _print_agent_authorized() -> bool:
 
 def _print_agent_required_response():
     return jsonify({"code": 401, "msg": "print agent token required"}), 401
+
+
+def _agent_read_token_from_request() -> str:
+    header_token = str(request.headers.get("X-SJ-Agent-Token") or "").strip()
+    if header_token:
+        return header_token
+    auth_header = str(request.headers.get("Authorization") or "").strip()
+    if auth_header[:7].lower() == "bearer ":
+        return auth_header[7:].strip()
+    return ""
+
+
+def _agent_read_authorized() -> bool:
+    expected = str(os.environ.get("SJAGENT_AGENT_READ_TOKEN") or "").strip()
+    provided = _agent_read_token_from_request()
+    return bool(expected and provided and hmac.compare_digest(expected, provided))
+
+
+def _agent_read_unauthorized_response():
+    return jsonify({"ok": False, "error": "unauthorized"}), 401
+
+
+def _shanghai_today_str() -> str:
+    from datetime import datetime, timedelta, timezone
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Asia/Shanghai")
+    except Exception:
+        tz = timezone(timedelta(hours=8))
+    return datetime.now(tz).strftime("%Y-%m-%d")
 
 
 def _print_job_row(task_id: int) -> dict | None:
@@ -4123,6 +4154,51 @@ def inventory_stocktaking_api():
     except Exception as e:
         logger.error(f"库存盘点失败: {e}")
         return jsonify({"code": 500, "msg": str(e)}), 500
+
+
+@app.route("/api/workflow/orders/uv-reminder-summary", methods=["GET"])
+def workflow_orders_uv_reminder_summary():
+    """Read-only UV production reminder summary for desktop agent polling."""
+    if not _agent_read_authorized():
+        return _agent_read_unauthorized_response()
+
+    raw_date = str(request.args.get("date") or "").strip()
+    if raw_date:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date):
+            return jsonify({"ok": False, "error": "invalid_date"}), 400
+        try:
+            from datetime import datetime as _dt
+            _dt.strptime(raw_date, "%Y-%m-%d")
+        except ValueError:
+            return jsonify({"ok": False, "error": "invalid_date"}), 400
+        date_str = raw_date
+    else:
+        date_str = _shanghai_today_str()
+
+    scope = str(request.args.get("scope") or "all").strip() or "all"
+    if scope not in {"all", "exclude_screen_print", "uv_only"}:
+        return jsonify({"ok": False, "error": "invalid_scope"}), 400
+
+    raw_limit = str(request.args.get("limit") or "").strip()
+    if not raw_limit:
+        limit = 20
+    else:
+        try:
+            limit = int(raw_limit)
+        except ValueError:
+            return jsonify({"ok": False, "error": "invalid_limit"}), 400
+        limit = max(1, min(limit, 50))
+
+    try:
+        summary = get_workflow_service().uv_reminder_summary(
+            date_str=date_str,
+            scope=scope,
+            limit=limit,
+        )
+        return jsonify(summary)
+    except Exception as e:
+        logger.error(f"UV 制作工单提醒汇总查询失败: {e}")
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 @app.route("/api/workflow/orders", methods=["GET", "POST"])

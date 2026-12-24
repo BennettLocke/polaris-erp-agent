@@ -159,6 +159,24 @@ def _date_text(value: Any) -> str:
     return text[:10] if len(text) >= 10 else text
 
 
+def _datetime_text(value: Any) -> str:
+    if value in (None, ""):
+        return ""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+    text = str(value).strip().replace("T", " ")
+    return text[:19] if len(text) >= 19 else text
+
+
+def _int_qty(value: Any) -> int:
+    if value in (None, ""):
+        return 0
+    try:
+        return int(Decimal(str(value)))
+    except (DecimalException, ValueError, TypeError):
+        return 0
+
+
 def _first_image(value: Any) -> str:
     if not value:
         return ""
@@ -7617,6 +7635,113 @@ class NativeDBClient:
                 "created_by_name": row.get("created_by_name") or row.get("created_by_username") or "",
             })
         return cards, int(total_rows[0].get("total") or 0) if total_rows else 0
+
+    def uv_reminder_summary(
+        self,
+        *,
+        date_str: str,
+        scope: str = "all",
+        limit: int = 20,
+    ) -> dict:
+        target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+        safe_limit = max(1, min(int(limit or 20), 50))
+        today_start = f"{target_date.strftime('%Y-%m-%d')} 00:00:00"
+        tomorrow_start = f"{(target_date + timedelta(days=1)).strftime('%Y-%m-%d')} 00:00:00"
+        yesterday_start = f"{(target_date - timedelta(days=1)).strftime('%Y-%m-%d')} 00:00:00"
+
+        base_where = ["wo.deleted_at IS NULL"]
+        base_params: list[Any] = []
+        if scope == "exclude_screen_print":
+            base_where.append("COALESCE(wo.is_screen_print, 0) <> 1")
+        elif scope == "uv_only":
+            base_where.append(
+                "(LOWER(COALESCE(wo.remark, '')) LIKE %s "
+                "OR LOWER(COALESCE(wo.color_snapshot, '')) LIKE %s "
+                "OR LOWER(COALESCE(wo.goods_name_snapshot, '')) LIKE %s)"
+            )
+            base_params.extend(["%uv%", "%uv%", "%uv%"])
+
+        base_where_sql = " AND ".join(base_where)
+        made_expr = "(COALESCE(wo.is_made, 0) = 1 OR COALESCE(wo.status, '') = 'completed')"
+        unmade_expr = "(COALESCE(wo.is_made, 0) <> 1 AND COALESCE(wo.status, '') <> 'completed')"
+
+        count_rows = self.query(
+            f"""
+            SELECT
+                COALESCE(SUM(CASE WHEN wo.created_at >= %s AND wo.created_at < %s THEN 1 ELSE 0 END), 0) AS today_total,
+                COALESCE(SUM(CASE WHEN wo.created_at >= %s AND wo.created_at < %s AND {made_expr} THEN 1 ELSE 0 END), 0) AS today_made,
+                COALESCE(SUM(CASE WHEN wo.created_at >= %s AND wo.created_at < %s AND {unmade_expr} THEN 1 ELSE 0 END), 0) AS today_unmade,
+                COALESCE(SUM(CASE WHEN wo.created_at >= %s AND wo.created_at < %s AND {unmade_expr} THEN 1 ELSE 0 END), 0) AS yesterday_unmade,
+                COALESCE(SUM(CASE WHEN wo.created_at < %s AND {unmade_expr} THEN 1 ELSE 0 END), 0) AS older_unmade
+            FROM workflow_order wo
+            WHERE {base_where_sql}
+            """,
+            [
+                today_start, tomorrow_start,
+                today_start, tomorrow_start,
+                today_start, tomorrow_start,
+                yesterday_start, today_start,
+                yesterday_start,
+                *base_params,
+            ],
+        )
+        count_row = count_rows[0] if count_rows else {}
+
+        item_sql = f"""
+            SELECT
+                wo.id,
+                wo.workflow_no,
+                wo.customer_name_snapshot,
+                wo.goods_name_snapshot,
+                wo.color_snapshot,
+                wo.quantity,
+                wo.is_screen_print,
+                wo.remark,
+                wo.created_at,
+                wu.display_name AS created_by_name,
+                wu.username AS created_by_username
+            FROM workflow_order wo
+            LEFT JOIN auth_user wu ON wu.id = wo.created_by_user_id
+            WHERE {base_where_sql}
+              AND {unmade_expr}
+              AND wo.created_at >= %s
+              AND wo.created_at < %s
+            ORDER BY wo.created_at ASC, wo.id ASC
+            LIMIT %s
+        """
+
+        today_rows = self.query(item_sql, [*base_params, today_start, tomorrow_start, safe_limit])
+        yesterday_rows = self.query(item_sql, [*base_params, yesterday_start, today_start, safe_limit])
+
+        def _serialize_item(row: dict) -> dict:
+            return {
+                "id": int(row.get("id") or 0),
+                "workflow_no": str(row.get("workflow_no") or ""),
+                "customer_name": str(row.get("customer_name_snapshot") or ""),
+                "goods_name": str(row.get("goods_name_snapshot") or ""),
+                "color": str(row.get("color_snapshot") or ""),
+                "quantity": _int_qty(row.get("quantity")),
+                "is_screen_print": 1 if int(row.get("is_screen_print") or 0) else 0,
+                "remark": str(row.get("remark") or ""),
+                "created_by_name": str(row.get("created_by_name") or row.get("created_by_username") or ""),
+                "created_at": _datetime_text(row.get("created_at")),
+            }
+
+        return {
+            "ok": True,
+            "date": target_date.strftime("%Y-%m-%d"),
+            "generated_at": int(time.time()),
+            "scope": scope,
+            "counts": {
+                "today_total": int(count_row.get("today_total") or 0),
+                "today_made": int(count_row.get("today_made") or 0),
+                "today_unmade": int(count_row.get("today_unmade") or 0),
+                "yesterday_unmade": int(count_row.get("yesterday_unmade") or 0),
+                "older_unmade": int(count_row.get("older_unmade") or 0),
+            },
+            "today_unmade_items": [_serialize_item(row) for row in today_rows],
+            "yesterday_unmade_items": [_serialize_item(row) for row in yesterday_rows],
+        }
 
     def correct_workflow_order_product(self, order_id: int, *, goods_name: str, color: str) -> dict:
         goods_name = str(goods_name or "").strip()
