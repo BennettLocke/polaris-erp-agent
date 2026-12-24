@@ -86,7 +86,7 @@
 
 <script>
 import { workflowOrderNo } from '../utils/order.js';
-import { canManageDesignDemo } from '../api/design-demo.js';
+import { canManageDesigns } from '../api/design-admin.js';
 import { staffBuild } from '../api/design-staff.js';
 
 function cleanText(value) {
@@ -234,8 +234,13 @@ export default {
     },
     normalizedMenuItems() {
       const source = (this.menuItems && this.menuItems.length ? this.menuItems : defaultMenuItems()).slice();
-      if (canManageDesignDemo(this.isLoggedIn, this.resolvedRole)) {
-        source.splice(1, 0, { label: '设计单管理', description: staffBuild() ? '员工测试站' : '演示', action: 'design', icon: 'design' });
+      if (canManageDesigns(this.isLoggedIn, { ...this.normalizedUser, role: this.normalizedUser.role || this.resolvedRole })) {
+        source.splice(1, 0, {
+          label: '设计单管理',
+          description: staffBuild() ? '员工测试站' : '已发布设计稿与客户分享',
+          action: 'design',
+          icon: 'design',
+        });
       }
       return source.map((item, index) => ({
         label: item.label || item.title || '',

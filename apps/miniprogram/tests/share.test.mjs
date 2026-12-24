@@ -38,7 +38,10 @@ describe('miniapp sharing', () => {
         if (pagePath === 'pages/design/index') {
           assert.match(page, /open-type="share"/);
           assert.match(page, /onShareAppMessage\(event\)/);
-          assert.match(page, /path: previewPath\(item.shareToken\)/);
+          assert.match(page, /shareCard\(/);
+          const shareHelper = read('src/api/design-share.js');
+          assert.match(shareHelper, /path:\s*previewPath\(token\)/);
+          assert.match(shareHelper, /path:\s*previewPath\('invalid'\)/);
         } else assert.doesNotMatch(page, /onShareAppMessage|open-type="share"/);
         continue;
       }

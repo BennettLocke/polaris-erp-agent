@@ -1,5 +1,6 @@
-import { sha256 } from '@noble/hashes/sha2';
-import { bytesToHex } from '@noble/hashes/utils';
+import { validId, verifyBytes } from './design-api.js';
+
+export { validId, verifyBytes };
 
 const base = typeof __DESIGN_TEST_BASE__ === 'string' ? __DESIGN_TEST_BASE__ : '';
 export function staffBuild() {
@@ -20,7 +21,6 @@ export function failure(code = 'ASSET_INCOMPLETE') {
 }
 const statuses = { 401:'LOGIN_REQUIRED', 403:'FORBIDDEN', 404:'VERSION_UNAVAILABLE', 410:'RESOURCE_EXPIRED',
   400:'INVALID_INPUT', 409:'VERSION_CONFLICT', 422:'ASSET_INCOMPLETE' };
-export function validId(value) { return typeof value === 'string' && /^[\w-]{1,100}$/.test(value); }
 
 // The test site returns UTC with microseconds. Normalize for older JSCore.
 export function staffPublishedTime(value) {
@@ -42,11 +42,6 @@ function expires(time) {
   const ms = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(time);
   if (!Number.isFinite(ms)) throw failure();
   return ms <= Date.now() + 5000;
-}
-
-export function verifyBytes(data, resource) {
-  if (!data || data.byteLength !== resource.bytes || bytesToHex(sha256(new Uint8Array(data))) !== resource.sha256)
-    throw failure('INTEGRITY');
 }
 
 let current = null;

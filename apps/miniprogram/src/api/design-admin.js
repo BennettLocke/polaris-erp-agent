@@ -1,0 +1,100 @@
+import { getAuthToken } from './request.js';
+import { call, designError, signedDownloader, validId } from './design-api.js';
+
+// Formal administrator access: main-site miniapp session + server-side admin check (docs/mini-design-share.md).
+const ADMIN_FILE = /^\/api\/mini\/designs\/file\/[\w-]{1,100}\/[\w-]{1,100}\?[\w=&-]{1,400}$/;
+export const SHARE_TTL_DAYS = [1, 7, 30];
+export const SHARE_STATUS = { active: '分享中', revoked: '已撤销', expired: '已过期', disabled: '已停用' };
+export const DESIGN_STATUS_TABS = [{ id: 'all', name: '全部' }, { id: 'published', name: '已发布' }, { id: 'disabled', name: '已停用' }];
+
+const truthy = value => value === true || value === 1 || value === '1' || value === 'true';
+
+/** Show the entry to administrators of any build. The backend re-checks every request. */
+export function canManageDesigns(token, user) {
+  if (!token || !user || typeof user !== 'object') return false;
+  if (truthy(user.is_admin) || truthy(user.isAdmin)) return true;
+  return [user.role, user.role_key, user.roleCode, user.role_code]
+    .some(role => String(role || '').trim().toLowerCase() === 'admin');
+}
+
+/** A numeric value filters by customer ID; any other text is an exact snapshot name (legacy orders). */
+export function customerFilter(text) {
+  const value = String(text || '').trim();
+  if (!value) return {};
+  return /^[1-9]\d{0,17}$/.test(value) ? { customer_id: value } : { customer: value.slice(0, 255) };
+}
+
+export function listQuery({ keyword = '', status = 'all', customer = '', page = 1, pageSize = 20 } = {}) {
+  return { ...customerFilter(customer), ...(status && status !== 'all' ? { status } : {}),
+    ...(keyword.trim() ? { keyword: keyword.trim().slice(0, 100) } : {}), page, page_size: pageSize };
+}
+
+export function formatTime(value) {
+  const n = typeof value === 'number' ? value * 1000 : Date.parse(String(value || '').replace(/\.\d+(?=Z|[+-])/, ''));
+  if (!Number.isFinite(n) || n <= 0) return '';
+  return new Date(n + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+}
+
+/** Display row for one share. Plain tokens are only kept in memory (tokens) right after creation. */
+export function shareRow(item, { versions = {}, tokens, now = Date.now() } = {}) {
+  const status = item.status === 'active' && Number(item.expiresAt) * 1000 <= now ? 'expired' : item.status;
+  return { shareId: item.shareId, versionId: item.versionId, versionNo: versions[item.versionId] || '',
+    status, statusText: SHARE_STATUS[status] || '未知', expires: formatTime(item.expiresAt),
+    created: formatTime(item.createdAt), revoked: formatTime(item.revokedAt),
+    expiresAt: item.expiresAt, forwardable: status === 'active' && !!tokens?.has(item.shareId) };
+}
+
+export function createDesignAdmin({ api = globalThis.wx, token = getAuthToken } = {}) {
+  const tasks = new Set();
+  let closed = false;
+  function request(options) {
+    const credential = typeof token === 'function' ? token() : token;
+    if (closed || !credential) return Promise.reject(designError('LOGIN_REQUIRED', 401));
+    return call(api, { ...options, tasks, header: { Authorization: 'Bearer ' + credential } });
+  }
+  const order = id => {
+    if (!validId(id)) throw designError('INVALID_INPUT');
+    return '/api/mini/designs/' + encodeURIComponent(id);
+  };
+  const client = {
+    get active() { return !closed; },
+    close() { closed = true; for (const t of tasks) t?.abort?.(); tasks.clear(); },
+    list(params) { return request({ path: '/api/mini/designs', data: listQuery(params) }); },
+    async detail({ orderId, versionId }) {
+      if (versionId !== undefined && versionId !== '' && !validId(versionId)) throw designError('INVALID_INPUT');
+      const data = await request({ path: order(orderId), data: versionId ? { version_id: versionId } : {} });
+      if (data?.order?.orderId !== orderId || !validId(data.manifest?.versionId) ||
+          (versionId && data.manifest.versionId !== versionId)) throw designError('VERSION_UNAVAILABLE');
+      return data;
+    },
+    async createShare(orderId, { versionId, ttlSeconds } = {}) {
+      const body = {};
+      if (versionId) body.versionId = versionId;
+      if (ttlSeconds !== undefined) {
+        if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 30 * 86400) throw designError('INVALID_INPUT');
+        body.ttlSeconds = ttlSeconds;
+      }
+      return request({ path: order(orderId) + '/shares', method: 'POST', data: body });
+    },
+    async listShares(orderId, { page = 1, pageSize = 20 } = {}) {
+      return request({ path: order(orderId) + '/shares', data: { page, page_size: pageSize } });
+    },
+    async revokeShare(orderId, shareId) {
+      if (!validId(shareId)) throw designError('INVALID_INPUT');
+      return request({ path: order(orderId) + '/shares/' + encodeURIComponent(shareId) + '/revoke', method: 'POST', data: {} });
+    },
+    /** A snapshot source for one version: downloads renew signatures through the same version's detail. */
+    viewer(data) {
+      const { orderId } = data.order, versionId = data.manifest.versionId;
+      return {
+        get active() { return !closed; },
+        download: signedDownloader({
+          manifest: data.manifest, pattern: ADMIN_FILE,
+          get: path => request({ path, binary: true }),
+          refresh: async () => (await client.detail({ orderId, versionId })).manifest,
+        }),
+      };
+    },
+  };
+  return client;
+}

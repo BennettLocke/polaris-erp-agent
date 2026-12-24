@@ -1,6 +1,6 @@
 <template>
   <view class="desk">
-    <view v-if="!allowed" class="empty">仅供测试环境的管理员查看</view>
+    <view v-if="!allowed" class="empty">{{ staff ? '仅供测试环境的管理员查看' : '请使用管理员账号登录后查看设计单' }}</view>
     <view v-else-if="staff && !connected" class="login">
       <view class="name">员工测试站</view>
       <form @submit="connect">
@@ -13,8 +13,12 @@
       <view class="filters">
         <view class="search">
           <view class="lens"></view>
-          <input v-model="query" class="keyword" placeholder="搜索设计单号、客户或礼盒" confirm-type="search" @confirm="search" />
+          <input v-model="query" class="keyword" placeholder="搜索设计单号、标题或礼盒" confirm-type="search" @confirm="search" />
           <button v-if="query" class="clear" aria-label="清空搜索" @tap="query = ''">×</button>
+        </view>
+        <view v-if="!staff" class="search customer">
+          <input v-model="customer" class="keyword" placeholder="按客户筛选：客户 ID 或完整客户名" confirm-type="search" @confirm="search" />
+          <button v-if="customer" class="clear" aria-label="清空客户" @tap="customer = ''">×</button>
         </view>
         <view class="tabs">
           <button v-for="tab in tabs" :key="tab.id" class="tab" :class="{ active: status === tab.id }"
@@ -27,67 +31,69 @@
           <button class="manage exit" @tap="disconnect">断开测试站</button>
         </view>
       </view>
-      <view class="summary"><text>{{ staff ? total : results.length }} 张设计单</text><text>{{ staff ? '员工测试站 · 只读' : '演示数据 · 更改仅本机有效' }}</text></view>
-      <view v-if="error" class="empty">{{ error }}<button class="manage" @tap="search">重新加载</button></view>
-      <view v-else-if="!busy && !results.length" class="empty">没有匹配的设计单</view>
-      <view v-for="order in results" :key="order.key" class="order">
+      <view class="summary"><text>{{ total }} 张设计单</text><text>{{ staff ? '员工测试站 · 只读' : '管理员 · 已发布设计稿' }}</text></view>
+      <view v-if="error" class="empty">{{ error }}<button class="manage more" @tap="search">重新加载</button></view>
+      <view v-else-if="!busy && !orders.length" class="empty">没有匹配的设计单</view>
+      <view v-for="order in orders" :key="order.key" class="order">
         <view class="row" @tap="open(order)">
           <image v-if="order.cover" class="cover" :src="order.cover" mode="aspectFit" />
-          <view v-else class="cover pending">{{ order.failed ? '暂无预览' : '' }}</view>
+          <view v-else-if="staff" class="cover pending">{{ order.failed ? '暂无预览' : '' }}</view>
           <view class="info">
             <view class="line"><text class="name">{{ order.title }}</text><text class="version">V{{ order.version }}</text></view>
-            <view class="detail"><text v-if="!staff" class="swatch" :style="{ background: order.color }"></text>{{ order.client }} · {{ order.label }}<text v-if="staff && order.color"> · {{ order.color }}</text></view>
+            <view class="detail">{{ order.client }}<text v-if="order.label"> · {{ order.label }}</text><text v-if="order.color"> · {{ order.color }}</text></view>
             <view class="line"><text class="number">{{ order.number }}</text>
-              <text class="status" :class="order.status">{{ staff ? order.designer : labels[order.status] }}</text></view>
-            <view v-if="staff && order.status === 'disabled'" class="detail revoke">已停用</view>
+              <text class="status" :class="'st-' + order.status">{{ order.designer }}</text></view>
+            <view v-if="order.status === 'disabled'" class="detail revoke">已停用</view>
           </view>
         </view>
         <view class="actions">
           <button class="manage" @tap="manage(order)">{{ staff ? '历史版本' : '版本与分享' }}</button>
           <button class="preview" @tap="open(order)">查看预览</button>
-          <button v-if="!staff && order.status === 'live'" class="primary" :data-key="order.key" open-type="share">分享</button>
-          <button v-else-if="!staff" class="primary" @tap="manage(order)">创建分享</button>
         </view>
       </view>
       <view v-if="busy" class="summary">加载中…</view>
-      <button v-else-if="staff && results.length < total && !error" class="manage more" @tap="more">加载更多</button>
-      <view v-if="selected && staff" class="scrim" @tap="current = ''">
+      <button v-else-if="orders.length < total && !error" class="manage more" @tap="more">加载更多</button>
+      <view v-if="selected" class="scrim" @tap="close" @touchmove.stop.prevent>
         <view class="sheet" @tap.stop>
-          <view class="line"><text class="name">历史版本</text><button class="clear" aria-label="关闭" @tap="current = ''">×</button></view>
+          <view class="line"><text class="name">{{ selected.title }}</text><button class="clear" aria-label="关闭" @tap="close">×</button></view>
+          <view class="label">历史版本{{ staff ? '' : ' · 选择要分享的版本' }}</view>
           <view v-if="historyMessage" class="detail">{{ historyMessage }}</view>
           <scroll-view scroll-y class="history">
-            <view v-for="v in history" :key="v.versionId" class="option" @tap="open(selected, v.versionId)">
+            <view v-for="v in history" :key="v.versionId" class="option" :class="{ chosen: v.versionId === pickedVersion }"
+              @tap="pickVersion(v)">
               <view class="info">V{{ v.versionNo }} · {{ v.title }}<view class="detail">{{ v.designer }} · {{ v.publishedAt }}</view></view>
-              <text class="status">{{ v.versionId === latest ? '当前版' : '查看' }}</text>
+              <text class="status">{{ v.versionId === latest ? '当前版' : '' }}</text>
+              <button v-if="!staff" class="preview" @tap.stop="open(selected, v.versionId)">预览</button>
             </view>
           </scroll-view>
-        </view>
-      </view>
-      <view v-else-if="selected" class="scrim" @tap="current = ''" @touchmove.stop.prevent>
-        <view class="sheet" @tap.stop>
-          <view class="line"><text class="name">{{ selected.title }} · V{{ selected.version }}</text>
-            <button class="clear" aria-label="关闭" @tap="current = ''">×</button></view>
-          <view class="option">
-            <view><view>当前版本 V{{ selected.version }}</view><view class="detail">本机已有分享随版本更新</view></view>
-            <button class="preview" @tap="change('publish')">{{ selected.version === 1 ? '发布 V2' : '恢复 V1' }}</button>
-          </view>
-          <view class="option">
-            <view><view>{{ labels[selected.status] }}</view>
-              <view v-if="selected.status === 'live'" class="detail">{{ expiry }} 到期</view>
+          <template v-if="!staff">
+            <view class="label">分享给客户</view>
+            <view class="option">
+              <view class="duration">
+                <button v-for="n in ttlDays" :key="n" class="period" :class="{ picked: days === n }" @tap="days = n">{{ n }} 天</button>
+              </view>
+              <button class="primary" :disabled="shareBusy || !pickedVersion || selected.status !== 'published'" @tap="createShare">
+                生成 V{{ pickedNo }} 分享</button>
             </view>
-            <button v-if="selected.status === 'live'" class="revoke" @tap="revoke">撤销分享</button>
-            <view v-else class="duration">
-              <button v-for="n in [1,7,30]" :key="n" class="period" :class="{ picked: days === n }" @tap="days = n">{{ n }} 天</button>
+            <view v-if="selected.status !== 'published'" class="detail revoke">设计单已停用，不能创建分享</view>
+            <view v-if="shareMessage" class="detail">{{ shareMessage }}</view>
+            <view v-for="s in shares" :key="s.shareId" class="share">
+              <view class="line">
+                <text>V{{ s.versionNo || '?' }} · <text :class="'st-' + s.status">{{ s.statusText }}</text></text>
+                <text class="detail">{{ s.status === 'revoked' ? s.revoked + ' 撤销' : s.expires + ' 到期' }}</text>
+              </view>
+              <view v-if="s.status === 'active'" class="actions">
+                <button class="revoke" @tap="revoke(s)">撤销分享</button>
+                <template v-if="s.forwardable">
+                  <button class="preview" @tap="copy(s)">复制链接</button>
+                  <button class="preview" @tap="visit(s)">客户视角</button>
+                  <button class="primary" :data-share-id="s.shareId" open-type="share">转发</button>
+                </template>
+                <text v-else class="detail">口令仅在创建时显示，如需转发请重新生成</text>
+              </view>
             </view>
-          </view>
-          <view v-if="selected.status === 'live'" class="actions">
-            <button class="preview" @tap="open(selected)">客户视角</button>
-            <button class="primary wide" :data-key="selected.key" open-type="share">分享给好友</button>
-          </view>
-          <view v-else class="actions">
-            <button v-if="selected.token" class="preview" @tap="visit(selected.token)">查看失效页</button>
-            <button class="primary wide" @tap="change('issue')">生成演示分享</button>
-          </view>
+            <button v-if="shares.length < shareTotal" class="manage more" @tap="loadShares(sharePage + 1)">更多分享记录</button>
+          </template>
         </view>
       </view>
     </template>
@@ -96,34 +102,36 @@
 
 <script>
 import { getAuthState } from '../../stores/auth.js';
-import { buildShareOptions } from '../../utils/share.js';
+import { getAuthToken } from '../../api/request.js';
 import { openManagedPreview } from '../../utils/design-preview-entry.js';
 import { staffBuild, connectStaff, staffSession, staffMessage, staffPublishedTime, validId } from '../../api/design-staff.js';
 import { temporaryFiles, checkPng } from '../../utils/design-snapshot.js';
-import { canManageDesignDemo, createDesignDemo, demoBuild, designStatuses, filterDesigns, previewPath } from '../../api/design-demo.js';
+import { DESIGN_STATUS_TABS, SHARE_TTL_DAYS, canManageDesigns, createDesignAdmin, formatTime, shareRow } from '../../api/design-admin.js';
+import { designMessage } from '../../api/design-api.js';
+import { previewPath, shareCard } from '../../api/design-share.js';
 
 export default {
   data() {
-    return { allowed: false, sampleMode: false, orders: [], current: '', query: '', status: 'all', days: 7,
-      staff:staffBuild(), connected:false, busy:false, error:'', page:0, total:0, designerIndex:0,
-      designers:['全部设计师'], history:[], historyMessage:'', latest:'',
-      labels: designStatuses, tabs: Object.entries(designStatuses).map(([id, name]) => ({ id, name })) };
+    return { allowed: false, orders: [], current: '', query: '', customer: '', status: 'all', days: 7,
+      staff: staffBuild(), connected: false, busy: false, error: '', page: 0, total: 0, designerIndex: 0,
+      designers: ['全部设计师'], history: [], historyMessage: '', latest: '', pickedVersion: '',
+      shares: [], shareTotal: 0, sharePage: 0, shareMessage: '', shareBusy: false,
+      ttlDays: SHARE_TTL_DAYS, tabs: DESIGN_STATUS_TABS };
   },
   computed: {
-    results() { return this.staff ? this.orders : filterDesigns(this.orders, this.query, this.status); },
     selected() { return this.orders.find(o => o.key === this.current); },
-    expiry() {
-      const date = new Date(this.selected?.until || 0);
-      return (date.getMonth() + 1) + ' 月 ' + date.getDate() + ' 日';
-    },
+    pickedNo() { return this.history.find(v => v.versionId === this.pickedVersion)?.versionNo || ''; },
   },
   watch: {
     query() { this.deferSearch(350); },
+    customer() { this.deferSearch(350); },
     status() { this.deferSearch(0); },
   },
-  onLoad(params) {
-    this.sampleMode = !this.staff && params.demo === '1' && demoBuild() && wx.getAccountInfoSync().miniProgram.envVersion === 'develop';
-    if (this.staff) this.tabs = [{id:'all',name:'全部'},{id:'published',name:'已发布'},{id:'disabled',name:'已停用'}];
+  created() {
+    // Plain share tokens exist only in memory on this page, never in page data, storage or logs.
+    this.tokens = new Map();
+  },
+  onLoad() {
     uni.hideShareMenu();
   },
   onShow() {
@@ -132,20 +140,32 @@ export default {
       if (this.connected && !staffSession()) this.disconnect();
       return;
     }
-    const { token, user } = getAuthState();
-    this.allowed = this.sampleMode || canManageDesignDemo(token, user?.role || user?.role_key || user?.roleCode || user?.role_code);
-    this.refresh();
-  },
-  onUnload() { if (this.staff) this.disconnect(); },
-  onReachBottom() { if (this.staff && !this.error) this.more(); },
-  onShareAppMessage(event) {
-    const item = this.orders.find(o => o.key === event?.target?.dataset?.key);
-    if (this.staff || !this.allowed || !item?.shareToken || item.status !== 'live' || item.until <= Date.now()) {
-      return { title: '设计分享已失效', path: previewPath('invalid'), imageUrl: '/static/images/product-placeholder.png' };
+    const state = getAuthState();
+    const token = state.token || getAuthToken();
+    const user = state.user;
+    // The server re-checks the admin flag on every call; an unloaded profile defers to it.
+    this.allowed = !!token && (!user || canManageDesigns(token, user));
+    if (!this.allowed) return this.reset();
+    if (!this.admin) {
+      this.admin = createDesignAdmin();
+      this.search();
     }
-    return buildShareOptions({ title: item.title + ' · 礼盒设计预览（演示）', imageUrl: item.cover, path: previewPath(item.shareToken) });
+  },
+  onUnload() {
+    if (this.staff) this.disconnect();
+    this.admin?.close();
+    this.tokens.clear();
+  },
+  onReachBottom() { if (!this.error) this.more(); },
+  onShareAppMessage(event) {
+    const id = event?.target?.dataset?.shareId;
+    const share = this.shares.find(s => s.shareId === id);
+    return shareCard({ title: this.selected?.title, token: this.allowed && !this.staff ? this.tokens.get(id) : '', share });
   },
   methods: {
+    client() { return this.staff ? staffSession() : this.admin; },
+    ready() { return this.staff ? this.connected : this.allowed && !!this.admin; },
+    message(e) { return this.staff ? staffMessage(e) : designMessage(e); },
     connect(event) {
       if (!this.staff || !this.allowed) return;
       try {
@@ -156,19 +176,25 @@ export default {
     },
     disconnect() {
       this.connected = false;
+      staffSession()?.close();
+      this.reset();
+    },
+    reset() {
       clearTimeout(this.debounce);
       this.requestId = null;
-      staffSession()?.close();
       this.files?.dispose();
-      Object.assign(this, { orders:[], current:'', history:[], designers:['全部设计师'], designerIndex:0,
-        total:0, query:'', status:'all', error:'', busy:false });
+      this.admin?.close();
+      this.admin = null;
+      this.tokens.clear();
+      Object.assign(this, { orders: [], current: '', history: [], designers: ['全部设计师'], designerIndex: 0,
+        total: 0, query: '', customer: '', status: 'all', error: '', busy: false, shares: [], shareTotal: 0 });
     },
-    staffFailure(err) {
-      if (!staffSession()) this.disconnect();
-      this.error = staffMessage(err);
+    failure(err) {
+      if (this.staff && !staffSession()) this.disconnect();
+      this.error = this.message(err);
     },
     deferSearch(delay) {
-      if (!this.connected) return;
+      if (!this.ready()) return;
       clearTimeout(this.debounce);
       this.debounce = setTimeout(() => this.search(), delay);
     },
@@ -177,15 +203,15 @@ export default {
       this.search();
     },
     search() {
-      if (!this.connected) return;
+      if (!this.ready()) return;
       clearTimeout(this.debounce);
       this.fetchPage(1);
     },
     more() {
-      if (this.connected && !this.busy && this.orders.length < this.total) this.fetchPage(this.page + 1);
+      if (this.ready() && !this.busy && this.orders.length < this.total) this.fetchPage(this.page + 1);
     },
     async fetchPage(page) {
-      const client = staffSession(), id = this.requestId = {};
+      const client = this.client(), id = this.requestId = {};
       this.busy = true;
       this.error = '';
       try {
@@ -193,83 +219,145 @@ export default {
           this.orders = [];
           this.total = 0;
           this.files?.dispose();
-          this.files = temporaryFiles();
+          this.files = this.staff ? temporaryFiles() : null;
         }
-        const designer = this.designerIndex ? this.designers[this.designerIndex] : '';
-        const data = await client.list({ keyword:this.query.trim(), status:this.status, page, designer });
+        const designer = this.staff && this.designerIndex ? this.designers[this.designerIndex] : '';
+        const data = this.staff
+          ? await client.list({ keyword: this.query.trim(), status: this.status, page, designer })
+          : await client.list({ keyword: this.query, status: this.status, customer: this.customer, page });
         if (this.requestId !== id) return;
         if (!Array.isArray(data.items) || !data.items.every(o => validId(o.orderId) && validId(o.versionId))) throw Error();
-        const names = (data.designers || []).map(d => typeof d === 'string' ? d : d?.name).filter(Boolean);
-        this.designers = ['全部设计师', ...new Set([designer, ...names].filter(Boolean))];
-        this.designerIndex = designer ? this.designers.indexOf(designer) : 0;
+        if (this.staff) {
+          const names = (data.designers || []).map(d => typeof d === 'string' ? d : d?.name).filter(Boolean);
+          this.designers = ['全部设计师', ...new Set([designer, ...names].filter(Boolean))];
+          this.designerIndex = designer ? this.designers.indexOf(designer) : 0;
+        }
         this.page = page;
         this.total = data.total;
-        this.orders.push(...data.items.map(o => ({ key:o.orderId, number:o.orderNo, title:o.title, version:o.versionNo,
-          label:o.boxLabel, client:o.customer?.name || o.customer, designer:o.designer?.name || o.designer,
-          color:o.color, status:o.status, cover:'', failed:false })));
-        const queue = data.items.slice();
-        const worker = async () => {
-          while (queue.length && this.requestId === id) {
-            const o = queue.shift(), thumb = o.thumbnail;
-            const row = this.orders.find(item => item.key === o.orderId);
-            try {
-              const path = await this.files.save(o.versionId, async () => {
-                const bytes = await client.download(o.versionId, thumb?.id || thumb?.resourceId || 'frontFlat', thumb);
-                checkPng(bytes, thumb);
-                return bytes;
-              });
-              if (this.requestId === id) row.cover = path;
-            } catch (err) {
-              if (!client.active) throw err;
-              row.failed = true;
-            }
-          }
-        };
-        await Promise.all([worker(), worker()]);
-      } catch (e) { if (this.requestId === id) this.staffFailure(e); }
+        this.orders.push(...data.items.map(o => ({ key: o.orderId, number: o.orderNo, title: o.title, version: o.versionNo,
+          label: o.boxLabel, client: o.customer?.name || o.customer, designer: o.designer?.name || o.designer,
+          color: o.color, status: o.status, cover: '', failed: false })));
+        if (this.staff) await this.thumbnails(client, data.items, id);
+      } catch (e) { if (this.requestId === id) this.failure(e); }
       finally { if (this.requestId === id) this.busy = false; }
     },
-    refresh() {
-      try { this.orders = this.allowed ? createDesignDemo(uni).list() : []; }
-      catch { uni.showToast({ title: '无法读取本机演示单', icon: 'none' }); }
+    async thumbnails(client, items, id) {
+      const queue = items.slice();
+      const worker = async () => {
+        while (queue.length && this.requestId === id) {
+          const o = queue.shift(), thumb = o.thumbnail;
+          const row = this.orders.find(item => item.key === o.orderId);
+          try {
+            const path = await this.files.save(o.versionId, async () => {
+              const bytes = await client.download(o.versionId, thumb?.id || thumb?.resourceId || 'frontFlat', thumb);
+              checkPng(bytes, thumb);
+              return bytes;
+            });
+            if (this.requestId === id) row.cover = path;
+          } catch (err) {
+            if (!client.active) throw err;
+            row.failed = true;
+          }
+        }
+      };
+      await Promise.all([worker(), worker()]);
+    },
+    close() { this.current = ''; },
+    pickVersion(v) {
+      if (this.staff) this.open(this.selected, v.versionId);
+      else this.pickedVersion = v.versionId;
     },
     async manage(order) {
       this.current = order.key;
-      if (!this.staff) { this.days = 7; this.refresh(); return; }
-      this.history = [];
-      this.historyMessage = '加载中…';
-      const client = staffSession();
+      Object.assign(this, { history: [], historyMessage: '加载中…', latest: '', pickedVersion: '',
+        shares: [], shareTotal: 0, sharePage: 0, shareMessage: '' });
+      const client = this.client();
+      if (!this.staff) this.loadShares(1);
       try {
-        const { history, manifest } = await client.detail({ orderId:order.key });
+        const { history, manifest } = await client.detail({ orderId: order.key });
         if (this.current !== order.key || !client.active) return;
-        this.latest = manifest.versionId;
+        this.latest = this.pickedVersion = manifest.versionId;
+        const time = this.staff ? staffPublishedTime : formatTime;
         this.history = history.filter(v => validId(v.versionId)).map(({ versionId, versionNo, designer, publishedAt, title }) =>
-          ({ versionId, versionNo, designer, publishedAt:staffPublishedTime(publishedAt), title }));
+          ({ versionId, versionNo, designer, publishedAt: time(publishedAt), title }));
         this.historyMessage = this.history.length ? '' : '暂无版本';
+        this.relabelShares();
       } catch (e) {
-        if (!staffSession()) this.staffFailure(e);
-        else if (this.current === order.key) this.historyMessage = staffMessage(e);
+        if (this.staff && !staffSession()) this.failure(e);
+        else if (this.current === order.key) this.historyMessage = this.message(e);
       }
     },
-    visit(token) { if (this.allowed) openManagedPreview(uni, { s: token }); },
-    open(order, versionId) {
-      if (!this.allowed) return;
-      if (this.staff) {
-        if (staffSession()) openManagedPreview(uni, { staff:'1', orderId:order.key, versionId });
-        return;
-      }
-      if (order.status === 'live') return this.visit(order.token);
-      openManagedPreview(uni, { sample: order.key, v: order.version });
+    versionNumbers() { return Object.fromEntries(this.history.map(v => [v.versionId, v.versionNo])); },
+    relabelShares() {
+      const versions = this.versionNumbers();
+      this.shares = this.shares.map(s => ({ ...s, versionNo: versions[s.versionId] || s.versionNo }));
     },
-    change(action) {
-      if (this.staff) return;
-      try { createDesignDemo(uni).update(this.current, action, this.days); this.refresh(); }
-      catch { uni.showToast({ title: '更改未保存', icon: 'none' }); }
+    async loadShares(page) {
+      const key = this.current, client = this.admin;
+      if (!client || !key) return;
+      this.shareMessage = page === 1 ? '正在读取分享记录…' : '';
+      try {
+        const data = await client.listShares(key, { page });
+        if (this.current !== key) return;
+        const rows = (data.items || []).filter(s => validId(s.shareId))
+          .map(s => shareRow(s, { versions: this.versionNumbers(), tokens: this.tokens }));
+        this.shares = page === 1 ? rows : [...this.shares, ...rows.filter(r => !this.shares.some(s => s.shareId === r.shareId))];
+        this.shareTotal = data.total || 0;
+        this.sharePage = page;
+        this.shareMessage = this.shares.length ? '' : '还没有分享记录';
+      } catch (e) { if (this.current === key) this.shareMessage = designMessage(e); }
     },
-    revoke() {
+    async createShare() {
+      const key = this.current, versionId = this.pickedVersion;
+      if (!this.admin || !key || !versionId || this.shareBusy) return;
+      this.shareBusy = true;
+      try {
+        const share = await this.admin.createShare(key, { versionId, ttlSeconds: this.days * 86400 });
+        this.tokens.set(share.shareId, share.token);
+        if (this.current !== key) return;
+        this.shares = [shareRow(share, { versions: this.versionNumbers(), tokens: this.tokens }),
+          ...this.shares.filter(s => s.shareId !== share.shareId)];
+        this.shareTotal++;
+        this.shareMessage = '';
+        uni.showToast({ title: '分享已生成，可转发给客户', icon: 'none' });
+      } catch (e) {
+        uni.showToast({ title: designMessage(e), icon: 'none' });
+      } finally { this.shareBusy = false; }
+    },
+    revoke(share) {
       const key = this.current;
-      uni.showModal({ title: '撤销演示分享？', content: '仅在本机模拟失效，已发到其他设备的演示卡片不受影响。',
-        success: ({ confirm }) => { if (confirm && key === this.current) this.change('revoke'); } });
+      uni.showModal({ title: '撤销这条分享？', content: '撤销后客户将无法再打开该链接，已下载的图片无法收回。',
+        success: async ({ confirm }) => {
+          if (!confirm || key !== this.current || !this.admin) return;
+          try {
+            const result = await this.admin.revokeShare(key, share.shareId);
+            this.tokens.delete(share.shareId);
+            this.shares = this.shares.map(s => s.shareId === share.shareId
+              ? { ...s, status: 'revoked', statusText: '已撤销', revoked: formatTime(result.revokedAt), forwardable: false } : s);
+            uni.showToast({ title: '分享已撤销', icon: 'none' });
+          } catch (e) { uni.showToast({ title: designMessage(e), icon: 'none' }); }
+        } });
+    },
+    liveToken(share) {
+      const token = this.tokens.get(share.shareId);
+      if (!token) return '';
+      if (share.status !== 'active' || Number(share.expiresAt) * 1000 <= Date.now()) {
+        uni.showToast({ title: '该分享已失效，请重新生成', icon: 'none' });
+        return '';
+      }
+      return token;
+    },
+    copy(share) {
+      const token = this.liveToken(share);
+      if (token) uni.setClipboardData({ data: previewPath(token) });
+    },
+    visit(share) {
+      const token = this.liveToken(share);
+      if (token) openManagedPreview(uni, { s: token });
+    },
+    open(order, versionId) {
+      if (!this.ready()) return;
+      openManagedPreview(uni, { [this.staff ? 'staff' : 'admin']: '1', orderId: order.key, versionId });
     },
   },
 };
@@ -280,6 +368,7 @@ export default {
 .filters{background:#fff;position:sticky;top:0;padding:12px 16px 0;z-index:1}
 .search,.tabs,.summary,.row,.line,.actions,.option{display:flex;align-items:center}
 .search{background:#f5f5f6;border-radius:7px;height:42px;padding:0 0 0 15px;gap:12px}
+.customer{margin-top:8px}
 .lens{width:12px;height:12px;border:1.5px solid #77777f;border-radius:50%;position:relative}
 .lens::after{content:"";position:absolute;width:6px;height:1.5px;background:#77777f;bottom:-2px;right:-4px;transform:rotate(45deg)}
 .keyword{flex:1;font-size:14px}
@@ -295,29 +384,31 @@ export default {
 .cover{width:30%;max-width:132px;height:85px}
 .info{flex:1;min-width:0}
 .name{font-weight:600;font-size:17px}
+.label{font-size:13px;font-weight:600;padding:14px 0 4px}
 .version,.number,.status,.detail{font-size:12px;color:#73737b}
 .detail{margin:7px 0;line-height:18px}
-.swatch{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
 .duration{display:flex;gap:3px}
 .period{font-size:13px;width:53px;line-height:40px;background:#f4f4f5;padding:0}
 .picked{background:#18181b;color:white}
+.chosen{background:#f4f4f5}
 .version{color:#52525b}
-.live{color:#087766}
-.expired,.revoke{color:#aa4536}
-.actions{gap:8px;margin-top:12px;border-top:1px solid #f0f0f1;padding-top:8px}
+.st-active,.st-published{color:#087766}
+.expired,.revoke,.st-expired,.st-revoked,.st-disabled{color:#aa4536}
+.actions{gap:8px;margin-top:12px;border-top:1px solid #f0f0f1;padding-top:8px;flex-wrap:wrap}
 .manage{margin-right:auto;color:#56565f;font-size:13px}
 .preview,.primary{padding:0 12px;line-height:40px;border-radius:6px;box-shadow:inset 0 0 0 1px #e5e5e7;font-size:13px}
 .primary{background:#19191c;color:white;box-shadow:none;min-width:68px}
-.wide{flex:1}
 .empty{text-align:center;color:#71717a;padding:88px 20px;font-size:14px}
 .scrim{position:fixed;inset:0;z-index:3;display:flex;align-items:flex-end;background:rgba(0,0,0,.45)}
-.sheet{background:white;padding:14px 20px calc(20px + env(safe-area-inset-bottom));width:100%;font-size:15px;box-sizing:border-box;border-radius:12px 12px 0 0;max-height:100vh;overflow:auto}
-.option{padding:14px 0 6px;border-top:1px solid #eee}
+.sheet{background:white;padding:14px 20px calc(20px + env(safe-area-inset-bottom));width:100%;font-size:15px;box-sizing:border-box;border-radius:12px 12px 0 0;max-height:88vh;overflow:auto}
+.option{padding:10px 6px 6px;border-top:1px solid #eee;gap:8px}
+.share{border-top:1px solid #eee;padding:10px 0 4px;font-size:14px}
+.share .actions{border-top:0;margin-top:4px;padding-top:0}
 .login{padding:40px 20px;max-width:430px;margin:auto}
 .access{height:44px;background:white;padding:0 12px;border-radius:6px;margin:18px 0}
-.history{max-height:60vh}
+.history{max-height:36vh}
 .exit{margin:0}
-.more{margin:auto}
+.more{margin:auto;display:block}
 .pending{background:#f4f4f5;text-align:center;font-size:12px;line-height:85px;color:#71717a}
 .name,.info{overflow-wrap:anywhere}
 .version,.status{flex:none;margin-left:6px}

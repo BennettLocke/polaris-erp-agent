@@ -1,13 +1,15 @@
-import { previewPath } from '../api/design-demo.js';
+import { previewPath } from '../api/design-share.js';
 
 // Only an explicit, one-shot navigation from the manager has a return path.
 // A card (even with a management page still in the stack) is always standalone.
 let pending = null;
 
 function managementUrl(params) {
-  if (params.staff === '1' && !('s' in params)) {
-    return '/pages/design/preview?staff=1&orderId=' + encodeURIComponent(params.orderId)
-      + (params.versionId ? '&versionId=' + encodeURIComponent(params.versionId) : '');
+  for (const mode of ['staff', 'admin']) {
+    if (params[mode] === '1' && !('s' in params)) {
+      return '/pages/design/preview?' + mode + '=1&orderId=' + encodeURIComponent(params.orderId)
+        + (params.versionId ? '&versionId=' + encodeURIComponent(params.versionId) : '');
+    }
   }
   return 's' in params ? previewPath(params.s)
     : '/pages/design/preview?sample=' + encodeURIComponent(params.sample) + '&v=' + params.v;
@@ -21,6 +23,16 @@ export function openManagedPreview(api, params) {
 
 export function followsDesignManager(pages) {
   return pages[pages.length - 2]?.route === 'pages/design/index';
+}
+
+// 'staff' (design-test build) and 'admin' need a one-shot managed entry; anything else is the
+// anonymous read-only share view, whatever other parameters a forwarded card carries.
+export function previewMode(params, managed, staff) {
+  if (managed && !('s' in params)) {
+    if (params.staff === '1' && staff) return 'staff';
+    if (params.admin === '1') return 'admin';
+  }
+  return 'share';
 }
 
 export function previewEntry(params, pages) {

@@ -1,34 +1,37 @@
 <template>
   <view class="proof">
     <view v-if="navHeight" class="proof-nav" :style="{ height: navHeight + 'px', paddingTop: navTop + 'px' }">
-      <button v-if="managed && (proof || staff)" class="proof-back" aria-label="返回设计单管理" @tap="leave">
+      <button v-if="managed" class="proof-back" aria-label="返回设计单管理" @tap="leave">
         <image class="back-icon" src="/static/icons/lucide/model-back.svg" />
       </button>
       <text>礼盒设计预览</text>
     </view>
     <view v-if="isolating" class="proof-stage"></view>
-    <view v-else-if="staff && !proof" class="proof-stage">
-      <view class="notice">
-        <text class="muted">{{ staffError || '正在读取设计单' }}</text>
-        <button v-if="staffError" class="action" @tap="resolveStaff">重新读取</button>
+    <view v-else-if="gone" class="proof-stage">
+      <view class="notice gone">
+        <text class="title">这份分享已失效</text>
+        <text class="muted">{{ gone }}</text>
+        <button class="action" @tap="leave">{{ managed ? '返回设计单管理' : '关闭预览' }}</button>
       </view>
     </view>
     <view v-else-if="!proof" class="proof-stage">
       <view class="notice">
-        <text class="title">这份分享已失效</text>
-        <text class="muted">请联系分享人获取新的设计预览</text>
-        <button class="action" @tap="leave">{{ managed ? '返回设计单管理' : '关闭预览' }}</button>
+        <text class="muted">{{ remoteError || '正在读取设计稿' }}</text>
+        <button v-if="remoteError" class="action" @tap="resolveRemote">重新读取</button>
       </view>
     </view>
     <template v-else>
       <view class="heading">
         <view>
           <view class="title">{{ proof.title }}</view>
-          <view class="muted">{{ proof.label }} · {{ proof.colorName }} · V{{ proof.version }} · {{ staff ? '员工测试' : '演示' }}</view>
+          <picker v-if="mode === 'admin' && history.length > 1" :range="versionLabels" :value="versionIndex" @change="pickVersion">
+            <view class="muted version-pick">{{ subtitle }} ▾</view>
+          </picker>
+          <view v-else class="muted">{{ subtitle }}</view>
         </view>
         <view class="switch">
           <button class="mode" :class="{ chosen: flat }" @tap="switchView(true)">设计稿</button>
-          <button class="mode" :class="{ chosen: !flat }" @tap="switchView(false)">3D 预览</button>
+          <button class="mode" :class="{ chosen: !flat }" @tap="switchView(false)">{{ proof.studio ? '效果图' : '3D 预览' }}</button>
         </view>
       </view>
       <view class="proof-stage">
@@ -38,10 +41,10 @@
           :antialias="size.antialias" :postprocessing="postprocessing" :scene-hidden="flat || !visible"
           :active="visible && !flat" :controls-visible="false" :command="command" :openness="0"
           @ready="loaded" @state="state" @loaderror="failed" @colorerror="failed" />
-        <view v-if="flat" class="paper" @touchstart="start" @touchmove.stop.prevent="move" @touchend="end" @touchcancel="cancel">
+        <view v-if="flat || proof.studio" class="paper" @touchstart="start" @touchmove.stop.prevent="move" @touchend="end" @touchcancel="cancel">
           <image v-if="board.src && !paperError" class="print" :style="paperStyle" :src="board.src" mode="aspectFit" :show-menu-by-longpress="false" @error="paperError = '设计稿显示失败'" />
           <view v-else class="notice"><text class="muted">{{ paperError || '正在读取设计稿' }}</text>
-            <button v-if="paperError" class="action" @tap="choose(index)">重新加载</button>
+            <button v-if="paperError" class="action" @tap="reloadPaper">重新加载</button>
           </view>
         </view>
         <view v-else-if="error" class="notice">
@@ -59,7 +62,10 @@
           <button v-for="(item,i) in proof.boards" :key="item.id" class="choice"
             :class="{ selected: i === index }" @tap="choose(i)">{{ item.name }}</button>
         </view>
-        <view class="dimensions muted">{{ board.size[0] }} × {{ board.size[1] }} mm</view>
+        <view v-if="!proof.studio" class="dimensions muted">{{ board.size[0] }} × {{ board.size[1] }} mm</view>
+      </view>
+      <view v-else-if="proof.studio" class="toolbar">
+        <view class="caption">效果仅供参考，颜色与工艺以实物为准</view>
       </view>
       <view v-else class="toolbar">
         <view class="views">
@@ -87,11 +93,13 @@
 
 <script>
 import SjModelLoading from '../../components/SjModelLoading.vue';
-import { createDesignDemo, demoBuild, sampleProof } from '../../api/design-demo.js';
-import { followsDesignManager, previewEntry } from '../../utils/design-preview-entry.js';
-import { staffBuild, staffSession, staffMessage } from '../../api/design-staff.js';
+import { followsDesignManager, previewEntry, previewMode } from '../../utils/design-preview-entry.js';
+import { staffBuild, staffSession, staffMessage, failure } from '../../api/design-staff.js';
+import { createDesignAdmin, formatTime } from '../../api/design-admin.js';
+import { createShareViewer } from '../../api/design-share.js';
+import { designMessage, isShareGone } from '../../api/design-api.js';
 import { designSnapshot } from '../../utils/design-snapshot.js';
-import { acquireModelScene, getModelResource, invalidateModelResource } from '../../utils/model-resource.js';
+import { acquireModelScene } from '../../utils/model-resource.js';
 import { buildModelRenderConfig, buildModelRenderRetry } from '../../utils/model-render.js';
 
 const clamp = (x, max) => Math.max(-max, Math.min(x, max));
@@ -106,22 +114,30 @@ export default {
   data() {
     return { proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
       managed: false, isolating: false, navTop: 0, navHeight: 0,
-      staff: false, staffError:'', paperError:'',
+      mode: 'share', remoteError: '', gone: '', paperError: '', history: [], versionId: '',
       command: {}, open: false, ready: false, error: '', generation: 0, postprocessing: true, compatibility: false,
       index: 0, scale: 1, x: 0, y: 0, preset: '',
       views: [['front', '正面'], ['back', '背面'], ['left', '左前'], ['right', '右前'], ['top', '俯视'], ['inside', '内部']]
         .map(([id, name]) => ({ id, name, icon: '/static/icons/lucide/' + (id === 'inside' ? 'model-box-open' : 'proof-' + id) + '.svg' })) };
   },
   computed: {
-    board() { return this.proof?.boards[this.index]; },
+    board() { return this.proof?.studio && !this.flat ? this.proof.render : this.proof?.boards[this.index]; },
     paperStyle() { return { transform: 'translate(' + this.x + 'px,' + this.y + 'px) scale(' + this.scale + ')' }; },
+    subtitle() {
+      const p = this.proof || {};
+      return [p.label, p.colorName, 'V' + p.version, { staff: '员工测试', admin: '管理员预览' }[this.mode]].filter(Boolean).join(' · ');
+    },
+    versionLabels() { return this.history.map(v => 'V' + v.versionNo + (v.publishedAt ? ' · ' + formatTime(v.publishedAt) : '')); },
+    versionIndex() { return Math.max(0, this.history.findIndex(v => v.versionId === this.versionId)); },
   },
   onLoad(params) {
     this.params = params;
     this.measureNav();
     const entry = previewEntry(params, getCurrentPages());
     this.managed = !!entry.managed;
-    this.staff = staffBuild() && this.managed && params.staff === '1' && !('s' in params);
+    this.mode = previewMode(params, this.managed, staffBuild());
+    if (this.mode === 'admin') this.client = createDesignAdmin();
+    if (this.mode === 'share') this.client = createShareViewer(params.s);
     if (entry.restart) {
       this.isolating = true;
       // Drop any underlying shop routes before resolving the shared proof.
@@ -138,37 +154,87 @@ export default {
     if (typeof wx !== 'undefined' && typeof wx.hideHomeButton === 'function') wx.hideHomeButton({ fail() {} });
     if (this.isolating) return;
     this.visible = true;
-    if (this.staff) {
-      if (!this.proof || !staffSession()) this.resolveStaff();
-    } else if (!staffBuild()) this.resolveProof();
+    const stale = this.mode === 'staff' ? !staffSession()
+      : this.mode === 'share' && this.expiresAt > 0 && !this.clockAhead && this.expiresAt * 1000 <= Date.now();
+    if (!this.gone && (!this.proof || stale)) this.resolveRemote();
+    else this.watchExpiry();
   },
   onHide() { this.visible = false; this.cancel(); clearTimeout(this.expiryTimer); },
-  onUnload() { this.stop(); this.snapshot?.dispose(); this.snapshot = null; clearTimeout(this.expiryTimer); },
+  onUnload() {
+    this.stop();
+    this.snapshot?.dispose();
+    this.snapshot = null;
+    clearTimeout(this.expiryTimer);
+    this.client?.close();
+  },
   onResize() { this.measureNav(); this.resetPaper(); this.measure(); },
   methods: {
-    getModelResource,
-    async resolveStaff() {
-      if (!this.staff) return;
+    message(e) { return this.mode === 'staff' ? staffMessage(e) : designMessage(e); },
+    async source() {
+      if (this.mode === 'staff') {
+        const client = staffSession();
+        if (!client) throw Object.assign(failure('LOGIN_REQUIRED'), { msg: '请返回设计单管理重新连接测试站' });
+        const { manifest } = await client.detail(this.params);
+        return { manifest, viewer: client };
+      }
+      if (this.mode === 'admin') {
+        const data = await this.client.detail({ orderId: this.params.orderId, versionId: this.params.versionId || undefined });
+        return { manifest: data.manifest, viewer: this.client.viewer(data), history: data.history || [] };
+      }
+      const data = await this.client.resolve();
+      this.expiresAt = Number(data.expiresAt) || 0;
+      this.clockAhead = this.expiresAt > 0 && this.expiresAt * 1000 <= Date.now();
+      return { manifest: data.manifest, viewer: this.client.viewer(data) };
+    },
+    async resolveRemote() {
+      if (this.isolating) return;
       this.stop();
+      clearTimeout(this.expiryTimer);
       const id = this.generation;
       this.snapshot?.dispose();
       this.snapshot = null;
       this.proof = null;
       this.flat = true;
-      this.staffError = this.error = this.paperError = '';
-      const client = staffSession();
-      if (!client) { this.staffError = '请返回设计单管理重新连接测试站'; return; }
+      this.remoteError = this.error = this.paperError = this.gone = '';
       try {
-        const { manifest } = await client.detail(this.params);
+        const { manifest, viewer, history = [] } = await this.source();
         if (this.generation !== id) return;
-        this.snapshot = designSnapshot(client, manifest);
+        this.snapshot = designSnapshot(viewer, manifest);
         const proof = this.snapshot.proof;
         proof.boards[0].src = await this.snapshot.flat(0);
         if (this.generation !== id) return;
+        this.versionId = manifest.versionId;
+        this.history = history;
         this.proof = proof;
         this.choose(0);
         this.measure();
-      } catch (e) { if (this.generation === id) this.staffError = staffMessage(e); }
+        this.watchExpiry();
+      } catch (e) {
+        if (this.generation !== id) return;
+        this.snapshot?.dispose();
+        this.snapshot = null;
+        if (this.mode === 'share' && isShareGone(e)) this.gone = designMessage(e);
+        else this.remoteError = e?.msg && this.mode === 'staff' ? e.msg : this.message(e);
+      }
+    },
+    // A share that expires while open turns into the expired notice instead of lingering.
+    watchExpiry() {
+      clearTimeout(this.expiryTimer);
+      if (this.mode !== 'share' || !this.proof || !this.expiresAt || !this.visible || this.clockAhead) return;
+      const delay = this.expiresAt * 1000 - Date.now();
+      if (delay <= 0) return;
+      this.expiryTimer = setTimeout(() => this.resolveRemote(), Math.min(86400000, delay + 1000));
+    },
+    pickVersion(e) {
+      const version = this.history[Number(e.detail.value)];
+      if (!version || version.versionId === this.versionId) return;
+      this.params = { ...this.params, versionId: version.versionId };
+      this.resolveRemote();
+    },
+    // Staff sessions end and shares are revoked independently of this page.
+    lost(e) {
+      if (this.mode === 'staff' && !staffSession()) return true;
+      return this.mode === 'share' && isShareGone(e);
     },
     measureNav() {
       if (typeof uni.getMenuButtonBoundingClientRect !== 'function') return;
@@ -179,36 +245,16 @@ export default {
       this.navTop = menu?.height ? Math.max(status, menu.top + menu.height / 2 - 22) : status;
       this.navHeight = this.navTop + 44;
     },
-    resolveProof() {
-      clearTimeout(this.expiryTimer);
-      const token = this.params.s;
-      let next = null;
-      if (demoBuild()) {
-        try {
-          if ('s' in this.params) next = createDesignDemo(uni).resolve(token);
-          else if (this.managed || wx.getAccountInfoSync().miniProgram.envVersion === 'develop') {
-            next = sampleProof(this.params.sample, Number(this.params.v));
-          }
-        } catch { next = null; }
-      }
-      if (next && token) {
-        const delay = Number(token.split('-').pop()) - Date.now();
-        this.expiryTimer = setTimeout(() => this.resolveProof(), Math.min(86400000, Math.max(delay, 1)));
-      }
-      if (!next || this.proof?.version !== next.version) {
-        this.stop();
-        this.proof = next;
-        this.flat = true;
-        this.error = '';
-        this.badFile = false;
-        this.choose(0);
-        if (next && this.mountedPage) this.measure();
-      }
-    },
     switchView(flat) {
       if (!this.proof || this.flat === flat) return;
       this.cancel();
       this.flat = flat;
+      if (this.proof.studio) {
+        this.paperError = '';
+        this.resetPaper();
+        if (!flat) this.fill(this.proof.render, () => this.snapshot.render());
+        return;
+      }
       // A lease covers both the in-flight download and the mounted scene.
       if (!flat && !this.releaseScene && !this.error) this.load();
       else this.measure();
@@ -246,6 +292,7 @@ export default {
       this.preset = '';
     },
     async load(fallback) {
+      if (!this.snapshot || this.proof?.studio) return;
       this.stop();
       const generation = this.generation;
       this.error = '';
@@ -256,17 +303,15 @@ export default {
       this.releaseScene = acquireModelScene('design-preview', () => this.fail('预览已暂停'));
       this.timer = setTimeout(() => this.fail('加载超时，请重试'), 60000);
       try {
-        const asset = this.staff ? await this.snapshot.scene() : await this.getModelResource(this.proof.model, { onProgress: event => {
-          if (generation === this.generation) this.progress = '模型下载中 ' + Math.floor(event.progress) + '%';
-        } });
+        const asset = await this.snapshot.scene();
         if (generation !== this.generation) return;
-        if (this.staff) this.proof.model.config = asset.config;
+        this.proof.model.config = asset.config;
         this.progress = '正在渲染设计稿';
         this.scenePath = asset.path;
       } catch (e) {
         if (generation !== this.generation) return;
-        if (this.staff && !staffSession()) return this.resolveStaff();
-        this.fail(this.staff ? staffMessage(e) : '模型下载失败，请检查网络');
+        if (this.lost(e)) return this.resolveRemote();
+        this.fail(this.message(e));
       }
     },
     valid(event) {
@@ -281,38 +326,37 @@ export default {
       if (!this.valid(event)) return;
       const fallback = buildModelRenderRetry(event.detail, !this.postprocessing);
       if (fallback) return this.load(fallback);
-      this.badFile = ['asset', 'resource'].includes(event.detail?.stage);
       this.fail(event.detail?.stage === 'proof' ? '设计分版加载失败' : '3D 预览暂不可用');
     },
     fail(message) { this.stop(); this.error = message; },
-    async retry() {
-      const id = this.generation;
-      this.error = '';
-      if (this.badFile && !this.staff) {
-        this.badFile = false;
-        await invalidateModelResource(this.proof.model).catch(() => {});
-      }
-      if (this.generation === id) this.load();
-    },
+    retry() { this.error = ''; this.load(); },
     state(event) {
       if (!this.valid(event)) return;
       this.open = event.detail.openness >= .5;
       this.preset = event.detail.preset || '';
     },
     send(type, value = '') { this.command = { id: (this.command.id || 0) + 1, type, value }; },
-    async choose(i) {
+    choose(i) {
       this.index = i;
       this.paperError = '';
       this.resetPaper();
-      if (!this.staff || !this.board || this.board.src) return;
+      if (this.board) this.fill(this.board, () => this.snapshot.flat(i));
+    },
+    reloadPaper() {
+      this.paperError = '';
+      if (this.proof?.studio && !this.flat) this.fill(this.proof.render, () => this.snapshot.render());
+      else this.choose(this.index);
+    },
+    async fill(target, read) {
+      if (!this.snapshot || target.src) return;
       const proof = this.proof;
       try {
-        const src = await this.snapshot.flat(i);
-        if (this.proof === proof) proof.boards[i].src = src;
+        const src = await read();
+        if (this.proof === proof) target.src = src;
       } catch (e) {
         if (this.proof !== proof) return;
-        if (!staffSession()) return this.resolveStaff();
-        if (this.index === i) this.paperError = staffMessage(e);
+        if (this.lost(e)) return this.resolveRemote();
+        if (this.board === target) this.paperError = this.message(e);
       }
     },
     resetPaper() { this.scale = 1; this.x = 0; this.y = 0; this.cancel(); },
@@ -357,7 +401,7 @@ export default {
         if (elapsed < 260 && Math.hypot(dx, dy) <= 10) {
           if (tap && time - tap.time < 330 && Math.hypot(last.x - tap.x, last.y - tap.y) < 30) this.resetPaper();
           else this.lastTap = { x: last.x, y: last.y, time };
-        } else if (this.scale === 1 && Math.abs(dx) > Math.max(40, Math.abs(dy))) {
+        } else if (this.flat && this.scale === 1 && Math.abs(dx) > Math.max(40, Math.abs(dy))) {
           const next = this.index - Math.sign(dx);
           if (this.proof.boards[next]) this.choose(next);
         }
@@ -386,6 +430,8 @@ export default {
 .chosen{background:#fff;color:#161619;box-shadow:0 1px 3px rgba(0,0,0,.09);font-weight:600}
 .proof-stage{position:relative;flex:1;min-height:0;overflow:hidden;background:#edf0f2}
 .surface,.paper,.notice{position:absolute;inset:0;width:100%;height:100%;display:block}
+.gone .title{font-size:17px}
+.version-pick{display:inline-block}
 .notice{display:flex;flex-direction:column;justify-content:center;gap:14px;align-items:center;background:#edf0f2}
 .paper{display:flex;align-items:center;justify-content:center;touch-action:none}
 .print{width:94%;height:94%;display:block;pointer-events:none}

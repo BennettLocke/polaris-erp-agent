@@ -65,9 +65,7 @@ function link(key, version, until) {
   return 'demo-' + key + '-' + version + '-' + until;
 }
 
-export function previewPath(token) {
-  return '/pages/design/preview?s=' + encodeURIComponent(token);
-}
+export { previewPath } from './design-share.js';
 
 // The device that issues a link follows local changes. Other devices only have
 // the public snapshot in the card. Replace this adapter when the site is ready.
