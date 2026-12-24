@@ -49,6 +49,7 @@ from src.services.device_voice import build_device_voice_command_response
 from src.services.device_hotwords import build_device_asr_hotwords_response
 from src.utils import get_logger
 from .studio import studio as studio_api
+from .mini_designs import designs, public_preview
 
 logger = get_logger("sjagent.http_api")
 
@@ -537,14 +538,17 @@ def _miniapp_path_requires_auth(path: str) -> bool:
 
 @app.before_request
 def _miniapp_auth_guard():
-    if request.method == "OPTIONS":
+    if request.method == "OPTIONS" or request.blueprint == public_preview.name:
         return None
     path = request.path or ""
     if not _miniapp_path_requires_auth(path):
         return None
     token = _auth_token_from_request()
     try:
-        user = _verify_native_token(token)
+        if request.blueprint == designs.name:
+            user = _verify_native_token(token, force=True)
+        else:
+            user = _verify_native_token(token)
     except Exception as e:
         logger.warning(f"自有用户 token 校验异常: {e}")
         user = None
@@ -552,11 +556,15 @@ def _miniapp_auth_guard():
         return jsonify({"code": 401, "msg": "请先登录北极星账号"}), 401
     if not _native_user_can_access_miniapp(user):
         return jsonify({"code": 403, "msg": "当前账号未开通业务操作权限"}), 403
+    if request.blueprint == designs.name and not get_auth_service().is_admin(user):
+        return jsonify(code=403, msg="仅管理员可查看或分享设计稿"), 403
     request.native_user = user
     return None
 
 
 app.register_blueprint(studio_api)
+app.register_blueprint(designs)
+app.register_blueprint(public_preview)
 
 
 @app.before_request
@@ -611,7 +619,7 @@ def _api_permission_guard():
 @app.before_request
 def _native_operator_context():
     path = request.path or ""
-    if path.startswith("/api/miniapp-design/assets/"):
+    if request.blueprint == public_preview.name or path.startswith("/api/miniapp-design/assets/"):
         return None
     user_id = None
     if path.startswith("/api/"):
