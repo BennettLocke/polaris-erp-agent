@@ -154,3 +154,45 @@ class SessionManager:
         """保存结构化会话元数据"""
         self.data.setdefault("meta", {})[key] = value
         self._save()
+
+    # ---- 受限通道多轮完整对话历史（按策略隔离，至少 10 轮滑动窗口）----
+
+    def get_channel_history(self, policy: str, max_turns: int = 10) -> list[dict]:
+        """获取指定通道策略下最近 max_turns 轮完整对话历史（含工具调用与脱敏结果摘要）。"""
+        limit = max(1, int(max_turns or 10))
+        histories = self.data.get("meta", {}).get("channel_history")
+        if not isinstance(histories, dict):
+            return []
+        turns = histories.get(policy)
+        if not isinstance(turns, list):
+            return []
+        return list(turns[-limit:])
+
+    def save_channel_turn(
+        self,
+        policy: str,
+        user_input: str,
+        assistant_reply: str,
+        *,
+        tool_steps: list[list[dict]] | None = None,
+        max_stored_turns: int = 20,
+    ) -> None:
+        """原子保存一轮受限通道的完整对话（用户提问 + 工具调用与脱敏返回摘要 + 助手回复）。"""
+        meta = self.data.setdefault("meta", {})
+        histories = meta.setdefault("channel_history", {})
+        if not isinstance(histories, dict):
+            histories = {}
+            meta["channel_history"] = histories
+        turns = histories.setdefault(policy, [])
+        if not isinstance(turns, list):
+            turns = []
+            histories[policy] = turns
+        turns.append({
+            "user": str(user_input or ""),
+            "tool_steps": tool_steps or [],
+            "assistant": str(assistant_reply or ""),
+        })
+        keep = max(10, int(max_stored_turns or 20))
+        if len(turns) > keep:
+            histories[policy] = turns[-keep:]
+        self._save()

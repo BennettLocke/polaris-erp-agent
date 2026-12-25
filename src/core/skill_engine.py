@@ -75,16 +75,23 @@ class SkillEngine:
             logger.info("bag_upload skill disabled by device feature switch")
         logger.info(f"已注册 {len(self.workflows)} 个 skill")
 
-    def run(self, user_input: str, session_id: str = "default", *,
-            channel_policy: str | None = None) -> str:
+    def run_channel(self, user_input: str, session_id: str = "default", *,
+                    channel_policy: str):
+        """Run restricted-channel traffic through the true multi-turn ChannelAgent."""
         token = set_current_session_id(session_id)
         try:
-            if channel_policy is not None:
-                # Never resume pending writes, enter admin handlers or learn from this channel.
-                from src.core.tools.caller import get_tool_caller
-                from src.core.channel_policy import route
-                return get_tool_caller().call(route(user_input), channel_policy=channel_policy,
-                                              question=user_input)
+            # Never resume pending writes, enter admin handlers or learn from restricted channels.
+            from src.core.channel_agent import ChannelAgent
+            return ChannelAgent().run(user_input, session_id=session_id, policy=channel_policy)
+        finally:
+            CURRENT_SESSION_ID.reset(token)
+
+    def run(self, user_input: str, session_id: str = "default", *,
+            channel_policy: str | None = None) -> str:
+        if channel_policy is not None:
+            return self.run_channel(user_input, session_id, channel_policy=channel_policy).reply
+        token = set_current_session_id(session_id)
+        try:
             return self._run_default(user_input, session_id)
         finally:
             CURRENT_SESSION_ID.reset(token)

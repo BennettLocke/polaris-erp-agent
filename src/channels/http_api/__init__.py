@@ -945,7 +945,7 @@ def _agent_read_unauthorized_response():
 
 @app.post("/api/channel/inbound")
 def channel_inbound():
-    from src.core.channel_policy import DENIED, POLICIES
+    from src.core.channel_policy import POLICIES, is_denied_reply
 
     start = time.monotonic()
     if not _agent_read_authorized():
@@ -971,8 +971,13 @@ def channel_inbound():
 
     sid = f"ch_{channel}_{digest('chat_id')}_{digest('sender_id')}"
     with session_operation_lock(sid):
-        reply = _agent.run(body["content"].strip(), session_id=sid, channel_policy=policy)
-    denied = reply == DENIED
+        if hasattr(_agent, "run_channel"):
+            result = _agent.run_channel(body["content"].strip(), session_id=sid, channel_policy=policy)
+            reply = result.reply
+            denied = result.denied
+        else:
+            reply = _agent.run(body["content"].strip(), session_id=sid, channel_policy=policy)
+            denied = is_denied_reply(reply)
     return jsonify(ok=True, reply=reply, channel=channel, policy=policy, denied=denied,
                    reason="policy_denied" if denied else "",
                    elapsed_ms=int((time.monotonic() - start) * 1000))

@@ -5,9 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.channels.wecom import bot, groups, pusher, ws_client
-from src.core import session
+from src.core import llm, session
 from src.core import wecom_readonly as policy
 from src.core.agent import Agent
 from src.core.skill_engine import SkillEngine
@@ -15,13 +16,15 @@ from src.core.tools.caller import ToolCaller
 
 
 @pytest.fixture(autouse=True)
-def isolated(monkeypatch):
+def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("WECOM_ALLOWED_CHAT_IDS", "")
     monkeypatch.setenv("WECOM_AUTO_LOCK_FIRST_GROUP", "0")
+    monkeypatch.setattr(session, "HISTORY_DIR", tmp_path)
     monkeypatch.setattr(
         policy, "get_native_db_client", Mock(side_effect=AssertionError)
     )
-    monkeypatch.setattr("src.core.llm.llm_chat", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(llm, "llm_chat", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(llm, "llm_chat_with_tools", Mock(side_effect=AssertionError))
 
 
 def test_context(monkeypatch):
@@ -57,51 +60,60 @@ def test_sessions():
 
 
 @pytest.mark.parametrize(
-    "text",
+    "tool_name",
     [
-        "开单",
-        "删单",
-        "帮我修改库存",
-        "盘点",
-        "调拨",
-        "调余额",
-        "供货商对账",
-        "系统设置",
-        "利润",
-        "查成本",
-        "订单毛 利",
-        "管理查询 xx 数据库名",
-        "记到知识库",
-        "确认",
-        "进货",
-        "财务报表",
-        "取消工作流",
-        "开个销售单",
-        "查库存并删单",
+        "sales_add",
+        "sales_delete",
+        "other_enter_add",
+        "inventory_transfer",
+        "inventory_sync",
+        "purchase_add",
+        "config_update",
+        "workflow_order_save",
+        "workflow_order_delete",
+        "customer_create",
+        "product_add",
+        "db_query",
+        "script_call",
     ],
 )
-def test_deny(text, monkeypatch):
+def test_deny_write_tools_in_both_layers(tool_name, monkeypatch):
     agent = Agent()
     monkeypatch.setattr(
         agent.engine, "_handle_admin_query", Mock(side_effect=AssertionError)
     )
-    assert agent.run(text, channel_policy=policy.POLICY) == policy.DENIED
-    assert (
-        ToolCaller().call("config_update", channel_policy=policy.POLICY, foo="x")
-        == policy.DENIED
-    )
+    seen_tools = []
+
+    def fake_llm(messages, tools=None):
+        if tools is not None:
+            seen_tools.append([t["function"]["name"] for t in tools])
+        if isinstance(messages[-1], ToolMessage):
+            return AIMessage(content=policy.DENIED)
+        # Simulate hallucinating LLM attempting to invoke a write tool.
+        return AIMessage(
+            content="",
+            tool_calls=[{"id": "c1", "name": tool_name, "args": {"foo": "x"}}],
+        )
+
+    monkeypatch.setattr(llm, "llm_chat_with_tools", fake_llm)
+    result = agent.run_channel("帮我执行写操作", session_id=f"s_{tool_name}", channel_policy=policy.POLICY)
+    assert result.denied and result.reply == policy.DENIED
+    assert tool_name in result.blocked_tools
+    assert all(tool_name not in names for names in seen_tools)
+    assert ToolCaller().call(tool_name, channel_policy=policy.POLICY, foo="x") == policy.DENIED
 
 
 @pytest.mark.parametrize(
-    "question,table",
+    "tool_name,tool_args,question,table",
     [
-        ("查销售单60", "sales_order"),
-        ("查工单A2", "workflow_order"),
-        ("查岩味库存", "inventory_balance"),
+        ("query_sales_orders", {"keyword": "60"}, "查销售单60", "sales_order"),
+        ("query_workflow_orders", {"keyword": "A2"}, "查工单A2", "workflow_order"),
+        ("query_inventory", {"query": "岩味"}, "查岩味库存", "inventory_balance"),
     ],
 )
-def test_projection(monkeypatch, question, table):
+def test_projection(monkeypatch, tool_name, tool_args, question, table):
     from src.engine.native_db import NativeDBClient
+
     db = NativeDBClient()
     db.query = Mock()
     db.query.return_value = [
@@ -111,6 +123,8 @@ def test_projection(monkeypatch, question, table):
             "quantity": 8,
             "profit": 99,
             "cost": 98,
+            "purchase_price": 77,
+            "bottom_price": 66,
             "phone": "private",
             "title": "岩味",
             "sku_no": "A2",
@@ -121,15 +135,24 @@ def test_projection(monkeypatch, question, table):
         }
     ]
     monkeypatch.setattr(policy, "get_native_db_client", lambda: db)
-    result = Agent().run(question, channel_policy=policy.POLICY)
-    assert "8" in result and not any(x in result for x in ("99", "98", "private"))
+
+    def fake_llm(messages, tools=None):
+        if isinstance(messages[-1], ToolMessage):
+            return AIMessage(content=f"查询结果：{messages[-1].content}")
+        return AIMessage(
+            content="",
+            tool_calls=[{"id": "call_proj", "name": tool_name, "args": tool_args}],
+        )
+
+    monkeypatch.setattr(llm, "llm_chat_with_tools", fake_llm)
+    result = Agent().run(question, session_id=f"proj_{table}", channel_policy=policy.POLICY)
+    assert "8" in result and not any(x in result for x in ("99", "98", "77", "66", "private"))
     sql, args = db.query.call_args.args
     assert table in sql and sql.strip().startswith("SELECT") and args
-    assert not any(x in sql for x in ("*", "profit", "cost", "phone", "customer"))
+    assert not any(x in sql.lower() for x in ("*", "profit", "cost", "phone", "customer"))
 
 
-def test_kb(monkeypatch):
-    from src.core import llm
+def test_kb_and_sensitive_output_scrubbing(monkeypatch):
     from src.knowledge.loader import KnowledgeLoader
 
     monkeypatch.setattr(
@@ -137,16 +160,28 @@ def test_kb(monkeypatch):
         "load",
         lambda self: {
             "private": {"content": "private"},
-            "wecom/public.md": {"content": "烫金工艺\n\n成本 100"},
+            "wecom/public.md": {"content": "烫金工艺说明\n\n成本 100"},
         },
     )
-    model = Mock(return_value="工艺说明")
-    monkeypatch.setattr(llm, "llm_chat", model)
-    assert Agent().run("知识库烫金", channel_policy=policy.POLICY) == "工艺说明"
-    prompt = model.call_args.args[0]
-    assert "烫金工艺" in prompt and "private" not in prompt and "100" not in prompt
-    model.return_value = "利润 100"
-    assert Agent().run("常规问题", channel_policy=policy.POLICY) == policy.DENIED
+    tool_outputs = []
+
+    def fake_llm(messages, tools=None):
+        if isinstance(messages[-1], ToolMessage):
+            tool_outputs.append(messages[-1].content)
+            return AIMessage(content="工艺说明：支持烫金工艺。")
+        last_user = next(m.content for m in reversed(messages) if isinstance(m, HumanMessage))
+        if "常规问题" in last_user:
+            return AIMessage(content="利润 100")
+        return AIMessage(
+            content="",
+            tool_calls=[{"id": "kb_1", "name": "search_knowledge", "args": {"query": "烫金"}}],
+        )
+
+    monkeypatch.setattr(llm, "llm_chat_with_tools", fake_llm)
+    assert Agent().run("烫金工艺怎么选", session_id="kb_1", channel_policy=policy.POLICY) == "工艺说明：支持烫金工艺。"
+    assert tool_outputs and "烫金工艺说明" in tool_outputs[0]
+    assert "private" not in tool_outputs[0] and "100" not in tool_outputs[0]
+    assert Agent().run("常规问题", session_id="kb_2", channel_policy=policy.POLICY) == policy.DENIED
 
 
 def test_first_lock(monkeypatch):
@@ -168,6 +203,12 @@ def test_callback(monkeypatch):
     monkeypatch.setenv("WECOM_ALLOWED_CHAT_IDS", "group1")
     monkeypatch.setattr(
         bot, "groups", lambda action, chat: groups.apply(state, action, chat)
+    )
+    monkeypatch.setattr(bot, "FAST_QUERY_SECONDS", 0)
+    monkeypatch.setattr(
+        llm,
+        "llm_chat_with_tools",
+        lambda messages, tools=None: AIMessage(content=policy.DENIED),
     )
     client = Mock(bot_id="robot", command=AsyncMock())
     adapter = bot.Bot(client, Agent())
@@ -302,6 +343,11 @@ def test_ipc(monkeypatch, tmp_path):
 
 def test_unbound_read(monkeypatch):
     monkeypatch.setattr(bot, "groups", lambda action, chat: {"authorized": True})
+    monkeypatch.setattr(
+        llm,
+        "llm_chat_with_tools",
+        lambda messages, tools=None: AIMessage(content="你好，我是北极星智能助手。"),
+    )
     adapter = bot.Bot(Mock(bot_id="robot"), Agent())
     msg = adapter.extract_message(
         {

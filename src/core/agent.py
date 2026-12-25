@@ -28,9 +28,19 @@ class Agent:
         self.engine = SkillEngine()
         logger.info("Agent 初始化完成，工具已注册")
 
+    def run_channel(self, user_input: str, user_id: str = "default", session_id: str = "default", *, channel_policy: str):
+        """运行受限通道真 Agent 并返回结构化结果（回复、拒绝标记、工具调用记录）。"""
+        from src.core.channel_agent import ChannelRunResult
+
+        try:
+            return self.engine.run_channel(user_input, session_id, channel_policy=channel_policy)
+        except Exception as exc:
+            logger.warning(f"[{session_id}] 通道查询失败 {type(exc).__name__}")
+            return ChannelRunResult(reply="查询暂时不可用，请稍后再试。", denied=False, reason="error")
+
     def run(self, user_input: str, user_id: str = "default", session_id: str = "default", *, channel_policy: str | None = None) -> str:
         """
-        运行智能体（Skill 固定流程）
+        运行智能体（WebUI 默认 Skill 流程；受限通道统一走真 Agent 多轮 Tool-Calling）
 
         Args:
             user_input: 用户自然语言输入
@@ -41,11 +51,9 @@ class Agent:
             Agent 最终输出字符串
         """
         if channel_policy is not None:
-            try:
-                return self.engine.run(user_input, session_id, channel_policy=channel_policy)
-            except Exception as exc:
-                logger.warning(f"[{session_id}] 通道查询失败 {type(exc).__name__}")
-                return "查询暂时不可用，请稍后再试。"
+            return self.run_channel(
+                user_input, user_id=user_id, session_id=session_id, channel_policy=channel_policy
+            ).reply
 
         logger.info(f"[{session_id}] 用户输入: {user_input[:100]}...")
 

@@ -1,12 +1,10 @@
 """Run the actual native inventory predicates against a disposable catalogue."""
-import asyncio
 import re
 import sqlite3
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
-from src.core.channel_policy import route
 from src.core.inventory_query import parse_inventory
 from src.core.skill_engine import SkillEngine
 from src.engine.native_db import NativeDBClient
@@ -14,7 +12,7 @@ from src.skills.inventory import workflow
 
 
 @pytest.fixture
-def catalogue(monkeypatch, request):
+def catalogue(monkeypatch):
     conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.create_function("LOCATE", 2, lambda part, text: text.find(part) + 1)
@@ -47,14 +45,6 @@ def catalogue(monkeypatch, request):
           (1,1,1,7,987,654),(1,2,1,12,987,654),(2,2,1,35,987,654),
           (3,1,1,5,987,654),(4,2,2,9,987,654),(5,1,2,1.5,987,654),(6,1,1,90,987,654);
     """)
-    if "turns" in request.fixturenames:
-        conn.executescript("""
-            INSERT INTO product_sku VALUES
-              (7,1,'SJ3001','黄色','','active',NULL),
-              (8,2,'SJ3002','黄色','','active',NULL);
-            INSERT INTO inventory_balance VALUES
-              (7,1,1,23,987,654),(8,1,1,31,987,654),(8,2,1,17,987,654);
-        """)
     db = NativeDBClient()
     db.query = Mock(side_effect=lambda sql, args: [
         dict(row) for row in conn.execute(sql.replace("%s", "?"), args)
@@ -64,8 +54,8 @@ def catalogue(monkeypatch, request):
     conn.close()
 
 
-def mobile(db, text):
-    return workflow.InventoryWorkflow.execute_readonly(text, lambda: db)
+def mobile(db, text, params=None):
+    return workflow.InventoryWorkflow.execute_readonly(text, lambda: db, params=params)
 
 
 @pytest.mark.parametrize("question,sku,total", [
@@ -84,7 +74,6 @@ def mobile(db, text):
     ("喜悦三两库存", "SJ1098", "1.5个"),
 ])
 def test_both_projections(catalogue, question, sku, total):
-    assert route(question) == "stock"
     params = object.__new__(SkillEngine)._fast_extract(question)
     assert params["intent"] == "inventory"
     for reply in (mobile(catalogue, question), workflow.InventoryWorkflow().execute(question, params)["reply"]):
@@ -136,111 +125,3 @@ def test_prefix_totals_and_bounded_output(catalogue):
     reply = mobile(catalogue, "喜悦库存")
     assert "总可用量 150套" in reply and "仅展示前" in reply and "SJ11" in reply
     assert "987654" not in reply and len(reply) <= 1200
-
-
-@pytest.fixture(params=["wecom", "http"])
-def turns(request, catalogue, monkeypatch):
-    from src.channels import http_api
-    from src.channels.wecom import bot
-    from src.core import inventory_context, wecom_readonly
-    from src.core.agent import Agent
-    from collections import OrderedDict
-
-    monkeypatch.setattr(inventory_context, "_recent", OrderedDict())
-    monkeypatch.setattr(wecom_readonly, "get_native_db_client", lambda: catalogue)
-    monkeypatch.setattr("src.core.llm.llm_chat", Mock(side_effect=AssertionError))
-    agent = Agent()
-    if request.param == "http":
-        monkeypatch.setattr(http_api, "_agent", agent)
-        monkeypatch.setenv("SJAGENT_AGENT_READ_TOKEN", "fixture")
-
-        def ask(text):
-            response = http_api.app.test_client().post(
-                "/api/channel/inbound", headers={"X-SJ-Agent-Token": "fixture"},
-                json=dict(channel="wecom_desktop", policy="external_admin", chat_id="group",
-                          sender_id="sender", sender_name="测试", content=text))
-            return response.json["reply"]
-    else:
-        monkeypatch.setattr(bot, "groups", lambda *args: {"authorized": True})
-        monkeypatch.setattr(bot, "FAST_QUERY_SECONDS", 5)
-        client = Mock(bot_id="robot", command=AsyncMock())
-        adapter = bot.Bot(client, agent)
-
-        def ask(text):
-            before = client.command.await_count
-            asyncio.run(adapter.on_frame({
-                "cmd": "aibot_msg_callback", "headers": {"req_id": str(before)},
-                "body": {"from": {"userid": "sender"}, "chattype": "group",
-                         "chatid": "group", "msgtype": "text", "msgid": str(before),
-                         "text": {"content": "@北极星 " + text}},
-            }))
-            assert client.command.await_count == before + 1
-            stream = client.command.await_args.args[1]["stream"]
-            assert stream["finish"]
-            return stream["content"]
-    return ask
-
-
-def test_inventory_turns(turns, catalogue, monkeypatch):
-    from src.core import inventory_context, llm
-
-    clock = Mock(return_value=100)
-    monkeypatch.setattr(inventory_context, "monotonic", clock)
-    for text, expected in [
-        ("那黄色呢", "黄色库存"),
-        ("黄色的呢", "黄色库存"),
-        ("蓝色的呢", "蓝色库存"),
-        ("红色呢", "红色库存"),
-        ("墨绿呢", "墨绿库存"),
-        ("二两的呢", "二两库存"),
-        ("500g呢", "一斤库存"),
-        ("主仓呢", "主仓库存"),
-        ("百鑫仓呢", "百鑫仓库存"),
-        ("还有别的颜色吗", "其他颜色库存"),
-        ("其他规格呢", "其他规格库存"),
-    ]:
-        reply = turns(text)
-        assert "哪款商品" in reply and expected in reply
-    catalogue.query.assert_not_called()
-    for text, total, sku in [
-        ("喜悦半斤红色库存", 19, "SJ1097"),
-        ("那黄色呢", 23, "SJ3001"),
-        ("一斤呢", 48, "SJ3002"),
-        ("其他颜色呢", 83, "SJ10970"),
-        ("百鑫仓呢", 52, "SJ3002"),
-        ("黄色的呢", 17, "SJ3002"),
-        ("还有别的规格吗", 17, "SJ3002"),
-        ("主仓呢", 54, "SJ3001"),
-        ("全部仓库呢", 71, "SJ3001"),
-        ("SJ1097库存", 19, "SJ1097"),
-        ("那黄色还有吗", 23, "SJ3001"),
-        ("百鑫仓一斤黄色呢", 17, "SJ3002"),
-    ]:
-        reply = turns(text)
-        assert f"总可用量 {total}套" in reply and sku in reply
-        assert not any(word in reply for word in ("相近", "987", "654", "成本", "利润", "进价"))
-    assert catalogue.query.call_count == 12
-
-    # Missing color followup falls back to similar rows without wiping the product context.
-    assert "总可用量 19套" in turns("喜悦半斤红色库存")
-    assert "相近商品" in turns("蓝色的呢")
-    assert "总可用量 23套" in turns("那黄色呢") and "SJ3001" in turns("@北极星 那黄色呢")
-
-    # Missing warehouse followup does not wipe prior product context.
-    assert "总可用量 5套" in turns("岩味红色半斤还有多少")
-    assert "未找到匹配" in turns("百鑫仓呢")
-    assert "总可用量 5套" in turns("主仓呢")
-
-    # A fresh non-existent product query clears stale context instead of reusing an earlier product.
-    assert "未找到匹配" in turns("火星礼盒库存")
-    assert "哪款商品的黄色库存" in turns("那黄色呢")
-
-    # Verify 15-minute TTL boundary: valid at 899s, expired at 900s.
-    assert "总可用量 19套" in turns("喜悦半斤红色库存")
-    clock.return_value += 899
-    assert "总可用量 23套" in turns("那黄色呢")
-    before_expiry_calls = catalogue.query.call_count
-    clock.return_value += 900
-    assert "哪款商品的黄色库存" in turns("那黄色呢")
-    assert catalogue.query.call_count == before_expiry_calls
-    llm.llm_chat.assert_not_called()

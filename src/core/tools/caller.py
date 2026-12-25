@@ -34,8 +34,8 @@ class ToolCaller:
             ToolError: 工具不存在或执行失败
         """
         if channel_policy is not None:
-            from src.core.channel_policy import dispatch
-            return dispatch(channel_policy, tool_name, **kwargs)
+            from src.core.channel_policy import dispatch_tool
+            return dispatch_tool(channel_policy, tool_name, **kwargs)
 
         tool_func = self.tools.get(tool_name)
         if not tool_func:

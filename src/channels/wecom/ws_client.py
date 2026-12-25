@@ -10,6 +10,7 @@ from src.utils import get_logger
 
 log = get_logger("sjagent.wecom")
 URL = "wss://openws.work.weixin.qq.com"
+ACK_TIMEOUT_SECONDS = 10
 
 
 class Client:
@@ -38,7 +39,7 @@ class Client:
         code = "missing"
         try:
             await self.ws.send(json.dumps(frame))
-            ack = await asyncio.wait_for(future, 8)
+            ack = await asyncio.wait_for(future, ACK_TIMEOUT_SECONDS)
             if isinstance(ack, dict) and type(ack.get("errcode")) is int:
                 code = ack["errcode"]
             if code != 0:
