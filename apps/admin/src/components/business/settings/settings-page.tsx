@@ -2224,6 +2224,7 @@ function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
   const [config, setConfig] = useState<MiniappImageConfig>({ assets: [], categories: [] });
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState("");
+  const designAddInputRef = useRef<HTMLInputElement | null>(null);
 
   async function load() {
     setLoading(true);
@@ -2300,6 +2301,23 @@ function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
     const [item] = items.splice(index, 1);
     items.splice(index + offset, 0, item);
     setDraft({ ...preview, items });
+  }
+
+  async function replaceDesign(index: number, file: File) {
+    if (!file || busyKey) return;
+    setBusyKey(`design_replace:${index}`);
+    try {
+      const url = uploadResultUrl(await api.uploadMiniappImage(file));
+      if (!url) throw new Error("OSS 没有返回图片地址");
+      setDraft({
+        ...preview,
+        items: preview.items.map((row, i) => (i === index ? { ...row, asset_url: url } : row))
+      });
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "设计稿替换失败");
+    } finally {
+      setBusyKey("");
+    }
   }
 
   async function saveDesigns() {
@@ -2414,46 +2432,97 @@ function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
         onDelete={deleteHomeBanner}
         deleteLabel="删除轮播"
       />
-      {config.design_preview && <Card className="settings-miniapp-panel">
-        <CardHeader>
-          <div className="settings-card-title-row">
-            <Images aria-hidden="true" />
-            <div>
-              <CardTitle>首页设计稿预览</CardTitle>
-              <CardDescription>在热销榜上方按顺序展示，点击进入案例。关闭或没有图片时隐藏。</CardDescription>
+      {config.design_preview && (
+        <Card className="settings-miniapp-panel settings-design-preview-card">
+          <CardHeader>
+            <div className="settings-card-title-row">
+              <Images aria-hidden="true" />
+              <div>
+                <CardTitle>首页设计稿预览</CardTitle>
+                <CardDescription>在热销榜上方按顺序展示，点击进入案例。关闭或没有图片时隐藏。</CardDescription>
+              </div>
             </div>
-          </div>
-          <CardAction>
-            <Switch aria-label="显示首页设计稿预览" checked={preview.enabled} disabled={!!busyKey}
-              onCheckedChange={enabled => setDraft({ ...preview, enabled })} />
-          </CardAction>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {preview.items.map((item, index) => (
-            <div className="flex flex-wrap items-center gap-2" key={index}>
-              <img className="h-16 w-24 rounded-md bg-muted object-contain" src={item.asset_url} alt={item.title || `设计稿 ${index + 1}`} />
-              <Input className="min-w-40 flex-1" placeholder="标题或说明（选填）" maxLength={80} value={item.title}
-                disabled={!!busyKey} onChange={event => setDraft({ ...preview, items: preview.items.map((row, i) =>
-                  i === index ? { ...row, title: event.target.value } : row) })} />
-              <Button size="sm" variant="outline" disabled={!!busyKey || index === 0} onClick={() => moveDesign(index, -1)}>上移</Button>
-              <Button size="sm" variant="outline" disabled={!!busyKey || index === preview.items.length - 1} onClick={() => moveDesign(index, 1)}>下移</Button>
-              <Button size="sm" variant="outline" disabled={!!busyKey}
-                onClick={() => setDraft({ ...preview, items: preview.items.filter((_, i) => i !== index) })}>删除</Button>
-            </div>
-          ))}
-          <div className="flex flex-wrap items-center gap-3">
-            <Input type="file" className="max-w-xs" aria-label="添加设计稿" multiple accept=".png,.jpg,.jpeg,.webp,.bmp"
-              disabled={!!busyKey} onChange={event => {
-                void addDesigns(Array.from(event.target.files ?? []));
-                event.target.value = "";
-              }} />
-            <Badge variant="outline">{busyKey === "design_upload" ? "上传中…" : draft ? "有未保存修改" : `${preview.items.length} 张`}</Badge>
-            <Button size="sm" disabled={!!busyKey || !draft} onClick={saveDesigns}>
-              {busyKey === "design_save" ? "保存中…" : "保存设计稿预览"}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>}
+            <CardAction>
+              <div className="settings-savebar-actions settings-design-preview-header-actions">
+                <Badge variant="outline">
+                  {busyKey === "design_upload" ? "上传中…" : draft ? "有未保存修改" : `${preview.items.length} 张`}
+                </Badge>
+                <Switch
+                  aria-label="显示首页设计稿预览"
+                  checked={preview.enabled}
+                  disabled={!!busyKey}
+                  onCheckedChange={(enabled) => setDraft({ ...preview, enabled })}
+                />
+                <input
+                  ref={designAddInputRef}
+                  className="settings-file-input"
+                  type="file"
+                  aria-label="添加设计稿"
+                  multiple
+                  accept=".png,.jpg,.jpeg,.webp,.bmp"
+                  disabled={!!busyKey}
+                  onChange={(event) => {
+                    void addDesigns(Array.from(event.target.files ?? []));
+                    event.target.value = "";
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!!busyKey}
+                  onClick={() => designAddInputRef.current?.click()}
+                >
+                  <Plus data-icon="inline-start" />
+                  添加设计稿
+                </Button>
+                <Button type="button" size="sm" disabled={!!busyKey || !draft} onClick={() => void saveDesigns()}>
+                  <Save data-icon="inline-start" />
+                  {busyKey === "design_save" ? "保存中…" : "保存"}
+                </Button>
+              </div>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            {preview.items.length ? (
+              <div className="settings-miniapp-table settings-design-preview-table">
+                <div className="settings-miniapp-table-head settings-design-preview-head">
+                  <span>缩略图</span>
+                  <span>标题与图片地址</span>
+                  <span>操作</span>
+                </div>
+                {preview.items.map((item, index) => (
+                  <DesignPreviewRow
+                    key={`${item.asset_url || "design"}-${index}`}
+                    item={item}
+                    index={index}
+                    total={preview.items.length}
+                    busy={!!busyKey}
+                    replacing={busyKey === `design_replace:${index}`}
+                    onTitleChange={(title) =>
+                      setDraft({
+                        ...preview,
+                        items: preview.items.map((row, i) => (i === index ? { ...row, title } : row))
+                      })
+                    }
+                    onMoveUp={() => moveDesign(index, -1)}
+                    onMoveDown={() => moveDesign(index, 1)}
+                    onReplace={(file) => void replaceDesign(index, file)}
+                    onDelete={() =>
+                      setDraft({
+                        ...preview,
+                        items: preview.items.filter((_, i) => i !== index)
+                      })
+                    }
+                  />
+                ))}
+              </div>
+            ) : (
+              <SettingsEmpty title="暂无设计稿预览" desc="点击右上角「添加设计稿」上传图片，保存后在小程序首页热销榜上方展示。" />
+            )}
+          </CardContent>
+        </Card>
+      )}
       <MiniappImageConfigTable
         icon={<Layers aria-hidden="true" />}
         title="商品分类图标"
@@ -3191,6 +3260,102 @@ function MiniappImageUploadCell({
         <Upload data-icon="inline-start" />
         {busy ? "上传中" : "替换"}
       </Button>
+    </div>
+  );
+}
+
+function DesignPreviewRow({
+  item,
+  index,
+  total,
+  busy,
+  replacing,
+  onTitleChange,
+  onMoveUp,
+  onMoveDown,
+  onReplace,
+  onDelete
+}: {
+  item: { asset_url: string; title: string };
+  index: number;
+  total: number;
+  busy: boolean;
+  replacing: boolean;
+  onTitleChange: (title: string) => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onReplace: (file: File) => void;
+  onDelete: () => void;
+}) {
+  const cleanUrl = String(item.asset_url || "").trim();
+  const replaceInputRef = useRef<HTMLInputElement | null>(null);
+
+  return (
+    <div className="settings-design-preview-row">
+      <div className="settings-design-preview-thumb-cell">
+        <div className="settings-design-preview-thumb">
+          {cleanUrl ? (
+            <img
+              src={thumbnailUrl(cleanUrl)}
+              alt={item.title || `设计稿 ${index + 1}`}
+              width={56}
+              height={56}
+              loading="lazy"
+            />
+          ) : (
+            <Image aria-hidden="true" />
+          )}
+        </div>
+      </div>
+      <div className="settings-design-preview-meta">
+        <Input
+          className="settings-design-preview-title"
+          placeholder="标题或说明（选填）"
+          maxLength={80}
+          value={item.title}
+          disabled={busy}
+          onChange={(event) => onTitleChange(event.target.value)}
+        />
+        <div className="settings-design-preview-sub">
+          <span>第 {index + 1} 张</span>
+          {cleanUrl ? <code title={cleanUrl}>{cleanUrl}</code> : <em>暂未配置图片</em>}
+        </div>
+      </div>
+      <div className="settings-design-preview-actions">
+        <input
+          ref={replaceInputRef}
+          className="settings-file-input"
+          type="file"
+          aria-label={`替换第 ${index + 1} 张设计稿`}
+          accept=".png,.jpg,.jpeg,.webp,.bmp,image/*"
+          disabled={busy}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) onReplace(file);
+          }}
+        />
+        <Button type="button" size="sm" variant="outline" disabled={busy || index === 0} onClick={onMoveUp}>
+          上移
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={busy || index === total - 1} onClick={onMoveDown}>
+          下移
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => replaceInputRef.current?.click()}
+        >
+          <Upload data-icon="inline-start" />
+          {replacing ? "上传中" : "替换"}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onDelete}>
+          <Trash2 data-icon="inline-start" />
+          删除
+        </Button>
+      </div>
     </div>
   );
 }
