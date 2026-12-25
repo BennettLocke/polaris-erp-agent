@@ -3,7 +3,7 @@
 import re
 import unicodedata
 
-from src.core.inventory_query import STOCK_HINT
+from src.core.inventory_query import STOCK_HINT, inventory_followup
 
 DENIED = "当前通道不支持此请求，请联系工作人员。"
 SENSITIVE = re.compile(
@@ -36,7 +36,7 @@ def route(question):
         return "sales"
     if re.search("知识库|工艺|烫金|印刷|包装|材质|纸张|礼盒", q):
         return "knowledge"
-    if STOCK_HINT.search(q):
+    if STOCK_HINT.search(q) or inventory_followup(question):
         return "stock"
     return "chat"
 
@@ -61,7 +61,7 @@ def dispatch(policy, tool, *, question="", **extra):
     if extra or tool not in allowed or tool != route(question):
         return DENIED
     if tool == "stock":
-        result = readonly.stock(question)
+        result = readonly.stock(question, policy)
     elif tool in {"workflow", "sales"}:
         result = readonly.orders(question, tool == "workflow")
     elif tool in PUBLIC_TOOLS:

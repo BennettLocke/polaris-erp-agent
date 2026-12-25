@@ -231,3 +231,87 @@ def test_session_serialization(db, monkeypatch):
         release.set()
         assert first.result().json["reply"] == "first"
         assert second.result().json["reply"] == "second"
+
+
+def test_followup_isolation(db, monkeypatch):
+    from collections import OrderedDict
+    from src.core import inventory_context
+
+    monkeypatch.setattr(inventory_context, "_recent", OrderedDict())
+    barrier = threading.Barrier(4)
+    seen = {}
+
+    def search(query, **kwargs):
+        seen.setdefault(session.get_current_session_id(), []).append((query.name, query.color))
+        return db.query.return_value
+
+    monkeypatch.setattr(db, "search_available_inventory", search)
+
+    def run(i):
+        ids = dict(chat_id=str(i // 2), sender_id=str(i % 2))
+        assert "12套" in post(**ids, content=f"款式{i}半斤红色库存").json["reply"]
+        barrier.wait(5)
+        assert "12套" in post(**ids, content="那黄色呢").json["reply"]
+        assert "哪款商品" in post(**ids, policy="internal_readonly", content="那黄色呢").json["reply"]
+        for policy in ("external_customer", "qianniu_cs"):
+            assert post(**ids, policy=policy, content="那黄色呢").json["denied"]
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(run, range(4)))
+    assert sorted(seen.values()) == [
+        [(f"款式{i}", "红色"), (f"款式{i}", "黄色")] for i in range(4)
+    ]
+    token = session.set_current_session_id("ch_wecom_desktop_a_b")
+    try:
+        assert inventory_context.session_key("external_customer") is None
+        assert inventory_context.session_key("qianniu_cs") is None
+    finally:
+        session.CURRENT_SESSION_ID.reset(token)
+
+
+def test_wecom_concurrent_followup_isolation(db, monkeypatch):
+    from collections import OrderedDict
+    from src.core import inventory_context
+
+    monkeypatch.setattr(inventory_context, "_recent", OrderedDict())
+    monkeypatch.setattr(bot, "groups", lambda *args: {"authorized": True})
+    barrier = threading.Barrier(2)
+    seen = {}
+
+    def search(query, **kwargs):
+        seen.setdefault(session.get_current_session_id(), []).append((query.name, query.color))
+        return db.query.return_value
+
+    monkeypatch.setattr(db, "search_available_inventory", search)
+    adapter = bot.Bot(Mock(bot_id="robot"), api._agent)
+
+    def run(user):
+        first = adapter.extract_message({
+            "body": {"from": {"userid": user}, "chattype": "group", "chatid": "shared_group",
+                     "msgtype": "text", "text": {"content": f"@北极星 款式{user}半斤红色库存"}},
+        })
+        second = adapter.extract_message({
+            "body": {"from": {"userid": user}, "chattype": "group", "chatid": "shared_group",
+                     "msgtype": "text", "text": {"content": "@北极星 那黄色呢"}},
+        })
+        assert "12套" in adapter.handle_message(first)
+        barrier.wait(5)
+        assert "12套" in adapter.handle_message(second)
+
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(run, ["alice", "bob"]))
+    assert sorted(seen.values()) == [
+        [("款式alice", "红色"), ("款式alice", "黄色")],
+        [("款式bob", "红色"), ("款式bob", "黄色")],
+    ]
+
+
+def test_followup_chat(db, monkeypatch):
+    model = Mock(return_value="是个好天气")
+    monkeypatch.setattr("src.core.llm.llm_chat", model)
+    post(content="喜悦半斤红色库存")
+    assert "你好" in post(content="你好").json["reply"]
+    for chat in ("今天天气不错", "红色预警怎么处理", "我喜欢黄色"):
+        assert post(content=chat).json["reply"] == "是个好天气"
+    assert model.call_count == 3
+    assert db.query.call_count == 1
