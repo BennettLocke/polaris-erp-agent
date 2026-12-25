@@ -19,7 +19,7 @@ class ToolCaller:
     def __init__(self):
         self.tools = ToolRegistry
 
-    def call(self, tool_name: str, **kwargs) -> Any:
+    def call(self, tool_name: str, *, channel_policy: str | None = None, **kwargs) -> Any:
         """
         调用工具
 
@@ -33,6 +33,10 @@ class ToolCaller:
         Raises:
             ToolError: 工具不存在或执行失败
         """
+        if channel_policy is not None:
+            from src.core.wecom_readonly import dispatch
+            return dispatch(channel_policy, tool_name, **kwargs)
+
         tool_func = self.tools.get(tool_name)
         if not tool_func:
             raise ToolError(f"工具不存在: {tool_name}")

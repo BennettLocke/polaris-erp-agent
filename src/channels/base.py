@@ -16,6 +16,8 @@ class ChannelMessage:
     image_urls: list[str]  # 图片URL列表（可选）
     channel: str           # 来源渠道（如 feishu/http）
     raw: dict              # 原始消息体
+    chat_id: str | None = None
+    is_group: bool = False
 
 
 class ChannelAdapter(ABC):

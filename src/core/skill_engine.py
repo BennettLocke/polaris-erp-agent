@@ -12,7 +12,7 @@ from src.core.learning import match_learned, parse_correction, record_example
 from src.core.colors import extract_color_from_text as extract_known_color
 from src.core.colors import known_colors
 from src.core.product_name import PRODUCT_SPECS, normalize_product_name
-from src.core.session import SessionManager, set_current_session_id
+from src.core.session import CURRENT_SESSION_ID, SessionManager, set_current_session_id
 from src.skills.base import BaseWorkflow
 from src.utils import get_logger
 
@@ -74,7 +74,21 @@ class SkillEngine:
             logger.info("bag_upload skill disabled by device feature switch")
         logger.info(f"已注册 {len(self.workflows)} 个 skill")
 
-    def run(self, user_input: str, session_id: str = "default") -> str:
+    def run(self, user_input: str, session_id: str = "default", *,
+            channel_policy: str | None = None) -> str:
+        token = set_current_session_id(session_id)
+        try:
+            if channel_policy is not None:
+                # Never resume pending writes, enter admin handlers or learn from this channel.
+                from src.core.tools.caller import get_tool_caller
+                from src.core.wecom_readonly import route
+                return get_tool_caller().call(route(user_input), channel_policy=channel_policy,
+                                              question=user_input)
+            return self._run_default(user_input, session_id)
+        finally:
+            CURRENT_SESSION_ID.reset(token)
+
+    def _run_default(self, user_input: str, session_id: str = "default") -> str:
         """
         主入口。
 
@@ -85,7 +99,6 @@ class SkillEngine:
         Returns:
             回复文本
         """
-        set_current_session_id(session_id)
         session = SessionManager(session_id)
         history = session.get_history()
 
