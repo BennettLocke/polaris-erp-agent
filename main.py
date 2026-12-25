@@ -88,8 +88,8 @@ def run_single(user_input: str) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description="sjagent - 肆计包装-北极星订单管理机器人")
-    parser.add_argument("--mode", choices=["console", "feishu", "http", "all"], default="console",
-                        help="运行模式：console=控制台, feishu=飞书渠道, http=HTTP API, all=全部")
+    parser.add_argument("--mode", choices=["console", "feishu", "http", "all", "wecom"], default="console",
+                        help="运行模式：console=控制台, feishu=飞书渠道, http=HTTP API, all=飞书和HTTP, wecom=企微独立长连接")
     parser.add_argument("--feishu-port", type=int, default=5000, help="飞书渠道端口")
     parser.add_argument("--http-port", type=int, default=8080, help="HTTP API 端口")
     parser.add_argument("--http-host", type=str, default=None, help="HTTP API 监听地址，例如 0.0.0.0")
@@ -99,6 +99,12 @@ def main():
 
     # 初始化日志
     setup_logger()
+
+    if args.mode == "wecom":
+        import asyncio
+        from src.channels.wecom import run
+        asyncio.run(run())
+        return
 
     # 单次执行模式
     if args.message:

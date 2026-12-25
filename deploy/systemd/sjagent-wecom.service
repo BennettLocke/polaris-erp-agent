@@ -1,0 +1,18 @@
+[Unit]
+Description=SJAgent WeCom group bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/sjagent
+EnvironmentFile=/opt/sjagent/.env
+RuntimeDirectory=sjagent-wecom
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/sjagent/.venv/bin/python main.py --mode wecom
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,4 +1,5 @@
 """会话状态管理 - 支持历史记录 + skill 暂停/恢复"""
+from contextvars import ContextVar
 import json
 import os
 import re
@@ -11,7 +12,7 @@ from src.utils import get_logger
 logger = get_logger("sjagent.session")
 
 HISTORY_DIR = Path(__file__).parent.parent.parent / "data" / "sessions"
-CURRENT_SESSION_ID = "default"
+CURRENT_SESSION_ID = ContextVar("current_session_id", default="default")
 SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _SESSION_LOCKS_GUARD = threading.Lock()
 _SESSION_LOCKS = weakref.WeakValueDictionary()
@@ -38,16 +39,15 @@ def normalize_session_id(session_id: str) -> str:
 
 def set_current_session_id(session_id: str):
     """记录当前请求的 session_id，供 workflow 写入结构化元数据。"""
-    global CURRENT_SESSION_ID
     try:
-        CURRENT_SESSION_ID = normalize_session_id(session_id)
+        return CURRENT_SESSION_ID.set(normalize_session_id(session_id))
     except ValueError:
-        CURRENT_SESSION_ID = "default"
+        return CURRENT_SESSION_ID.set("default")
 
 
 def get_current_session_id() -> str:
     """获取当前请求 session_id。"""
-    return CURRENT_SESSION_ID
+    return CURRENT_SESSION_ID.get()
 
 
 class SessionManager:

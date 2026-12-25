@@ -28,7 +28,7 @@ class Agent:
         self.engine = SkillEngine()
         logger.info("Agent 初始化完成，工具已注册")
 
-    def run(self, user_input: str, user_id: str = "default", session_id: str = "default") -> str:
+    def run(self, user_input: str, user_id: str = "default", session_id: str = "default", *, channel_policy: str | None = None) -> str:
         """
         运行智能体（Skill 固定流程）
 
@@ -40,6 +40,13 @@ class Agent:
         Returns:
             Agent 最终输出字符串
         """
+        if channel_policy is not None:
+            try:
+                return self.engine.run(user_input, session_id, channel_policy=channel_policy)
+            except Exception as exc:
+                logger.warning(f"[{session_id}] 通道查询失败 {type(exc).__name__}")
+                return "查询暂时不可用，请稍后再试。"
+
         logger.info(f"[{session_id}] 用户输入: {user_input[:100]}...")
 
         try:
@@ -51,6 +58,6 @@ class Agent:
             logger.error(f"[{session_id}] Agent执行异常: {e}")
             return f"处理异常：{str(e)}"
 
-    async def arun(self, user_input: str, user_id: str = "default", session_id: str = "default") -> str:
+    async def arun(self, user_input: str, user_id: str = "default", session_id: str = "default", *, channel_policy: str | None = None) -> str:
         """异步运行（不阻塞事件循环）"""
-        return await asyncio.to_thread(self.run, user_input, user_id, session_id)
+        return await asyncio.to_thread(self.run, user_input, user_id, session_id, channel_policy=channel_policy)

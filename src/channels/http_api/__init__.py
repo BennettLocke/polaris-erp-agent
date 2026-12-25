@@ -3524,6 +3524,43 @@ def model_render_profile_api():
         return jsonify({"code": 500, "msg": "无法读写全局渲染方案"}), 500
 
 
+@app.route("/api/wecom/groups", methods=["GET", "POST"])
+@app.post("/api/wecom/test-push")
+def wecom_admin():
+    """Admin session required even for requests marked as miniapp."""
+    from src.channels.wecom.groups import groups, valid
+    from src.channels.wecom.pusher import send_group
+
+    if not _current_web_user_is_admin():
+        return jsonify(code=403, msg="仅限管理员"), 403
+    try:
+        if request.method == "GET":
+            return jsonify(code=0, data=groups()), 200, {"Cache-Control": "no-store"}
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not valid(payload.get("chat_id")):
+            return jsonify(code=400, msg="请提供群 ID"), 400
+        chat = payload["chat_id"]
+        user = _current_web_user()
+        operator = user.get("native_user_id") or user.get("id")
+        if request.path.endswith("/test-push"):
+            if not groups("check", chat)["authorized"]:
+                return jsonify(code=403, msg="群未授权"), 403
+            if not send_group(chat, "北极星企业微信推送测试"):
+                return jsonify(code=502, msg="未收到成功回执"), 502
+            data = {"sent": True}
+            action = "test-push"
+        else:
+            action = payload.get("action")
+            if action not in ("allow", "remove"):
+                return jsonify(code=400, msg="请选择 allow 或 remove"), 400
+            data = groups(action, chat, operator)
+        logger.info(f"WeCom admin={operator} action={action} chat={chat}")
+        return jsonify(code=0, data=data)
+    except Exception as exc:
+        logger.warning(f"WeCom admin failed ({type(exc).__name__})")
+        return jsonify(code=503, msg="企微服务暂时不可用"), 503
+
+
 @app.route("/api/settings/system/<setting_key>", methods=["GET", "POST"])
 def system_setting_api(setting_key: str):
     """Native system settings: product, inventory, payment, image, permission rules."""
