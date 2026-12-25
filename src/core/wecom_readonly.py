@@ -8,10 +8,10 @@ from src.engine.native_db import get_native_db_client
 POLICY = "wecom_readonly"
 
 
-def stock(question):
+def stock(question, policy=POLICY):
     from src.skills.inventory import InventoryWorkflow
 
-    return InventoryWorkflow.execute_readonly(question, get_native_db_client)
+    return InventoryWorkflow.execute_readonly(question, get_native_db_client, policy=policy)
 
 
 def orders(question, workflow):

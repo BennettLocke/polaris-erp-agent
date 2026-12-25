@@ -5583,7 +5583,7 @@ class NativeDBClient:
                 ) + ")")
                 params.extend(query.colors)
         return self.query(
-            f"""SELECT sp.title,sp.size_label,s.sku_no,s.color,w.name warehouse,
+            f"""SELECT sp.title,sp.series,sp.size_label,s.sku_no,s.color,w.name warehouse,
                        u.name unit,b.available_qty
                 FROM inventory_balance b JOIN product_sku s ON s.id=b.sku_id
                 JOIN product_spu sp ON sp.id=s.spu_id JOIN warehouse w ON w.id=b.warehouse_id
