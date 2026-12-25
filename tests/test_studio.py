@@ -189,15 +189,42 @@ def test_customer_lookup(publishing):
     assert call("customers", headers={}).status_code == 400
     assert call("customers", headers={"X-Studio-Device":"a"*32}).status_code == 401
     assert call("customers?limit=1&page=2").json["data"] == dict(
-        page=2, pageSize=1, total=2, items=[dict(customerId=2,name="A",contactName="Bob",phoneMasked="")])
+        page=2, pageSize=1, total=2, items=[dict(customerId=2,khCode="KH000002",name="A",contactName="Bob",phoneMasked="")])
     row = call("customers/1").json["data"]
-    assert row == dict(customerId=1,name="A",contactName="Tom",phoneMasked="****5678")
+    assert row == dict(customerId=1,khCode="KH000001",name="A",contactName="Tom",phoneMasked="****5678")
     for keyword in ("Tom","138-1234"):
         assert call("customers?keyword="+keyword+"&page_size=1").json["data"]["items"] == [row]
     for cid in ("3","4","5"):
         assert call("customers/"+cid).json == dict(code=404,msg="客户不存在",data={})
     for path in ("customers/0","customers?page_size=101","customers?page=x","designs/history?customer_id=-1"):
         assert call(path).status_code == 400
+
+
+def test_customer_kh_code(publishing, client):
+    from src.channels.http_api.studio_publish import kh_code, kh_id
+    call, (db, _) = publishing, client
+    db.conn.execute("INSERT INTO party VALUES (7654321,'Z','customer',NULL,'Zed',NULL,NULL)")
+    db.conn.commit()
+    assert [kh_code(5), kh_code("5"), kh_code(1234567)] == ["KH000005", "KH000005", "KH1234567"]
+    for keyword in ("kh000005","KH000005","KH5","Kh-000005","KH_5","KH 5","KH  -_0005"):
+        assert kh_id(keyword) == 5
+    assert kh_id("KH-1") == 1  # '-' is a separator, never a sign
+    assert kh_id("KH"+str(2**63-1)) == 2**63-1
+    for keyword in ("KH0","KH000000","KHabc","KH--","KH5a","5","XKH5","KH5\n","KH"+str(2**63),"KH"+"9"*19,"KH"+"1"*20):
+        assert kh_id(keyword) is None
+    row = call("customers/2").json["data"]
+    assert row["khCode"] == "KH000002"
+    for keyword in ("kh000002","KH000002","KH-000002","KH_000002","KH 000002"):
+        assert call("customers", query_string=dict(keyword=keyword)).json["data"] == dict(
+            page=1, pageSize=20, total=1, items=[row])
+    for keyword in ("KH2","KH-2","KH_2","KH 2"," kh2 "):  # legacy phone-digit LIKE still also matches 1388..
+        assert row in call("customers", query_string=dict(keyword=keyword)).json["data"]["items"]
+    big = dict(customerId=7654321,khCode="KH7654321",name="Z",contactName="Zed",phoneMasked="")
+    assert call("customers/7654321").json["data"] == big
+    for keyword in ("KH7654321","kh-07654321"):
+        assert call("customers", query_string=dict(keyword=keyword)).json["data"]["items"] == [big]
+    for keyword in ("KH0","KH000000","KHabc","KH9a","KH9","KH000009","KH"+"9"*19,"KH"+str(2**63)):
+        assert call("customers", query_string=dict(keyword=keyword)).json["data"]["total"] == 0
 
 
 def test_studio_publish(publishing, tmp_path):

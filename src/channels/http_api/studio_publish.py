@@ -23,9 +23,22 @@ def pagination():
     return number(args.get("page", "1"), 100000), number(args.get("page_size", args.get("limit", "20")), 100)
 
 
+def kh_code(cid):
+    return f"KH{int(cid):06d}"
+
+
+KH_KEYWORD = re.compile(r"(?i:kh)[-_\s]*0*([1-9][0-9]{0,18})")
+
+
+def kh_id(keyword):
+    match = KH_KEYWORD.fullmatch(keyword)
+    cid = int(match.group(1)) if match else 0
+    return cid if 0 < cid < 2**63 else None
+
+
 def display(row):
     phone = re.sub(r"\D", "", row["phone"] or "")
-    return dict(customerId=row["id"], name=row["name"] or f"客户#{row['id']}",
+    return dict(customerId=row["id"], khCode=kh_code(row["id"]), name=row["name"] or f"客户#{row['id']}",
                 contactName=row["contact_name"] or "", phoneMasked="****"+phone[-4:] if len(phone)>4 else "")
 
 
@@ -48,8 +61,11 @@ def customers(db):
     if keyword:
         like = "%"+keyword+"%"
         digits = re.sub(r"\D", "", keyword)
-        query += " AND (name LIKE %s OR contact_name LIKE %s OR phone LIKE %s OR phone_normalized LIKE %s)"
         args = [like, like, like, "%"+digits+"%" if digits else like]
+        cid = kh_id(keyword)
+        query += " AND (name LIKE %s OR contact_name LIKE %s OR phone LIKE %s OR phone_normalized LIKE %s"
+        query += " OR id = %s)" if cid else ")"
+        args += [cid] if cid else []
     total = db.query("SELECT COUNT(*) AS total"+query, args)[0]["total"]
     rows = db.query(FIELDS+query+" ORDER BY name,id LIMIT %s OFFSET %s", args+[size,(page-1)*size])
     return dict(items=list(map(display, rows)), total=total, page=page, pageSize=size)
