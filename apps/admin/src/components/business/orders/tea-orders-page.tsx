@@ -334,7 +334,7 @@ export function TeaOrders() {
   return (
     <section className="tea-page" aria-label="包茶工单列表">
       <div className="tea-heading">
-        <h2>包茶工单</h2>
+        <h2 className="tea-work-title">包茶工单</h2>
         <Button
           variant="outline"
           size="icon-sm"

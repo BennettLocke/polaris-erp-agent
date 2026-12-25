@@ -47,5 +47,66 @@ class NativeWorkflowOrderQueryTests(unittest.TestCase):
         self.assertNotIn("status <> 'completed' OR is_made", workflow_sql)
 
 
+class OrderBoardTests(unittest.TestCase):
+    def test_global_summary_and_paginated_board_use_the_same_stages(self):
+        import sqlite3
+        from src.services.business.workflow import WorkflowService
+
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.row_factory = sqlite3.Row
+        conn.executescript("""
+            CREATE TABLE auth_user(id, display_name, username);
+            CREATE TABLE sales_order(id, sales_no);
+            INSERT INTO sales_order VALUES(8, 'SO8');
+            CREATE TABLE workflow_order(id, status, is_made, is_delivered, is_screen_print,
+                deleted_at, created_at, created_by_user_id, sales_order_id, remark);
+            INSERT INTO workflow_order VALUES
+                (1,'pending',0,0,0,NULL,'2020-01-01',NULL,NULL,''),
+                (2,'pending',1,0,1,NULL,'2020-01-01',NULL,8,'【加急】送样'),
+                (3,'pending',0,1,0,NULL,'2020-01-01',NULL,NULL,''),
+                (4,'completed',0,0,1,NULL,'2020-01-01',NULL,NULL,''),
+                (5,'completed',1,1,1,'deleted','2020-01-01',NULL,NULL,'');
+        """)
+        db = CapturingNativeDB()
+        db.query = lambda sql, params=(): [
+            dict(row) for row in conn.execute(sql.replace("%s", "?"), params)
+        ]
+        service = WorkflowService(db)
+        for stage, count in (("all", 4), ("pending_make", 1), ("pending_delivery", 1), ("completed", 2)):
+            result = service.order_board(keyword="", page=1, page_size=1, status_filter=stage,
+                                         screen_print=False, urgent=False)
+            self.assertEqual(result["total"], count)
+            self.assertEqual(len(result["list"]), 1)
+            self.assertEqual(result["summary"], {
+                "total": 4, "pending_make": 1, "pending_delivery": 1, "completed": 2, "screen_print": 2,
+            })
+        result = service.order_board(keyword="", page=1, page_size=1, status_filter="all",
+                                     screen_print=True, urgent=True)
+        self.assertEqual(result["total"], 1)
+        self.assertEqual(result["list"][0]["sales_no"], "SO8")
+        conn.execute("DELETE FROM workflow_order")
+        self.assertEqual(set(db.workflow_summary().values()), {0})
+
+    def test_stage_updates_flags_and_completion_in_one_transaction(self):
+        from unittest.mock import MagicMock
+
+        db = CapturingNativeDB()
+        db.transaction = MagicMock()
+        db._operator_user_id = lambda: 7
+        cursor = db.transaction.return_value.__enter__.return_value
+        cursor.rowcount = 1
+        for stage, expected in [(2, (0, 0, "pending")), (4, (1, 0, "pending")), (5, (1, 1, "completed"))]:
+            cursor.reset_mock()
+            self.assertEqual(db.update_workflow_status(21, "stage", stage)["code"], 0)
+            update, log = cursor.execute.call_args_list
+            self.assertEqual(update.args[1][:3], expected)
+            self.assertIn("deleted_at IS NULL", update.args[0])
+            self.assertEqual(log.args[1][:3], (21, str(stage), 7))
+        self.assertEqual(db.update_workflow_status(21, "stage", 3)["code"], 400)
+        cursor.rowcount = 0
+        self.assertEqual(db.update_workflow_status(21, "stage", 5)["code"], 409)
+
+
 if __name__ == "__main__":
     unittest.main()

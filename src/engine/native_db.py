@@ -7572,6 +7572,25 @@ class NativeDBClient:
         item = products[0]
         return f"{item.get('title') or '商品'} {item.get('spec') or ''} x{item.get('quantity') or 0}  ¥{item.get('price') or '0.00'}".strip()
 
+    # Mutually exclusive admin stages, including legacy rows with only one completion flag.
+    _order_done = "(wo.status = 'completed' OR wo.is_delivered = 1)"
+    _order_stages = {
+        "pending_make": f"NOT {_order_done} AND wo.is_made <> 1",
+        "pending_delivery": f"NOT {_order_done} AND wo.is_made = 1",
+        "completed": _order_done,
+    }
+
+    def workflow_summary(self) -> dict:
+        counts = ", ".join(
+            f"SUM(CASE WHEN {condition} THEN 1 ELSE 0 END) AS {stage}"
+            for stage, condition in self._order_stages.items()
+        )
+        rows = self.query(
+            f"SELECT COUNT(*) AS total, {counts}, SUM(wo.is_screen_print = 1) AS screen_print "
+            "FROM workflow_order wo WHERE wo.deleted_at IS NULL"
+        )
+        return {key: int(rows[0].get(key) or 0) for key in ("total", *self._order_stages, "screen_print")}
+
     def workflow_orders(
         self,
         keyword: str = "",
@@ -7579,10 +7598,19 @@ class NativeDBClient:
         page_size: int = 20,
         status_filter: str = "active",
         customer_id: int | None = None,
+        screen_print: bool = False,
+        urgent: bool = False,
     ) -> tuple[list[dict], int]:
         where = ["wo.deleted_at IS NULL"]
         params: list[Any] = []
-        if status_filter == "unmade":
+        if screen_print:
+            where.append("wo.is_screen_print = 1")
+        if urgent:
+            where.append("(wo.remark LIKE %s OR wo.remark LIKE %s)")
+            params.extend(["【加急】%", "[加急]%"])
+        if status_filter in self._order_stages:
+            where.append(self._order_stages[status_filter])
+        elif status_filter == "unmade":
             where.append("wo.is_made <> 1")
         elif status_filter == "pending":
             where.append("(wo.is_made <> 1 OR wo.is_delivered <> 1 OR wo.status <> 'completed')")
@@ -7599,8 +7627,9 @@ class NativeDBClient:
         total_rows = self.query(f"SELECT COUNT(*) AS total FROM workflow_order wo WHERE {where_sql}", params)
         rows = self.query(
             f"""
-            SELECT wo.*, wu.display_name AS created_by_name, wu.username AS created_by_username
+            SELECT wo.*, so.sales_no, wu.display_name AS created_by_name, wu.username AS created_by_username
             FROM workflow_order wo
+            LEFT JOIN sales_order so ON so.id = wo.sales_order_id
             LEFT JOIN auth_user wu ON wu.id=wo.created_by_user_id
             WHERE {where_sql}
             ORDER BY wo.created_at DESC, wo.id DESC
@@ -7615,6 +7644,8 @@ class NativeDBClient:
                 "id": row.get("id"),
                 "order_no": str(row.get("id") or "").strip(),
                 "workflow_order_id": row.get("id"),
+                "sales_order_id": row.get("sales_order_id"),
+                "sales_no": row.get("sales_no") or "",
                 "workflow_no": row.get("workflow_no") or "",
                 "customer_name": row.get("customer_name_snapshot") or "客户未填写",
                 "customer_phone": row.get("customer_phone_snapshot") or "",
@@ -8035,7 +8066,30 @@ class NativeDBClient:
                 result.append({"id": new_id, "workflow_no": workflow_no})
         return {"code": 0, "data": result}
 
+    def _set_workflow_stage(self, order_id: int, value: int) -> dict:
+        if value not in (2, 4, 5):
+            return {"code": 400, "msg": "无效工单进度"}
+        now = _now()
+        operator = self._operator_user_id()
+        with self.transaction() as cursor:
+            cursor.execute(
+                "UPDATE workflow_order SET is_made=%s, is_delivered=%s, status=%s, updated_at=%s "
+                "WHERE id=%s AND deleted_at IS NULL",
+                (int(value >= 4), int(value == 5), "completed" if value == 5 else "pending", now, order_id),
+            )
+            if not cursor.rowcount:
+                return {"code": 409, "msg": "工单已变更，请刷新"}
+            cursor.execute(
+                "INSERT INTO workflow_order_log "
+                "(workflow_order_id, action, field_name, new_value, operator_user_id, created_at) "
+                "VALUES (%s, 'status_update', 'stage', %s, %s, %s)",
+                (order_id, str(value), operator, now),
+            )
+        return {"code": 0, "data": {"id": order_id, "stage": value}}
+
     def update_workflow_status(self, order_id: int, field: str, value: int) -> dict:
+        if field == "stage":
+            return self._set_workflow_stage(order_id, value)
         if field not in ("is_made", "is_delivered", "order_type"):
             return {"code": 400, "msg": "字段不允许更新"}
         now = _now()
