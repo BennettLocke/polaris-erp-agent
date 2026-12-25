@@ -244,6 +244,27 @@ class MiniAppService(BusinessService):
             return []
         return rows if isinstance(rows, list) else []
 
+    @staticmethod
+    def _preview_items(items: list) -> list[dict]:
+        from src.engine.native_db import _normalize_public_image_url
+        result = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            url = _normalize_public_image_url(item.get("asset_url"))
+            if not url.startswith("https://") or not url[8:].split("/")[0]:
+                continue
+            result.append({"asset_url": url, "title": str(item.get("title") or "").strip()[:80]})
+        return result
+
+    def _design_preview(self, *, public=False) -> dict:
+        value = self.db.system_setting("miniapp_design_preview")["data"]["value"]
+        enabled = value.get("enabled", True) is True
+        items = value.get("items")
+        if not isinstance(items, list) or (public and not enabled):
+            items = []
+        return {"enabled": enabled, "items": self._preview_items(items)}
+
     def image_config_payload(self) -> dict:
         from src.services.business.category_cycle import enabled
         assets = []
@@ -267,6 +288,7 @@ class MiniAppService(BusinessService):
         return {
             "assets": assets,
             "category_cycle": enabled(self.db),
+            "design_preview": self._design_preview(),
             "categories": categories,
         }
 
@@ -279,6 +301,14 @@ class MiniAppService(BusinessService):
             target_id = int(data.get("id") or 0)
         except Exception:
             target_id = 0
+        if target_type == "design_preview":
+            enabled, items = data.get("enabled"), data.get("items")
+            if type(enabled) is not bool or not isinstance(items, list):
+                return {"code": 400, "msg": "请提供设计稿预览开关和图片列表"}
+            clean = self._preview_items(items)
+            if len(clean) != len(items):
+                return {"code": 400, "msg": "设计稿图片需要有效的 HTTPS 地址"}
+            return self.db.save_system_setting("miniapp_design_preview", {"enabled": enabled, "items": clean})
         if target_type == "category_cycle":
             enabled = data.get("enabled")
             if type(enabled) is not bool:
@@ -397,6 +427,7 @@ class MiniAppService(BusinessService):
             "version": 1,
             "source": "sjagent_core",
             "banners": banners,
+            "design_preview": self._design_preview(public=True),
             "home_categories": categories,
             "nav_items": nav_items,
             "bottom_tabs": bottom_tabs,

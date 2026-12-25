@@ -97,6 +97,7 @@ import type {
   CustomerItem,
   MediaSummary,
   MiniappAssetImageItem,
+  MiniappDesignPreview,
   MiniappImageConfig,
   MiniappImageUpdatePayload,
   NumberSequenceSettings,
@@ -2218,6 +2219,7 @@ function MediaSettingsPanel({ markDirty, onSaved, onError, registerSave }: Panel
 }
 
 function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
+  const [draft, setDraft] = useState<MiniappDesignPreview | null>(null);
   const [cycle, setCycle] = useState<boolean | null>(null);
   const [config, setConfig] = useState<MiniappImageConfig>({ assets: [], categories: [] });
   const [loading, setLoading] = useState(true);
@@ -2229,6 +2231,7 @@ function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
       const data = await api.miniappImageConfig();
       setCycle(data.category_cycle ?? null);
       setConfig({
+        design_preview: data.design_preview ?? { enabled: true, items: [] },
         assets: Array.isArray(data.assets) ? data.assets : [],
         categories: Array.isArray(data.categories) ? data.categories : []
       });
@@ -2267,6 +2270,48 @@ function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
       onSaved("小程序设置图片已更新");
     } catch (err) {
       onError(err instanceof Error ? err.message : "小程序图片上传或保存失败");
+    } finally {
+      setBusyKey("");
+    }
+  }
+
+  const preview = draft ?? config.design_preview ?? { enabled: true, items: [] };
+
+  async function addDesigns(files: File[]) {
+    if (!files.length || busyKey) return;
+    setBusyKey("design_upload");
+    const items = [...preview.items];
+    try {
+      for (const file of files) {
+        const url = uploadResultUrl(await api.uploadMiniappImage(file));
+        if (!url) throw new Error("OSS 没有返回图片地址");
+        items.push({ asset_url: url, title: "" });
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "设计稿上传失败");
+    } finally {
+      if (items.length > preview.items.length) setDraft({ ...preview, items });
+      setBusyKey("");
+    }
+  }
+
+  function moveDesign(index: number, offset: number) {
+    const items = [...preview.items];
+    const [item] = items.splice(index, 1);
+    items.splice(index + offset, 0, item);
+    setDraft({ ...preview, items });
+  }
+
+  async function saveDesigns() {
+    if (!draft || busyKey) return;
+    setBusyKey("design_save");
+    try {
+      const { value } = await api.saveDesignPreview(draft);
+      setConfig(prev => ({ ...prev, design_preview: value }));
+      setDraft(null);
+      onSaved("首页设计稿预览已保存");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "设计稿预览保存失败");
     } finally {
       setBusyKey("");
     }
@@ -2369,6 +2414,46 @@ function MiniappSettingsPanel({ onSaved, onError }: PanelCallbacks) {
         onDelete={deleteHomeBanner}
         deleteLabel="删除轮播"
       />
+      {config.design_preview && <Card className="settings-miniapp-panel">
+        <CardHeader>
+          <div className="settings-card-title-row">
+            <Images aria-hidden="true" />
+            <div>
+              <CardTitle>首页设计稿预览</CardTitle>
+              <CardDescription>在热销榜上方按顺序展示，点击进入案例。关闭或没有图片时隐藏。</CardDescription>
+            </div>
+          </div>
+          <CardAction>
+            <Switch aria-label="显示首页设计稿预览" checked={preview.enabled} disabled={!!busyKey}
+              onCheckedChange={enabled => setDraft({ ...preview, enabled })} />
+          </CardAction>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {preview.items.map((item, index) => (
+            <div className="flex flex-wrap items-center gap-2" key={index}>
+              <img className="h-16 w-24 rounded-md bg-muted object-contain" src={item.asset_url} alt={item.title || `设计稿 ${index + 1}`} />
+              <Input className="min-w-40 flex-1" placeholder="标题或说明（选填）" maxLength={80} value={item.title}
+                disabled={!!busyKey} onChange={event => setDraft({ ...preview, items: preview.items.map((row, i) =>
+                  i === index ? { ...row, title: event.target.value } : row) })} />
+              <Button size="sm" variant="outline" disabled={!!busyKey || index === 0} onClick={() => moveDesign(index, -1)}>上移</Button>
+              <Button size="sm" variant="outline" disabled={!!busyKey || index === preview.items.length - 1} onClick={() => moveDesign(index, 1)}>下移</Button>
+              <Button size="sm" variant="outline" disabled={!!busyKey}
+                onClick={() => setDraft({ ...preview, items: preview.items.filter((_, i) => i !== index) })}>删除</Button>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-3">
+            <Input type="file" className="max-w-xs" aria-label="添加设计稿" multiple accept=".png,.jpg,.jpeg,.webp,.bmp"
+              disabled={!!busyKey} onChange={event => {
+                void addDesigns(Array.from(event.target.files ?? []));
+                event.target.value = "";
+              }} />
+            <Badge variant="outline">{busyKey === "design_upload" ? "上传中…" : draft ? "有未保存修改" : `${preview.items.length} 张`}</Badge>
+            <Button size="sm" disabled={!!busyKey || !draft} onClick={saveDesigns}>
+              {busyKey === "design_save" ? "保存中…" : "保存设计稿预览"}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>}
       <MiniappImageConfigTable
         icon={<Layers aria-hidden="true" />}
         title="商品分类图标"

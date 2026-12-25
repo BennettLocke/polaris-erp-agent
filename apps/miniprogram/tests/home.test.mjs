@@ -10,6 +10,21 @@ const productsApiSource = readFileSync(new URL('../src/api/products.js', import.
 const pagesConfig = JSON.parse(readFileSync(new URL('../src/pages.json', import.meta.url), 'utf8'));
 
 describe('buildHomePayload', () => {
+  it('shows only configured designs in order immediately above hot products', () => {
+    const items = [{ asset_url: 'https://img/b', title: '礼盒' }, { asset_url: 'https://img/a' }];
+    const previews = design_preview => buildHomePayload({ config: { design_preview } }).designPreviews;
+    for (const value of [undefined, {}, { items: [] }, { items: [null, {}, { asset_url: ' ' }] }, { enabled: false, items }]) {
+      assert.deepEqual(previews(value), []);
+    }
+    assert.deepEqual(previews({ items }), items);
+    const section = homePageSource.split('v-if="designPreviews.length"')[1].split('v-if="hotProducts.length"')[0];
+    assert.match(section, /v-for="\(item, index\) in designPreviews"/);
+    assert.match(section, /:src="item.asset_url"/);
+    assert.equal(section.match(/@tap="openCases"/g).length, 2);
+    assert.match(homePageSource, /openCases\(\)\s*\{\s*navigateToPage\(PAGE_ROUTES.cases\)/);
+    assert.ok(pagesConfig.tabBar.list.some(item => item.pagePath === 'pages/cases/index'));
+  });
+
   it('uses fixed miniapp navigation instead of DIY navigation data', () => {
     const payload = buildHomePayload({
       categories: [

@@ -728,6 +728,10 @@ export const api = {
     request<{ enabled: boolean }>("/api/miniapp/image-config", {
       method: "PATCH", body: JSON.stringify({ target_type: "cases_tab", id, enabled })
     }),
+  saveDesignPreview: (preview: NonNullable<MiniappImageConfig["design_preview"]>) =>
+    request<{ value: typeof preview }>("/api/miniapp/image-config", {
+      method: "PATCH", body: JSON.stringify({ target_type: "design_preview", ...preview })
+    }),
   updateMiniappImage: (payload: MiniappImageUpdatePayload) =>
     request<{ id: number; affected?: number }>("/api/miniapp/image-config", {
       method: "PATCH",

@@ -56,6 +56,18 @@ class MiniappImageConfigContractTest(unittest.TestCase):
         self.assertNotIn("realistic_images", type_source)
         self.assertNotIn("big_images", type_source)
 
+    def test_design_preview_editor_uses_existing_image_endpoints(self):
+        admin = ROOT / "apps/admin/src"
+        page = (admin / "components/business/settings/settings-page.tsx").read_text(encoding="utf-8")
+        api = (admin / "api.ts").read_text(encoding="utf-8")
+        self.assertIn("design_preview: data.design_preview ?? { enabled: true, items: [] }", page)
+        self.assertIn("uploadResultUrl(await api.uploadMiniappImage(file))", page)
+        self.assertIn("moveDesign(index, -1)", page)
+        self.assertIn("moveDesign(index, 1)", page)
+        self.assertIn("api.saveDesignPreview(draft)", page)
+        self.assertIn('target_type: "design_preview", ...preview', api)
+        self.assertIn('"/api/miniapp/image-config"', api.split("saveDesignPreview:", 1)[1].split("updateMiniappImage:", 1)[0])
+
     def test_settings_page_can_add_and_delete_home_banners(self):
         page_source = (
             ROOT / "apps" / "admin" / "src" / "components" / "business" / "settings" / "settings-page.tsx"
