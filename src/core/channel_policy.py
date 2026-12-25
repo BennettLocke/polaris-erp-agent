@@ -3,6 +3,8 @@
 import re
 import unicodedata
 
+from src.core.inventory_query import STOCK_HINT
+
 DENIED = "当前通道不支持此请求，请联系工作人员。"
 SENSITIVE = re.compile(
     r"成本|利[润潤]|毛利|净利|盈利|采购价|进价|底价|单价|报价|金额|收入|销售额|营收|业绩|财务|收款|付款|应收|应付|"
@@ -34,6 +36,8 @@ def route(question):
         return "sales"
     if re.search("知识库|工艺|烫金|印刷|包装|材质|纸张|礼盒", q):
         return "knowledge"
+    if STOCK_HINT.search(q):
+        return "stock"
     return "chat"
 
 

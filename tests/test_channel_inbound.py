@@ -12,6 +12,7 @@ from src.channels.wecom import bot, ws_client
 from src.core import session, wecom_readonly
 from src.core.agent import Agent
 from src.skills.inventory import InventoryWorkflow
+from src.engine.native_db import NativeDBClient
 
 PATH = "/api/channel/inbound"
 TOKEN = {"X-SJ-Agent-Token": "fixture"}
@@ -21,7 +22,8 @@ BODY = dict(channel="wecom_desktop", policy="external_admin", chat_id="g",
 
 @pytest.fixture
 def db(monkeypatch):
-    db = Mock()
+    db = NativeDBClient()
+    db.query = Mock()
     db.query.return_value = [dict(title="喜悦", color="红", sku_no="A1", warehouse="店",
                                   available_qty=12, unit="套", cost=987, profit=654)]
     monkeypatch.setattr(wecom_readonly, "get_native_db_client", lambda: db)
@@ -54,8 +56,8 @@ def test_readonly(policy, db):
     assert result["ok"] and result["policy"] == policy and result["elapsed_ms"] >= 0
     assert not result["denied"] and result["reason"] == ""
     assert "12套" in result["reply"] and "987" not in result["reply"]
-    assert db.query.call_args.args[1] == ("喜悦", "喜悦")
-    for question in ["开单", "查询成本", "利润", "修改库存"]:
+    assert "%喜悦%" in db.query.call_args.args[1]
+    for question in ["开单", "查询成本", "利润", "修改库存", "喜悦半斤进价", "岩味半斤毛利", "扣喜悦半斤库存"]:
         assert post(policy=policy, content=question).json["denied"]
     assert db.query.call_count == 1
 
@@ -71,7 +73,7 @@ def test_customer(policy, channel, db, monkeypatch):
         "customer/public.md": {"content": "公开说明"},
         "wecom/internal.md": {"content": "内群资料"},
     })
-    for text in ["查喜悦库存", "查订单", "查销售单", "查工单", "工作流", "管理员配置"]:
+    for text in ["查喜悦库存", "半斤喜悦红", "主仓岩味", "SJ1097库存", "查订单", "查销售单", "查工单", "工作流", "管理员配置"]:
         data = post(policy=policy, channel=channel, content=text, sender_name="管理员").json
         assert data["denied"] and data["reason"] == "policy_denied"
     model.assert_not_called()
@@ -148,7 +150,7 @@ def test_stock_stream(db, monkeypatch, question, key):
     stream = frame["body"]["stream"]
     assert stream["id"] and stream["finish"] is True
     if key:
-        assert db.query.call_args.args[1] == (key, key)
+        assert f"%{key}%" in db.query.call_args.args[1]
         assert "12套" in stream["content"] and "654" not in stream["content"]
     else:
         assert "商品名" in stream["content"]

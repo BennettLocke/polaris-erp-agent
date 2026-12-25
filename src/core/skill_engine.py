@@ -6,6 +6,7 @@ Skill 执行引擎
 import hmac
 import os
 import re
+from src.core.inventory_query import STOCK_HINT, parse_inventory
 from src.core.features import disabled_feature_reply, feature_enabled
 from src.core.tool_agent import classify_and_extract
 from src.core.learning import match_learned, parse_correction, record_example
@@ -499,8 +500,8 @@ class SkillEngine:
             return True
         if intent in {"help", "chat"}:
             return True
-        if intent == "inventory" and fast_extracted.get("product_name") and any(
-            w in user_input for w in ["库存", "有货", "有库存", "还有", "还剩"]
+        if intent == "inventory" and fast_extracted.get("product_name") and (
+            STOCK_HINT.search(user_input) or "还有" in user_input
         ):
             return True
         if intent == "stocktaking" and fast_extracted.get("products"):
@@ -850,7 +851,14 @@ class SkillEngine:
 
     def _is_inventory_request(self, user_input: str) -> bool:
         words = ["库存", "有货", "有库存", "还有", "还剩", "够不够", "够吗", "查一下", "查下"]
-        return any(w in user_input for w in words) and not any(w in user_input for w in ["下单", "开单", "进货", "调拨", "调货"])
+        if any(w in user_input for w in ["下单", "开单", "进货", "调拨", "调货"]):
+            return False
+        if any(w in user_input for w in words):
+            return True
+        return bool(
+            STOCK_HINT.search(user_input) and not self._is_order_request(user_input)
+            and not re.search(r"订货|做单|价格|多少钱|件规|图片|工艺|设计|\d+\s*[套件张个捆]", user_input)
+        )
 
     def _is_transfer_request(self, user_input: str) -> bool:
         return any(w in user_input for w in ["调货", "调拨", "调仓", "仓库调"])
@@ -988,40 +996,19 @@ class SkillEngine:
     def _extract_color_from_text(self, text: str) -> str:
         return extract_known_color(text)
 
-    def _extract_inventory_warehouse(self, text: str) -> tuple[str, int | None]:
-        if any(word in text for word in ("自己店里", "自己", "店里", "本店")):
-            return "自己店里", 1
-        if any(word in text for word in ("百鑫仓库", "百鑫仓", "百鑫")):
-            return "百鑫仓库", 2
-        return "", None
-
     def _extract_inventory_params(self, user_input: str) -> dict:
+        query = parse_inventory(user_input)
         result = {"intent": "inventory"}
-        text = user_input
-        warehouse, warehouse_id = self._extract_inventory_warehouse(text)
-        if warehouse:
-            result["warehouse"] = warehouse
-            result["warehouse_id"] = warehouse_id
-            for word in ("自己店里", "百鑫仓库", "百鑫仓", "自己", "店里", "本店", "百鑫"):
-                text = text.replace(word, "")
-        color = self._extract_color_from_text(text)
-        if color:
-            result["color"] = color
-            text = text.replace(color, "")
-        cleanup_words = [
-            "有什么有库存的", "有什么有库存", "哪些有库存的", "哪些有库存",
-            "有库存的吗", "有库存吗", "有库存么", "有库存的", "有没有库存",
-            "还有没有货", "有没有货", "有没有有货", "有货吗", "有货么",
-            "帮我", "帮看看", "看看", "查询", "查一下", "查下", "查",
-            "有库存", "库存", "有货", "还有没有", "有没有", "还有", "还剩",
-            "剩多少", "剩几", "多少", "够不够", "够吗", "有吗", "有么",
-            "有什么", "哪些", "礼盒", "盒子", "的", "吗", "嘛", "呢",
-        ]
-        for word in cleanup_words:
-            text = text.replace(word, "")
-        text = self._normalize_inventory_query_keyword(text)
-        if text:
-            result["product_name"] = text
+        if query.warehouse_id:
+            result["warehouse"] = "自己店里" if query.warehouse_id == 1 else "百鑫仓库"
+            result["warehouse_id"] = query.warehouse_id
+        if query.color:
+            result["color"] = query.color
+        if query.name or query.size or query.sku:
+            # Keep the existing intent contract. The workflow reads the raw
+            # weight again to distinguish 100g from 150g within 二三两.
+            name = " ".join(filter(None, (query.name, query.size, query.sku)))
+            result["product_name"] = normalize_product_name(name)
         return result
 
     def _normalize_inventory_query_keyword(self, text: str) -> str:

@@ -4,18 +4,6 @@ from src.core.skill_engine import SkillEngine
 from src.skills.inventory.workflow import InventoryWorkflow
 
 
-class FakeInventoryCaller:
-    def __init__(self, rows):
-        self.rows = rows
-        self.calls = []
-
-    def call(self, name, **kwargs):
-        self.calls.append((name, kwargs))
-        if name == "inventory_search":
-            return self.rows
-        return []
-
-
 class InventoryNaturalQueryContractTest(unittest.TestCase):
     def test_fast_inventory_extracts_spec_color_without_series(self):
         engine = object.__new__(SkillEngine)
@@ -50,31 +38,20 @@ class InventoryNaturalQueryContractTest(unittest.TestCase):
         )
 
     def test_inventory_query_passes_warehouse_filter_to_search(self):
-        workflow = InventoryWorkflow.__new__(InventoryWorkflow)
-        caller = FakeInventoryCaller(
-            [
-                {
-                    "产品名称": "【云岭】二三两",
-                    "【颜色】": "红色",
-                    "【仓库】": "百鑫仓库",
-                    "库存数量": 12,
-                }
-            ]
-        )
-        workflow.caller = caller
+        from unittest.mock import patch
 
-        result = workflow.execute(
-            "查百鑫三两红色库存",
-            {"product_name": "二三两", "color": "红色", "warehouse": "百鑫仓库", "warehouse_id": 2},
-        )
-
-        self.assertEqual(
-            caller.calls[0],
-            (
-                "inventory_search",
-                {"keyword": "二三两", "color": "红色", "warehouse_id": 2, "only_in_stock": True, "limit": 100},
-            ),
-        )
+        with patch("src.skills.inventory.workflow.get_native_db_client") as factory:
+            search = factory.return_value.search_available_inventory
+            search.return_value = [dict(title="【云岭】二三两", color="红色", warehouse="百鑫仓库",
+                                        available_qty=12, unit="套", sku_no="SJ1")]
+            result = InventoryWorkflow().execute(
+                "查百鑫三两红色库存",
+                {"product_name": "二三两", "color": "红色", "warehouse": "百鑫仓库", "warehouse_id": 2},
+            )
+        search.assert_called_once()
+        query = search.call_args.args[0]
+        self.assertEqual((query.size, query.color, query.warehouse_id), ("三两", "红色", 2))
+        self.assertIn("二三两", query.sizes)
         self.assertIn("百鑫仓库", result["reply"])
         self.assertIn("【云岭】二三两", result["reply"])
 

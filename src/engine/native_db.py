@@ -5554,6 +5554,45 @@ class NativeDBClient:
             where.append("b.quantity > 0")
         return self._inventory_rows(" AND ".join(where), params, limit=max(limit, 100))
 
+    def search_available_inventory(self, query, *, similar=False, limit=501):
+        """Use the native alias/series predicates, with only public balance fields."""
+        base, params = self._sku_where(query.name, active_only=True)
+        where = [base]
+        if query.warehouse_id:
+            where.append("b.warehouse_id=%s")
+            params.append(query.warehouse_id)
+        if query.sku:
+            # An existing exact SKU must not turn into a different SKU just
+            # because the requested warehouse or colour has no balance.
+            where.append(
+                "LOCATE(%s, UPPER(s.sku_no))=1 AND (UPPER(s.sku_no)=%s OR NOT EXISTS ("
+                "SELECT 1 FROM product_sku exact_sku WHERE exact_sku.sku_no=%s "
+                "AND exact_sku.deleted_at IS NULL AND exact_sku.status='active'))"
+            )
+            params.extend([query.sku] * 3)
+        if not similar:
+            if query.sizes:
+                # Match 50g separately from 150g and 250g. Values come from the
+                # fixed inventory vocabulary, never from a user-supplied regex.
+                sizes = "|".join(value.replace(".", "[.]") for value in query.sizes)
+                where.append("LOWER(REPLACE(CONCAT_WS('|',sp.title,sp.size_label), ' ', '')) REGEXP %s")
+                params.append(f"(^|[^0-9])({sizes})")
+            if query.colors:
+                where.append("(" + " OR ".join(
+                    "LOCATE(%s,COALESCE(NULLIF(s.color,''),sp.title))" for _ in query.colors
+                ) + ")")
+                params.extend(query.colors)
+        return self.query(
+            f"""SELECT sp.title,sp.size_label,s.sku_no,s.color,w.name warehouse,
+                       u.name unit,b.available_qty
+                FROM inventory_balance b JOIN product_sku s ON s.id=b.sku_id
+                JOIN product_spu sp ON sp.id=s.spu_id JOIN warehouse w ON w.id=b.warehouse_id
+                LEFT JOIN product_unit u ON u.id=b.unit_id
+                WHERE {" AND ".join(where)}
+                ORDER BY b.available_qty DESC,s.id,w.id LIMIT %s""",
+            [*params, limit],
+        )
+
     def inventory_balances(
         self,
         keyword: str = "",

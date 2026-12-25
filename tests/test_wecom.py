@@ -101,7 +101,9 @@ def test_deny(text, monkeypatch):
     ],
 )
 def test_projection(monkeypatch, question, table):
-    db = Mock()
+    from src.engine.native_db import NativeDBClient
+    db = NativeDBClient()
+    db.query = Mock()
     db.query.return_value = [
         {
             "number": "A2",
