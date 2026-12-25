@@ -95,6 +95,62 @@
 
     <sj-loading-state v-if="loading" class="home-loading" size="large" />
 
+    <view v-if="designPreviews.length" class="home-design-section">
+      <view class="home-design-header" @tap="openCases">
+        <view class="home-section-header home-design-header-row">
+          <view class="home-design-heading">
+            <view class="home-section-eyebrow">定制案例</view>
+            <view class="home-section-title">一盒藏茶韵 · 实景案例</view>
+          </view>
+          <text class="home-section-note home-design-more">全部案例 ›</text>
+        </view>
+        <view class="home-design-subtitle">看得见的工艺质感，源头工厂一对一定制落地</view>
+      </view>
+      <view class="home-design-stage">
+        <swiper
+          class="home-design-swiper"
+          :current="activeDesignIndex"
+          :autoplay="designAutoplay"
+          :interval="designAutoplayInterval"
+          :duration="360"
+          :circular="hasMultipleDesignPreviews"
+          @change="onDesignSwiperChange"
+        >
+          <swiper-item
+            v-for="(item, index) in designPreviews"
+            :key="`${item.asset_url}-${index}`"
+            class="home-design-slide"
+          >
+            <view class="home-design-card" @tap="openDesignPreview(item, index)">
+              <image
+                class="home-design-image"
+                :src="item.asset_url"
+                mode="aspectFill"
+                lazy-load
+              ></image>
+              <view v-if="item.title" class="home-design-shade"></view>
+              <view v-if="item.title" class="home-design-caption">{{ item.title }}</view>
+            </view>
+          </swiper-item>
+        </swiper>
+      </view>
+      <view v-if="hasMultipleDesignPreviews" class="home-design-controls">
+        <view class="home-design-counter">{{ designPreviewCounter }}</view>
+        <view class="home-design-actions">
+          <button
+            class="home-design-switch home-design-switch--prev"
+            hover-class="none"
+            @tap.stop="prevDesignPreview"
+          >上一张</button>
+          <button
+            class="home-design-switch home-design-switch--next"
+            hover-class="none"
+            @tap.stop="nextDesignPreview"
+          >下一张 ›</button>
+        </view>
+      </view>
+    </view>
+
     <view v-if="featuredProducts.length" class="home-feature-section">
       <view class="home-section-header">
         <view>
@@ -161,21 +217,6 @@
               code-position="top"
               compact
             />
-          </view>
-        </view>
-      </scroll-view>
-    </view>
-
-    <view v-if="designPreviews.length" class="home-design-section">
-      <view class="home-section-header" @tap="openCases">
-        <view class="home-section-title">设计稿预览</view>
-        <text class="home-section-note">查看全部案例 ›</text>
-      </view>
-      <scroll-view scroll-x :show-scrollbar="false">
-        <view class="home-design-track">
-          <view v-for="(item, index) in designPreviews" :key="index" class="home-design-card" @tap="openCases">
-            <image class="home-design-image" :src="item.asset_url" mode="aspectFit" lazy-load />
-            <view v-if="item.title" class="home-design-caption">{{ item.title }}</view>
           </view>
         </view>
       </scroll-view>
@@ -278,6 +319,13 @@ import SjCategoryProductCard from '../../components/SjCategoryProductCard.vue';
 import SjLoadingState from '../../components/SjLoadingState.vue';
 import SjSmartSelectFab from '../../components/SjSmartSelectFab.vue';
 import { getHomeData } from '../../api/home';
+import {
+  DESIGN_PREVIEW_AUTOPLAY_INTERVAL,
+  formatDesignPreviewCounter,
+  normalizeDesignPreviewIndex,
+  shouldAutoplayDesignPreviews,
+  stepDesignPreviewIndex,
+} from '../../utils/home';
 import { buildCategoryCoverUrl, buildCategoryIconUrl, buildHomeHeroUrl } from '../../utils/image';
 import { buildProductDetailUrl, buildProductListUrl } from '../../utils/route';
 import { PAGE_ROUTES, navigateToPage, syncCustomTabBar } from '../../utils/route';
@@ -395,6 +443,10 @@ export default {
       navs: [],
       banners: [],
       designPreviews: [],
+      activeDesignIndex: 0,
+      designAutoplayPaused: false,
+      designAutoplayTimer: null,
+      designAutoplayInterval: DESIGN_PREVIEW_AUTOPLAY_INTERVAL,
       categories: [],
       featuredProducts: [],
       newProducts: [],
@@ -467,6 +519,15 @@ export default {
     featuredSideProducts() {
       return this.featuredProducts.slice(1, 4);
     },
+    hasMultipleDesignPreviews() {
+      return this.designPreviews.length > 1;
+    },
+    designAutoplay() {
+      return shouldAutoplayDesignPreviews(this.designPreviews.length, this.designAutoplayPaused);
+    },
+    designPreviewCounter() {
+      return formatDesignPreviewCounter(this.activeDesignIndex, this.designPreviews.length);
+    },
     heroImages() {
       const bannerImages = this.banners
         .map((item) => typeof item === 'string' ? item : item && (item.asset_url || item.image_url || item.image || item.cover || item.src))
@@ -489,8 +550,16 @@ export default {
   },
   onShow() {
     this.setupNavLayout();
+    this.designAutoplayPaused = false;
     enablePageShare();
     syncCustomTabBar(PAGE_ROUTES.home);
+  },
+  onHide() {
+    this.clearDesignAutoplayTimer();
+    this.designAutoplayPaused = true;
+  },
+  onUnload() {
+    this.clearDesignAutoplayTimer();
   },
   onPullDownRefresh() {
     this.loadData().finally(() => uni.stopPullDownRefresh());
@@ -516,6 +585,56 @@ export default {
     openCases() {
       navigateToPage(PAGE_ROUTES.cases);
     },
+    clearDesignAutoplayTimer() {
+      if (this.designAutoplayTimer) {
+        clearTimeout(this.designAutoplayTimer);
+        this.designAutoplayTimer = null;
+      }
+    },
+    resetDesignAutoplayRhythm() {
+      this.clearDesignAutoplayTimer();
+      if (!this.hasMultipleDesignPreviews) {
+        this.designAutoplayPaused = false;
+        return;
+      }
+      this.designAutoplayPaused = true;
+      this.designAutoplayTimer = setTimeout(() => {
+        this.designAutoplayTimer = null;
+        this.designAutoplayPaused = false;
+      }, 380);
+    },
+    onDesignSwiperChange(event = {}) {
+      const detail = (event && event.detail) || {};
+      if (detail.source === '') return;
+      const next = detail.current;
+      this.activeDesignIndex = normalizeDesignPreviewIndex(next, this.designPreviews.length);
+    },
+    stepDesignPreview(delta) {
+      if (!this.hasMultipleDesignPreviews) return;
+      this.activeDesignIndex = stepDesignPreviewIndex(this.activeDesignIndex, delta, this.designPreviews.length);
+      this.resetDesignAutoplayRhythm();
+    },
+    prevDesignPreview() {
+      this.stepDesignPreview(-1);
+    },
+    nextDesignPreview() {
+      this.stepDesignPreview(1);
+    },
+    openDesignPreview(item = {}, index = 0) {
+      const urls = this.designPreviews
+        .map((entry) => entry && entry.asset_url)
+        .filter(Boolean);
+      const current = (item && item.asset_url) || urls[index] || urls[0];
+      if (current && typeof uni !== 'undefined' && typeof uni.previewImage === 'function') {
+        uni.previewImage({
+          current,
+          urls: urls.length ? urls : [current],
+          fail: () => this.openCases(),
+        });
+        return;
+      }
+      this.openCases();
+    },
     async loadData() {
       this.loading = true;
       try {
@@ -523,6 +642,9 @@ export default {
         this.navs = home.navs || [];
         this.banners = home.banners || [];
         this.designPreviews = home.designPreviews || [];
+        this.activeDesignIndex = normalizeDesignPreviewIndex(this.activeDesignIndex, this.designPreviews.length);
+        this.clearDesignAutoplayTimer();
+        this.designAutoplayPaused = false;
         this.categories = home.categories || [];
         this.featuredProducts = home.featuredProducts || [];
         this.newProducts = home.newProducts || [];
@@ -1083,32 +1205,145 @@ export default {
   left: 50%;
 }
 
-.home-design-track {
-  display: flex;
-  gap: 18rpx;
+.home-design-header {
+  margin-bottom: 22rpx;
 }
 
+.home-design-header-row {
+  align-items: flex-start;
+  margin-bottom: 0;
+}
+
+.home-design-heading {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.home-design-subtitle {
+  margin-top: 8rpx;
+  color: #71717a;
+  font-size: 23rpx;
+  line-height: 34rpx;
+  font-weight: 500;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.home-design-more {
+  padding-top: 6rpx;
+  color: #52525b;
+}
+
+.home-design-stage {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 22px;
+  background: #f4f4f5;
+  box-shadow: 0 16rpx 36rpx rgba(24, 24, 27, 0.08);
+}
+
+.home-design-swiper {
+  width: 100%;
+  height: 460rpx;
+}
+
+.home-design-slide,
 .home-design-card {
-  flex: none;
-  width: 82%;
-  &:only-child { width: 100%; }
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 
 .home-design-image {
   display: block;
   width: 100%;
-  height: 336rpx;
-  background: #f7f7f6;
-  border-radius: 20rpx;
+  height: 100%;
+  background: #f4f4f5;
+}
+
+.home-design-shade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 128rpx;
+  background: linear-gradient(180deg, rgba(24, 24, 27, 0), rgba(24, 24, 27, 0.58));
+  pointer-events: none;
 }
 
 .home-design-caption {
-  margin-top: 14rpx;
-  font-size: 26rpx;
-  color: #3f3f46;
+  position: absolute;
+  left: 24rpx;
+  right: 24rpx;
+  bottom: 20rpx;
+  z-index: 2;
   overflow: hidden;
+  color: #ffffff;
+  font-size: 26rpx;
+  line-height: 36rpx;
+  font-weight: 700;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.home-design-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16rpx;
+  margin-top: 20rpx;
+  padding-right: 112rpx;
+}
+
+.home-design-counter {
+  min-width: 72rpx;
+  height: 52rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 18rpx;
+  border-radius: 999px;
+  background: #f4f4f5;
+  color: #52525b;
+  font-size: 22rpx;
+  line-height: 30rpx;
+  font-weight: 700;
+}
+
+.home-design-actions {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.home-design-switch {
+  margin: 0;
+  height: 52rpx;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 22rpx;
+  border-radius: 999px;
+  font-size: 22rpx;
+  line-height: 52rpx;
+  font-weight: 700;
+}
+
+.home-design-switch::after {
+  border: 0;
+}
+
+.home-design-switch--prev {
+  background: #f4f4f5;
+  color: #3f3f46;
+}
+
+.home-design-switch--next {
+  background: #18181b;
+  color: #ffffff;
 }
 
 .home-design-section,
