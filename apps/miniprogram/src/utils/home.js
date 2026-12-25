@@ -77,6 +77,32 @@ function mergeHomeCategoryWithSharedIcon(item = {}, lookup) {
   };
 }
 
+export const DESIGN_PREVIEW_AUTOPLAY_INTERVAL = 4200;
+
+export function normalizeDesignPreviewIndex(index, total) {
+  const count = Number(total) || 0;
+  if (count <= 1) return 0;
+  const numeric = Number(index);
+  if (!Number.isFinite(numeric)) return 0;
+  return ((Math.trunc(numeric) % count) + count) % count;
+}
+
+export function stepDesignPreviewIndex(current, delta, total) {
+  const count = Number(total) || 0;
+  if (count <= 1) return 0;
+  return normalizeDesignPreviewIndex(normalizeDesignPreviewIndex(current, count) + (Number(delta) || 0), count);
+}
+
+export function formatDesignPreviewCounter(current, total) {
+  const count = Number(total) || 0;
+  if (count <= 1) return '';
+  return `${normalizeDesignPreviewIndex(current, count) + 1}/${count}`;
+}
+
+export function shouldAutoplayDesignPreviews(total, paused = false) {
+  return (Number(total) || 0) > 1 && !paused;
+}
+
 export function buildHomePayload({
   config = {},
   categories = [],

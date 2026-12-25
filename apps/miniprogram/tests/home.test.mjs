@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
-import { buildHomePayload } from '../src/utils/home.js';
+import {
+  buildHomePayload,
+  DESIGN_PREVIEW_AUTOPLAY_INTERVAL,
+  formatDesignPreviewCounter,
+  normalizeDesignPreviewIndex,
+  shouldAutoplayDesignPreviews,
+  stepDesignPreviewIndex,
+} from '../src/utils/home.js';
 
 const homePageSource = readFileSync(new URL('../src/pages/home/index.vue', import.meta.url), 'utf8');
 const homeApiSource = readFileSync(new URL('../src/api/home.js', import.meta.url), 'utf8');
@@ -10,19 +17,72 @@ const productsApiSource = readFileSync(new URL('../src/api/products.js', import.
 const pagesConfig = JSON.parse(readFileSync(new URL('../src/pages.json', import.meta.url), 'utf8'));
 
 describe('buildHomePayload', () => {
-  it('shows only configured designs in order immediately above hot products', () => {
+  it('shows only configured designs in order immediately above featured products as a carousel', () => {
     const items = [{ asset_url: 'https://img/b', title: '礼盒' }, { asset_url: 'https://img/a' }];
     const previews = design_preview => buildHomePayload({ config: { design_preview } }).designPreviews;
     for (const value of [undefined, {}, { items: [] }, { items: [null, {}, { asset_url: ' ' }] }, { enabled: false, items }]) {
       assert.deepEqual(previews(value), []);
     }
     assert.deepEqual(previews({ items }), items);
-    const section = homePageSource.split('v-if="designPreviews.length"')[1].split('v-if="hotProducts.length"')[0];
+
+    const designIndex = homePageSource.indexOf('v-if="designPreviews.length"');
+    const featureIndex = homePageSource.indexOf('v-if="featuredProducts.length"');
+    const newIndex = homePageSource.indexOf('v-if="newProducts.length"');
+    assert.ok(designIndex > 0, 'design previews section should exist');
+    assert.ok(designIndex < featureIndex, 'design previews should render immediately above featured products');
+    assert.ok(featureIndex < newIndex, 'featured products should still render before new products');
+
+    const section = homePageSource.slice(designIndex, featureIndex);
+    assert.match(section, /定制案例/);
+    assert.match(section, /一盒藏茶韵 · 实景案例/);
+    assert.match(section, /看得见的工艺质感，源头工厂一对一定制落地/);
+    assert.match(section, /全部案例 ›/);
+    assert.match(section, /<swiper[\s\S]*class="home-design-swiper"/);
+    assert.match(section, /:current="activeDesignIndex"/);
+    assert.match(section, /:autoplay="designAutoplay"/);
+    assert.match(section, /:interval="designAutoplayInterval"/);
+    assert.match(section, /:circular="hasMultipleDesignPreviews"/);
+    assert.match(section, /@change="onDesignSwiperChange"/);
     assert.match(section, /v-for="\(item, index\) in designPreviews"/);
-    assert.match(section, /:src="item.asset_url"/);
-    assert.equal(section.match(/@tap="openCases"/g).length, 2);
-    assert.match(homePageSource, /openCases\(\)\s*\{\s*navigateToPage\(PAGE_ROUTES.cases\)/);
+    assert.match(section, /:src="item\.asset_url"/);
+    assert.match(section, /mode="aspectFill"/);
+    assert.match(section, /@tap="openCases"/);
+    assert.match(section, /@tap="openDesignPreview\(item, index\)"/);
+    assert.match(section, /v-if="hasMultipleDesignPreviews"[\s\S]*class="home-design-controls"/);
+    assert.match(section, /designPreviewCounter/);
+    assert.match(section, /@tap\.stop="prevDesignPreview"/);
+    assert.match(section, /@tap\.stop="nextDesignPreview"/);
+    assert.match(homePageSource, /openCases\(\)\s*\{\s*navigateToPage\(PAGE_ROUTES\.cases\)/);
+    assert.match(homePageSource, /openDesignPreview\([\s\S]*uni\.previewImage/);
+    assert.match(homePageSource, /resetDesignAutoplayRhythm\(\)/);
+    assert.match(homePageSource, /if \(detail\.source === ''\) return;/);
+    assert.match(homePageSource, /\.home-design-header-row\s*\{/);
+    assert.match(homePageSource, /\.home-design-subtitle\s*\{[^}]*-webkit-line-clamp:\s*2/);
+    assert.match(homePageSource, /\.home-design-swiper\s*\{[^}]*height:\s*460rpx/);
+    assert.match(homePageSource, /\.home-design-controls\s*\{[^}]*padding-right:\s*112rpx/);
     assert.ok(pagesConfig.tabBar.list.some(item => item.pagePath === 'pages/cases/index'));
+  });
+
+  it('handles single and multi-item design preview carousel state cleanly', () => {
+    assert.ok(DESIGN_PREVIEW_AUTOPLAY_INTERVAL >= 4000 && DESIGN_PREVIEW_AUTOPLAY_INTERVAL <= 4500);
+    assert.equal(shouldAutoplayDesignPreviews(0), false);
+    assert.equal(shouldAutoplayDesignPreviews(1), false);
+    assert.equal(shouldAutoplayDesignPreviews(2), true);
+    assert.equal(shouldAutoplayDesignPreviews(2, true), false);
+
+    assert.equal(formatDesignPreviewCounter(0, 0), '');
+    assert.equal(formatDesignPreviewCounter(0, 1), '');
+    assert.equal(formatDesignPreviewCounter(0, 3), '1/3');
+    assert.equal(formatDesignPreviewCounter(2, 3), '3/3');
+
+    assert.equal(normalizeDesignPreviewIndex(5, 1), 0);
+    assert.equal(normalizeDesignPreviewIndex(-1, 3), 2);
+    assert.equal(normalizeDesignPreviewIndex(4, 3), 1);
+
+    assert.equal(stepDesignPreviewIndex(0, 1, 1), 0);
+    assert.equal(stepDesignPreviewIndex(0, 1, 3), 1);
+    assert.equal(stepDesignPreviewIndex(2, 1, 3), 0);
+    assert.equal(stepDesignPreviewIndex(0, -1, 3), 2);
   });
 
   it('uses fixed miniapp navigation instead of DIY navigation data', () => {
