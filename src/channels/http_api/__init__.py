@@ -3,6 +3,7 @@ HTTP API 渠道（React 后台、小程序和外部调用）
 提供 RESTful API 供前端或外部系统调用 Agent
 """
 import json
+import hashlib
 import hmac
 import ipaddress
 import io
@@ -593,6 +594,7 @@ def _admin_auth_guard():
         or path == "/api/miniapp/config"
         or path.startswith("/api/mini/")
         or path.startswith("/api/print-agent/")
+        or path == "/api/channel/inbound"
         or path == "/api/workflow/orders/uv-reminder-summary"
     ):
         return None
@@ -627,7 +629,7 @@ def _native_operator_context():
         native_user = getattr(request, "native_user", None)
         if isinstance(native_user, dict) and native_user.get("id"):
             user_id = native_user.get("id")
-        elif request.headers.get("X-SJ-Client") != "miniapp":
+        elif path != "/api/channel/inbound" and request.headers.get("X-SJ-Client") != "miniapp":
             web_user = _current_web_user()
             if isinstance(web_user, dict):
                 user_id = web_user.get("native_user_id") or web_user.get("id")
@@ -934,11 +936,46 @@ def _agent_read_token_from_request() -> str:
 def _agent_read_authorized() -> bool:
     expected = str(os.environ.get("SJAGENT_AGENT_READ_TOKEN") or "").strip()
     provided = _agent_read_token_from_request()
-    return bool(expected and provided and hmac.compare_digest(expected, provided))
+    return bool(expected and provided and hmac.compare_digest(expected.encode(), provided.encode()))
 
 
 def _agent_read_unauthorized_response():
     return jsonify({"ok": False, "error": "unauthorized"}), 401
+
+
+@app.post("/api/channel/inbound")
+def channel_inbound():
+    from src.core.channel_policy import DENIED, POLICIES
+
+    start = time.monotonic()
+    if not _agent_read_authorized():
+        return _agent_read_unauthorized_response()
+    body = request.get_json(silent=True)
+    limits = {"channel": 48, "policy": 32, "chat_id": 256, "sender_id": 256,
+              "sender_name": 256, "content": 2000}
+    if not isinstance(body, dict) or any(
+        not isinstance(body.get(key), str) or not body[key].strip() or len(body[key]) > limit
+        for key, limit in limits.items()
+    ):
+        return jsonify(ok=False, error="invalid_request"), 400
+    channel, policy = body["channel"], body["policy"]
+    if not re.fullmatch(r"[a-z][a-z0-9_-]*", channel) or policy not in POLICIES:
+        return jsonify(ok=False, error="invalid_channel_or_policy"), 400
+    if channel == "qianniu_desktop" and policy != "qianniu_cs":
+        return jsonify(ok=False, error="invalid_channel_or_policy"), 400
+    if _agent is None:
+        return jsonify(ok=False, error="agent_unavailable"), 503
+
+    def digest(key):
+        return hashlib.sha256(body[key].encode()).hexdigest()[:12]
+
+    sid = f"ch_{channel}_{digest('chat_id')}_{digest('sender_id')}"
+    with session_operation_lock(sid):
+        reply = _agent.run(body["content"].strip(), session_id=sid, channel_policy=policy)
+    denied = reply == DENIED
+    return jsonify(ok=True, reply=reply, channel=channel, policy=policy, denied=denied,
+                   reason="policy_denied" if denied else "",
+                   elapsed_ms=int((time.monotonic() - start) * 1000))
 
 
 def _shanghai_today_str() -> str:

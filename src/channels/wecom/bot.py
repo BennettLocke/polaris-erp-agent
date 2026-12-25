@@ -7,10 +7,12 @@ from collections import OrderedDict
 
 from src.channels.base import ChannelAdapter, ChannelMessage
 from src.core.session import session_operation_lock
-from src.core.wecom_readonly import DENIED, POLICY
+from src.core.channel_policy import DENIED, INTERNAL, route
 
 from .groups import groups, valid
 from .pusher import send_group
+
+FAST_QUERY_SECONDS = 0.8
 
 
 def digest(value):
@@ -60,10 +62,11 @@ class Bot(ChannelAdapter):
             ):
                 return "仅限已授权内部群使用。"
             result = self.agent.run(
-                message.content, session_id=message.session_id, channel_policy=POLICY
+                message.content, session_id=message.session_id, channel_policy=INTERNAL
             )
             self.logger.info(
-                f"WeCom session={message.session_id} denied={result == DENIED}"
+                f"WeCom session={message.session_id} skill={route(message.content)} "
+                f"denied={result == DENIED} chars={len(result or '')}"
             )
             return result
 
@@ -130,14 +133,30 @@ class Bot(ChannelAdapter):
                     req,
                 )
 
-            await reply("正在查询…", False)
+            # Fast reads need only one final frame. Never queue the result behind
+            # a placeholder ACK unless the query is actually slow.
+            skill = route(msg.content)
+            query = asyncio.create_task(asyncio.to_thread(self.handle_message, msg))
             try:
-                result = await asyncio.wait_for(
-                    asyncio.to_thread(self.handle_message, msg), 90
-                )
-            except Exception:  # noqa: BLE001 - never expose internal errors in chat
+                if skill == "stock":
+                    await asyncio.wait({query}, timeout=FAST_QUERY_SECONDS)
+                if not query.done():
+                    await reply("正在查询…", False)
+            except BaseException:
+                query.cancel()
+                raise
+            try:
+                result = await asyncio.wait_for(query, 90)
+                if not isinstance(result, str) or not result.strip():
+                    self.logger.warning("WeCom empty reply")
+                    result = "未查到结果，请稍后再试。"
+            except Exception as exc:  # noqa: BLE001 - never expose internal errors in chat
+                self.logger.warning(f"WeCom query failed ({type(exc).__name__})")
                 result = "查询暂时不可用，请稍后再试。"
             if (await asyncio.to_thread(groups, "check", chat))["authorized"]:
+                self.logger.info(f"WeCom stream={stream} skill={skill} chars={len(result[:1200])}")
                 await reply(result, True)
+            else:
+                self.logger.warning("WeCom final reply blocked by group authorization")
         except Exception as exc:  # noqa: BLE001 - isolate malformed callbacks
             self.logger.warning(f"WeCom callback failed ({type(exc).__name__})")

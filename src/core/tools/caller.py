@@ -34,7 +34,7 @@ class ToolCaller:
             ToolError: 工具不存在或执行失败
         """
         if channel_policy is not None:
-            from src.core.wecom_readonly import dispatch
+            from src.core.channel_policy import dispatch
             return dispatch(channel_policy, tool_name, **kwargs)
 
         tool_func = self.tools.get(tool_name)

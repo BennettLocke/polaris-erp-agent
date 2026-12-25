@@ -21,20 +21,34 @@ class Client:
         self.tasks = set()
 
     async def command(self, cmd, body=None, req_id=None):
+        stream = (body or {}).get("stream", {})
+        summary = (f"WeCom {cmd} stream={stream.get('id')} finish={stream.get('finish')} "
+                   f"chars={len(stream.get('content', ''))}")
         if not self.ready and cmd != "aibot_subscribe":
+            log.warning(f"{summary} errcode=missing error=disconnected")
             raise ConnectionError
         req_id = req_id or uuid.uuid4().hex
         frame = {"cmd": cmd, "headers": {"req_id": req_id}}
         if body is not None:
             frame["body"] = body
         if req_id in self.pending:
+            log.warning(f"{summary} errcode=missing error=duplicate")
             raise RuntimeError("duplicate request")
         future = self.pending[req_id] = asyncio.get_running_loop().create_future()
+        code = "missing"
         try:
             await self.ws.send(json.dumps(frame))
             ack = await asyncio.wait_for(future, 8)
-            if ack.get("errcode") != 0:
+            if isinstance(ack, dict) and type(ack.get("errcode")) is int:
+                code = ack["errcode"]
+            if code != 0:
                 raise ConnectionError("WeCom command rejected")
+            if cmd == "aibot_respond_msg":
+                log.info(f"{summary} errcode={code}")
+            return ack
+        except (Exception, asyncio.CancelledError) as exc:
+            log.warning(f"{summary} errcode={code} error={type(exc).__name__}")
+            raise
         finally:
             self.pending.pop(req_id, None)
 

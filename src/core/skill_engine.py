@@ -81,7 +81,7 @@ class SkillEngine:
             if channel_policy is not None:
                 # Never resume pending writes, enter admin handlers or learn from this channel.
                 from src.core.tools.caller import get_tool_caller
-                from src.core.wecom_readonly import route
+                from src.core.channel_policy import route
                 return get_tool_caller().call(route(user_input), channel_policy=channel_policy,
                                               question=user_input)
             return self._run_default(user_input, session_id)
