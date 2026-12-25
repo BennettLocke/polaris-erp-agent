@@ -6,13 +6,15 @@ import uuid
 from collections import OrderedDict
 
 from src.channels.base import ChannelAdapter, ChannelMessage
+from src.core.channel_policy import INTERNAL, is_denied_reply
 from src.core.session import session_operation_lock
-from src.core.channel_policy import DENIED, INTERNAL, route
 
 from .groups import groups, valid
 from .pusher import send_group
 
 FAST_QUERY_SECONDS = 0.8
+AGENT_QUERY_TIMEOUT_SECONDS = 90
+MAX_STREAM_CHARS = 1200
 
 
 def digest(value):
@@ -61,12 +63,22 @@ class Bot(ChannelAdapter):
                 or not groups("check", message.chat_id)["authorized"]
             ):
                 return "仅限已授权内部群使用。"
-            result = self.agent.run(
-                message.content, session_id=message.session_id, channel_policy=INTERNAL
-            )
+            if hasattr(self.agent, "run_channel"):
+                run_result = self.agent.run_channel(
+                    message.content, session_id=message.session_id, channel_policy=INTERNAL
+                )
+                result = run_result.reply
+                denied = run_result.denied
+                tools = ",".join(run_result.tools_called) or "none"
+            else:
+                result = self.agent.run(
+                    message.content, session_id=message.session_id, channel_policy=INTERNAL
+                )
+                denied = is_denied_reply(result)
+                tools = "unknown"
             self.logger.info(
-                f"WeCom session={message.session_id} skill={route(message.content)} "
-                f"denied={result == DENIED} chars={len(result or '')}"
+                f"WeCom session={message.session_id} tools={tools} "
+                f"denied={denied} chars={len(result or '')}"
             )
             return result
 
@@ -118,6 +130,8 @@ class Bot(ChannelAdapter):
             if not access["authorized"]:
                 return
             stream = uuid.uuid4().hex
+            started = time.monotonic()
+            placeholder_sent = False
 
             async def reply(text, finish):
                 await self.client.command(
@@ -127,36 +141,53 @@ class Bot(ChannelAdapter):
                         "stream": {
                             "id": stream,
                             "finish": finish,
-                            "content": text[:1200],
+                            "content": text[:MAX_STREAM_CHARS],
                         },
                     },
                     req,
                 )
 
-            # Fast reads need only one final frame. Never queue the result behind
-            # a placeholder ACK unless the query is actually slow.
-            skill = route(msg.content)
+            # Pure transport layer: every message goes to the unified Agent.
+            # Send a placeholder frame only if Agent thinking + tool calling exceeds FAST_QUERY_SECONDS.
             query = asyncio.create_task(asyncio.to_thread(self.handle_message, msg))
             try:
-                if skill == "stock":
+                if FAST_QUERY_SECONDS > 0:
                     await asyncio.wait({query}, timeout=FAST_QUERY_SECONDS)
                 if not query.done():
-                    await reply("正在查询…", False)
+                    try:
+                        await reply("正在查询…", False)
+                        placeholder_sent = True
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:  # noqa: BLE001 - keep awaiting final reply on transient placeholder error
+                        self.logger.warning(
+                            f"WeCom stream={stream} finish=False placeholder_failed={type(exc).__name__}"
+                        )
             except BaseException:
                 query.cancel()
                 raise
+
             try:
-                result = await asyncio.wait_for(query, 90)
+                result = await asyncio.wait_for(query, AGENT_QUERY_TIMEOUT_SECONDS)
                 if not isinstance(result, str) or not result.strip():
-                    self.logger.warning("WeCom empty reply")
+                    self.logger.warning(f"WeCom stream={stream} empty_reply=True")
                     result = "未查到结果，请稍后再试。"
+            except asyncio.CancelledError:
+                query.cancel()
+                raise
             except Exception as exc:  # noqa: BLE001 - never expose internal errors in chat
-                self.logger.warning(f"WeCom query failed ({type(exc).__name__})")
+                self.logger.warning(f"WeCom stream={stream} query_failed={type(exc).__name__}")
                 result = "查询暂时不可用，请稍后再试。"
+
             if (await asyncio.to_thread(groups, "check", chat))["authorized"]:
-                self.logger.info(f"WeCom stream={stream} skill={skill} chars={len(result[:1200])}")
-                await reply(result, True)
+                final_text = result[:MAX_STREAM_CHARS]
+                elapsed_ms = int((time.monotonic() - started) * 1000)
+                self.logger.info(
+                    f"WeCom stream={stream} finish=True placeholder={placeholder_sent} "
+                    f"chars={len(final_text)} elapsed_ms={elapsed_ms}"
+                )
+                await reply(final_text, True)
             else:
-                self.logger.warning("WeCom final reply blocked by group authorization")
+                self.logger.warning(f"WeCom stream={stream} final_reply_blocked=group_unauthorized")
         except Exception as exc:  # noqa: BLE001 - isolate malformed callbacks
             self.logger.warning(f"WeCom callback failed ({type(exc).__name__})")

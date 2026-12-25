@@ -95,6 +95,23 @@ def llm_chat(
         raise
 
 
+def llm_chat_with_tools(
+    messages: list,
+    tools: list[dict] | None = None,
+):
+    """Invoke the configured LLM with optional tool schemas bound.
+
+    Used by the true multi-turn ChannelAgent for native Function/Tool Calling.
+    """
+    try:
+        llm = get_llm()
+        runnable = llm.bind_tools(tools) if tools else llm
+        return runnable.invoke(messages)
+    except Exception as e:
+        logger.error(f"LLM 工具调用失败: {e}")
+        raise
+
+
 def llm_stream(
     system_prompt: str,
     user_prompt: str,
