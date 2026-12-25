@@ -725,7 +725,13 @@ export type MiniappAssetImageItem = {
   enabled?: number;
 };
 
+export type MiniappDesignPreview = {
+  enabled: boolean;
+  items: { asset_url: string; title: string }[];
+};
+
 export type MiniappImageConfig = {
+  design_preview?: MiniappDesignPreview;
   assets: MiniappAssetImageItem[];
   categories: ProductCategory[];
 };

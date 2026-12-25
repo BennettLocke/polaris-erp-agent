@@ -1415,8 +1415,30 @@ class BusinessServiceTests(unittest.TestCase):
                 ("miniapp_assets", {"scene": "home_banner", "include_disabled": False}),
                 ("product_categories", {"listed_only": True, "exclude_names": ("纯色泡袋", "品种茶泡袋", "2泡礼盒")}),
                 ("miniapp_assets", {"scene": "bottom_tab", "include_disabled": False}),
+                ("system_setting", {"key": "miniapp_design_preview"}),
             ],
         )
+
+    def test_design_preview_round_trip_and_disabled_visibility(self):
+        db = FakeDB()
+        settings = {}
+        db.system_setting = lambda key: {"data": {"value": settings.get(key, {})}}
+        db.save_system_setting = lambda key, value: settings.update({key: value}) or {"code": 0}
+        db.query = lambda *args: []
+        service = MiniAppService(db=db)
+        self.assertEqual(service.config_payload()["design_preview"], {"enabled": True, "items": []})
+        items = [{"asset_url": "https://img.513sjbz.com/b.jpg", "title": "礼盒"},
+                 {"asset_url": "https://img.513sjbz.com/a.jpg", "title": ""}]
+        payload = {"target_type": "design_preview", "enabled": True, "items": items}
+        self.assertEqual(service.update_image_config(payload)["code"], 0)
+        self.assertEqual(service.config_payload()["design_preview"]["items"], items)
+        self.assertEqual(service.update_image_config({**payload, "items": [{}]})["code"], 400)
+        service.update_image_config({**payload, "enabled": False})
+        self.assertEqual(service.config_payload()["design_preview"], {"enabled": False, "items": []})
+        self.assertEqual(service.image_config_payload()["design_preview"]["items"], items)
+        service.update_image_config({**payload, "items": []})
+        self.assertEqual(service.image_config_payload()["design_preview"]["items"], [])
+        self.assertEqual(list(settings), ["miniapp_design_preview"])
 
     def test_miniapp_service_creates_and_deletes_home_banner_assets(self):
         db = FakeDB()

@@ -114,6 +114,9 @@ export function buildHomePayload({
     mode: 'code',
     source: 'sjagent',
     banners,
+    designPreviews: configData.design_preview?.enabled === false ? [] :
+      (Array.isArray(configData.design_preview?.items) ? configData.design_preview.items : [])
+        .filter(item => typeof item?.asset_url === 'string' && item.asset_url.trim()),
     navs: navItems.length ? navItems : HOME_NAVS,
     categories: categoryItems,
     featuredProducts,

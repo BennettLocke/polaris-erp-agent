@@ -166,6 +166,21 @@
       </scroll-view>
     </view>
 
+    <view v-if="designPreviews.length" class="home-design-section">
+      <view class="home-section-header" @tap="openCases">
+        <view class="home-section-title">设计稿预览</view>
+        <text class="home-section-note">查看全部案例 ›</text>
+      </view>
+      <scroll-view scroll-x :show-scrollbar="false">
+        <view class="home-design-track">
+          <view v-for="(item, index) in designPreviews" :key="index" class="home-design-card" @tap="openCases">
+            <image class="home-design-image" :src="item.asset_url" mode="aspectFit" lazy-load />
+            <view v-if="item.title" class="home-design-caption">{{ item.title }}</view>
+          </view>
+        </view>
+      </scroll-view>
+    </view>
+
     <view v-if="hotProducts.length" class="home-hot-section">
       <view class="home-section-header">
         <view>
@@ -379,6 +394,7 @@ export default {
       loading: true,
       navs: [],
       banners: [],
+      designPreviews: [],
       categories: [],
       featuredProducts: [],
       newProducts: [],
@@ -497,12 +513,16 @@ export default {
     });
   },
   methods: {
+    openCases() {
+      navigateToPage(PAGE_ROUTES.cases);
+    },
     async loadData() {
       this.loading = true;
       try {
         const home = await getHomeData();
         this.navs = home.navs || [];
         this.banners = home.banners || [];
+        this.designPreviews = home.designPreviews || [];
         this.categories = home.categories || [];
         this.featuredProducts = home.featuredProducts || [];
         this.newProducts = home.newProducts || [];
@@ -1063,6 +1083,35 @@ export default {
   left: 50%;
 }
 
+.home-design-track {
+  display: flex;
+  gap: 18rpx;
+}
+
+.home-design-card {
+  flex: none;
+  width: 82%;
+  &:only-child { width: 100%; }
+}
+
+.home-design-image {
+  display: block;
+  width: 100%;
+  height: 336rpx;
+  background: #f7f7f6;
+  border-radius: 20rpx;
+}
+
+.home-design-caption {
+  margin-top: 14rpx;
+  font-size: 26rpx;
+  color: #3f3f46;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.home-design-section,
 .home-feature-section,
 .home-new-section,
 .home-hot-section,

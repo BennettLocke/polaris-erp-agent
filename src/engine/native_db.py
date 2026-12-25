@@ -6660,7 +6660,7 @@ class NativeDBClient:
         return merged
 
     def system_setting(self, key: str) -> dict:
-        allowed = {"product_basic", "inventory_rules", "payment_rules", "price_rules", "image_rules", "permission_rules", "miniapp_design"}
+        allowed = {"product_basic", "inventory_rules", "payment_rules", "price_rules", "image_rules", "permission_rules", "miniapp_design", "miniapp_design_preview"}
         if key not in allowed:
             return {"code": 400, "msg": "设置项不存在"}
         with self.cursor() as cursor:
@@ -6686,7 +6686,7 @@ class NativeDBClient:
         return {"code": 0, "data": {"key": key, "value": data, **extras}}
 
     def save_system_setting(self, key: str, payload: dict, operator_user_id: Any = None) -> dict:
-        allowed = {"product_basic", "inventory_rules", "payment_rules", "price_rules", "image_rules", "permission_rules", "miniapp_design"}
+        allowed = {"product_basic", "inventory_rules", "payment_rules", "price_rules", "image_rules", "permission_rules", "miniapp_design", "miniapp_design_preview"}
         if key not in allowed:
             return {"code": 400, "msg": "设置项不存在"}
         self._ensure_system_settings_tables()

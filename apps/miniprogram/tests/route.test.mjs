@@ -30,6 +30,10 @@ describe('route helpers', () => {
   });
 
   it('selects the correct uni navigation method', () => {
+    assert.deepEqual(resolveNavigationAction(PAGE_ROUTES.cases), {
+      method: 'switchTab',
+      url: '/pages/cases/index',
+    });
     assert.deepEqual(resolveNavigationAction('/pages/orderflow/index'), {
       method: 'switchTab',
       url: '/pages/orderflow/index',
