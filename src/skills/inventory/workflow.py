@@ -82,6 +82,36 @@ class InventoryWorkflow(BaseWorkflow):
                 return "百鑫仓库", 2
         return self._warehouse_filter_from_text(user_input)
 
+    @staticmethod
+    def execute_readonly(question, get_native_db_client):
+        """只查询可用量，不调用通用商品工具或 LLM。"""
+        key = re.sub(
+            r"请帮我|帮我|请问|查询|查一下|查下|查看|查|一下|还有多少套?|还有|有没有|有货吗?|"
+            r"库存|存货|还剩|有多少套?|多少套?|的|[？?，。！呢吗\s]",
+            "",
+            question,
+        )
+        if not key:
+            return "请提供商品名或 SKU，例如「查岩味库存」。"
+        rows = get_native_db_client().query(
+            """
+            SELECT p.title,s.sku_no,s.color,w.name warehouse,u.name unit,b.available_qty
+            FROM inventory_balance b JOIN product_sku s ON s.id=b.sku_id
+            JOIN product_spu p ON p.id=s.spu_id JOIN warehouse w ON w.id=b.warehouse_id
+            LEFT JOIN product_unit u ON u.id=b.unit_id
+            WHERE p.deleted_at IS NULL AND s.deleted_at IS NULL
+              AND (LOCATE(%s, CONCAT(p.title,COALESCE(s.color,''))) OR s.sku_no=%s)
+            ORDER BY s.id,w.id LIMIT 11""",
+            (key, key),
+        )
+        if not rows:
+            return "未找到匹配的库存记录，请核对商品名或 SKU。"
+        details = "\n".join(
+            f"{r['title']} {r['color'] or ''} {r['sku_no']} · {r['warehouse']} 可用 {r['available_qty']}{r['unit'] or ''}"
+            for r in rows[:10]
+        )
+        return "可用库存" + ("（仅显示前10条）" if len(rows) > 10 else "") + "\n" + details
+
     def execute(self, user_input: str, params: dict = None) -> dict:
         warehouse_name, warehouse_id = self._warehouse_filter_from_params(params, user_input)
         # 优先使用 LLM 预提取的参数
