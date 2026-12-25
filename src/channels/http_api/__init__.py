@@ -4214,6 +4214,17 @@ def workflow_orders():
         status_filter = (request.args.get("filter", "active") or "active").strip()
         page = max(1, request.args.get("page", 1, type=int))
         page_size = max(1, min(request.args.get("page_size", 10, type=int), 120))
+        if request.args.get("summary") == "1":
+            try:
+                board = get_workflow_service().order_board(
+                    keyword=keyword, page=page, page_size=page_size, status_filter=status_filter,
+                    screen_print=request.args.get("screen_print") == "1",
+                    urgent=request.args.get("urgent") == "1",
+                )
+                return jsonify({"code": 0, "data": {**board, "page": page, "page_size": page_size, "source": "db"}})
+            except Exception:
+                logger.exception("工单全局统计查询失败")
+                return jsonify({"code": 500, "msg": "工单查询失败，请稍后重试"}), 500
         try:
             cards, total = _db_workflow_orders(keyword, page, page_size, status_filter)
             return jsonify({
@@ -4295,7 +4306,7 @@ def workflow_order_status(order_id: int):
     body = request.get_json() or {}
     field = body.get("field")
     value = body.get("value")
-    if field not in ("is_made", "is_delivered", "order_type"):
+    if field not in ("is_made", "is_delivered", "order_type", "stage"):
         return jsonify({"code": 400, "msg": "field is invalid"}), 400
     try:
         result = get_workflow_service().update_status(order_id=order_id, field=field, value=int(value or 0))

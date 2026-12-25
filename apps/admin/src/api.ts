@@ -127,7 +127,10 @@ export type ProcessOrderListQuery = {
   keyword?: string;
   page?: number;
   pageSize?: number;
-  filter?: "active" | "all" | "pending" | "unmade";
+  filter?: "active" | "all" | "pending" | "unmade" | "pending_make" | "pending_delivery" | "completed";
+  summary?: boolean;
+  screenPrint?: boolean;
+  urgent?: boolean;
 };
 
 export type SquareCropPayload = {
@@ -468,6 +471,9 @@ export const api = {
     params.set("page", String(query.page || 1));
     params.set("page_size", String(query.pageSize || 30));
     params.set("filter", query.filter || "active");
+    if (query.summary) params.set("summary", "1");
+    if (query.screenPrint) params.set("screen_print", "1");
+    if (query.urgent) params.set("urgent", "1");
     return request<ProcessOrderListResult>(`/api/workflow/orders?${params.toString()}`, withRequestOptions(undefined, options));
   },
   saveWorkflowOrder: (payload: ProcessOrderPayload) =>

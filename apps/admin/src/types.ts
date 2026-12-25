@@ -313,6 +313,9 @@ export type RecentWorkflow = {
 };
 
 export type ProcessOrderRaw = {
+  sales_order_id?: number | null;
+  sales_no?: string;
+  progress_level?: number;
   id: number;
   order_id?: number;
   workflow_no?: string;
@@ -358,6 +361,7 @@ export type ProcessOrder = {
 };
 
 export type ProcessOrderListResult = ListResult<ProcessOrderRaw> & {
+  summary?: Record<"total" | "pending_make" | "pending_delivery" | "completed" | "screen_print", number>;
   filter?: string;
 };
 
@@ -378,7 +382,7 @@ export type ProcessOrderPayload = {
 };
 
 export type ProcessOrderStatusPayload = {
-  field: "is_made" | "is_delivered" | "order_type";
+  field: "is_made" | "is_delivered" | "order_type" | "stage";
   value: number;
 };
 

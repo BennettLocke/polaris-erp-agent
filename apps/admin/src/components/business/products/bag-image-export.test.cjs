@@ -52,7 +52,7 @@ test('bag HTTP contract uses only bag endpoints, JSON manifest/UUID and blob dow
 test('protected giftbox functions remain byte-for-byte identical to HEAD', () => {
   for (const file of ['admin/src/api.ts','admin/src/components/business/products/products-page.tsx']) {
     const current = fs.readFileSync(path.join(__dirname,'../../../../..',file),'utf8');
-    const baseline = execFileSync('git',['show',`HEAD:${file}`],{cwd:__dirname,encoding:'utf8'});
+    const baseline = execFileSync('git',['show',`HEAD:apps/${file}`],{cwd:__dirname,encoding:'utf8'});
     const names = file.endsWith('api.ts') ? ['exportProductTaobaoDetail','startProductTaobaoDetailExport','productTaobaoDetailExportJob','productTaobaoDetailExportJobs','downloadProductTaobaoDetailExportJob'] : ['normalizeTaobaoJob','loadTaobaoExportTasks','saveTaobaoExportTasks','expiredTaobaoTask','TaobaoExportDialog','exportProductTaobaoDetail','downloadTaobaoExportTask','removeTaobaoExportTask'];
     function snippets(source) {
       const tree = ts.createSourceFile(file,source.replace(/\r\n/g,'\n'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);

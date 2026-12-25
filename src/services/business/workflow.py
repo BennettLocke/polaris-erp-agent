@@ -54,6 +54,14 @@ class WorkflowService(BusinessService):
     ) -> tuple[list[dict], int]:
         return self.db.workflow_orders(keyword=keyword, page=page, page_size=page_size, status_filter=status_filter, customer_id=customer_id)
 
+    def order_board(self, *, keyword: str, page: int, page_size: int, status_filter: str,
+                    screen_print: bool, urgent: bool) -> dict:
+        cards, total = self.db.workflow_orders(
+            keyword=keyword, page=page, page_size=page_size, status_filter=status_filter,
+            screen_print=screen_print, urgent=urgent,
+        )
+        return {"list": cards, "total": total, "summary": self.db.workflow_summary()}
+
     def uv_reminder_summary(
         self,
         *,

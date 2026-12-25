@@ -49,7 +49,6 @@ class AdminOrderPageContractTest(unittest.TestCase):
 
         for component_name in [
             "OrdersPage",
-            "OrdersToolbar",
             "OrdersSummaryStrip",
             "OrdersBoard",
             "OrdersTable",
@@ -61,19 +60,14 @@ class AdminOrderPageContractTest(unittest.TestCase):
             "OrderDeleteDialog",
             "normalizeProcessOrder",
             "parseOrderImages",
-            "isRecentCompletedOrder",
-            "groupOrdersByStatus",
         ]:
             self.assertIn(component_name, order_source)
 
         for shadcn_component in [
-            "Card",
-            "Badge",
             "Tabs",
             "DialogContent",
             "DialogTitle",
             "AlertDialogContent",
-            "DropdownMenu",
             "Table",
             "Switch",
             "Skeleton",
@@ -82,23 +76,20 @@ class AdminOrderPageContractTest(unittest.TestCase):
         ]:
             self.assertIn(shadcn_component, order_source)
 
-        self.assertIn("订单看板", order_source)
+        self.assertIn("卡片", order_source)
         self.assertIn("明细表", order_source)
         self.assertIn("待制作", order_source)
         self.assertIn("待配送", order_source)
-        self.assertIn("最近完成", order_source)
-        self.assertIn("RECENT_COMPLETED_DAYS = 7", order_source)
-        self.assertIn("GROUP_PAGE_SIZE", order_source)
-        self.assertIn("groupPages", order_source)
-        self.assertIn("setGroupPages", order_source)
-        self.assertIn("orders-board-pagination", order_source)
-        self.assertIn(".orders-board-pagination", style_source)
-        self.assertNotIn("<Pagination>", order_source)
-        self.assertNotIn("PaginationContent", order_source)
-        self.assertNotIn("pageCount", order_source)
-        self.assertNotIn("发货", order_source)
-        self.assertNotIn("disabled={busy || order.completed}", order_source)
-        self.assertIn("process-order-card-click-zone", order_source)
+        for old_limit in ("RECENT_COMPLETED_DAYS", "GROUP_PAGE_SIZE", "groupPages"):
+            self.assertNotIn(old_limit, order_source)
+        for feature in ("pageCount", "summary: true", "OrderProgress", "screen_print",
+                        "sales_no", "wo-drawer", "3D 设计稿直览", "客户档案卡", "下一阶段接入"):
+            self.assertIn(feature, order_source)
+        self.assertIn('useState<ProcessOrderFilter>("all")', order_source)
+        self.assertIn('useState<OrdersView>("board")', order_source)
+        self.assertIn('["已下单", "待制作", "制作完成", "待配送", "已完成"]', order_source)
+        self.assertIn('params.set("summary", "1")', api_source)
+        self.assertIn('params.set("screen_print", "1")', api_source)
         self.assertIn("order-image-dialog", order_source)
         self.assertIn("order-image-thumbs", order_source)
         self.assertIn("onOpenImages", order_source)
@@ -111,12 +102,12 @@ class AdminOrderPageContractTest(unittest.TestCase):
         self.assertIn("order_images", order_source)
         self.assertIn("is_made", order_source)
         self.assertIn("is_delivered", order_source)
-        self.assertIn("field: field", order_source)
-        self.assertIn("workflowOrders({", order_source)
+        self.assertIn('field: "stage"', order_source)
+        self.assertIn("workflowOrders(query", order_source)
         self.assertIn("updateWorkflowOrderStatus", order_source)
         self.assertIn("saveWorkflowOrder", order_source)
         self.assertIn("deleteWorkflowOrder", order_source)
-        self.assertIn("orders-summary-strip", order_source)
+        self.assertIn("stats-grid", order_source)
         self.assertIn("orders-toast-viewport", order_source)
         self.assertIn("orders-toast", order_source)
         self.assertIn('role="status"', order_source)
@@ -128,11 +119,11 @@ class AdminOrderPageContractTest(unittest.TestCase):
         self.assertIn("position: fixed", toast_style)
         self.assertIn("right: 24px", toast_style)
         self.assertIn("bottom: 24px", toast_style)
-        self.assertIn("orders-board", order_source)
-        self.assertIn("process-order-thumbnail", order_source)
-        self.assertIn("process-order-card", order_source)
-        self.assertIn("orders-table-thumb", order_source)
-        self.assertIn("orders-table", order_source)
+        self.assertIn("cards-grid", order_source)
+        self.assertIn("card-media", order_source)
+        self.assertIn("wo-card", order_source)
+        self.assertIn("tbl-thumb", order_source)
+        self.assertIn("table-wrap", order_source)
         self.assertIn("primaryImageUrl", order_source)
         self.assertIn("order.imageUrls[0]", order_source)
         self.assertNotIn("不会扣库存", order_source)
@@ -140,7 +131,6 @@ class AdminOrderPageContractTest(unittest.TestCase):
         self.assertNotIn("SheetTitle", order_source)
         self.assertNotIn("OrderDetailSheet", order_source)
         self.assertNotIn(" 图", order_source)
-        self.assertNotIn(" 张", order_source)
         self.assertNotIn("<select", order_source)
         self.assertNotIn("<button", order_source)
         self.assertNotIn("<input", order_source)
