@@ -305,9 +305,13 @@ def test_studio_publish(publishing, tmp_path):
     assert "source" not in manifest["resources"]
     for key in [manifest["render3d"], *manifest["faces"].values()]:
         assert call(manifest["resources"][key]["url"]).data == image.getvalue()
-    flat = publish(requestId="flat", baseVersionId=rows[0]["currentVersionId"], render3d=None).json["data"]
+    flat = publish(requestId="flat", baseVersionId=rows[0]["currentVersionId"], render3d=None,
+                   faces={key: png["uploadId"] for key in ("front", "back", "bagFront", "bagBack", "bagSide")}).json["data"]
     manifest = call("designs/versions/"+flat["versionId"]).json["data"]["manifest"]
-    assert "render3d" not in manifest and set(manifest["resources"]) == {"face_front","face_back"}
+    # A legacy upload may include a side, but defaults must not label it as a design face.
+    assert "render3d" not in manifest
+    assert set(manifest["resources"]) == {"face_front", "face_back", "face_bagFront", "face_bagBack", "face_bagSide"}
+    assert set(manifest["productPreview"]["names"]) == {"front", "back", "bagFront", "bagBack"}
     assert manifest["productPreview"]["dimensions"] == [280,205,46]
     with sqlite3.connect(tmp_path/"archive.sqlite3") as c:
         c.execute("UPDATE studio_upload SET expires=0")

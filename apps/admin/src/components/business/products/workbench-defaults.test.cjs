@@ -57,14 +57,14 @@ test("flat boards generate in mm and only matching faces beyond 1 mm are propose
   const source=require("node:fs").readFileSync(__dirname+"/flat-design.ts","utf8");
   new Function("exports",ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(flat);
   const faces=flat.defaults(["28","20.5","4.6"]);
-  assert.deepEqual(faces.map(f=>f.width),[280,280,295,295,56]);
+  assert.deepEqual(faces.map(f=>f.width),[280,280,295,295]);
   assert.deepEqual(flat.defaults(["36","23",""]).map(f=>f.id),["front","back","bagFront","bagBack"]);
   assert.deepEqual(flat.defaults(["36","","5"]),[]);
-  assert.ok(!faces.some(f=>f.id==="inner1"));
+  assert.deepEqual(faces.map(f=>f.id),["front","back","bagFront","bagBack"]);
   for (const label of ["3小盒","三小盒","6小盒","六小盒","10小盒","十小盒"]) {
     for (const labels of [["【喜悦】"+label], ["礼盒",label], ["礼盒",undefined,label,label]]) {
       const generated=flat.defaults(["36","23","5"],...labels);
-      assert.deepEqual(generated.map(f=>f.id),["front","back","inner1","bagFront","bagBack","bagSide"]);
+      assert.deepEqual(generated.map(f=>f.id),["front","back","inner1","bagFront","bagBack"]);
       assert.deepEqual(generated[2],{id:"inner1",name:"小盒正面",width:64,height:150});
     }
   }

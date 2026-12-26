@@ -2,7 +2,7 @@ import type { FlatFace } from "@/types";
 
 const mm = (n:number) => Math.round(n*100)/100;
 export function defaults(cm:string[], ...labels:(string | undefined)[]):FlatFace[] {
-  const [w,h,d] = cm.map(n=>mm(Number(n)*10));
+  const [w,h] = cm.slice(0, 2).map(n=>mm(Number(n)*10));
   if (![w,h].every(n=>n>0 && n<=100000)) return [];
   return [
     {id:"front",name:"主盒正面",width:w,height:h},
@@ -11,7 +11,6 @@ export function defaults(cm:string[], ...labels:(string | undefined)[]):FlatFace
       ? [{id:"inner1",name:"小盒正面",width:64,height:150}] : []),
     {id:"bagFront",name:"提袋正面",width:mm(w+15),height:mm(h+30)},
     {id:"bagBack",name:"提袋背面",width:mm(w+15),height:mm(h+30)},
-    ...(d>0 ? [{id:"bagSide",name:"提袋侧面",width:mm(d+10),height:mm(h+30)}] : []),
   ];
 }
 
