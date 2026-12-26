@@ -2,6 +2,7 @@ import type { CustomerItem, SalesOrderPayload } from "@/types";
 import type { SalesFormLine } from "./types";
 
 export type SalesDraft = {
+  note?: string;
   selectedCustomer: CustomerItem | null;
   customerKeyword: string;
   productKeyword: string;
@@ -41,6 +42,7 @@ function validDraft(value: unknown): value is SalesDraft {
   return (draft.selectedCustomer === null || (
     typeof draft.selectedCustomer === "object" && positiveId(draft.selectedCustomer?.id)
   ))
+    && (draft.note === undefined || typeof draft.note === "string")
     && typeof draft.customerKeyword === "string"
     && typeof draft.productKeyword === "string"
     && typeof draft.createTime === "string"

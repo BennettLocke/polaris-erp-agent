@@ -27,9 +27,16 @@ function SalesCustomerField({
   onSelectCustomer,
   onOpenCreateCustomer
 }: CustomerPickerProps) {
+  const balance = Number(selectedCustomer?.balance_amount || 0);
   return (
     <Field className="sales-create-field sales-create-field--customer">
-      <FieldLabel>客户</FieldLabel>
+      <div className="sale-customer-label">
+        <FieldLabel>客户</FieldLabel>
+        {selectedCustomer && <>
+          <Badge variant="secondary">{Number(selectedCustomer.is_monthly_customer) ? "月结客户" : "普通客户"}</Badge>
+          <Badge variant="outline">{balance < 0 ? "欠款" : "余额"} ¥{Math.abs(balance).toFixed(2)}</Badge>
+        </>}
+      </div>
       <FieldContent>
         <div className="sales-create-combo-row">
           <Combobox<CustomerItem>
@@ -69,13 +76,6 @@ function SalesCustomerField({
             <Plus data-icon="inline-start" /> 创建
           </Button>
         </div>
-        {selectedCustomer ? (
-          <div className="sales-create-selected-customer">
-            <Badge variant="outline">{Number(selectedCustomer.is_monthly_customer || 0) ? "月结客户" : "普通客户"}</Badge>
-            <span>{selectedCustomerName || customerDisplayName(selectedCustomer)}</span>
-            {customerPhoneText(selectedCustomer) ? <em>{customerPhoneText(selectedCustomer)}</em> : null}
-          </div>
-        ) : null}
         {searched && customerKeyword.trim() && !customerResults.length && !selectedCustomer && loading !== "customer" ? (
           <div className="sales-create-search-hint">没有找到客户，可以点创建新客户。</div>
         ) : null}

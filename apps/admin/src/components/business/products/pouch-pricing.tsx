@@ -100,7 +100,7 @@ function Editor({project,onAdd,dirty,setDirty,saving,setSaving,saved}:Props & {
   function add() {
     if (!quote?.total_price || !color || !onAdd) return;
     onAdd({making,making_total:quote.total_price,product_id:quote.sku_id || 0,
-      title:quote.title,spec:color,unit_id:1,warehouse_id:2,buy_number:qty,price:quote.unit_price,
+      title:quote.title,spec:color,swatch:custom ? undefined : chosen?.hex,unit_id:1,warehouse_id:2,buy_number:qty,price:quote.unit_price,
       price_source:"making",price_policy:"off",is_stock_item:quote.sku_id ? 1 : 0});
   }
   function panel(key:Channel) {

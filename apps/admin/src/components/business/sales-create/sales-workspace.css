@@ -1,0 +1,108 @@
+/* Manual sales workspace */
+.sales-create-page {
+  --sale-border: var(--sj-border);
+  --sale-ink: var(--sj-foreground);
+  color: var(--sale-ink);
+  font-variant-numeric: tabular-nums;
+  grid-template-columns: minmax(0, 1fr) 284px;
+  gap: 18px;
+  min-width: 0;
+}
+.content:has(> div:not([hidden]) > .sales-create-page) {background:#f5f5f7;min-height:100vh}
+.sale-page-title {display:flex;align-items:center;gap:12px}
+.sale-head,.sale-basics,.sale-notices {grid-column:1/-1;min-width:0}
+.sale-notices:empty {display:none}
+.sale-head .sj-toolbar {display:flex;align-items:center;justify-content:space-between;background:none;border:0;padding:0;box-shadow:none}
+.sale-head h1 {font-size:23px;letter-spacing:-.7px;margin:0;line-height:1.4}
+.sale-head button {color:#52525b}
+.sales-create-page :is(.sales-create-card,.sale-basics,.sales-create-summary) {
+  border:1px solid var(--sale-border);border-radius:15px;background:#fff;box-shadow:0 1px 2px rgba(24,24,27,.02);
+  padding:20px;gap:0
+}
+.sales-create-page :is(.sales-create-card,.sale-basics,.sales-create-summary) > :is(.sj-card-content,.sj-card-footer,.sj-card-header) {padding:0}
+.sales-create-page .sales-create-basic-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px 20px}
+.sales-create-page .sales-create-field--customer {grid-column:span 2}
+.sales-create-page .sales-create-field {display:grid;gap:6px;min-width:0}
+.sales-create-page .sj-field-label {font-size:12px;color:#52525b;height:21px;display:flex;align-items:center}
+.sale-customer-label {display:flex;align-items:center;gap:8px;height:21px}
+.sale-customer-label .sj-badge {font-size:11px;font-weight:500}
+.sales-create-page .sales-create-combo-row {grid-template-columns:minmax(0,1fr) auto auto;gap:6px}
+.sales-create-page .sale-basics :is(.sj-input,.sj-select-trigger,.sj-button) {height:37px;min-width:0}
+.sales-create-page .sale-basics .sj-select-trigger {width:100%}
+.sale-deferred {padding:9px 12px;background:#f5f5f7;color:var(--sj-muted);border-radius:8px}
+.sales-create-page .sales-create-section {gap:16px}
+.sales-create-section .section-title h3,.sales-create-summary .sj-card-title {font-size:17px;letter-spacing:-.3px;font-weight:650;margin:0}
+.sales-create-page .sales-create-product-search {display:grid;grid-template-columns:minmax(0,1fr) 78px 42px auto;gap:8px}
+.sales-create-page .sales-create-product-search :is(.sj-input,.sj-button) {height:42px;border-radius:9px}
+.sales-create-product-search .sj-input:first-child {background:var(--sj-page)}
+.sales-create-product-search .sale-add-project {background:var(--sj-foreground);color:#fff;border-color:var(--sj-foreground)}
+.sales-create-product-search .sale-add-project:hover {background:var(--sj-foreground);color:#fff}
+.sales-create-page .sj-table-container {border:0;border-radius:0;margin:0}
+.sales-create-page .sales-create-line-table {width:100%;font-size:13px}
+.sales-create-page .sales-create-line-table :is(th,td) {padding:16px 7px;border-color:var(--sj-border);line-height:1.5}
+.sales-create-page .sales-create-line-table th {background:var(--sj-page);font-size:12px;color:var(--sj-muted);font-weight:500;padding-block:10px}
+.sales-create-page .sales-create-line-table th:first-child {border-radius:8px 0 0 8px}
+.sales-create-page .sales-create-line-table th:last-child {border-radius:0 8px 8px 0}
+.sales-create-page .sales-create-line-title span {display:block;white-space:normal;overflow:visible;line-height:1.55;color:var(--sj-muted);font-size:12px}
+.sales-create-page .sales-create-line-table :is(th,td):nth-child(n+3) {text-align:center}
+.sales-create-page .sales-create-line-table :is(th,td):nth-child(6) {text-align:right}
+.sales-create-page .sales-create-line-table :is(th,td):first-child {min-width:125px}
+.sales-create-page .sales-create-line-table .sj-select-trigger {min-width:84px;padding:5px 7px;max-width:115px}
+.sales-create-page .sales-create-line-table .sales-create-price-field {min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px}
+.sales-create-page .sales-create-line-table .sales-create-price-field .sj-input {width:68px;text-align:center}
+.sales-create-page .sales-create-price-hint {font-size:10px;max-width:80px;overflow:hidden;text-overflow:ellipsis}
+.sale-swatch,.sale-stepper {display:inline-flex;align-items:center;gap:6px}
+.sale-swatch i {width:11px;height:11px;flex:none;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(24,24,27,.15);background:var(--sj-border)}
+.sale-stepper {gap:0;border:1px solid var(--sj-border);border-radius:8px;overflow:hidden}
+.sales-create-page .sales-create-line-table .sale-stepper .sj-input {border:0;width:42px;padding:0;text-align:center;box-shadow:none}
+.sales-create-page .sale-stepper .sj-button {padding:0;width:23px;min-width:0}
+.sale-stepper svg {width:13px}
+.sales-create-page input[type=number]::-webkit-inner-spin-button {appearance:none}
+.sales-create-page .sales-create-side {position:sticky;top:18px}
+.sales-create-summary .sj-card-header {display:flex;align-items:center;justify-content:space-between}
+.sale-totals {margin:20px 0;display:grid;gap:14px}
+.sale-totals div,.sale-note {display:flex;justify-content:space-between;gap:8px;color:var(--sj-muted);font-size:13px}
+.sale-totals strong {font-weight:500;color:var(--sj-foreground);text-align:right;max-width:75%;overflow-wrap:anywhere}
+.sale-due {border-top:1px solid var(--sj-border);padding:19px 0;font-size:13px}
+.sale-due strong {display:block;letter-spacing:-1px;font-size:32px;line-height:1.4;margin-top:4px;overflow-wrap:anywhere}
+.sale-note {flex-wrap:wrap;color:var(--sj-foreground)}
+.sale-note span {color:var(--sj-muted);font-size:12px}
+.sale-note textarea {width:100%;min-height:64px;resize:vertical}
+.sales-create-summary .sj-card-footer {margin-top:16px}
+.sales-create-summary .sales-create-submit-button {background:var(--sj-foreground);color:white;width:100%;height:44px;border-radius:9px;font-weight:600}
+.sale-project-dialog.sj-dialog-content {width:min(580px,calc(100vw - 28px));max-width:none;max-height:90dvh;overflow:auto}
+.sale-project-dialog .pp-manual .pp-layout aside {margin:0;border:0;padding:0}
+.sale-project-dialog .pp-layout {min-width:0}
+.sale-project-dialog .sales-making-results {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.sale-project-dialog .sales-making-results button {min-width:0;padding:4px;font-size:13px}
+@media(max-width:1210px){
+  .sales-create-page {grid-template-columns:minmax(0,1fr)}
+  .sales-create-page .sales-create-side {position:static}
+}
+@media(max-width:740px){
+  .sales-create-page {gap:12px}
+  .sales-create-page .sale-head .sj-toolbar-actions {flex-wrap:nowrap;gap:0}
+  .sale-page-title {gap:6px}
+  .sale-head h1 {font-size:18px;white-space:nowrap}
+  .sales-create-page .sales-create-line-table .sale-stepper .sj-input {width:33px}
+  .sales-create-page .sale-stepper .sj-button {width:18px}
+  .sales-create-page .sales-create-line-table .sj-select-trigger {min-width:0;width:100%;padding:4px;font-size:12px}
+  .sales-create-page :is(.sales-create-card,.sale-basics,.sales-create-summary) {padding:14px}
+  .sales-create-page .sales-create-basic-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .sales-create-page .sales-create-field:nth-child(2) {grid-column:span 2}
+  .sales-create-page .sales-create-field:last-child {grid-column:span 2}
+  .sales-create-page .sales-create-product-search {grid-template-columns:1fr 42px auto}
+  .sales-create-product-search>.sj-input:first-child {grid-column:1/-1}
+  .sales-create-page .sales-create-combo-row button {padding:6px}
+  .sales-create-page .sales-create-line-table,.sales-create-page .sales-create-line-table tbody {display:block}
+  .sales-create-page .sales-create-line-table thead {display:none}
+  .sales-create-page .sales-create-line-table tbody tr {display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px 5px;padding:14px 0;position:relative}
+  .sales-create-page .sales-create-line-table tbody tr td {padding:0;min-width:0;border:0;white-space:normal;align-self:center}
+  .sales-create-page .sales-create-line-table td:first-child {grid-column:1/3}
+  .sales-create-page .sales-create-line-table td:nth-child(2) {grid-column:1/3;grid-row:2}
+  .sales-create-page .sales-create-line-table td:nth-child(6) {grid-column:3;grid-row:2}
+  .sales-create-page .sales-create-line-table td:last-child {grid-column:3;grid-row:1;text-align:right}
+  .sales-create-page .sales-create-line-table td:nth-child(3)::before {content:"数量";display:block;color:var(--sj-muted);font-size:11px}
+  .sales-create-page .sales-create-line-table td:nth-child(4)::before {content:"仓库";display:block;color:var(--sj-muted);font-size:11px}
+  .sales-create-page .sales-create-line-table td:nth-child(5)::before {content:"单价";display:block;color:var(--sj-muted);font-size:11px}
+}

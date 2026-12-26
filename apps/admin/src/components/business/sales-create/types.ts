@@ -6,6 +6,7 @@ import type {
 } from "@/types";
 
 export type SalesFormLine = {
+  swatch?: string;
   making?: {project_code:string; bag_style:string; color_name:string; sides:number; qty:number};
   making_total?: number;
   product_id: number;
