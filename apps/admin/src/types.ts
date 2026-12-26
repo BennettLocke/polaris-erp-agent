@@ -700,6 +700,7 @@ export type ProductModelConfig = {
 
 export type ProductModelAsset = {
   modelFamily?: "pouch" | "gift_box";
+  sealStyle?: "center_seal" | "side_seal";
   designRegions?: Array<{id:string; name:string; widthMm:number; heightMm:number; insetMm:number; bleedMm:number}>;
   linkedMaterialIndices?: number[];
   id: number;

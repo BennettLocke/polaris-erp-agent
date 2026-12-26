@@ -54,7 +54,8 @@ def projects(cur, save=None, actor=None, lock=False):
     cur.execute(proof.BOUND + proof.ACTIVE + "AND sp.status='active' ORDER BY a.id DESC", ())
     models, skus, defaults = {}, {}, None
     for row in cur.fetchall():
-        if pouch.unpack(proof.decode(row["materials_json"], []))[1]["modelFamily"] != "pouch":
+        _, family = pouch.unpack(proof.decode(row["materials_json"], []))
+        if family["modelFamily"] != "pouch":
             continue
         cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s",
                     (pc.PREFIX + str(row["spu_id"]),))
@@ -63,11 +64,12 @@ def projects(cur, save=None, actor=None, lock=False):
                        AND status='active' AND is_listed=1 ORDER BY id""", (row["spu_id"],))
         variants = list(cur.fetchall())
         palette = flat_design.palette(None, proof.decode(row["model_config"], {}), [s["id"] for s in variants])
-        config = pc.resolve(row, variants, palette)
-        models.setdefault(config.seal_style, dict(asset_id=row["id"], spu_id=row["spu_id"], url=row["url"]))
+        config = pc.resolve(row, variants, palette, seal_style=family.get("sealStyle"))
+        bag_style = family["sealStyle"] if family.get("sealStyle") == "side_seal" else config.seal_style
+        models.setdefault(bag_style, dict(asset_id=row["id"], spu_id=row["spu_id"], url=row["url"]))
         for sku in variants:
-            skus[sku["id"]] = dict(sku, bag_style=config.seal_style)
-        if defaults is None or config.seal_style == "center_seal":
+            skus[sku["id"]] = dict(sku, bag_style=bag_style)
+        if defaults is None or bag_style == "center_seal":
             defaults = config
     if defaults is None:
         defaults = pc.resolve(dict(title=""), [], {})

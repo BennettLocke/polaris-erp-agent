@@ -381,9 +381,15 @@ def test_pouch_catalog_isolation(store, kind):
     store.conn.execute("UPDATE product_model_asset SET materials_json=?",
                        (json.dumps(dict(model_family="pouch", materials=[])),))
     item = read(store)
-    assert item["modelFamily"] == "pouch" and item["defaultInsetMm"] == 0
+    assert item["modelFamily"] == "pouch" and item["sealStyle"] == "center_seal" and item["defaultInsetMm"] == 0
     assert item["boards"] == [[w, 150] for w in [55, 22.5, 27.5, 25, 25]]
     assert [f["id"] for f in item["designFaces"]] == ["front", "backLeft", "backRight", "left", "right"]
     assert "bag" not in item and item["margins"] == [0]*4
+    store.conn.execute("UPDATE product_model_asset SET materials_json=?",
+                       (json.dumps(dict(model_family="pouch", seal_style="side_seal", materials=[])),))
+    side_item = read(store)
+    assert side_item["modelFamily"] == "pouch" and side_item["sealStyle"] == "side_seal"
+    assert side_item["boards"] == [[w, 150] for w in [55, 39, 11, 25, 25]]
+    assert side_item["pouchConfig"]["sealStyle"] == "side_seal"
     store.conn.execute("DELETE FROM product_model_binding")
     assert model_proof.catalog(store, workspace=True)["items"] == []

@@ -2855,7 +2855,8 @@ class NativeDBClient:
         if not isinstance(materials, list):
             raise ValueError("模型材质数据必须为列表")
         if metadata.get("modelFamily") == "pouch":
-            materials = dict(model_family="pouch", materials=materials)
+            from src.services.business.pouch import pack
+            materials = pack(materials, metadata)
         values = []
         for field, limit in (("oss_key", 500), ("url", 1000), ("file_name", 255)):
             value = metadata.get(field)

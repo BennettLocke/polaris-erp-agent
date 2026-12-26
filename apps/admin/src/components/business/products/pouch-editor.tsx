@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
 import type { ProductModelAsset, ProductModelConfig } from "@/types";
-import { checkPouchFile, filmSlots, regions } from "./pouch-model";
+import { checkPouchFile, describePouchModel, filmSlots } from "./pouch-model";
 import "./pouch-editor.css";
 
 type Props = {
@@ -23,6 +23,7 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
   const color = config?.sku_colors[key];
   const [paint, setPaint] = useState<(hex?:string) => void>();
   const url = model?.modelFamily === "pouch" ? model.url : "";
+  const spec = describePouchModel(model);
   useEffect(() => {
     setPaint(undefined);
     if (!url || !host.current) return;
@@ -57,7 +58,7 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
 
   return <section className="pouch-editor">
     <header>
-      <div><h3>定制泡袋 3D 模型</h3><small>中封侧风琴 · 满袋设计 · 留边 0 mm · 出血 0 mm</small></div>
+      <div><h3>定制泡袋 3D 模型</h3><small>{spec.subtitle}</small></div>
       <input hidden ref={input} type="file" accept=".glb" onChange={e => {
         const file = e.target.files?.[0]; e.target.value = ""; if (file) void upload(file);
       }}/>
@@ -70,7 +71,7 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
       <div>
         <strong>{url ? model?.file_name : "模型要求"}</strong>
         <small>五个设计区域（宽 × 高，mm）</small>
-        {regions.map(([id,name,width]) => <div className="pouch-region" key={id}><span>{name}</span><b>{width} × 150</b></div>)}
+        {spec.rows.map(({id, name, size}) => <div className="pouch-region" key={id}><span>{name}</span><b>{size}</b></div>)}
         {model && url && key && <div className="pouch-color">
           <small>外膜联动换色 · 材质槽 0–5</small>
           <select aria-label="泡袋规格" value={key} onChange={e => select(e.target.value)}>

@@ -50,6 +50,44 @@ def test_factory(client, config):
     assert client.post(QUOTE, json=order).status_code == 400
 
 
+def test_side_seal_model_auto_binding(client, config, store):
+    import json
+    from src.services.business import pouch
+
+    side_meta = pouch.metadata("side_seal")
+    side_mats = json.dumps(pouch.pack([], side_meta))
+    # 1. Bound by seal_style in materials_json even when SPU title has no "侧封"
+    store.conn.execute(
+        "INSERT INTO product_spu(id,title,status,product_type) VALUES(19,'15CM 武夷岩茶泡袋','active','bag')"
+    )
+    store.conn.execute(
+        "INSERT INTO product_sku(id,spu_id,sku_no,color,status,is_listed) VALUES(16,19,'SJ919','墨绿','active',1)"
+    )
+    store.conn.execute(
+        "INSERT INTO product_model_asset(id,sha256,byte_size,url,materials_json) VALUES(13,?,200,'https://oss.example/side.glb',?)",
+        ("s" * 64, side_mats),
+    )
+    store.conn.execute(
+        "INSERT INTO product_model_binding(spu_id,model_asset_id,model_config) VALUES(19,13,?)",
+        (json.dumps(dict(sku_colors={"16": "#29594C"})),),
+    )
+    items = client.get(URL).get_json()["data"]
+    small = items[0]
+    assert small["models"]["center_seal"]["asset_id"] == 3
+    assert small["models"]["side_seal"] == dict(asset_id=13, spu_id=19, url="https://oss.example/side.glb")
+    sku_styles = {s["id"]: s["bag_style"] for s in small["skus"]}
+    assert sku_styles[6] == "center_seal" and sku_styles[16] == "side_seal"
+
+    # 2. Bound by "侧封" in title even when legacy materials_json omits seal_style
+    store.conn.execute("UPDATE product_spu SET title='15CM 侧封泡袋' WHERE id=19")
+    store.conn.execute(
+        "UPDATE product_model_asset SET materials_json=? WHERE id=13",
+        (json.dumps(dict(model_family="pouch", materials=[])),),
+    )
+    items_by_title = client.get(URL).get_json()["data"]
+    assert items_by_title[0]["models"]["side_seal"]["asset_id"] == 13
+
+
 def test_mixed_sales_transaction(client, config, store, monkeypatch):
     store.conn.executescript("""
         CREATE TABLE party(id,name,is_monthly_customer,deleted_at);
