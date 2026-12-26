@@ -118,7 +118,7 @@
 import { getMiniInventoryList } from '../../api/inventory';
 import { completeWorkflowOrderAction, getOrderFlow, saveWorkflowOrder } from '../../api/orders';
 import SjInventoryCard from '../../components/sj-inventory-card/sj-inventory-card.vue';
-import { jobView, lines, actionRequest, productionFilters } from './queue.js';
+import { jobView, lines, actionRequest, productionFilters, productionLines } from './queue.js';
 import { request } from '../../api/request';
 import SjOrderPage from '../../components/sj-order-page/sj-order-page.vue';
 import { getAuthState, refreshCurrentUser, setAuthSession } from '../../stores/auth';
@@ -180,6 +180,7 @@ export default {
     return {
       workCenter: null,
       line: 'all',
+      filteredLegacyBags: false,
       page: 1,
       more: false,
       sequence: 0,
@@ -219,8 +220,7 @@ export default {
       return {uv:'礼盒制作（UV）',tea:'包茶工单',bag:'提袋印刷'}[this.line] || '全部工单';
     },
     lineOptions() {
-      if (!this.workCenter || this.workCenter.scopes.length < 2) return [];
-      return [{label:'全部',value:'all'}, ...this.workCenter.scopes.map(value => ({value,label:lines[value]}))];
+      return productionLines(this.workCenter?.scopes);
     },
     statusOptions() {
       return this.workCenter ? productionFilters(this.line) : undefined;
@@ -321,6 +321,7 @@ export default {
           if (center.user) setAuthSession({ user: center.user });
           this.workCenter = productionCenter(center);
           if (this.workCenter) {
+            this.activeStatus = 'waiting';
             const scopes = this.workCenter.scopes;
             if (scopes.length === 1) this.line = scopes[0];
             else if (!scopes.includes(this.line)) this.line = 'all';
@@ -371,7 +372,7 @@ export default {
       }
       this.activeMode = 'orders';
       this.keyword = stored;
-      this.activeStatus = 'all';
+      this.activeStatus = this.workCenter ? 'waiting' : 'all';
       return this.reload();
     },
     async syncOrdersForPermission() {
@@ -406,7 +407,7 @@ export default {
     changeLine(line) {
       if (!this.workCenter || (line !== 'all' && !this.workCenter.scopes.includes(line))) return;
       this.line = line;
-      this.activeStatus = 'all';
+      this.activeStatus = 'waiting';
       return this.reload();
     },
     loadMore() {
@@ -442,12 +443,23 @@ export default {
       this.loading = page === 1;
       const {line, keyword, activeStatus: phase} = this;
       try {
-        const result = await request('/api/mini/workorders/summary', {data:{line, keyword, phase, page}});
-        if (this.sequence !== sequence) return;
-        const jobs = result.items.map(row => ({...jobView(row), lineLabel:line === 'all' ? lines[row.line] : ''}));
+        // Older servers mix bag jobs into all. Skip bag-only pages without hiding later UV/tea jobs.
+        let current = page;
+        let result, rows;
+        if (page === 1) this.filteredLegacyBags = false;
+        do {
+          result = await request('/api/mini/workorders/summary', {data:{line, keyword, phase, page: current}});
+          if (this.sequence !== sequence) return;
+          rows = line === 'all' ? result.items.filter(row => row.line !== 'bag') : result.items;
+          if (rows.length !== result.items.length) this.filteredLegacyBags = true;
+          // Bound automatic retries. Further pages remain available through 加载更多.
+          if (rows.length || !result.more || !result.items.length || current >= page + 4) break;
+          current++;
+        } while (true);
+        const jobs = rows.map(row => ({...jobView(row), lineLabel:line === 'all' ? lines[row.line] : ''}));
         this.workflows = page === 1 ? jobs : this.workflows.concat(jobs);
-        this.total = result.total ?? this.workflows.length;
-        this.page = page;
+        this.total = this.filteredLegacyBags ? this.workflows.length : (result.total ?? this.workflows.length);
+        this.page = current;
         this.more = result.more;
       } catch (error) {
         if (this.sequence !== sequence) return;
@@ -515,7 +527,10 @@ export default {
       if (nextMode === 'inventory' && !this.inventoryGroups.length) {
         await this.reloadInventory();
       } else if (nextMode === 'orders') {
-        if (this.workCenter) return this.reload();
+        if (this.workCenter) {
+          this.activeStatus = 'waiting';
+          return this.reload();
+        }
         await this.syncOrdersForPermission();
       }
     },
