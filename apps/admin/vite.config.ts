@@ -12,6 +12,7 @@ export default defineConfig({
   },
   build: {
     outDir: "../../src/channels/http_api/admin_dist",
+    rollupOptions: { input: ["index.html", "suite.html"] },
     emptyOutDir: true
   },
   server: {

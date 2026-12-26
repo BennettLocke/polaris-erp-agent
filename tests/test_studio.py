@@ -164,7 +164,7 @@ def publishing(client, tmp_path, monkeypatch):
     monkeypatch.setenv("SJAGENT_STUDIO_ARCHIVE", str(tmp_path))
     db.conn.executescript("""
         CREATE TABLE product_model_binding(spu_id,model_asset_id,model_config);
-        CREATE TABLE product_model_asset(id,deleted_at);
+        CREATE TABLE product_model_asset(id,deleted_at,url);
         CREATE TABLE system_setting(setting_key,setting_value);
         ALTER TABLE product_spu ADD COLUMN title DEFAULT '礼盒';
         ALTER TABLE product_spu ADD COLUMN size_label TEXT;

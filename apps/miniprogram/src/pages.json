@@ -30,6 +30,10 @@
       "style": { "navigationBarTitleText": "设计单管理" }
     },
     {
+      "path": "pages/design/model",
+      "style": { "navigationBarTitleText": "3D立体预览" }
+    },
+    {
       "path": "pages/design/preview",
       "style": {
         "navigationBarTitleText": "礼盒设计预览",

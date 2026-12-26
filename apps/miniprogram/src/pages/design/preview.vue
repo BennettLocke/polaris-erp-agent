@@ -20,6 +20,9 @@
         <button v-if="remoteError" class="action" @tap="resolveRemote">重新读取</button>
       </view>
     </view>
+    <DesignSuite v-else-if="styles.length" :styles="styles" :title="proof.title" :confirmed="confirmed"
+      :busy="confirming" :error="paperError" :loaded="suiteReady" @select="loadStyle" @model="openModel" @render="openRender"
+      @confirm="confirmVersion" @retry="resolveRemote" />
     <template v-else>
       <view class="heading">
         <view>
@@ -103,6 +106,8 @@
 </template>
 
 <script>
+import DesignSuite from '../../components/DesignSuite.vue';
+import { suiteStyle } from '../../utils/design-suite.js';
 import SjModelLoading from '../../components/SjModelLoading.vue';
 import { followsDesignManager, previewEntry, previewMode } from '../../utils/design-preview-entry.js';
 import { staffBuild, staffSession, staffMessage, failure } from '../../api/design-staff.js';
@@ -121,9 +126,9 @@ function gesture(points) {
 }
 
 export default {
-  components: { SjModelLoading },
+  components: { SjModelLoading, DesignSuite },
   data() {
-    return { confirmed: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
+    return { styles: [], suiteReady: false, confirmed: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
       managed: false, isolating: false, navTop: 0, navHeight: 0,
       mode: 'share', remoteError: '', gone: '', paperError: '', history: [], versionId: '',
       command: {}, open: false, ready: false, error: '', generation: 0, postprocessing: true, compatibility: false,
@@ -161,7 +166,7 @@ export default {
   },
   onReady() { this.mountedPage = true; if (this.proof) this.measure(); },
   onShow() {
-    uni.hideShareMenu();
+    if (typeof uni.hideShareMenu === 'function') uni.hideShareMenu();
     if (typeof wx !== 'undefined' && typeof wx.hideHomeButton === 'function') wx.hideHomeButton({ fail() {} });
     if (this.isolating) return;
     this.visible = true;
@@ -195,7 +200,39 @@ export default {
       const data = await this.client.resolve();
       this.expiresAt = Number(data.expiresAt) || 0;
       this.clockAhead = this.expiresAt > 0 && this.expiresAt * 1000 <= Date.now();
-      return { manifest: data.manifest, viewer: this.client.viewer(data) };
+      return { styles: data.styles, manifest: data.manifest, viewer: this.client.viewer(data) };
+    },
+    async openRender(version) {
+      const id = this.generation;
+      try {
+        const src = await this.suiteFiles.get(version).render();
+        if (id === this.generation) uni.previewImage({ urls: [src] });
+      } catch (e) {
+        if (id !== this.generation) return;
+        if (this.lost(e)) this.gone = designMessage(e);
+        else uni.showToast({ title: this.message(e), icon: 'none' });
+      }
+    },
+    openModel(style) {
+      uni.navigateTo({ url: '/pages/design/model?s=' + encodeURIComponent(this.params.s) + '&style=' + style });
+    },
+    async loadStyle(index) {
+      const id = this.generation;
+      const style = this.styles[index];
+      const faces = [...style.tiles, ...style.pouches.flatMap(p => p.columns.flatMap(c => c.images))];
+      try {
+        await Promise.all(faces.map(async f => {
+          const snapshot = this.suiteFiles.get(f.version);
+          f.src = await snapshot.flat(snapshot.proof.boards.findIndex(b => b.id === f.key));
+        }));
+        if (this.generation !== id) return;
+        this.reviewed.add(index);
+        this.suiteReady = this.reviewed.size === this.styles.length;
+      } catch (e) {
+        if (this.generation !== id) return;
+        if (this.lost(e)) this.gone = designMessage(e);
+        else this.paperError = this.message(e);
+      }
     },
     async resolveRemote() {
       if (this.isolating) return;
@@ -204,12 +241,29 @@ export default {
       const id = this.generation;
       this.snapshot?.dispose();
       this.snapshot = null;
+      this.styles = [];
+      this.suiteReady = false;
       this.proof = null;
       this.flat = true;
       this.remoteError = this.error = this.paperError = this.gone = '';
       try {
-        const { manifest, viewer, history = [] } = await this.source();
+        const { manifest, viewer, styles, history = [] } = await this.source();
         if (this.generation !== id) return;
+        if (styles?.length && this.mode === 'share') {
+          this.suiteFiles = new Map();
+          this.reviewed = new Set();
+          this.snapshot = { dispose: () => this.suiteFiles.forEach(s => s.dispose()) };
+          for (const item of styles.flatMap(s => s.items)) {
+            this.suiteFiles.set(item.versionId, designSnapshot(this.client.viewer({ manifest: item }), item));
+          }
+          this.styles = styles.map(suiteStyle);
+          this.proof = this.suiteFiles.get(manifest.versionId).proof;
+          this.confirmed = !!manifest.confirmedAt;
+          this.versionId = manifest.versionId;
+          this.loadStyle(0);
+          this.watchExpiry();
+          return;
+        }
         this.snapshot = designSnapshot(viewer, manifest);
         const proof = this.snapshot.proof;
         if (proof.boards.length) proof.boards[0].src = await this.snapshot.flat(0);
@@ -265,7 +319,7 @@ export default {
       const id = this.versionId;
       if (this.confirming || this.confirmed || this.mode !== 'share') return;
       this.confirming = true;
-      uni.showModal({ title: '确认定稿', content: '已核对所有面位，确认采用 V' + this.proof.version + ' 版设计稿？',
+      uni.showModal({ title: '确认定稿', content: this.styles.length ? '已核对本链接内所有款式及面位，确认整套定稿？' : '已核对所有面位，确认采用 V' + this.proof.version + ' 版设计稿？',
         success: async result => {
           try {
             if (!result.confirm || !this.proof || this.versionId !== id) return;

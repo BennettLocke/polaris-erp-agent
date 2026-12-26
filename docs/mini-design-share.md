@@ -1,6 +1,6 @@
 # 小程序设计稿分享与定稿确认
 
-正式接口使用主站 HTTPS 域名和 SJAGENT_STUDIO_ARCHIVE 私有归档。复用 design_share 和 design_share_event，无新增数据库迁移。独立 design-test 站点及其测试票据保持隔离。
+正式接口使用主站 HTTPS 域名和 SJAGENT_STUDIO_ARCHIVE 私有归档。归档初始化时自动补建 design_share_member，原有单款链接不需要迁移。独立 design-test 站点及其测试票据保持隔离。
 
 成功返回 HTTP 200 和 `{"code":0,"msg":"","data":{...}}`。错误按 HTTP 状态和 msg 展示，分享错误另有稳定的 error 字段。时间戳均为 Unix 秒，publishedAt 和 updatedAt 为 ISO 8601。列表使用 page（默认 1）和 page_size（默认 20，最多 100），返回 items、total、page、pageSize。
 
@@ -36,3 +36,13 @@
 | 410 SHARE_DISABLED | 设计稿已停用，请联系分享人 |
 | 403 RESOURCE_INVALID / 410 RESOURCE_EXPIRED | 重新解析分享获取资源地址 |
 | 422 ASSET_INCOMPLETE / 503 UNAVAILABLE | 资源异常或服务未配置，请联系管理员 |
+
+## V3 套装
+
+管理员在设计单管理中选择主版本，可勾选当前列表内同一客户的其他已发布设计单。创建分享时可附加 `versionIds` 数组，最多 19 个其他 Studio 版本。服务端在同一事务中校验客户 ID、状态、重复版本和完整预览面。后续发布不会改变套装。撤销或任意成员停用会使整个链接和资源签名失效。整套确认仍提交主版本 ID，记录在主单的分享列表。
+
+resolve 保留原始 manifest，并为 Studio 完整面稿返回 styles 数组。每项有 name 和 items，同名 style_group_name 归为一款，空分组独立成款。仅显式勾选的版本获得授权。items 包含签名 face_urls、原始资源摘要、bag_diff_sides、pouch_shared_side、base_color_hex、has_3d_model 和 glb_url。旧单没有模型地址时沿用已归档的效果图。
+
+Studio 发布支持 style_group_name、product_kind（box、bag、pouch）、bag_diff_sides（默认 false）、pouch_shared_side（默认 true）、base_color_hex（#RRGGBB），也接受对应 camelCase 字段。建议礼盒使用 front、back、inner1、bagFront、bagBack，泡袋使用 front、backLeft、backRight、left、right。模型 URL 仅取自发布时关联商品的有效 HTTPS 绑定。
+
+微信业务域名须包含小程序 API 同源主站。模型按钮打开 /api/mini/design-share/3d，令牌以片段传入并立即清除，解析使用 POST。后台 Vite 同时构建 suite.html 和独立渲染入口，模型和贴图仅按需下载。模型需要具备 regionKey 定位面或同名网格、材质和 UV，外部模型存储须允许主站跨域读取。修改意见使用微信客服会话。

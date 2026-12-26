@@ -68,6 +68,12 @@
           </scroll-view>
           <template v-if="!staff">
             <view class="label">分享给客户</view>
+            <checkbox-group v-if="companions.length" @change="bundleIds = $event.detail.value">
+              <view class="detail">可勾选同一客户的其他当前版合并分享</view>
+              <label v-for="o in companions" :key="o.key" class="option">
+                <checkbox :value="o.versionId" />{{ o.title }} · V{{ o.version }}
+              </label>
+            </checkbox-group>
             <view class="option">
               <view class="duration">
                 <button v-for="n in ttlDays" :key="n" class="period" :class="{ picked: days === n }" @tap="days = n">{{ n }} 天</button>
@@ -112,13 +118,17 @@ import { previewPath, shareCard } from '../../api/design-share.js';
 
 export default {
   data() {
-    return { allowed: false, orders: [], current: '', query: '', customer: '', status: 'all', days: 7,
+    return { bundleIds: [], allowed: false, orders: [], current: '', query: '', customer: '', status: 'all', days: 7,
       staff: staffBuild(), connected: false, busy: false, error: '', page: 0, total: 0, designerIndex: 0,
       designers: ['全部设计师'], history: [], historyMessage: '', latest: '', pickedVersion: '',
       shares: [], shareTotal: 0, sharePage: 0, shareMessage: '', shareBusy: false,
       ttlDays: SHARE_TTL_DAYS, tabs: DESIGN_STATUS_TABS };
   },
   computed: {
+    companions() {
+      const id = this.selected?.customerId;
+      return id ? this.orders.filter(o => o.customerId === id && o.key !== this.current && o.status === 'published') : [];
+    },
     selected() { return this.orders.find(o => o.key === this.current); },
     pickedNo() { return this.history.find(v => v.versionId === this.pickedVersion)?.versionNo || ''; },
   },
@@ -234,7 +244,7 @@ export default {
         }
         this.page = page;
         this.total = data.total;
-        this.orders.push(...data.items.map(o => ({ key: o.orderId, number: o.orderNo, title: o.title, version: o.versionNo,
+        this.orders.push(...data.items.map(o => ({ key: o.orderId, customerId: o.customerId, versionId: o.versionId, number: o.orderNo, title: o.title, version: o.versionNo,
           label: o.boxLabel, client: o.customer?.name || o.customer, designer: o.designer?.name || o.designer,
           color: o.color, status: o.status, cover: '', failed: false })));
         if (this.staff) await this.thumbnails(client, data.items, id);
@@ -268,6 +278,7 @@ export default {
       else this.pickedVersion = v.versionId;
     },
     async manage(order) {
+      this.bundleIds = [];
       this.current = order.key;
       Object.assign(this, { history: [], historyMessage: '加载中…', latest: '', pickedVersion: '',
         shares: [], shareTotal: 0, sharePage: 0, shareMessage: '' });
@@ -312,7 +323,7 @@ export default {
       if (!this.admin || !key || !versionId || this.shareBusy) return;
       this.shareBusy = true;
       try {
-        const share = await this.admin.createShare(key, { versionId, ttlSeconds: this.days * 86400 });
+        const share = await this.admin.createShare(key, { versionId, versionIds: this.bundleIds, ttlSeconds: this.days * 86400 });
         this.tokens.set(share.shareId, share.token);
         if (this.current !== key) return;
         this.shares = [shareRow(share, { versions: this.versionNumbers(), tokens: this.tokens }),

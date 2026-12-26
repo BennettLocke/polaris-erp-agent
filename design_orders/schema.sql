@@ -69,6 +69,13 @@ CREATE TABLE IF NOT EXISTS design_share (
   FOREIGN KEY(order_id,issued_version) REFERENCES design_version(order_id,id)
 );
 CREATE INDEX IF NOT EXISTS design_share_active ON design_share(order_id,revoked_at,expires_at);
+CREATE TABLE IF NOT EXISTS design_share_member (
+  share_id TEXT NOT NULL REFERENCES design_share(id),
+  position INTEGER NOT NULL,
+  version_id TEXT NOT NULL REFERENCES design_version(id),
+  PRIMARY KEY(share_id,position),
+  UNIQUE(share_id,version_id)
+);
 CREATE TABLE IF NOT EXISTS design_share_grant (
   share_id TEXT NOT NULL REFERENCES design_share(id),
   principal_digest BLOB NOT NULL CHECK(length(principal_digest)=32),

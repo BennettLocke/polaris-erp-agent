@@ -69,13 +69,14 @@ export function createDesignAdmin({ api = globalThis.wx, token = getAuthToken } 
           (versionId && data.manifest.versionId !== versionId)) throw designError('VERSION_UNAVAILABLE');
       return data;
     },
-    async createShare(orderId, { versionId, ttlSeconds } = {}) {
+    async createShare(orderId, { versionId, ttlSeconds, versionIds } = {}) {
       const body = {};
       if (versionId) body.versionId = versionId;
       if (ttlSeconds !== undefined) {
         if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 30 * 86400) throw designError('INVALID_INPUT');
         body.ttlSeconds = ttlSeconds;
       }
+      if (versionIds?.length) body.versionIds = versionIds;
       return request({ path: order(orderId) + '/shares', method: 'POST', data: body });
     },
     async listShares(orderId, { page = 1, pageSize = 20 } = {}) {
