@@ -1170,7 +1170,20 @@ class NativeDBClient:
         elif stock_value in {"non_stock", "no_stock", "0", "false", "no"}:
             where.append("(s.is_stock_item = 0 OR COALESCE(s.inventory_policy, '') = 'none')")
         quality_value = str(quality or "").strip().lower()
-        if quality_value == "missing_image":
+        if quality_value == "missing_color":
+            # Evaluate the whole SPU, independent of the SKU matched by keyword or stock.
+            where.append("""NOT EXISTS (
+                SELECT 1 FROM product_model_binding mb JOIN product_model_asset ma
+                ON ma.id=mb.model_asset_id AND ma.deleted_at IS NULL WHERE mb.spu_id=sp.id)
+                AND EXISTS (SELECT 1 FROM product_sku variant
+                    LEFT JOIN system_setting fd ON fd.setting_key=CONCAT('flat_design_v1_',variant.spu_id)
+                    WHERE variant.spu_id=sp.id AND variant.deleted_at IS NULL
+                    AND variant.status='active' AND variant.is_listed=1
+                    AND ((sp.product_type='gift_box' AND sp.length_mm>0 AND sp.width_mm>0)
+                         OR JSON_LENGTH(fd.setting_value,'$.faces')>0)
+                    AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(fd.setting_value,
+                        CONCAT('$.sku_colors."',variant.id,'"'))),'') NOT REGEXP '^#[0-9a-fA-F]{6}$')""")
+        elif quality_value == "missing_image":
             where.append(
                 "("
                 "NULLIF(TRIM(COALESCE(s.main_image_url, '')), '') IS NULL "
@@ -1622,7 +1635,10 @@ class NativeDBClient:
             params,
         )
         total = int(total_rows[0].get("total") or 0) if total_rows else 0
+        # Keep the next item stable even when saving an incomplete product updates its timestamp.
         group_order_sql = "latest_time DESC, latest_id DESC"
+        if quality == "missing_color":
+            group_order_sql = "sp.id DESC"
         if sort_mode == "price_asc":
             group_order_sql = "min_price IS NULL ASC, min_price ASC, latest_time DESC, latest_id DESC"
         elif sort_mode == "sales":

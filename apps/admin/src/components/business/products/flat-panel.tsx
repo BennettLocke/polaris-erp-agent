@@ -1,13 +1,83 @@
-import { useEffect, useState } from "react";
-import { Pipette, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { WandSparkles, Pipette, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { analyzer } from "./model-analysis";
 import { photo, type Row } from "./product-model-lids";
-import { extract, plausibleTone, previewInk } from "./product-model-sampling";
+import { extract, plausibleTone, previewInk, samplePoint } from "./product-model-sampling";
 import type { FlatFace, ProductModelConfig } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import "./flat-panel.css";
+
+export function pointColor(data:ImageData, rect:DOMRect, x:number, y:number) {
+  const px = Math.max(0, Math.min(data.width-1, Math.floor((x-rect.left)*data.width/rect.width)));
+  const py = Math.max(0, Math.min(data.height-1, Math.floor((y-rect.top)*data.height/rect.height)));
+  return samplePoint(data,px,py);
+}
+
+async function readablePhoto(url:string, signal:AbortSignal) {
+  try {
+    // photo uses CORS fetch + ImageBitmap, the equivalent of an anonymous image.
+    return (await photo(url,signal)).data;
+  } catch {
+    signal.throwIfAborted();
+    const response = await fetch("/api/product/sample-photo", {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({url}), signal
+    });
+    if(!response.ok) throw Error();
+    const blob = URL.createObjectURL(await response.blob());
+    try { return (await photo(blob,signal)).data; }
+    finally { URL.revokeObjectURL(blob); }
+  }
+}
+
+function PhotoPicker({url,disabled,pick}:{url:string;disabled:boolean;pick:(value:string)=>void}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const lens = useRef<HTMLCanvasElement>(null);
+  const [pixels,setPixels] = useState<ImageData>();
+  const [hover,setHover] = useState("");
+  const [failed,setFailed] = useState(false);
+  useEffect(()=>{
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(20000)]);
+    readablePhoto(url,signal).then(data=>{
+      if(signal.aborted || !canvas.current)return;
+      canvas.current.width=data.width;
+      canvas.current.height=data.height;
+      canvas.current.getContext("2d")!.putImageData(data,0,0);
+      setPixels(data);
+    }).catch(()=>{if(!controller.signal.aborted)setFailed(true);});
+    return ()=>controller.abort();
+  },[url]);
+  function read(e:MouseEvent<HTMLCanvasElement>,commit=false) {
+    if(!pixels || disabled)return;
+    try {
+      const rect=e.currentTarget.getBoundingClientRect();
+      const value=pointColor(pixels,rect,e.clientX,e.clientY);
+      if(lens.current) {
+        const ctx=lens.current.getContext("2d")!;
+        const x=(e.clientX-rect.left)*pixels.width/rect.width;
+        const y=(e.clientY-rect.top)*pixels.height/rect.height;
+        ctx.imageSmoothingEnabled=false;
+        ctx.clearRect(0,0,72,72);
+        ctx.drawImage(e.currentTarget,x-12,y-12,24,24,0,0,72,72);
+        ctx.strokeStyle="#fff";
+        ctx.strokeRect(25.5,25.5,21,21);
+        lens.current.style.left = e.clientX < rect.left+rect.width/2 ? "auto" : "12px";
+        lens.current.style.right = e.clientX < rect.left+rect.width/2 ? "12px" : "auto";
+      }
+      setHover(value);
+      if(commit)pick(value);
+    } catch { setHover(""); }
+  }
+  return <div className="flat-picker">
+    <div>{failed?"无法读取实拍图，请手动调色":pixels?"点击盒面取色，避开文字和反光":"正在读取实拍图…"}
+      {hover && <output><i style={{background:hover}}/>{hover}</output>}</div>
+    <canvas className="flat-lens" aria-hidden="true" ref={lens} hidden={!hover} width={72} height={72}/>
+    <canvas className="flat-source" hidden={!pixels} ref={canvas} aria-label="实拍主图取色" onMouseMove={e=>read(e)}
+      onMouseLeave={()=>setHover("")} onClick={e=>read(e,true)}/>
+  </div>;
+}
 
 export function FlatPanel({ faces, automatic, reset, change, disabled, colors, skuColors, fallback, onColor }: {
   colors: Row[];
@@ -23,10 +93,14 @@ export function FlatPanel({ faces, automatic, reset, change, disabled, colors, s
   const [selected, select] = useState("");
   const current = faces.find(f => f.id === selected) ?? faces[0];
 
+  const [picker,setPicker] = useState(false);
   const [active, setActive] = useState("");
   const [sampling, setSampling] = useState(false);
   const [message, setMessage] = useState("");
-  const sku = colors.find(c=>c.key===active) ?? colors[0];
+  const sku = colors.find(c=>c.key===active) ?? colors.find(c=>!skuColors[c.key]) ?? colors[0];
+  useEffect(()=>{
+    if(!disabled && sku && active!==sku.key)setActive(sku.key);
+  },[active,disabled,sku?.key]);
   const tone = (key:string) => skuColors[key] ?? fallback?.samples?.[key]?.closed?.target ?? fallback?.sku_colors[key];
   const fill = sku && tone(sku.key);
   const ink = fill ? previewInk(fill) : "var(--sj-muted)";
@@ -91,7 +165,7 @@ export function FlatPanel({ faces, automatic, reset, change, disabled, colors, s
       <div className="flat-swatches" role="group" aria-label="预览颜色">
         {colors.map(c=><button key={c.key} type="button" aria-pressed={sku.key===c.key}
           disabled={sampling} onClick={()=>setActive(c.key)}>
-          <i style={{backgroundColor:tone(c.key)}}/>{c.name}
+          <i title={tone(c.key) ? undefined : "未取色"} data-missing={!tone(c.key)} style={{backgroundColor:tone(c.key)}}/>{c.name}
         </button>)}
       </div>
       <div className="flat-tools">
@@ -100,13 +174,17 @@ export function FlatPanel({ faces, automatic, reset, change, disabled, colors, s
             onChange={e=>{onColor(sku.key,e.target.value.toUpperCase());setMessage("");}}/>
           {fill ?? "未取色"}
         </label>
+        <Button type="button" variant={picker?"secondary":"outline"} size="sm" aria-pressed={picker}
+          disabled={disabled || sampling || !sku.image} onClick={()=>setPicker(!picker)}>
+          <Pipette/>{picker?"收起吸管":"实拍图吸管取色"}</Button>
         <Button type="button" variant="outline" size="sm" disabled={disabled || sampling || !sku.image}
-          onClick={()=>setSampling(true)}><Pipette/>{sampling?"取色中…":"从实拍图取色"}</Button>
+          onClick={()=>setSampling(true)}><WandSparkles/>{sampling?"取色中…":"一键自动取色"}</Button>
       </div>
       {(message || !sku.image) && <small role="status">{message || "请先添加该规格的实拍图"}</small>}
     </CardContent>}
-    {current && <CardContent className="flat-grid">
-      <div>
+    {(current || (picker && sku?.image)) && <CardContent className="flat-grid">
+      {picker && sku?.image ? <PhotoPicker key={sku.key+":"+sku.image} url={sku.image}
+        disabled={disabled || sampling} pick={value=>{onColor(sku.key,value);setMessage("");}}/> : <div>
         <div className="flat-row flat-labels"><span>面位名称</span><span>宽度 (mm)</span><span>高度 (mm)</span></div>
         {faces.map(face => {
           const update = (patch: Partial<FlatFace>) => change(faces.map(f => f === face ? { ...f, ...patch } : f));
@@ -121,8 +199,8 @@ export function FlatPanel({ faces, automatic, reset, change, disabled, colors, s
               title={"删除" + face.name} onClick={() => change(faces.filter(f => f !== face))}><Trash2 /></Button>
           </div>;
         })}
-      </div>
-      <figure className="flat-preview">
+      </div>}
+      {current && <figure className="flat-preview">
         <figcaption>{current.name} <span>{current.width} × {current.height} mm</span></figcaption>
         {current.width > 3 && current.height > 3 ? <svg key={current.id} viewBox={`0 0 ${current.width} ${current.height}`}
           role="img" aria-label="整面尺寸与安全留边">
@@ -133,7 +211,7 @@ export function FlatPanel({ faces, automatic, reset, change, disabled, colors, s
             fontSize={Math.min(current.width/10, current.height/6)}>{fill}</text>}
         </svg> : <span>宽高至少为 4 mm</span>}
         <small>四边内留 1.5 mm</small>
-      </figure>
+      </figure>}
     </CardContent>}
   </Card>;
 }

@@ -474,6 +474,7 @@ API_PERMISSION_RULES = [
     ({"PATCH", "DELETE"}, re.compile(r"^/api/customers/\d+/price-memories/\d+$"), "设置"),
     ({"POST"}, re.compile(r"^/api/customers/\d+/balance$"), "调余额"),
     ({"POST"}, re.compile(r"^/api/product/upload$"), "图片上传"),
+    ({"POST"}, re.compile(r"^/api/product/sample-photo$"), "设置"),
     ({"POST"}, re.compile(r"^/api/product/crop-square$"), "图片上传"),
     ({"POST"}, re.compile(r"^/api/miniapp/image-config/upload$"), "图片上传"),
     ({"GET", "POST", "PATCH"}, re.compile(r"^/api/miniapp/image-config$"), "设置"),
@@ -5623,6 +5624,26 @@ register_print_terminals(app)
 
 from .design_cases import register_design_case_routes
 register_design_case_routes(app)
+
+
+@app.post("/api/product/sample-photo")
+def product_sample_photo():
+    """CORS fallback. Only the product CDN, no redirects, bounded and re-encoded."""
+    from io import BytesIO
+    from PIL import Image, ImageOps
+    from src.services.business.sku_color_sampler import download
+
+    try:
+        url = (request.get_json(silent=True) or {}).get("url")
+        with Image.open(download(url)) as image:
+            if image.width * image.height > 20_000_000:
+                raise ValueError()
+            image.thumbnail((960, 960))
+            data = BytesIO()
+            ImageOps.exif_transpose(image).convert("RGBA").save(data, "PNG")
+        return Response(data.getvalue(), mimetype="image/png", headers={"Cache-Control": "private, no-store"})
+    except Exception:
+        return jsonify(code=422, msg="无法读取商品实拍图"), 422
 
 
 @app.route("/api/product/crop-square", methods=["POST"])
