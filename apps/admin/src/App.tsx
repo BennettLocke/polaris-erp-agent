@@ -184,6 +184,7 @@ function routeFromLocation(): RouteKey {
   if (route === "sales-new") return "sales-new";
   if (route === "sales-merge-preview") return "sales-merge-preview";
   if (route === "workflow") return "orders";
+  if (route === "purchase") return "polaris";
   if (route === "media") return "media";
   if (route === "miniapp-images") return "miniapp-images";
   return navItems.some((item) => item.key === route) ? (route as RouteKey) : "dashboard";
