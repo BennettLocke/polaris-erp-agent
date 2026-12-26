@@ -1,3 +1,4 @@
+import { MakingPage } from "./components/business/products/pouch-pricing";
 ﻿import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
@@ -118,7 +119,7 @@ import type {
   Warehouse
 } from "./types";
 
-type RouteKey = "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "products" | "media" | "miniapp-images" | "inventory" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
+type RouteKey = "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "making" | "products" | "media" | "miniapp-images" | "inventory" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
 
 const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?: string }> = [
   { key: "dashboard", label: "工作台", icon: Home },
@@ -126,6 +127,7 @@ const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?:
   { key: "sales", label: "销售单", icon: ReceiptText },
   { key: "data", label: "数据", icon: BarChart3 },
   { key: "customers", label: "客户", icon: Users },
+  { key: "making", label: "制作", icon: Factory },
   { key: "products", label: "商品", icon: Package },
   { key: "inventory", label: "库存", icon: Boxes },
   { key: "orders", label: "订单", icon: ClipboardList },
@@ -137,7 +139,7 @@ const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?:
 
 const navGroups: Array<AppNavGroup<RouteKey>> = [
   { label: "主业务", items: navItems.filter((item) => ["dashboard", "sales-new", "sales", "data", "customers"].includes(item.key)) },
-  { label: "资产", items: navItems.filter((item) => ["products", "inventory", "orders", "cases", "suppliers"].includes(item.key)) },
+  { label: "资产", items: navItems.filter((item) => ["products", "making", "inventory", "orders", "cases", "suppliers"].includes(item.key)) },
   { label: "系统", items: navItems.filter((item) => ["settings","polaris"].includes(item.key)) }
 ];
 
@@ -148,6 +150,7 @@ const pageMap: Record<RouteKey, { title: string; desc: string; status: string }>
   "sales-merge-preview": { title: "合并销售单预览", desc: "查看、打印或下载勾选销售单的连续明细。", status: "已接入" },
   data: { title: "数据", desc: "查看销售额、订单、客户和热销商品。", status: "已接入" },
   customers: { title: "客户", desc: "查看客户卡片、最近消费和余额。", status: "已接入基础版" },
+  making: { title: "制作", desc: "管理制作项目、袋型与阶梯报价。", status: "已接入" },
   products: { title: "商品", desc: "维护商品 SPU、SKU、颜色、件规、价格、上下架和图片绑定。", status: "已接入" },
   media: { title: "图片资产", desc: "在设置页集中维护图片上传、裁切、绑定、删除和小程序图片。", status: "已整合到设置" },
   "miniapp-images": { title: "小程序图片", desc: "维护首页、分类和底部导航使用的图片地址。", status: "已接入" },
@@ -391,7 +394,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
   const printFeedback = useSalesPrintFeedback();
 
   const totalQty = lines.reduce((sum, line) => sum + toNumber(line.buy_number), 0);
-  const totalAmount = lines.reduce((sum, line) => sum + toNumber(line.buy_number) * toNumber(line.price), 0);
+  const totalAmount = lines.reduce((sum, line) => sum + (line.making_total ?? toNumber(line.buy_number) * toNumber(line.price)), 0);
   const selectedCustomerName = customerDisplayName(selectedCustomer);
   const canSubmit = Boolean(selectedCustomer?.id && lines.length && createTime && !submitting && !addingProduct && !needsSubmissionReview);
   const disabledReason = !selectedCustomer?.id
@@ -614,7 +617,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
               price_reference_item_id: sharedPriceLine.price_reference_item_id
             }
           : nextLine;
-        const index = prev.findIndex((line) => line.product_id === resolvedLine.product_id && line.warehouse_id === resolvedLine.warehouse_id);
+        const index = prev.findIndex((line) => !line.making && line.product_id === resolvedLine.product_id && line.warehouse_id === resolvedLine.warehouse_id);
         if (index < 0) return [...prev, resolvedLine];
         return prev.map((line, lineIndex) => (
           lineIndex === index
@@ -682,6 +685,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
       pay_type: cleanPayType,
       allow_negative_stock: false,
       products: lines.map((line) => ({
+        making: line.making, making_total: line.making_total,
         product_id: line.product_id,
         unit_id: line.unit_id || 1,
         warehouse_id: Number(line.warehouse_id || defaultWarehouseId || 2),
@@ -1043,9 +1047,10 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
             <section className="sales-create-section">
               <div className="section-title">
                 <h3>销售明细</h3>
-                <span>{lines.length} 行 · {totalQty} 套 · {money(totalAmount)}</span>
+                <span>{lines.length} 行 · {totalQty} 件 · {money(totalAmount)}</span>
               </div>
               <SalesProductSearch
+                onAddMaking={line => setLines(prev => [...prev, {...line, warehouse_id: defaultWarehouseId || 2}])}
                 productKeyword={productKeyword}
                 productResults={productResults}
                 lineQty={lineQty}
@@ -1053,7 +1058,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
                 onKeywordChange={setProductKeyword}
                 onQtyChange={setLineQty}
                 onSearchProducts={() => void searchProducts()}
-                addedProductIds={lines.map((line) => line.product_id)}
+                addedProductIds={lines.filter(line => !line.making).map((line) => line.product_id)}
                 onAddLine={(product, variant) => void addSalesLine(product, variant)}
               />
               <SalesLineTable
@@ -1635,6 +1640,8 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
         <SalesPage onCreate={() => navigate("sales-new")} />
       ) : route === "data" ? (
         <DataPage />
+      ) : route === "making" ? (
+        <MakingPage />
       ) : route === "products" ? (
         <ProductsPage printAccount={hasPermission(user, "打印") ? Number(user.native_user_id || user.id) : undefined} />
       ) : route === "inventory" ? (
@@ -1689,6 +1696,8 @@ function AppContent() {
   if (needsLogin || !user) {
     return <LoginView onLogin={handleLogin} />;
   }
+
+
 
   return <AdminArea key={user.native_user_id || user.id} user={user} onLogout={() => setUser(null)} />;
 }

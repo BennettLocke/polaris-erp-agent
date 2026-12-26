@@ -50,7 +50,7 @@ function validDraft(value: unknown): value is SalesDraft {
     && positiveId(draft.defaultWarehouseId)
     && validNumber(draft.lineQty, Number.MIN_VALUE)
     && Array.isArray(draft.lines)
-    && draft.lines.every((line) => line && positiveId(line.product_id)
+    && draft.lines.every((line) => line && (positiveId(line.product_id) || (line.product_id === 0 && line.making && validNumber(line.making_total, 0)))
       && positiveId(line.unit_id) && positiveId(line.warehouse_id)
       && typeof line.title === "string" && typeof line.spec === "string"
       && validNumber(line.buy_number, Number.MIN_VALUE) && validNumber(line.price, 0));

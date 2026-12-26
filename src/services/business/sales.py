@@ -194,6 +194,9 @@ class SalesService(BusinessService):
         for item in products or []:
             if not isinstance(item, dict):
                 continue
+            if "making" in item:
+                normalized.append(item)
+                continue
             product_id = item.get("product_id") or item.get("id")
             if not product_id:
                 normalized.append(item)

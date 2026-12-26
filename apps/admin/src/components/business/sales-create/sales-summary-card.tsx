@@ -54,7 +54,7 @@ function SalesSummaryCard({
       <CardContent>
         <div className="sales-create-summary-grid">
           <div><span>客户</span><strong>{selectedCustomerName || "未选择"}</strong></div>
-          <div><span>数量</span><strong>{totalQty} 套</strong></div>
+          <div><span>数量</span><strong>{totalQty} 件</strong></div>
           <div><span>商品行</span><strong>{lineCount}</strong></div>
           <div><span>付款</span><strong>{paymentLabel(payStatus, payType, payTypeOptions)}</strong></div>
           <div><span>余额</span><strong className={balance < 0 ? "danger-text" : "ok-text"}>{money(balance)}</strong></div>

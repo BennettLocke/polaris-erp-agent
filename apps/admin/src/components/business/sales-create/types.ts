@@ -6,6 +6,8 @@ import type {
 } from "@/types";
 
 export type SalesFormLine = {
+  making?: {project_code:string; bag_style:string; color_name:string; sides:number; qty:number};
+  making_total?: number;
   product_id: number;
   spu_id?: number;
   unit_id: number;
@@ -72,6 +74,7 @@ export type PaymentFieldsProps = {
 };
 
 export type ProductSearchProps = {
+  onAddMaking: (line: SalesFormLine) => void;
   productKeyword: string;
   productResults: SalesProduct[];
   lineQty: number;
