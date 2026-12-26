@@ -6,6 +6,27 @@ import time
 from .archive import Archive, conflict, encode, opaque, png, require, resource, sha, text
 
 
+PLATE = re.compile(r"[-_](?:art|artwork|grain|uv|gold|mask|multiply|foil|roughness|normal)$", re.I)
+
+
+def viewer_manifest(manifest):
+    """Return only logical Studio faces and their downloads, without changing the archive."""
+    if manifest.get("schema") != "studio-v1":
+        return manifest
+    faces = {k: v for k, v in manifest["faces"].items() if not PLATE.search(k)}
+    resource(all(v == "face_"+k for k, v in faces.items()))
+    allowed = set(faces.values())
+    if manifest.get("render3d") == "render3d":
+        allowed.add("render3d")
+    result = dict(manifest, faces=faces, resources={
+        k: v for k, v in manifest["resources"].items() if k in allowed})
+    product = manifest.get("productPreview")
+    if product and "names" in product:
+        result["productPreview"] = dict(product, names={
+            k: v for k, v in product["names"].items() if k in faces})
+    return result
+
+
 class StudioArchive(Archive):
     @staticmethod
     def info(row):
@@ -60,6 +81,8 @@ class StudioArchive(Archive):
             if prior:
                 conflict(prior["digest"] == digest and prior["receipt"])
                 return json.loads(prior["receipt"])
+            require(not any(PLATE.search(k) for k in faces),
+                    "不能将工艺分版作为设计面，请更新肆界并发布完整平面预览图")
             current = None
             if "orderId" in body:
                 current = self.order(c, body["orderId"])

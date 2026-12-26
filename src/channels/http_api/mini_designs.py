@@ -7,6 +7,7 @@ import time
 from flask import Blueprint, current_app, jsonify, request, send_file, url_for
 
 from design_orders import sharing
+from design_orders.studio_archive import viewer_manifest
 from design_orders.archive import Rejected, require, resource
 from .studio_publish import archive, number, pagination
 
@@ -60,7 +61,7 @@ def orders():
 def detail(oid):
     data = store().detail(dict(orderId=oid, versionId=request.args.get("version_id")))
     # Do not issue Studio source credentials to a miniapp session.
-    manifest = data["manifest"]
+    manifest = data["manifest"] = viewer_manifest(data["manifest"])
     manifest.pop("source", None)
     sign(manifest, actor(), int(time.time())+600)
     return reply(data)
@@ -126,7 +127,7 @@ def download(principal, vid, rid, public):
         _, _, manifest = sharing.resolve(archive_store, sid=principal)
         resource(manifest["versionId"] == vid)
     else:
-        manifest = archive_store.snapshot(vid)["manifest"]
+        manifest = viewer_manifest(archive_store.snapshot(vid)["manifest"])
     require(until > time.time(), "资源已过期，请重新打开设计稿", "RESOURCE_EXPIRED", 410)
     spec = manifest["resources"].get(rid)
     resource(rid != "source" and spec and archive_store.valid(spec))

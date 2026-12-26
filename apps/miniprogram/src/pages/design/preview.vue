@@ -29,7 +29,7 @@
           </picker>
           <view v-else class="muted">{{ subtitle }}</view>
         </view>
-        <view v-if="!proof.studio || proof.render" class="switch">
+        <view v-if="!proof.missingFlat && (!proof.studio || proof.render)" class="switch">
           <button class="mode" :class="{ chosen: flat }" @tap="switchView(true)">设计稿</button>
           <button class="mode" :class="{ chosen: !flat }" @tap="switchView(false)">{{ proof.studio ? '效果图' : '3D 预览' }}</button>
         </view>
@@ -42,7 +42,8 @@
           :active="visible && !flat" :controls-visible="false" :command="command" :openness="0"
           @ready="loaded" @state="state" @loaderror="failed" @colorerror="failed" />
         <view v-if="flat || proof.studio" class="paper" @touchstart="start" @touchmove.stop.prevent="move" @touchend="end" @touchcancel="cancel">
-          <image v-if="board.src && !paperError" class="print" :style="paperStyle" :src="board.src" mode="aspectFit" :show-menu-by-longpress="false" @error="paperError = '设计稿显示失败'" />
+          <view v-if="!board" class="notice">该历史版本缺少完整平面预览图，请在肆界重新发布新版</view>
+          <image v-else-if="board.src && !paperError" class="print" :style="paperStyle" :src="board.src" mode="aspectFit" :show-menu-by-longpress="false" @error="paperError = '设计稿显示失败'" />
           <view v-else class="notice"><text class="muted">{{ paperError || '正在读取设计稿' }}</text>
             <button v-if="paperError" class="action" @tap="reloadPaper">重新加载</button>
           </view>
@@ -57,7 +58,10 @@
           <SjModelLoading :text="progress" />
         </view>
       </view>
-      <view v-if="flat" class="toolbar">
+      <view v-if="proof.missingFlat">
+        <view v-if="proof.render" class="caption">仅展示效果图，完整平面预览请在肆界重新发布新版</view>
+      </view>
+      <view v-else-if="flat" class="toolbar">
         <view class="choices">
           <button v-for="(item,i) in proof.boards" :key="item.id" class="choice"
             :class="{ selected: i === index }" @tap="choose(i)">{{ item.name }}</button>
@@ -87,12 +91,12 @@
         </view>
         <view class="caption">效果仅供参考，颜色与工艺以实物为准</view>
       </view>
-      <view v-if="proof.studio && !proof.render" class="product-info">
+      <view v-if="proof.studio && !proof.render && !proof.missingFlat" class="product-info">
         <image v-if="proof.product.image" :src="proof.product.image" mode="aspectFill"
           @error="proof.product.image = ''" @tap="showPhoto" />
         <view><view>{{ proof.product.title }}</view><text class="muted">{{ proof.product.dimensions || '高清 2D 平面设计稿' }}</text></view>
       </view>
-      <button v-if="mode === 'share'" class="action main finalize" :disabled="!!confirmed || confirming || !!paperError || !board.src"
+      <button v-if="mode === 'share' && !proof.missingFlat" class="action main finalize" :disabled="!!confirmed || confirming || !!paperError || !board.src"
         @tap="confirmVersion">{{ confirmed ? '已确认定稿' : '确认定稿' }}</button>
     </template>
   </view>
@@ -208,13 +212,16 @@ export default {
         if (this.generation !== id) return;
         this.snapshot = designSnapshot(viewer, manifest);
         const proof = this.snapshot.proof;
-        proof.boards[0].src = await this.snapshot.flat(0);
+        if (proof.boards.length) proof.boards[0].src = await this.snapshot.flat(0);
         if (this.generation !== id) return;
         this.confirmed = !!manifest.confirmedAt;
         this.versionId = manifest.versionId;
         this.history = history;
         this.proof = proof;
-        this.choose(0);
+        if (proof.missingFlat) {
+          this.resetPaper();
+          if (proof.render) this.switchView(false);
+        } else this.choose(0);
         this.measure();
         this.watchExpiry();
       } catch (e) {
@@ -475,7 +482,7 @@ export default {
 .product-info image{width:56px;height:56px;border-radius:8px;flex:none}
 .action.finalize{margin:6px 16px 10px;flex:none}
 .finalize[disabled]{background:#e9edef;color:#516067}
-.choice{flex:1;font-size:13px;white-space:nowrap}
+.choice{flex:1 0 auto;padding:0 12px;font-size:13px;white-space:nowrap}
 .selected{background:#18181b;color:#fff}
 .dimensions{padding-top:5px;text-align:center}
 .views{gap:3px;margin-bottom:10px}

@@ -289,7 +289,7 @@ test('anonymous share viewer never sends auth, maps gone errors verbatim, and re
 test('studio-v1 face names and legacy schemaVersion 1 3D scene snapshot both work', async () => {
   assert.equal(faceName('front'), '正面');
   assert.equal(faceName('inner2'), '内衬 2');
-  assert.equal(faceName('custom_face'), 'custom_face');
+  assert.equal(faceName('custom_face'), '');
 
   const png = makePng(4, 4);
   const pngSha = sha256(png);
@@ -380,6 +380,35 @@ test('previewMode restricts admin/staff views to one-shot manager navigation and
   assert.equal(previewMode({ staff: '1', orderId: 'o1' }, true, true), 'staff');
 });
 
+
+test('Studio keeps only finished faces, or falls back to the render or missing preview notice', async () => {
+  const keys = ['back', 'bagFront', 'front'].flatMap(id => ['art', 'grain', 'uv'].map(pass => id + '-' + pass));
+  const calls = [];
+  const client = { active:true, download:async (_, id) => { calls.push(id); return makePng(4, 4); } };
+  function snapshot(ids, render = true) {
+    const faces = Object.fromEntries(ids.map(id => [id, 'face_' + id]));
+    const resources = Object.fromEntries([...Object.values(faces), ...(render ? ['render3d'] : [])]
+      .map(id => [id, { mime:'image/png', width:4, height:4 }]));
+    return designSnapshot(client, { schema:'studio-v1', versionId:'v1', versionNo:1, title:'设计',
+      faces, resources, render3d:render ? 'render3d' : null }, mockFs().api);
+  }
+  for (const ids of [keys, []]) {
+    const old = snapshot(ids);
+    assert.equal(old.proof.missingFlat, true);
+    assert.deepEqual(old.proof.boards, []);
+    await old.render();
+    old.dispose();
+    const empty = snapshot(ids, false);
+    assert.equal(empty.proof.missingFlat, true);
+    assert.equal(empty.proof.render, null);
+    empty.dispose();
+  }
+  const mixed = snapshot([...keys, 'front-gold', 'back-artwork', 'back', 'bagFront', 'front', 'custom']);
+  assert.deepEqual(mixed.proof.boards.map(b => b.name), ['正面', '背面', '提袋', '设计面 4']);
+  await mixed.flat(0);
+  assert.deepEqual(calls, ['render3d', 'render3d', 'face_front']);
+  mixed.dispose();
+});
 
 test('flat studio share only downloads full-resolution faces and displays product information', async () => {
   const png = makePng(1200, 800);

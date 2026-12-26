@@ -6,6 +6,7 @@ import secrets
 import time
 
 from .archive import opaque, require, resource
+from .studio_archive import viewer_manifest
 
 
 def digest(token):
@@ -69,6 +70,7 @@ def revoke(store, actor, oid, sid):
 
 def confirm(store, token, version):
     sid, _, manifest = resolve(store, token=token)
+    require(manifest.get("schema") != "studio-v1" or manifest["faces"], "缺少完整平面预览图，无法确认定稿")
     require(version == manifest["versionId"], "请重新打开对应版本", "VERSION_CONFLICT", 409)
     with store.connection(True) as c:
         now = int(time.time())
@@ -141,8 +143,10 @@ def preview(m):
     out = pick(m, "title versionId versionNo publishedAt")
     allowed = {}
     if m.get("schema") == "studio-v1":
+        resource(m.get("faces"))
+        m = viewer_manifest(m)
         out.update(pick(m, "schema templateId designRevision render3d faces"))
-        resource(m.get("render3d") in (None, "render3d") and m["faces"] and all(
+        resource(m.get("render3d") in (None, "render3d") and all(
             re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", k) and v == "face_"+k
             for k, v in m["faces"].items()))
         allowed = dict.fromkeys(m["faces"].values(), "image/png")

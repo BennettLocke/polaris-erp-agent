@@ -44,11 +44,15 @@ export function temporaryFiles(api = wx) {
 }
 
 const FACE_NAMES = { front: '正面', back: '背面', left: '左侧', right: '右侧', top: '顶面', bottom: '底面',
-  lid: '盒盖', inside: '内部', inner: '内衬' };
+  bagFront: '提袋', bagBack: '提袋背面', bagSide: '提袋侧面', bag: '提袋',
+  lid: '盒盖', inside: '内部', inner: '内衬', smallBox: '小盒', side: '侧面' };
+const FACE_ORDER = ['front', 'back', 'bagFront', 'bag', 'bagBack', 'bagSide'];
+const plate = /[-_](art|artwork|grain|uv|gold|mask|multiply|foil|roughness|normal)$/i;
+const rank = key => FACE_ORDER.includes(key) ? FACE_ORDER.indexOf(key) : FACE_ORDER.length;
 export function faceName(key) {
   if (FACE_NAMES[key]) return FACE_NAMES[key];
   const [, base, n] = /^(.*?)(\d+)$/.exec(key) || [];
-  return base && FACE_NAMES[base] ? FACE_NAMES[base] + ' ' + n : key;
+  return base && FACE_NAMES[base] ? FACE_NAMES[base] + ' ' + n : '';
 }
 
 // Studio orders archive an optional rendered image and one PNG per face, but no model (docs/mini-design-share.md).
@@ -63,10 +67,17 @@ function studioSnapshot(client, manifest, api) {
     if (!validId(resource) || !image(r, STUDIO_PIXELS)) throw failure();
     return { id: key, resource, name, size: [r.width, r.height], src: '' };
   };
-  const boards = Object.entries(faces).map(([key, id]) => card(key, id, product.names?.[key] || faceName(key)));
-  if (!boards.length) throw failure();
+  const boards = Object.entries(faces)
+    .filter(([key, id]) => !plate.test(key) && !plate.test(id))
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([key, id], i) => {
+      const label = product.names?.[key];
+      const name = typeof label === 'string' && /[\u3400-\u9fff]/.test(label) ? label : faceName(key);
+      return card(key, id, name || '设计面 ' + (i + 1));
+    });
   const proof = { studio: true, title: manifest.title, version: manifest.versionNo, label: manifest.boxLabel || '',
-    colorName: manifest.color?.label || '', boards, render: rendered ? card('render3d', 'render3d', '效果图') : null,
+    colorName: manifest.color?.label || '', boards, missingFlat: !boards.length,
+    render: rendered ? card('render3d', 'render3d', '效果图') : null,
     product: { title: product.title || manifest.title, image: product.image || '',
       dimensions: Array.isArray(product.dimensions) ? product.dimensions.join(' × ') + ' mm' : '' }, model: null };
   const files = temporaryFiles(api);
