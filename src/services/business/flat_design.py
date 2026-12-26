@@ -7,6 +7,27 @@ PREFIX = "flat_design_v1_"
 INSET = 1.5
 
 
+def resolve(row, saved=None, has_model=False):
+    """Return a transient layout. A cleared override resumes dimension tracking."""
+    saved = saved or {}
+    if saved.get("faces") or has_model or row.get("product_type") != "gift_box":
+        return saved or None
+    w, h = (float(row.get(k) or 0) for k in ("length_mm", "width_mm"))
+    if not (w > 0 and h > 0):
+        return saved or None
+    faces = [dict(id="front", name="主盒正面", width=w, height=h),
+             dict(id="back", name="主盒背面", width=w, height=h)]
+    bw, bh = round(w + 15, 2), round(h + 30, 2)
+    faces.extend([dict(id="bagFront", name="提袋正面", width=bw, height=bh),
+                  dict(id="bagBack", name="提袋背面", width=bw, height=bh)])
+    depth = float(row.get("height_mm") or 0)
+    if depth > 0:
+        faces.append(dict(id="bagSide", name="提袋侧面", width=round(depth + 10, 2), height=bh))
+    ids = {f["id"] for f in faces}
+    return dict(saved, revision=saved.get("revision", 0), faces=faces, automatic=True,
+                removed=[key for key in saved.get("removed", []) if key not in ids])
+
+
 def normalize(faces):
     if not isinstance(faces, list) or len(faces) > 64:
         raise ValueError("最多配置 64 个面")
@@ -53,15 +74,17 @@ def save(cursor, spu, draft, actor):
 
 
 def project(item, draft, rectangle):
-    faces = normalize(draft["faces"])
+    faces = draft["faces"] if draft.get("automatic") else normalize(draft["faces"])
     boards, surfaces, sheets, placements = [], [], [], []
     d = INSET
     for face in faces:
         key, w, h = face["id"], face["width"], face["height"]
         boards.append([w, h])
         sheets.append(dict(id=key, size=[w, h]))
-        cut = dict(kind="rect", box=[d, d, round(w-2*d, 2), round(h-2*d, 2)], radius=0, points=[], holes=[])
-        surfaces.append(dict(id=key, outline=rectangle(d, d, round(w-d, 2), round(h-d, 2)), holes=[], cut=cut))
+        # Very small legacy dimensions cannot accommodate a full safety inset.
+        x, y = (d if w > 2*d else 0), (d if h > 2*d else 0)
+        cut = dict(kind="rect", box=[x, y, round(w-2*x, 2), round(h-2*y, 2)], radius=0, points=[], holes=[])
+        surfaces.append(dict(id=key, outline=rectangle(x, y, round(w-x, 2), round(h-y, 2)), holes=[], cut=cut))
         placements.append(dict(face=key, sheet=key, matrix=[1, 0, 0, 1, 0, 0]))
     item.update(boards=boards, margins=[d]*4, mode="individual", designFaces=faces,
                 layout=dict(version=2, boardBasis="full", surfaces=surfaces, sheets=sheets,

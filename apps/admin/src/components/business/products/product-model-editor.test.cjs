@@ -350,6 +350,8 @@ test('applying a different product resets config draft, dirty flag and temporary
   const { applyProduct } = functions('products-page.tsx', ['applyProduct'], ctx);
   applyProduct({ model_config: config(), dimensions_mm: [350,223,72] });
   assert.deepEqual(Array.from(ctx.dims), ['35','22.3','7.2']);
+  applyProduct({ model_config: config(), dimensions_mm: [360,230] });
+  assert.deepEqual(Array.from(ctx.dims), ['36','23','']);
   assert.equal(events.find(([name]) => name === 'dirty')[1], false);
   assert.equal(nextModelSkuKey.current, 2);
   assert.equal(events.find(([name]) => name === 'specs')[1][1].model_key, 'new_1');

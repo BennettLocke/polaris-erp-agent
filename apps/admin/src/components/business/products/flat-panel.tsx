@@ -1,53 +1,73 @@
 import { useState } from "react";
+import { Plus, RotateCcw, Trash2 } from "lucide-react";
 import type { FlatFace } from "@/types";
 import { Button } from "@/components/ui/button";
-import { defaults } from "./flat-design";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import "./flat-panel.css";
 
-export function FlatPanel({faces,dimensions,change,disabled}:{
-  faces:FlatFace[]; dimensions:string[]; change:(faces:FlatFace[])=>void; disabled:boolean;
+export function FlatPanel({ faces, automatic, reset, change, disabled }: {
+  faces: FlatFace[];
+  automatic: boolean;
+  reset?: () => void;
+  change: (faces: FlatFace[]) => void;
+  disabled: boolean;
 }) {
-  const [selected,select]=useState("");
-  const current=faces.find(f=>f.id===selected)??faces[0];
-  const generated=defaults(dimensions);
-  function add(){
-    let n=1;
-    while(faces.some(f=>f.id==="face"+n)) n++;
-    const face={id:"face"+n,name:"新增面 "+n,width:100,height:100};
-    change([...faces,face]);select(face.id);
+  const [selected, select] = useState("");
+  const current = faces.find(f => f.id === selected) ?? faces[0];
+
+  function add() {
+    let n = 1;
+    while (faces.some(f => f.id === "face" + n)) n++;
+    const face = { id: "face" + n, name: "新增面 " + n, width: 100, height: 100 };
+    change([...faces, face]);
+    select(face.id);
   }
-  return <fieldset disabled={disabled} className="flat-panel">
-    <div className="flat-actions"><strong>2D 设计区域</strong>
-      <Button type="button" size="sm" variant="outline" disabled={!generated.length} onClick={()=>{
-        if(!faces.length || window.confirm("按商品尺寸重新生成将替换当前面位，继续吗？")){
-          change(generated);select("front");
-        }
-      }}>按商品尺寸生成</Button>
-      <Button type="button" size="sm" variant="outline" disabled={faces.length>=64} onClick={add}>＋ 添加面位</Button>
-    </div>
-    <p>{generated.length ? "生成时小盒按主盒对半排列估算，请核对实物尺寸。" : "填写商品长宽高后可自动生成，也可直接添加面位。"}四边向内留 1.5 mm，随商品保存。</p>
-    {current && <div className="flat-grid">
-      <div className="flat-list">
-        <div className="flat-row"><span>面位</span><span>宽 mm</span><span>高 mm</span></div>
-        {faces.map(face=>{
-          const update=(patch:Partial<FlatFace>)=>change(faces.map(f=>f===face?{...f,...patch}:f));
-          return <div key={face.id} className="flat-row" data-current={current===face} onFocus={()=>select(face.id)}>
-            <input aria-label="面位名称" maxLength={32} value={face.name} onChange={e=>update({name:e.target.value})}/>
-            {(["width","height"] as const).map(axis=><input key={axis} type="number" min={4} max={100000} step={0.01}
-              aria-label={face.name+(axis==="width"?"宽度":"高度")} value={face[axis]||""}
-              onChange={e=>update({[axis]:Number(e.target.value)})}/>)}
-            <button type="button" aria-label={"删除"+face.name} onClick={()=>change(faces.filter(f=>f!==face))}>删除</button>
+
+  return <Card size="sm" className="flat-panel">
+    <CardHeader>
+      <CardTitle>2D 设计区域</CardTitle>
+      <CardDescription>{automatic ? "已按商品尺寸自动生成，如需调整可直接修改并保存。" :
+        faces.length ? "面位已自定义，修改后随商品保存。" : "可手动添加面位，或在基础信息中填写礼盒长宽。"}</CardDescription>
+      <CardAction>
+        {reset && !automatic && <Button size="sm" variant="ghost" type="button" disabled={disabled} onClick={() => {
+          if (!faces.length || window.confirm("重置后将替换当前面位，继续吗？")) {
+            reset();
+            select("front");
+          }
+        }}><RotateCcw />重置为商品尺寸</Button>}
+        <Button type="button" size="sm" variant="outline" disabled={disabled || faces.length >= 64} onClick={add}>
+          <Plus />添加面位
+        </Button>
+      </CardAction>
+    </CardHeader>
+    {current && <CardContent className="flat-grid">
+      <div>
+        <div className="flat-row flat-labels"><span>面位名称</span><span>宽度 (mm)</span><span>高度 (mm)</span></div>
+        {faces.map(face => {
+          const update = (patch: Partial<FlatFace>) => change(faces.map(f => f === face ? { ...f, ...patch } : f));
+          return <div key={face.id} className="flat-row" data-current={current === face}
+            onClick={() => select(face.id)} onFocus={() => select(face.id)}>
+            <Input disabled={disabled} aria-label="面位名称" maxLength={32} value={face.name}
+              onChange={e => update({ name: e.target.value })} />
+            {(["width", "height"] as const).map(axis => <Input key={axis} type="number" disabled={disabled}
+              min={4} max={100000} step={0.01} aria-label={face.name + (axis === "width" ? "宽度" : "高度")}
+              value={face[axis] || ""} onChange={e => update({ [axis]: Number(e.target.value) })} />)}
+            <Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={"删除" + face.name}
+              title={"删除" + face.name} onClick={() => change(faces.filter(f => f !== face))}><Trash2 /></Button>
           </div>;
         })}
       </div>
-      <figure>
-        <figcaption>{current.name} · {current.width} × {current.height} mm</figcaption>
-        {current.width>=4 && current.height>=4 ? <svg viewBox={`0 0 ${current.width} ${current.height}`} role="img" aria-label="整面尺寸与安全留边">
-          <rect width="100%" height="100%" stroke="currentColor" strokeWidth="2" fill="white" vectorEffect="non-scaling-stroke"/>
-          <rect x="1.5" y="1.5" width={current.width-3} height={current.height-3} fill="#f0fdfa" stroke="#0d9488" strokeDasharray="4 3" vectorEffect="non-scaling-stroke"/>
-        </svg> : <p>宽高至少为 4 mm</p>}
-        <small>┄┄ 1.5 mm 安全留边</small>
+      <figure className="flat-preview">
+        <figcaption>{current.name} <span>{current.width} × {current.height} mm</span></figcaption>
+        {current.width > 3 && current.height > 3 ? <svg key={current.id} viewBox={`0 0 ${current.width} ${current.height}`}
+          role="img" aria-label="整面尺寸与安全留边">
+          <rect width="100%" height="100%" stroke="var(--sj-ring)" fill="var(--sj-surface)" vectorEffect="non-scaling-stroke" />
+          <rect x="1.5" y="1.5" width={current.width - 3} height={current.height - 3}
+            fill="none" stroke="currentColor" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+        </svg> : <span>宽高至少为 4 mm</span>}
+        <small>四边内留 1.5 mm</small>
       </figure>
-    </div>}
-  </fieldset>;
+    </CardContent>}
+  </Card>;
 }

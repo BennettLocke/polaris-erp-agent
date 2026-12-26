@@ -349,10 +349,13 @@ def catalog(db, *, workspace=False):
         by_spu = {row["spu_id"]: row for row in rows}
         for flat in db.query("""SELECT sp.id AS spu_id,sp.title,sp.product_type,sp.length_mm,
                 sp.width_mm,sp.height_mm,sp.updated_at AS product_updated,fd.setting_value AS draft
-                FROM product_spu sp JOIN system_setting fd ON fd.setting_key=CONCAT(%s,sp.id)
-                WHERE sp.deleted_at IS NULL AND sp.status='active'""", (flat_design.PREFIX,)):
-            draft = decode(flat.pop("draft"), {})
-            if not draft.get("faces"):
+                FROM product_spu sp LEFT JOIN system_setting fd ON fd.setting_key=CONCAT(%s,sp.id)
+                WHERE sp.deleted_at IS NULL AND sp.status='active'
+                AND (fd.setting_value IS NOT NULL OR
+                     (sp.product_type='gift_box' AND sp.length_mm>0 AND sp.width_mm>0))""",
+                (flat_design.PREFIX,)):
+            draft = flat_design.resolve(flat, decode(flat.pop("draft"), {}), flat["spu_id"] in by_spu)
+            if not draft or not draft.get("faces"):
                 continue
             row = by_spu.setdefault(flat["spu_id"], dict(flat, id=None, sha256="", url="", byte_size=0,
                                                          materials_json=[], model_config=None))

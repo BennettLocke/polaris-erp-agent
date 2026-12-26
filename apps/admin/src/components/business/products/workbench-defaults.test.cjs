@@ -57,10 +57,13 @@ test("flat boards generate in mm and only matching faces beyond 1 mm are propose
   const source=require("node:fs").readFileSync(__dirname+"/flat-design.ts","utf8");
   new Function("exports",ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(flat);
   const faces=flat.defaults(["28","20.5","4.6"]);
-  assert.deepEqual(faces.map(f=>f.width),[280,280,140,295,295,56]);
-  const next=flat.calibration(faces,{front:[281,205],inner1:[151.1,204]});
+  assert.deepEqual(faces.map(f=>f.width),[280,280,295,295,56]);
+  assert.deepEqual(flat.defaults(["36","23",""]).map(f=>f.id),["front","back","bagFront","bagBack"]);
+  assert.deepEqual(flat.defaults(["36","","5"]),[]);
+  assert.ok(!faces.some(f=>f.id==="inner1"));
+  const next=flat.calibration(faces,{front:[281,205],bagFront:[151.1,204]});
   assert.equal(next[0],faces[0]);
   assert.equal(next[2].width,151.1);
-  assert.equal(faces[2].width,140);
+  assert.equal(faces[2].width,295);
   assert.equal(next[3],faces[3]);
 });

@@ -146,8 +146,8 @@ def enrich(item, row, meta, history):
     raw = json.dumps(content, sort_keys=True, separators=(",", ":"))
     item["designRevision"] = hashlib.sha256(raw.encode()).hexdigest()
     stamp = meta.get("updated") or row.get("proof_updated") or row.get("asset_created")
-    if draft:
+    if draft and draft.get("updated"):
         stamp = max(str(stamp or "").replace(" ", "T"), draft["updated"])
-    if size and (not saved_layout or not saved_bag) and row.get("product_updated"):
+    if (size or (draft and draft.get("automatic"))) and (not saved_layout or not saved_bag) and row.get("product_updated"):
         stamp = max(str(stamp or "").replace(" ", "T"), str(row["product_updated"]).replace(" ", "T"))
     item["designUpdatedAt"] = datetime.fromisoformat(str(stamp)).isoformat() if stamp else None

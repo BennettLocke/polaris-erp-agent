@@ -167,6 +167,7 @@ def publishing(client, tmp_path, monkeypatch):
         CREATE TABLE product_model_asset(id,deleted_at);
         CREATE TABLE system_setting(setting_key,setting_value);
         ALTER TABLE product_spu ADD COLUMN title DEFAULT '礼盒';
+        ALTER TABLE product_spu ADD COLUMN product_type DEFAULT 'gift_box';
         ALTER TABLE product_spu ADD COLUMN length_mm DEFAULT 280;
         ALTER TABLE product_spu ADD COLUMN width_mm DEFAULT 205;
         ALTER TABLE product_spu ADD COLUMN height_mm DEFAULT 46;
@@ -293,7 +294,7 @@ def test_studio_publish(publishing, tmp_path):
     for key in ("customerId","sku","process","templateId","designRevision","note"):
         assert manifest[key] == body[key]
     assert manifest["productPreview"] == dict(title="礼盒", dimensions=[280,205,46],
-        image="https://img.513sjbz.com/tea.jpg", hasModel=False, names={})
+        image="https://img.513sjbz.com/tea.jpg", hasModel=False, names={"front": "主盒正面", "back": "主盒背面"})
     url = manifest["source"]["url"]
     assert call(url).data == source
     assert call(url+"0").status_code == 410
