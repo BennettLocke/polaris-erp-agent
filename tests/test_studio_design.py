@@ -176,9 +176,9 @@ def test_small_box_by_title(store, label):
     item = read(store)
     ids = [face["id"] for face in item["designFaces"]]
     if "小盒" not in label:
-        assert ids == ["front", "back", "bagFront", "bagBack", "bagSide"]
+        assert ids == ["front", "back", "bagFront", "bagBack"]
         return
-    assert ids == ["front", "back", "inner1", "bagFront", "bagBack", "bagSide"]
+    assert ids == ["front", "back", "inner1", "bagFront", "bagBack"]
     assert item["designFaces"][2] == dict(id="inner1", name="小盒正面", width=64, height=150)
     assert item["layout"]["surfaces"][2]["cut"]["box"] == [1.5, 1.5, 61, 147]
     assert item["margins"] == [1.5]*4
@@ -193,7 +193,8 @@ def test_small_box_by_spec_and_override(store):
     store.conn.execute("UPDATE product_sku SET color='红色'")
     store.conn.execute("UPDATE product_spu SET size_label='六小盒'")
     assert read(store)["designFaces"][2]["id"] == "inner1"
-    custom = [dict(id="front", name="正面", width=80, height=40)]
+    custom = [dict(id="front", name="正面", width=80, height=40),
+              dict(id="bagSide", name="提袋侧面", width=56, height=235)]
     flat_design.save(store, 9, dict(revision=0, faces=custom), 7)
     assert read(store)["designFaces"] == custom
 

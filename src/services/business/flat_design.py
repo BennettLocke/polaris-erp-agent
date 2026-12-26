@@ -28,9 +28,6 @@ def resolve(row, saved=None, has_model=False):
     bw, bh = round(w + 15, 2), round(h + 30, 2)
     faces.extend([dict(id="bagFront", name="提袋正面", width=bw, height=bh),
                   dict(id="bagBack", name="提袋背面", width=bw, height=bh)])
-    depth = float(row.get("height_mm") or 0)
-    if depth > 0:
-        faces.append(dict(id="bagSide", name="提袋侧面", width=round(depth + 10, 2), height=bh))
     ids = {f["id"] for f in faces}
     return dict(saved, revision=saved.get("revision", 0), faces=faces, automatic=True,
                 removed=[key for key in saved.get("removed", []) if key not in ids])
