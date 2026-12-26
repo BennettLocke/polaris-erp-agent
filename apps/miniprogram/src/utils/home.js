@@ -87,12 +87,6 @@ export function normalizeDesignPreviewIndex(index, total) {
   return ((Math.trunc(numeric) % count) + count) % count;
 }
 
-export function stepDesignPreviewIndex(current, delta, total) {
-  const count = Number(total) || 0;
-  if (count <= 1) return 0;
-  return normalizeDesignPreviewIndex(normalizeDesignPreviewIndex(current, count) + (Number(delta) || 0), count);
-}
-
 export function formatDesignPreviewCounter(current, total) {
   const count = Number(total) || 0;
   if (count <= 1) return '';
