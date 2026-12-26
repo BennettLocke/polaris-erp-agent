@@ -27,7 +27,7 @@ const settingTabs: Array<{ key: string; label: string }> = [
 const roleOptions = [
   { value: "admin", label: "管理员" },
   { value: "staff", label: "员工" },
-  { value: "customer", label: "客户" },
+  { value: "customer", label: "普通客户" },
   { value: "guest", label: "访客" }
 ];
 

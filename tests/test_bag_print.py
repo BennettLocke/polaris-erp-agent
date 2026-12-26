@@ -120,3 +120,30 @@ def test_combined_queue(session):
     result = bag.summary(db,["uv","tea","bag"],{})
     assert [r["line"] for r in result["items"]] == ["uv","bag","tea"]
     assert len(result["counts"]) == 3
+
+
+def test_customer_role_and_internal_api_boundary(session, monkeypatch):
+    from src.services.business.auth import role_code, role_label
+
+    client, user, _ = session
+    user.update(role="customer", linked_party_id=55)
+    assert role_code("客户") == role_code("普通客户") == "customer"
+    assert role_label("customer") == "普通客户"
+    assert not AuthService(db=Mock()).web_user_can_access_admin(user)
+    headers = {"X-SJ-Client": "miniapp", "X-SJ-Token": "test"}
+    for path in (
+        "/api/business/bag-print-workorders", "/api/bag-print-orders", "/api/tea-orders",
+        "/api/mini/workorders/summary", "/api/mini/inventory/list", "/api/inventory/balances",
+        "/api/mini/workflow-order/employee-list", "/api/mini/workflow-order/inventory-search",
+        "/api/workflow/orders", "/api/sales/cards", "/api/mini/designs", "/api/users",
+    ):
+        assert client.get(path, headers=headers).status_code == 403, path
+    for path in ("/api/tea-orders/1/action", "/api/bag-print-orders/1/action",
+                 "/api/mini/workflow-order/status-update", "/api/mini/workflow-order/save"):
+        assert client.post(path, headers=headers, json={}).status_code == 403
+    for name in ("_db_workflow_orders", "_db_sales_cards"):
+        monkeypatch.setattr(http, name, Mock(return_value=([], 0)))
+    result = client.get("/api/mini/orderflow/list?customer_id=999", headers=headers)
+    assert result.status_code == 200
+    for query in (http._db_workflow_orders, http._db_sales_cards):
+        assert query.call_args.kwargs["customer_id"] == 55

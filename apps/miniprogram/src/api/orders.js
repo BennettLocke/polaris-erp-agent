@@ -10,7 +10,7 @@ function getWorkflowOrderId(order) {
   return cleanText(order.id || order.order_id || order.workflow_order_id || order.workflowOrderId);
 }
 
-export function getOrderFlow(params = {}) {
+export function getOrderFlow(params = {}, allowLegacyFallback = false) {
   const query = {
     page: params.page || 1,
     page_size: params.page_size || 20,
@@ -18,7 +18,8 @@ export function getOrderFlow(params = {}) {
     status: params.status || '',
   };
 
-  return request('/api/mini/orderflow/list', { data: query }).then(normalizeOrderFlow).catch(async () => {
+  return request('/api/mini/orderflow/list', { data: query }).then(normalizeOrderFlow).catch(async (error) => {
+    if (!allowLegacyFallback || [401, 403].includes(error.statusCode)) throw error;
     const [workflowResult, salesResult] = await Promise.allSettled([
       request('/api/workflow/orders', { data: { ...query, filter: 'active' } }),
       request('/api/sales/cards', { data: query }),

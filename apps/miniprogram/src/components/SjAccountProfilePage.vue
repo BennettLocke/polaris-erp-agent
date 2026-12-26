@@ -94,13 +94,18 @@ export default {
       );
     },
     roleText() {
+      if (this.resolvedRole === 'customer') return '普通客户';
       const roleMap = {
         admin: '管理员',
         manager: '管理员',
         staff: '员工',
         employee: '员工',
-        customer: '客户',
-        guest: '游客',
+        customer: '普通客户',
+        designer: '设计师',
+        uv_staff: 'UV员工',
+        tea_staff: '包茶员工',
+        screen_staff: '丝印员工',
+        guest: '访客',
       };
       return firstText(
         this.normalizedUser.role_text,

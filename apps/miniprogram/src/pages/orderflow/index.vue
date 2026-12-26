@@ -1,6 +1,7 @@
 <template>
   <view class="orderflow-page">
-    <work-queue v-if="workCenter" :key="workCenter.role" :center="workCenter" :refresh="queueRefresh" />
+    <view v-if="identityError" class="role-retry" @tap="loadIdentity">{{ identityError }} · 点此重试</view>
+    <work-queue v-else-if="workCenter" :key="workCenter.role" :center="workCenter" :refresh="queueRefresh" />
     <sj-order-page v-else-if="roleReady"
       :keyword="currentKeyword"
       :role="orderRole"
@@ -12,7 +13,7 @@
       :active-mode="activeMode"
       :mode-options="orderModeOptions"
       :placeholder="searchPlaceholder"
-      list-title="订单"
+      :list-title="customerMode ? '我的定制订单' : '订单'"
       @search="handleSearch"
       @mode-change="handleModeChange"
       @status-change="handleStatusChange"
@@ -111,7 +112,7 @@ import SjInventoryCard from '../../components/sj-inventory-card/sj-inventory-car
 import WorkQueue from './work-queue.vue';
 import { request } from '../../api/request';
 import SjOrderPage from '../../components/sj-order-page/sj-order-page.vue';
-import { getAuthState, refreshCurrentUser } from '../../stores/auth';
+import { getAuthState, refreshCurrentUser, setAuthSession } from '../../stores/auth';
 import {
   buildWorkflowOrderEditForm,
   buildWorkflowOrderSavePayload,
@@ -120,7 +121,7 @@ import {
   updateWorkflowOrderFromEditForm,
   updateWorkflowOrderInPlace,
 } from '../../utils/order';
-import { canLoadOrdersByDefault, canRequestOrderList, getOrderPermissions, hasLinkedCustomer } from '../../utils/permission';
+import { canLoadOrdersByDefault, canRequestOrderList, getOrderPermissions, hasLinkedCustomer, productionCenter } from '../../utils/permission';
 import { PAGE_ROUTES, syncCustomTabBar } from '../../utils/route';
 import { buildShareOptions, buildTimelineShareOptions, enablePageShare } from '../../utils/share.js';
 
@@ -171,6 +172,10 @@ export default {
       workCenter: null,
       queueRefresh: 0,
       roleReady: false,
+      identityError: '',
+      accountKey: '',
+      customerMode: false,
+      loadVersion: 0,
       loading: false,
       activeMode: 'orders',
       keyword: '',
@@ -196,12 +201,13 @@ export default {
   },
   computed: {
     orderRole() {
+      if (this.customerMode) return 'customer';
       if (this.permissions.canEdit) return 'employee';
       if (hasLinkedCustomer(getAuthState())) return 'customer';
       return 'guest';
     },
     canViewInventory() {
-      return this.permissions.canEdit;
+      return !this.customerMode && this.permissions.canEdit;
     },
     orderModeOptions() {
       if (!this.canViewInventory) return [];
@@ -220,6 +226,7 @@ export default {
       return this.activeMode === 'inventory' ? this.inventorySearched : this.searched;
     },
     searchPlaceholder() {
+      if (this.customerMode) return '搜索我的订单号或商品名称';
       return this.activeMode === 'inventory' ? '搜索商品编号、名称、颜色' : '搜索订单号、客户名称、商品名称';
     },
     inventorySummary() {
@@ -228,42 +235,22 @@ export default {
       return total ? `${total} 款 · ${qty} 库存` : '';
     },
   },
-  async onShow() {
+  onShow() {
     enablePageShare();
     syncCustomTabBar(PAGE_ROUTES.order);
-    const {token} = getAuthState();
-    if (token) {
-      try {
-        const center = await request('/api/mini/user/center');
-        if (token !== getAuthState().token) return;
-        const scopes = center.workorder_scopes || [];
-        if (scopes.length && center.role !== 'staff') {
-          this.editingOrder = null;
-          this.workCenter = {role: center.role, scopes};
-          this.queueRefresh++;
-          return;
-        }
-      } catch (error) {
-        if (getAuthState().user?.workorder_scopes?.length && getAuthState().user.role !== 'staff') {
-          this.workCenter = null;
-          this.roleReady = false;
-          uni.showToast({title: error.msg || '岗位加载失败', icon: 'none'});
-          return;
-        }
-      }
-    }
+    return this.loadIdentity();
+  },
+  onHide() {
+    this.loadVersion++;
     this.workCenter = null;
-    const first = !this.roleReady;
-    this.roleReady = true;
-    if (this.applyStoredKeyword()) return;
-    if (first) return this.bootstrapOrders();
-    if (this.activeMode === 'inventory') {
-      this.reloadInventory();
-      return;
-    }
-    this.syncOrdersForPermission();
+    this.roleReady = false;
+    this.loading = false;
   },
   onPullDownRefresh() {
+    if (!this.roleReady && !this.workCenter) {
+      uni.stopPullDownRefresh();
+      return;
+    }
     if (this.workCenter) {
       this.queueRefresh++;
       uni.stopPullDownRefresh();
@@ -284,8 +271,53 @@ export default {
     });
   },
   methods: {
+    async loadIdentity() {
+      this.identityError = '';
+      const version = ++this.loadVersion;
+      const { token } = getAuthState();
+      this.roleReady = false;
+      this.workCenter = null;
+      this.editingOrder = null;
+      this.clearOrders();
+      this.clearInventory();
+      this.customerMode = false;
+      if (token) {
+        try {
+          const center = await request('/api/mini/user/center');
+          if (version !== this.loadVersion || token !== getAuthState().token) return;
+          const accountKey = [center.user?.id, center.role, center.user?.linked_party_id].join(':');
+          if (this.accountKey !== accountKey) {
+            this.keyword = '';
+            this.activeStatus = 'all';
+            this.activeMode = 'orders';
+            this.accountKey = accountKey;
+          }
+          if (center.user) setAuthSession({ user: center.user });
+          this.workCenter = productionCenter(center);
+          if (this.workCenter) {
+            this.queueRefresh++;
+            return;
+          }
+          this.customerMode = center.role === 'customer';
+        } catch (error) {
+          if (version === this.loadVersion) {
+            this.identityError = error.msg || '身份加载失败';
+          }
+          return;
+        }
+      }
+      this.updatePermissions();
+      this.roleReady = true;
+      if (this.applyStoredKeyword()) return;
+
+      if (this.activeMode === 'inventory') {
+        this.reloadInventory();
+        return;
+      }
+      this.syncOrdersForPermission();
+    },
     updatePermissions() {
-      this.permissions = getOrderPermissions(getAuthState());
+      this.permissions = this.customerMode ? {canQuery: true, canEdit: false} : getOrderPermissions(getAuthState());
       if (!this.permissions.canEdit && this.activeMode === 'inventory') {
         this.activeMode = 'orders';
       }
@@ -301,14 +333,6 @@ export default {
       }
       this.updatePermissions();
       return getAuthState();
-    },
-    async bootstrapOrders() {
-      const authState = await this.ensureAuthState();
-      if (canLoadOrdersByDefault(authState)) {
-        return this.reload();
-      }
-      this.clearOrders();
-      return Promise.resolve();
     },
     applyStoredKeyword() {
       if (typeof uni === 'undefined' || typeof uni.getStorageSync !== 'function') return false;
@@ -348,6 +372,7 @@ export default {
       return this.activeMode === 'inventory' ? this.reloadInventory() : this.reload();
     },
     async reload() {
+      const version = this.loadVersion;
       const authState = await this.ensureAuthState();
       const keyword = cleanText(this.keyword);
       this.searched = Boolean(cleanText(this.keyword));
@@ -365,11 +390,13 @@ export default {
           page_size: 30,
           keyword,
           status: this.activeStatus === 'all' ? 'all' : this.activeStatus,
-        });
+        }, this.permissions.canEdit);
+        if (version !== this.loadVersion) return;
         const sourceWorkflows = data.workflows || data.workflow_orders || data.list || [];
         this.workflows = sortWorkflowOrdersByProgress(filterWorkflowOrdersByStatus(sourceWorkflows, this.activeStatus));
         this.total = this.workflows.length;
       } catch (error) {
+        if (version !== this.loadVersion) return;
         this.clearOrders();
         uni.showToast({ title: error.msg || '订单加载失败', icon: 'none' });
       } finally {
@@ -546,6 +573,11 @@ export default {
 </script>
 
 <style scoped>
+.role-retry {
+  padding: 200rpx 32rpx;
+  text-align: center;
+  color: #c9352b;
+}
 .orderflow-page {
   min-height: 100vh;
   background: #f4f4f5;
