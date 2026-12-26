@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -47,6 +48,49 @@ def env(monkeypatch, tmp_path):
         orderId=first["orderId"], baseVersionId=first["versionId"]), customer)
     return SimpleNamespace(client=api.app.test_client(), sessions=sessions, store=store, png=png,
                            old=old, first=first, latest=latest, path=BASE+"/"+first["orderId"])
+
+
+@pytest.mark.parametrize("render", [True, False])
+def test_legacy_plates_are_private_without_rewriting_the_version(env, render, monkeypatch):
+    keys = [f"{face}-{plate}" for face in ("front", "back", "bagFront")
+            for plate in ("art", "grain", "uv")]
+    image = env.store.stage("a", env.png, "image/png")["uploadId"]
+    source = env.store.stage("a", b"source", "application/octet-stream")["uploadId"]
+    data = dict(requestId="old", productCode="P", templateId="box", designRevision="rev",
+                faces=dict.fromkeys(keys, image), render3d=image if render else None, source=source)
+    # Simulate the previous publisher only while creating this immutable fixture.
+    with monkeypatch.context() as patch:
+        patch.setattr("design_orders.studio_archive.PLATE", re.compile(r"(?!)"))
+        receipt = env.store.publish_studio("a", "designer", data, dict(customerId=10, name="C"),
+                                           product_preview={"names": dict.fromkeys(keys, "plate")})
+    vid, path = receipt["versionId"], BASE+"/"+receipt["orderId"]
+    m = env.store.snapshot(vid)["manifest"]
+    assert len(m["faces"]) == 9
+    client = env.client
+    detail = client.get(path+"?version_id="+vid, headers=ADMIN).json["data"]["manifest"]
+    token = client.post(path+"/shares", headers=ADMIN, json={"versionId": vid}).json["data"]["token"]
+    shared = client.post(RESOLVE, json={"token": token}).json["data"]["manifest"]
+    for result in (detail, shared):
+        assert result["faces"] == result["productPreview"]["names"] == {}
+        assert set(result["resources"]) == ({"render3d"} if render else set())
+    assert client.post("/api/mini/design-share/confirm", json=dict(token=token, versionId=vid)).status_code == 400
+    assert env.store.snapshot(vid)["manifest"] == m
+
+
+def test_new_studio_requires_finished_faces(env):
+    image = env.store.stage("a", env.png, "image/png")["uploadId"]
+    source = env.store.stage("a", b"source", "application/octet-stream")["uploadId"]
+    customer = dict(customerId=10, name="Customer")
+    faces = dict.fromkeys(["front", "back", "bagFront"], image)
+    data = dict(requestId="new", productCode="P", templateId="box", designRevision="rev",
+                faces=faces, render3d=image, source=source)
+    for key in ("back-art", "front-grain", "bagFront-uv", "back-GOLD", "front_artwork"):
+        with pytest.raises(Rejected, match="工艺分版"):
+            env.store.publish_studio("a", "designer", dict(data, faces={**faces, key: image}), customer)
+    receipt = env.store.publish_studio("a", "designer", data, customer)
+    m = preview(env.store.snapshot(receipt["versionId"])["manifest"])
+    assert m["faces"] == {k: "face_"+k for k in faces}
+    assert set(m["resources"]) == {"face_front", "face_back", "face_bagFront", "render3d"}
 
 
 def test_live_auth_and_filters(env):
