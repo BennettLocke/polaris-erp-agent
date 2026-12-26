@@ -141,7 +141,7 @@ async function assertDraftPreserved(page, lines = rows) {
 }
 
 async function confirmShortage(page) {
-  await page.getByRole("button", { name: "提交开单", exact: true }).click();
+  await page.getByRole("button", { name: "确认提交开单", exact: true }).click();
   const confirmation = page.getByRole("alertdialog");
   await confirmation.waitFor();
   await confirmation.getByRole("button", { name: "先进货并开单", exact: true }).click();
@@ -205,7 +205,7 @@ test("successful purchases automatically open the purchase result dialog after c
 test("normal sales create no purchase result dialog or reopen button", async () => {
   const f = await fixture({ available: 1000 });
   try {
-    await f.page.getByRole("button", { name: "提交开单", exact: true }).click();
+    await f.page.getByRole("button", { name: "确认提交开单", exact: true }).click();
     await f.page.getByText(/开单成功/).first().waitFor();
     assert.equal(f.state.sales.length, 1);
     assert.equal(f.state.purchases.length, 0);
@@ -217,7 +217,7 @@ test("normal sales create no purchase result dialog or reopen button", async () 
 test("cancelling the shortage confirmation preserves the draft without purchases or sales", async () => {
   const f = await fixture();
   try {
-    await f.page.getByRole("button", { name: "提交开单", exact: true }).click();
+    await f.page.getByRole("button", { name: "确认提交开单", exact: true }).click();
     const confirmation = f.page.getByRole("alertdialog");
     await confirmation.waitFor();
     assert.equal(f.state.purchases.length, 0);
@@ -270,7 +270,7 @@ for (const outcome of ["500", "no_receipt"]) test(`${outcome} purchase outcome c
     assert.equal(f.state.sales.length, 0);
     assert.equal(f.state.purchases.length, 1);
     await closeResult(f.page);
-    assert.equal(await f.page.getByRole("button", { name: "提交开单", exact: true }).isDisabled(), true);
+    assert.equal(await f.page.getByRole("button", { name: "确认提交开单", exact: true }).isDisabled(), true);
   } finally { await f.close(); }
 });
 
@@ -325,7 +325,7 @@ test("a sales 400 preserves the draft and retry creates the sale without repeati
     await assertDraftPreserved(f.page);
     f.state.saleOutcome = "success";
     const checksBeforeRetry = f.state.inventory.length;
-    await f.page.getByRole("button", { name: "提交开单", exact: true }).click();
+    await f.page.getByRole("button", { name: "确认提交开单", exact: true }).click();
     await f.page.getByText(/开单成功/).first().waitFor();
     assert.equal(f.state.sales.length, 2);
     assert.equal(f.state.purchases.length, 2);
@@ -351,11 +351,11 @@ test("an aborted purchase is uncertain, excluded from copied successes, and lock
     assert.ok(!(await copied(f.page))[0].includes(productName(rows[1])));
     await closeResult(f.page);
     await assertDraftPreserved(f.page);
-    assert.equal(await f.page.getByRole("button", { name: "提交开单", exact: true }).isDisabled(), true);
+    assert.equal(await f.page.getByRole("button", { name: "确认提交开单", exact: true }).isDisabled(), true);
     assert.equal(await lineTable(f.page).first().getByRole("spinbutton").first().isDisabled(), true);
     await f.page.getByRole("button", { name: "核对库存", exact: true }).waitFor();
     await f.page.getByRole("button", { name: "已核对，继续编辑", exact: true }).click();
-    assert.equal(await f.page.getByRole("button", { name: "提交开单", exact: true }).isDisabled(), false);
+    assert.equal(await f.page.getByRole("button", { name: "确认提交开单", exact: true }).isDisabled(), false);
     assert.equal(f.state.purchases.length, 2);
     assert.equal(f.state.sales.length, 0);
   } finally { await f.close(); }
@@ -376,7 +376,7 @@ test("an aborted first purchase has no confirmed success to copy and creates no 
     assert.deepEqual(await copied(f.page), []);
     await closeResult(f.page);
     await assertDraftPreserved(f.page);
-    assert.equal(await f.page.getByRole("button", { name: "提交开单", exact: true }).isDisabled(), true);
+    assert.equal(await f.page.getByRole("button", { name: "确认提交开单", exact: true }).isDisabled(), true);
   } finally { await f.close(); }
 });
 
@@ -392,11 +392,11 @@ test("an aborted sales request marks the sale uncertain and locks the purchased 
     assert.equal(f.state.sales.length, 1);
     await closeResult(f.page);
     await assertDraftPreserved(f.page);
-    assert.equal(await f.page.getByRole("button", { name: "提交开单", exact: true }).isDisabled(), true);
+    assert.equal(await f.page.getByRole("button", { name: "确认提交开单", exact: true }).isDisabled(), true);
     assert.equal(await lineTable(f.page).first().getByRole("spinbutton").first().isDisabled(), true);
     await f.page.getByRole("button", { name: "核对销售单", exact: true }).waitFor();
     await f.page.getByRole("button", { name: "已核对，继续编辑", exact: true }).click();
-    assert.equal(await f.page.getByRole("button", { name: "提交开单", exact: true }).isDisabled(), false);
+    assert.equal(await f.page.getByRole("button", { name: "确认提交开单", exact: true }).isDisabled(), false);
     assert.equal(f.state.purchases.length, 2);
     assert.equal(f.state.sales.length, 1);
   } finally { await f.close(); }
@@ -446,7 +446,7 @@ test("double-clicking purchase confirmation does not duplicate purchases or the 
   const gate = deferred();
   f.state.purchaseGate = gate.promise;
   try {
-    await f.page.getByRole("button", { name: "提交开单", exact: true }).click();
+    await f.page.getByRole("button", { name: "确认提交开单", exact: true }).click();
     const confirm = f.page.getByRole("alertdialog").getByRole("button", { name: "先进货并开单", exact: true });
     await confirm.dblclick();
     await eventually(() => f.state.purchases.length === 1, "one purchase starts");

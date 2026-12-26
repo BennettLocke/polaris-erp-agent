@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide-react";
+import { Minus, Plus, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,13 +55,18 @@ function priceHint(line: LineTableProps["lines"][number]) {
   return { short: shortParts.join(" · "), detail: detailParts.join("；") };
 }
 
+function Swatch({line}:{line:LineTableProps["lines"][number]}) {
+  const hex = line.swatch && /^#[0-9a-f]{6}$/i.test(line.swatch) ? line.swatch : undefined;
+  return <span className="sale-swatch"><i style={{backgroundColor:hex}}/>{line.spec || "默认颜色"}</span>;
+}
+
 function SalesLineTable({ lines, warehouses, onUpdateLine, onRemoveLine }: LineTableProps) {
   if (!lines.length) {
     return (
       <Empty className="sales-create-empty-table">
         <EmptyHeader>
           <EmptyTitle>还没有销售明细</EmptyTitle>
-          <EmptyDescription>先搜索礼盒并选择颜色。</EmptyDescription>
+          <EmptyDescription>搜索商品或添加制作项目，明细会显示在这里。</EmptyDescription>
         </EmptyHeader>
       </Empty>
     );
@@ -72,22 +77,25 @@ function SalesLineTable({ lines, warehouses, onUpdateLine, onRemoveLine }: LineT
       <Table className="sales-create-line-table">
       <TableHeader>
         <TableRow>
-          <TableHead>商品</TableHead>
-          <TableHead>颜色/规格</TableHead>
+          <TableHead>商品 / 规格</TableHead>
+          <TableHead>颜色</TableHead>
           <TableHead>数量</TableHead>
           <TableHead>仓库</TableHead>
           <TableHead>单价</TableHead>
-          <TableHead>金额</TableHead>
-          <TableHead>操作</TableHead>
+          <TableHead>小计</TableHead>
+          <TableHead><span className="sj-sr-only">操作</span></TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {lines.map((line, index) => {
           if (line.making) return <TableRow className="sales-making-line" key={`making-${index}`}>
-            <TableCell><strong>{line.title}</strong></TableCell><TableCell>{line.spec}</TableCell>
+            <TableCell><div className="sales-create-line-title">
+              <strong>{line.title.split(" · ")[0]}</strong>
+              <span>{line.title.split(" · ").slice(1).join(" · ")}</span>
+            </div></TableCell><TableCell><Swatch line={line}/></TableCell>
             <TableCell>{line.buy_number}</TableCell>
-            <TableCell>{line.product_id ? warehouseName(warehouses.find(w=>Number(w.id)===line.warehouse_id)!) : "不扣库存"}</TableCell>
-            <TableCell>{money(line.price)}</TableCell><TableCell>{money(line.making_total ?? 0)}</TableCell>
+            <TableCell>{line.product_id ? warehouseName(warehouses.find(w=>Number(w.id)===line.warehouse_id)!) : <Badge variant="secondary">不扣库存</Badge>}</TableCell>
+            <TableCell>{money(line.price)}</TableCell><TableCell><strong>{money(line.making_total ?? 0)}</strong></TableCell>
             <TableCell><Button variant="ghost" size="icon-sm" aria-label="移除制作行" onClick={()=>onRemoveLine(index)}><Trash2 size={14}/></Button></TableCell>
           </TableRow>;
           const stockItem = Number(line.is_stock_item ?? 1) === 1;
@@ -100,13 +108,19 @@ function SalesLineTable({ lines, warehouses, onUpdateLine, onRemoveLine }: LineT
                   <span>{line.coding || `ID ${line.product_id}`}</span>
                 </div>
               </TableCell>
-              <TableCell>{line.spec || "默认颜色"}</TableCell>
+              <TableCell><Swatch line={line}/></TableCell>
               <TableCell>
+                <div className="sale-stepper">
+                <Button type="button" variant="ghost" aria-label="减少数量" disabled={line.buy_number<=1}
+                  onClick={()=>onUpdateLine(index,"buy_number",String(Math.max(1,line.buy_number-1)))}><Minus/></Button>
                 <SalesNumberInput
                   ariaLabel={`${line.title}数量`}
                   value={line.buy_number}
                   onValueChange={(value) => onUpdateLine(index, "buy_number", String(value))}
                 />
+                <Button type="button" variant="ghost" aria-label="增加数量"
+                  onClick={()=>onUpdateLine(index,"buy_number",String(Number(line.buy_number)+1))}><Plus/></Button>
+                </div>
               </TableCell>
               <TableCell>
                 {stockItem ? (

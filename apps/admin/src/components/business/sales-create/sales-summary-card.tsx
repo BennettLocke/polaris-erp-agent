@@ -1,18 +1,18 @@
-import { ReceiptText } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
+
   CardFooter,
   CardHeader,
   CardTitle
 } from "@/components/ui/card";
 import type { CustomerItem } from "@/types";
 import type { PayTypeOption, SalesLoadingKey, SalesPayStatus } from "./types";
-import { money, paymentLabel } from "./utils";
+import { paymentLabel } from "./utils";
 
 type SalesSummaryCardProps = {
   selectedCustomer: CustomerItem | null;
@@ -20,6 +20,9 @@ type SalesSummaryCardProps = {
   payStatus: SalesPayStatus;
   payType: string;
   payTypeOptions: PayTypeOption[];
+  note: string;
+  onNoteChange: (value:string)=>void;
+  makingAmount: number;
   totalQty: number;
   totalAmount: number;
   lineCount: number;
@@ -35,7 +38,7 @@ function SalesSummaryCard({
   payStatus,
   payType,
   payTypeOptions,
-  totalQty,
+  totalQty, note, onNoteChange, makingAmount,
   totalAmount,
   lineCount,
   loading,
@@ -43,30 +46,33 @@ function SalesSummaryCard({
   disabledReason,
   onSubmit
 }: SalesSummaryCardProps) {
-  const balance = Number(selectedCustomer?.balance_amount || 0);
+  const currency = (n:number) => "¥" + n.toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
   return (
     <Card className="sales-create-summary">
       <CardHeader>
-        <Badge variant="outline">{paymentLabel(payStatus, payType, payTypeOptions)}</Badge>
-        <CardTitle>{money(totalAmount)}</CardTitle>
-        <CardDescription>确认客户、数量和付款状态后提交。</CardDescription>
+        <CardTitle>结算</CardTitle>
+        <Badge variant="secondary">{paymentLabel(payStatus, payType, payTypeOptions)}</Badge>
       </CardHeader>
       <CardContent>
-        <div className="sales-create-summary-grid">
-          <div><span>客户</span><strong>{selectedCustomerName || "未选择"}</strong></div>
-          <div><span>数量</span><strong>{totalQty} 件</strong></div>
-          <div><span>商品行</span><strong>{lineCount}</strong></div>
-          <div><span>付款</span><strong>{paymentLabel(payStatus, payType, payTypeOptions)}</strong></div>
-          <div><span>余额</span><strong className={balance < 0 ? "danger-text" : "ok-text"}>{money(balance)}</strong></div>
-          <div><span>本单应收</span><strong>{money(totalAmount)}</strong></div>
+        <div className="sale-totals">
+          <div>客户<strong>{selectedCustomerName || "未选择"}</strong></div>
+          <div>数量<strong>{totalQty.toLocaleString("zh-CN")} 件 · {lineCount} 行</strong></div>
+          <div>商品小计<strong>{currency(totalAmount-makingAmount)}</strong></div>
+          <div>制作小计<strong>{currency(makingAmount)}</strong></div>
+          {payType === "balance" && <div>客户余额<strong>{currency(Number(selectedCustomer?.balance_amount || 0))}</strong></div>}
         </div>
+        <div className="sale-due">本单应收<strong>{currency(totalAmount)}</strong></div>
+        <label className="sale-note">备注 <span>仅本地草稿</span>
+          <Textarea value={note} maxLength={500} disabled={loading==="submit"} rows={2}
+            onChange={e=>onNoteChange(e.target.value)} placeholder="填写本单备忘…" />
+        </label>
         {disabledReason ? (
           <p className="sales-create-disabled-reason">{disabledReason}</p>
         ) : null}
       </CardContent>
       <CardFooter>
         <Button className="sales-create-submit-button" type="button" disabled={loading === "submit" || !canSubmit} onClick={onSubmit}>
-          <ReceiptText data-icon="inline-start" /> {loading === "submit" ? "提交中" : "提交开单"}
+          {loading === "submit" ? "提交中" : "确认提交开单"}
         </Button>
       </CardFooter>
     </Card>

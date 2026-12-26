@@ -1,8 +1,10 @@
+import { SidebarTrigger } from "./components/ui/sidebar";
 import { MakingPage } from "./components/business/products/pouch-pricing";
 ﻿import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import {
+  PanelLeft, LogOut,
   MonitorCog,
   BarChart3,
   Boxes,
@@ -251,6 +253,8 @@ function displayDate(value?: string) {
 
 const payTypeOptions = [
   { value: "wechat", label: "微信" },
+  { value: "alipay", label: "支付宝" },
+  { value: "bank", label: "对公" },
   { value: "cash", label: "现金" },
   { value: "balance", label: "余额" },
   { value: "transfer", label: "转账" }
@@ -359,7 +363,7 @@ function defaultSalesDraft(): SalesDraft {
   };
 }
 
-function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }: { draftSession: SalesDraftSession; active: boolean; onReviewSales: () => void; onReviewInventory: () => void }) {
+function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, onLogout }: { onLogout:()=>void; draftSession: SalesDraftSession; active: boolean; onReviewSales: () => void; onReviewInventory: () => void }) {
   const queryClient = useQueryClient();
   const { draft, storageAvailable, submitting, needsSubmissionReview } = useSyncExternalStore(draftSession.subscribe, draftSession.getSnapshot);
   const { customerKeyword, selectedCustomer, productKeyword, defaultWarehouseId, lines, lineQty, createTime, payStatus, payType } = draft;
@@ -587,6 +591,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
         unit_name: variant.unit_name || product.unit_name || "",
         title: productDisplayTitle(product),
         spec: productDisplaySpec(variant),
+        swatch: product.model_config?.sku_colors?.[String(productId)],
         coding: variant.coding || product.coding || "",
         buy_number: Math.max(1, Number(lineQty || 1)),
         price,
@@ -761,7 +766,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
     if (!draftSession.isCurrent(generation)) return null;
     setLastResult(result);
     setNotice(`开单成功${result.sales_no ? `：${result.sales_no}` : ""}`);
-    draftSession.reset({ ...draftSession.getSnapshot().draft, lines: [], productKeyword: "", lineQty: 1 });
+    draftSession.reset({ ...draftSession.getSnapshot().draft, note: "", lines: [], productKeyword: "", lineQty: 1 });
     setProductResults([]);
     return result;
   }
@@ -937,7 +942,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
 
   function continueSameCustomer() {
     if (draftSession.getSnapshot().submitting) return;
-    draftSession.reset({ ...draftSession.getSnapshot().draft, productKeyword: "", lines: [], lineQty: 1, createTime: defaultDateTimeValue() });
+    draftSession.reset({ ...draftSession.getSnapshot().draft, note: "", productKeyword: "", lines: [], lineQty: 1, createTime: defaultDateTimeValue() });
     setProductResults([]);
     setLastResult(null);
     setNotice("");
@@ -970,21 +975,16 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
 
   return (
     <section className="sales-create-page">
-      <div className="sales-create-main">
-        <Card className="sales-create-card">
-          <CardHeader>
-            <Toolbar
-              title={(
-                <div className="sales-create-heading">
-                  <Badge variant="outline">
-                    {selectedCustomer ? (Number(selectedCustomer.is_monthly_customer || 0) ? "月结客户" : "普通客户") : "待选择客户"}
-                  </Badge>
-                  <CardTitle>开单</CardTitle>
-                </div>
-              )}
-              actions={<Button variant="outline" size="sm" disabled={submitting} onClick={requestClearForm}>清空</Button>}
-            />
-          </CardHeader>
+      <header className="sale-head">
+        <Toolbar title={<div className="sale-page-title">
+          <SidebarTrigger className="topbar-sidebar-trigger"><PanelLeft /></SidebarTrigger>
+          <h1>手动开单</h1>
+        </div>} actions={<>
+          <Button variant="ghost" size="sm" disabled={submitting} onClick={requestClearForm}>清空本单</Button>
+          <Button variant="ghost" size="icon-sm" title="退出" aria-label="退出" onClick={onLogout}><LogOut /></Button>
+        </>} />
+      </header>
+      <div className="sale-notices">
           {notice ? <div className="form-success">{notice}</div> : null}
           {error ? <div className="form-error">{error}</div> : null}
           {!storageAvailable ? <div className="form-error" role="status">当前浏览器无法暂存草稿，切换页面仍可保留，刷新后可能丢失。</div> : null}
@@ -999,13 +999,10 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
             </div>
           ) : null}
 
-          <CardContent className="sales-create-content">
-            <fieldset className="sales-create-fields" disabled={submitting || needsSubmissionReview}>
-            <section className="sales-create-section">
-              <div className="section-title">
-                <h3>基础信息</h3>
-                <span>{selectedCustomerName || "未选择客户"}</span>
-              </div>
+      </div>
+      <Card className="sale-basics">
+        <CardContent>
+          <fieldset className="sales-create-fields" disabled={submitting || needsSubmissionReview}>
               <FieldGroup className="sales-create-basic-grid">
                 <SalesCustomerField
                   customerKeyword={customerKeyword}
@@ -1042,12 +1039,16 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
                   onDefaultWarehouseChange={setDefaultWarehouseId}
                 />
               </FieldGroup>
-            </section>
-
+          </fieldset>
+        </CardContent>
+      </Card>
+      <div className="sales-create-main">
+        <Card className="sales-create-card">
+          <CardContent className="sales-create-content">
+            <fieldset className="sales-create-fields" disabled={submitting || needsSubmissionReview}>
             <section className="sales-create-section">
               <div className="section-title">
-                <h3>销售明细</h3>
-                <span>{lines.length} 行 · {totalQty} 件 · {money(totalAmount)}</span>
+                <h3>商品与制作明细</h3>
               </div>
               <SalesProductSearch
                 onAddMaking={line => setLines(prev => [...prev, {...line, warehouse_id: defaultWarehouseId || 2}])}
@@ -1080,6 +1081,9 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory }
           payStatus={payStatus}
           payType={payType}
           payTypeOptions={payTypeOptions}
+          note={draft.note ?? ""}
+          onNoteChange={value => draftSession.setField("note", value)}
+          makingAmount={lines.reduce((sum,line) => sum + (line.making_total ?? 0), 0)}
           totalQty={totalQty}
           totalAmount={totalAmount}
           lineCount={lines.length}
@@ -1620,10 +1624,10 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
 
   return (
     <AppShell activeRoute={route} navGroups={allowedNavGroups} onNavigate={navigate} user={user}>
-      <PageHeader title={activePage.title} onLogout={logout} />
+      {route !== "sales-new" && <PageHeader title={activePage.title} onLogout={logout} />}
       {(salesVisited || route === "sales-new") ? (
         <div hidden={route !== "sales-new"}>
-          <SalesNewPage draftSession={salesDraftSession} active={route === "sales-new"} onReviewSales={() => navigate("sales")} onReviewInventory={() => navigate("inventory")} />
+          <SalesNewPage onLogout={logout} draftSession={salesDraftSession} active={route === "sales-new"} onReviewSales={() => navigate("sales")} onReviewInventory={() => navigate("inventory")} />
         </div>
       ) : null}
       {route === "polaris" && managePolaris ? (

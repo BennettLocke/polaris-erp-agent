@@ -91,7 +91,7 @@ test("edits survive navigation and refresh without late defaults overriding them
   try {
     const { page } = f;
     await lineTable(page).nth(1).waitFor();
-    await page.getByPlaceholder("输入礼盒名称，回车搜索").fill("墨香");
+    await page.getByPlaceholder("搜索礼盒、现货或制作项目").fill("墨香");
     const qty = lineTable(page).first().getByRole("spinbutton").first();
     await qty.fill("");
     assert.equal((await saved(page)).draft.lines[0].buy_number, 24);
@@ -106,7 +106,7 @@ test("edits survive navigation and refresh without late defaults overriding them
     await lineTable(page).nth(1).waitFor();
     await page.getByText("自己店里", { exact: true }).first().waitFor();
     assert.deepEqual((await saved(page)).draft, before);
-    assert.equal(await page.getByPlaceholder("输入礼盒名称，回车搜索").inputValue(), "墨香");
+    assert.equal(await page.getByPlaceholder("搜索礼盒、现货或制作项目").inputValue(), "墨香");
     assert.equal(f.state.salesRequests, 0);
     assert.equal(f.state.purchases, 0);
     const dir = path.resolve(__dirname, "../.tmp/sales-draft");
@@ -122,11 +122,11 @@ test("clear requires confirmation and cancel preserves the draft", async () => {
   const f = await fixture();
   try {
     await lineTable(f.page).nth(1).waitFor();
-    await f.page.getByRole("button", { name: "清空", exact: true }).click();
+    await f.page.getByRole("button", { name: "清空本单", exact: true }).click();
     await f.page.getByRole("alertdialog").waitFor();
     await f.page.getByRole("button", { name: "保留草稿" }).click();
     assert.equal(await lineTable(f.page).count(), 2);
-    await f.page.getByRole("button", { name: "清空", exact: true }).click();
+    await f.page.getByRole("button", { name: "清空本单", exact: true }).click();
     await f.page.getByRole("button", { name: "确认清空" }).click();
     await f.page.waitForFunction((key) => sessionStorage.getItem(key) === null, key);
     assert.equal(await lineTable(f.page).count(), 0);
@@ -140,7 +140,7 @@ test("successful submission while on another page clears the saved and visible d
   try {
     await lineTable(f.page).nth(1).waitFor();
     const submitted = f.page.waitForRequest((r) => r.url().includes("/api/sales/add"));
-    await f.page.getByRole("button", { name: "提交开单", exact: true }).click();
+    await f.page.getByRole("button", { name: "确认提交开单", exact: true }).click();
     await submitted;
     assert.equal(await lineTable(f.page).first().getByRole("spinbutton").first().isDisabled(), true);
     await f.page.getByRole("button", { name: "销售单", exact: true }).click();
@@ -159,11 +159,11 @@ test("failure and cancelled stock replenishment keep the draft without creating 
   const f = await fixture();
   try {
     f.state.fail = true;
-    await f.page.getByRole("button", { name: "提交开单", exact: true }).click();
+    await f.page.getByRole("button", { name: "确认提交开单", exact: true }).click();
     await f.page.getByText("测试：客户已失效，请重新选择客户").waitFor();
     assert.equal((await saved(f.page)).draft.lines.length, 2);
     f.state.available = 0;
-    await f.page.getByRole("button", { name: "提交开单", exact: true }).click();
+    await f.page.getByRole("button", { name: "确认提交开单", exact: true }).click();
     await f.page.getByRole("alertdialog").waitFor();
     await f.page.getByRole("button", { name: "取消", exact: true }).click();
     assert.equal((await saved(f.page)).draft.lines.length, 2);
@@ -192,7 +192,7 @@ test("blocked session storage still retains edited items across navigation", asy
   const f = await fixture({ seed: false, blocked: true });
   try {
     await f.page.getByRole("status").filter({ hasText: "刷新后可能丢失" }).waitFor();
-    await f.page.getByPlaceholder("输入礼盒名称，回车搜索").fill("喜悦");
+    await f.page.getByPlaceholder("搜索礼盒、现货或制作项目").fill("喜悦");
     await f.page.getByRole("button", { name: "搜索商品", exact: true }).click();
     await f.page.locator(".sales-create-variant").first().click();
     await lineTable(f.page).first().waitFor();
@@ -211,13 +211,13 @@ test("a pending product addition disables submit and cannot resurrect a cleared 
     const pricing = f.page.waitForRequest((request) => request.url().includes("/api/sales/price-preview"));
     await f.page.locator(".sales-create-variant").first().click();
     await pricing;
-    assert.equal(await f.page.getByRole("button", { name: "提交开单", exact: true }).isDisabled(), true);
-    await f.page.getByRole("button", { name: "清空", exact: true }).click();
+    assert.equal(await f.page.getByRole("button", { name: "确认提交开单", exact: true }).isDisabled(), true);
+    await f.page.getByRole("button", { name: "清空本单", exact: true }).click();
     await f.page.getByRole("button", { name: "确认清空" }).click();
     const completed = f.page.waitForResponse((response) => response.url().includes("/api/sales/price-preview"));
     release();
     await completed;
-    await f.page.getByRole("button", { name: "提交开单", exact: true }).waitFor();
+    await f.page.getByRole("button", { name: "确认提交开单", exact: true }).waitFor();
     assert.equal(await lineTable(f.page).count(), 0);
     assert.equal(await saved(f.page), null);
     assert.equal(f.state.salesRequests, 0);
@@ -231,7 +231,7 @@ test("logging out during stock lookup stops the later sales request", async () =
   try {
     await lineTable(f.page).nth(1).waitFor();
     const checking = f.page.waitForRequest((request) => request.url().includes("/api/inventory/balances"));
-    await f.page.getByRole("button", { name: "提交开单", exact: true }).click();
+    await f.page.getByRole("button", { name: "确认提交开单", exact: true }).click();
     await checking;
     await f.page.getByRole("button", { name: "退出", exact: true }).click();
     await f.page.waitForURL("**/admin/login");
@@ -254,12 +254,12 @@ test("an interrupted submission restores a locked draft until the user has check
     }, key);
     await f.page.reload();
     await f.page.getByText(/上次提交被中断，销售单可能已创建/).waitFor();
-    assert.equal(await f.page.getByRole("button", { name: "提交开单", exact: true }).isDisabled(), true);
+    assert.equal(await f.page.getByRole("button", { name: "确认提交开单", exact: true }).isDisabled(), true);
     assert.equal(await lineTable(f.page).first().getByRole("spinbutton").first().isDisabled(), true);
     await f.page.getByRole("button", { name: "核对销售单", exact: true }).click();
     await f.page.getByRole("button", { name: "新建开单", exact: true }).click();
     await f.page.getByRole("button", { name: "已核对，继续编辑", exact: true }).click();
-    assert.equal(await f.page.getByRole("button", { name: "提交开单", exact: true }).isDisabled(), false);
+    assert.equal(await f.page.getByRole("button", { name: "确认提交开单", exact: true }).isDisabled(), false);
     assert.equal(f.state.salesRequests, 0);
   } finally { await f.close(); }
 });

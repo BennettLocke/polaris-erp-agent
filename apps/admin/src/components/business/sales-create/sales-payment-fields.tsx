@@ -39,7 +39,7 @@ function SalesPaymentFields({
             <SelectGroup>
               <SelectItem value="paid">已付</SelectItem>
               <SelectItem value="monthly">月结</SelectItem>
-              <SelectItem value="unpaid">未付</SelectItem>
+              <SelectItem value="unpaid">挂账（未付）</SelectItem>
             </SelectGroup>
           </SelectContent>
         </Select>
@@ -58,7 +58,10 @@ function SalesPaymentFields({
             </SelectContent>
           </Select>
         </Field>
-      ) : null}
+      ) : <Field className="sales-create-field">
+        <FieldLabel>收款方式</FieldLabel>
+        <div className="sale-deferred">{payStatus === "monthly" ? "月结" : "挂账"}</div>
+      </Field>}
       <Field className="sales-create-field">
         <FieldLabel>默认仓库</FieldLabel>
         <Select value={String(defaultWarehouseId)} onValueChange={(value) => onDefaultWarehouseChange(Number(value || 2))}>

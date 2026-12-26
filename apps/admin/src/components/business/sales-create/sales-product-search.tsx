@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { request } from "@/api";
 import { MakingPage, type Project } from "../products/pouch-pricing";
-import { Plus, Search, X } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Plus, Search } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -59,7 +60,7 @@ function SalesProductSearch({
       <div className="sales-create-product-search">
         <Input
           value={productKeyword}
-          placeholder="输入礼盒名称，回车搜索"
+          placeholder="搜索礼盒、现货或制作项目"
           onChange={(event) => { close(); onKeywordChange(event.target.value); }}
           onKeyDown={(event) => {
             if (event.key === "Enter") onSearchProducts();
@@ -71,36 +72,40 @@ function SalesProductSearch({
           onValueChange={onQtyChange}
         />
         <Button variant="outline" type="button" onClick={onSearchProducts}>
-          <Search data-icon="inline-start" /> 搜索商品
+          <Search /><span className="sj-sr-only">搜索商品</span>
         </Button>
-        <Button type="button" variant="outline" aria-expanded={showAll || !!selected}
+        <Button className="sale-add-project" type="button" variant="outline" aria-expanded={showAll || !!selected}
           onClick={() => showAll || selected ? close() : setShowAll(true)}>
           <Plus data-icon="inline-start" /> 添加制作项目
         </Button>
       </div>
 
-      {selected ? (
-        <section className="sales-making-entry">
-          <div className="section-title">
-            <strong>{selected.name}</strong>
-            <Button type="button" variant="ghost" onClick={close} aria-label="关闭制作配置"><X /></Button>
-          </div>
-          <MakingPage key={selected.code} selected={selected} onAdd={line => {
-            onAddMaking(line);
-            close();
-            if (keyword && selected.name.includes(keyword)) onKeywordChange("");
-          }} />
-        </section>
-      ) : visible && (matches.length > 0 || showAll) ? (
+      {keyword && !showAll && !selected && matches.length > 0 && (
         <div className="sales-making-results" aria-label="制作项目">
           {matches.map(project => (
             <Button key={project.code} type="button" variant="outline" onClick={() => setSelected(project)}>
               <Badge variant="secondary">制作</Badge>{project.name}
             </Button>
           ))}
-          {!matches.length && <span>{error || "暂无可用制作项目"}</span>}
         </div>
-      ) : null}
+      )}
+      <Dialog open={showAll || !!selected} onOpenChange={open => { if (!open) close(); }}>
+        <DialogContent className="sale-project-dialog" aria-describedby={undefined}>
+          <DialogTitle>添加制作项目</DialogTitle>
+          <div className="sales-making-results">
+            {projects.map(project => (
+              <Button type="button" key={project.code} variant={selected?.code === project.code ? "default" : "outline"}
+                onClick={()=>setSelected(project)}>{project.name}</Button>
+            ))}
+            {!projects.length && <span>{error || "暂无可用制作项目"}</span>}
+          </div>
+          {selected && <MakingPage key={selected.code} selected={selected} onAdd={line => {
+            onAddMaking(line);
+            close();
+            if (keyword && selected.name.includes(keyword)) onKeywordChange("");
+          }} />}
+        </DialogContent>
+      </Dialog>
 
       {loading === "product" ? (
         <Empty className="sales-create-inline-empty">
