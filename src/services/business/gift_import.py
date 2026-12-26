@@ -195,16 +195,24 @@ def create(db,owner,files,names,settings,request_id):
 def listing(db,owner):
     rows = db.query("SELECT id,revision,status,error,spu_id,data,DATE_FORMAT(expires_at,'%%m-%%d %%H:%%i') AS expires "
                     "FROM gift_import_task WHERE owner_id=%s AND expires_at>NOW() AND status!='removed' ORDER BY created_at DESC,batch_order,id",(owner,))
-    return {"tasks":[{**r,"data":read_data(r)} for r in rows]}
+    from .gift_colors import enrich
+    tasks = [{**r, "data": read_data(r)} for r in rows]
+    enrich(db, tasks)
+    for task in tasks:
+        task["data"].pop("color_report", None)
+        task["data"].pop("sampling_until", None)
+    return {"tasks": tasks}
 
 
 def change(db,owner,body):
     action = body.get("action")
-    cats = categories(db)
+    cats = categories(db) if action != "colors" else []
     ids = []
     items = body.get("items")
-    if action not in ("save","retry","commit","remove") or not isinstance(items,list) or not 1<=len(items)<=100:
+    if action not in ("save","retry","commit","remove","colors") or not isinstance(items,list) or not 1<=len(items)<=100:
         raise ValueError("无效操作")
+    if action == "colors" and len(items) != 1:
+        raise ValueError("请单款保存底色")
     with db.transaction() as cur:
         for item in items:
             tid = item.get("id")
@@ -212,6 +220,11 @@ def change(db,owner,body):
             row = cur.fetchone()
             if not row:
                 raise LookupError("任务不存在或已过期")
+            if action == "colors":
+                from .gift_colors import save
+                save(cur, row, item, owner, read_data(row))
+                ids.append(tid)
+                continue
             if action=="commit" and row["status"] in ("published","publishing"):
                 continue
             if row["revision"]!=item.get("revision") or row["status"] not in ("review","failed","queued"):

@@ -393,3 +393,21 @@ test('picker uses scaled canvas coordinates and commits the real 7 by 7 average'
   data.set([0,0,0,255],(10*20+10)*4);
   assert.equal(pointColor({data,width:20,height:20},{left:20,top:50,width:200,height:100},120,100),'#603000');
 });
+
+test('gift task separates pending, automatic and manually completed colors',()=>{
+  const {colorStatus}=functions('gift-import.tsx',['colorStatus']);
+  const s={total:2,auto_count:2,missing_color_skus:[]};
+  assert.equal(colorStatus({...s,pending:true}),'正在自动取色');
+  assert.equal(colorStatus(s),'2D 底色已全部自动取齐');
+  assert.equal(colorStatus({...s,auto_count:1}),'2D 底色已全部补齐');
+  assert.equal(colorStatus({...s,auto_count:0,missing_color_skus:[{},{}]}),'待补底色 2 款');
+});
+
+test('inline picked and suggested colors follow the missing SKU and original photo',()=>{
+  const {colorChoices}=functions('gift-import.tsx',['colorChoices']);
+  const row={skuId:'7',imageUrl:'a',colorName:'朱红'};
+  const choices={'7':{imageUrl:'a',colorName:'朱红',value:'#921725'}};
+  assert.deepEqual(plain(colorChoices([row],choices)),choices);
+  assert.deepEqual(plain(colorChoices([{...row,imageUrl:'new'}],choices)),{});
+  assert.deepEqual(plain(colorChoices([],choices)),{});
+});

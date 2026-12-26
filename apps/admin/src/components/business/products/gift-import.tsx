@@ -1,3 +1,5 @@
+import { PhotoPicker } from "./flat-panel";
+import { previewInk } from "./product-model-sampling";
 import { CostField, SupplierField, validCost, type Cost } from "./listing-cost";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Crop, FolderOpen, Gift, Package, Pencil, Plus, RefreshCw, RotateCcw, Star, Trash2 } from "lucide-react";
@@ -13,8 +15,11 @@ type Photo = {i:number;name:string;w:number;h:number;state?:string;hint?:string;
 type Row = {i:number;rect:number[];cost_price?:Cost;price:number;color:string};
 type Settings = {cost_price?:Cost;series:string;one_case:boolean;price:number;stock:boolean;listed:boolean;category:number;supplier:number;auto:boolean;cover:string};
 type Draft = Pick<Settings,"category"|"supplier"|"stock"|"listed"> & {one_case?:boolean;minimum?:number;title:string;pack:number;dims:number[];rows:Row[]};
-type Task = {id:string;revision:number;status:string;expires:string;error?:string;spu_id?:number;data:{label:string;form?:Draft;photos:Photo[];notes?:string[];palette?:string[];settings:Settings}};
-type Change = {id:string;revision:number;form?:Draft;confirm_missing?:boolean};
+type MissingSku={skuId:string;colorName:string;imageUrl:string;candidateHex?:string|null;reason:string};
+type Summary={total:number;auto_count:number;revision:number;pending:boolean;missing_color_skus:MissingSku[]};
+type Task = {color_summary?:Summary;id:string;revision:number;status:string;expires:string;error?:string;spu_id?:number;data:{label:string;form?:Draft;photos:Photo[];notes?:string[];palette?:string[];settings:Settings}};
+type Choice={imageUrl:string;colorName:string;value:string};
+type Change = {colorRevision?:number;colors?:Record<string,Choice>;id:string;revision:number;form?:Draft;confirm_missing?:boolean};
 const initial:Settings = {series:"",one_case:false,price:0,stock:true,listed:true,category:0,supplier:0,auto:false,cover:""};
 function seriesName(input:string){
   let name=input.trim();
@@ -142,6 +147,60 @@ function CropEditor({id,row,photos,save,close}:{id:string;row:Row;photos:Photo[]
   </DialogContent></Dialog>
 }
 
+export function colorStatus(s:Summary) {
+  if(s.pending)return "正在自动取色";
+  if(s.missing_color_skus.length)return "待补底色 "+s.missing_color_skus.length+" 款";
+  return s.auto_count===s.total?"2D 底色已全部自动取齐":"2D 底色已全部补齐";
+}
+
+export function colorChoices(rows:MissingSku[], choices:Record<string,Choice>) {
+  return Object.fromEntries(rows.flatMap(row=>{
+    const value=choices[row.skuId];
+    return value && value.imageUrl===row.imageUrl && value.colorName===row.colorName
+      ? [[row.skuId,value] as const] : [];
+  }));
+}
+
+function GiftColors({summary:s,busy,dirty,save}:{
+  summary:Summary;busy:boolean;dirty:(value:boolean)=>void;save:(colors:Record<string,Choice>)=>void;
+}) {
+  const [choices,set]=useState<Record<string,Choice>>({});
+  const rows=s.missing_color_skus;
+  const valid=colorChoices(rows,choices);
+  const count=Object.keys(valid).length;
+  function pick(row:MissingSku,value:string) {
+    dirty(true);
+    set(old=>({...old,[row.skuId]:{imageUrl:row.imageUrl,colorName:row.colorName,value}}));
+  }
+  if(s.pending || !rows.length)return <div className="gi-color-done" role="status"><Check/>{colorStatus(s)}</div>;
+  return <section className="gi-colors" aria-label="待补底色">
+    <div className="gi-foot"><strong role="status">{colorStatus(s)}</strong>
+      <span>已自动取色 {s.auto_count} / {s.total}</span></div>
+    <div className="gi-color-grid">{rows.map(row=>{
+      const value=valid[row.skuId]?.value;
+      return <article key={row.skuId}>
+        <div className="gi-foot"><strong>{row.colorName || "默认颜色"}</strong><span>{row.reason}</span></div>
+        {row.imageUrl?<PhotoPicker key={row.imageUrl} url={row.imageUrl} disabled={busy}
+          pick={hex=>pick(row,hex)}/>:<span>暂无实拍图，请手动调色</span>}
+        <div className="gi-face" style={value?{background:value,color:previewInk(value)}:undefined}>
+          {value?"2D 盒面  "+value:"2D 盒面 · 待取色"}
+        </div>
+        <div className="gi-foot">
+          {row.candidateHex && <Button type="button" size="sm" variant="outline" disabled={busy}
+            onClick={()=>pick(row,row.candidateHex!)}>
+            <i style={{background:row.candidateHex}}/>采用建议色 {row.candidateHex}
+          </Button>}
+          <label>微调<input type="color" aria-label={row.colorName+"手动调色"} disabled={busy}
+            value={value||row.candidateHex||"#FFFFFF"} onChange={e=>pick(row,e.target.value.toUpperCase())}/></label>
+        </div>
+      </article>;
+    })}</div>
+    <div className="gi-foot"><span>已选 {count} / {rows.length} 款</span>
+      <Button type="button" disabled={busy||!count} onClick={()=>save(valid)}><Check/>保存底色</Button>
+    </div>
+  </section>;
+}
+
 function Review({t,options,change,busy,dirty}:{t:Task;options:Options;change:(action:string,items:Change[])=>void;busy:boolean;dirty:(flag:boolean)=>void}){
   const [draft,set]=useState(t.data.form);
   const [crop,edit]=useState<number|null>(null);
@@ -165,6 +224,9 @@ function Review({t,options,change,busy,dirty}:{t:Task;options:Options;change:(ac
   return <div className="gi-review">
     <div className="gi-foot"><strong>{t.data.label}</strong><span>{states[t.status]}{t.spu_id?" · SPU "+t.spu_id:""} · {t.expires} 到期</span></div>
     {t.error&&<b role="alert">{t.error}</b>}
+    {t.color_summary && <GiftColors key={t.color_summary.revision} summary={t.color_summary}
+      busy={busy} dirty={dirty} save={colors=>change("colors",[{id:t.id,revision:t.revision,
+        colorRevision:t.color_summary?.revision,colors}])}/>}
     {t.status==="review"&&!!t.data.notes?.length&&<div className="gi-warn">识别时需核对：{t.data.notes.join("；")}</div>}
     {draft&&["review","publishing","published"].includes(t.status)&&<>
       <fieldset disabled={!can} className="gi-fields">
@@ -237,7 +299,7 @@ export function ListingDialog({mode,onManual,onBag,onClose,onRefresh}:Props){
     try{
       const result=await request<{tasks:Task[]}>(api);
       if(seq!==generation.current)return;
-      const done=result.tasks.filter(t=>t.status==="published").map(t=>t.id);
+      const done=result.tasks.filter(t=>t.status==="published"&&!t.color_summary?.pending).map(t=>t.id);
       if(seen.current && done.some(x=>!seen.current?.has(x)))onRefresh();
       seen.current=new Set(done);
       setTasks(result.tasks);
@@ -267,7 +329,11 @@ export function ListingDialog({mode,onManual,onBag,onClose,onRefresh}:Props){
   }
   function change(action:string,items:Change[]){
     if(action==="commit"&&!confirm("确认将 "+items.length+" 款礼盒按各自上架设置入库？请核对开盒图、颜色与售价。"))return;
-    void perform(()=>request(api+"/change",{method:"POST",body:JSON.stringify({action,items})}));
+    void perform(async()=>{
+      const response=await request<{ids:string[]}>(api+"/change",{method:"POST",body:JSON.stringify({action,items})});
+      if(action==="colors")onRefresh();
+      return response;
+    });
   }
   const adding=mode==="new";
   return <Dialog open onOpenChange={v=>{if(!v)close()}}>
@@ -292,7 +358,7 @@ export function ListingDialog({mode,onManual,onBag,onClose,onRefresh}:Props){
               checked={checked.some(c=>c.id===t.id)} onChange={e=>mark(e.target.checked?[...checked,{id:t.id,revision:t.revision}]:checked.filter(x=>x.id!==t.id))}/>
             <button onClick={()=>{if(t.id!==current?.id&&leave()){setDirty(false);warn("");select(t.id)}}}>
               <img loading="lazy" src={url(t.id,t.data.form?.rows[0]?.i||1,"thumb")} alt=""/>
-              <span>{t.data.form?.title||t.data.label}<small>{states[t.status]} · {t.data.photos.length} 张{t.error?" · 异常":t.data.notes?.length&&t.status==="review"?" · 需核对":""}</small></span>
+              <span>{t.data.form?.title||t.data.label}<small>{t.color_summary?colorStatus(t.color_summary):states[t.status]+" · "+t.data.photos.length+" 张"}{t.error?" · 异常":t.data.notes?.length&&t.status==="review"?" · 需核对":""}</small></span>
             </button></div>)}</div>
             <Button disabled={busy||dirty||!checked.length} onClick={()=>change("commit",checked)}>勾选入库（{checked.length}）</Button>
           </aside>
