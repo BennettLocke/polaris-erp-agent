@@ -27,6 +27,10 @@ class SqliteNativeDB(NativeDBClient):
     def _init_schema(self):
         self.conn.executescript(
             """
+            CREATE TABLE workflow_order_log (
+                id INTEGER PRIMARY KEY, workflow_order_id INTEGER, action TEXT,
+                field_name TEXT, new_value TEXT, created_at TEXT
+            );
             CREATE TABLE auth_user (
                 id INTEGER PRIMARY KEY,
                 username TEXT,
@@ -369,6 +373,102 @@ class UvReminderSummaryApiTests(unittest.TestCase):
         self.assertEqual(resp_bad_limit.status_code, 400)
         self.assertEqual(resp_default_date.status_code, 200)
         self.assertEqual(resp_default_date.get_json()["date"], "2026-12-24")
+
+
+    def cycle_request(self, **query):
+        with (
+            patch.dict(os.environ, {"SJAGENT_AGENT_READ_TOKEN": "secret-read-token"}),
+            patch("src.channels.http_api.get_workflow_service", return_value=self.service),
+        ):
+            return self.client.get(
+                "/api/workflow/orders/uv-reminder-summary", query_string=query,
+                headers={"X-SJ-Agent-Token": "secret-read-token"},
+            )
+
+    def cycle(self, slot, cutoff):
+        response = self.cycle_request(slot=slot, morning_time="08:30", as_of=cutoff, limit=1)
+        self.assertEqual(response.status_code, 200, response.get_json())
+        data = response.get_json()
+        self.assertEqual(data["date"], cutoff[:10])
+        self.assertEqual(data["scope"], "uv_only")
+        self.assertIn("today_made", data["counts"])
+        self.assertIn("yesterday_unmade_items", data)
+        return data["reminder"]
+
+    def log(self, order, field, value, at):
+        self.db.conn.execute(
+            "INSERT INTO workflow_order_log VALUES(NULL, ?, 'status_update', ?, ?, ?)",
+            (order, field, str(value), at),
+        )
+
+    def test_cross_midnight_cycle_replays_same_four_orders(self):
+        conn = self.db.conn
+        conn.executemany(
+            """INSERT INTO workflow_order
+               (id, customer_name_snapshot, goods_name_snapshot, color_snapshot, quantity,
+                created_at, is_made, remark) VALUES (?, 'Customer', 'Box', ?, ?, ?, ?, 'UV')""",
+            [(1, 'red', 10, '2026-12-01 11:00:00', 1),
+             (2, '', 10, '2026-12-02 09:00:00', 1),
+             (3, 'red', 20, '2026-12-02 09:00:00', 1),
+             (4, None, 10.250, '2026-12-02 10:00:00', 0)],
+        )
+        self.log(1, "stage", 4, "2026-12-02 18:30:00")
+        self.log(2, "is_made", 1, "2026-12-02 23:55:00")
+        self.log(3, "stage", 4, "2026-12-03 00:05:00")
+        for slot, cutoff, made, ids in [
+            ("evening", "2026-12-02 18:00:00", 0, [1, 2, 3, 4]),
+            ("night", "2026-12-02 21:00:00", 1, [2, 3, 4]),
+            ("morning", "2026-12-03 08:30:00", 3, [4]),
+        ]:
+            result = self.cycle(slot, cutoff)
+            self.assertEqual(result["cycle_start"], "2026-12-02 08:30:00")
+            self.assertEqual(result["cycle_made"], made)
+            self.assertEqual(result["unmade_total"], len(ids))
+            items = result["unmade_items"]
+            self.assertEqual([item["id"] for item in items], ids)
+            self.assertEqual(items[-1], dict(id=4, customer_name="Customer", goods_name="Box",
+                                             color="", quantity="10.25"))
+            if slot == "evening":
+                self.assertEqual(items[0]["quantity"], "10")
+
+    def test_cycle_limit_and_filters(self):
+        self.db.conn.executemany(
+            "INSERT INTO workflow_order(id, created_at, remark, status, deleted_at) VALUES(?,?,?,?,?)",
+            [(i, "2026-11-01 00:00:00", "UV", "pending", None) for i in range(17, 0, -1)]
+            + [(18, "2026-10-01", "UV", "canceled", None), (19, "2026-10-01", "UV", "deleted", None),
+               (20, "2026-10-01", "UV", "pending", "2026-11-01"), (21, "2026-10-01", "other", "pending", None)],
+        )
+        result = self.cycle("night", "2026-12-02T22:00:00")
+        self.assertEqual(result["unmade_total"], 17)
+        self.assertEqual([r["id"] for r in result["unmade_items"]], list(range(1, 16)))
+
+    def test_cycle_boundaries_retries_and_delivery_undo(self):
+        self.db.conn.executemany(
+            "INSERT INTO workflow_order(id, created_at, remark, is_made) VALUES(?, '2026-11-01', 'UV', 1)",
+            [(1,), (2,), (3,), (4,)],
+        )
+        self.log(1, "stage", 4, "2026-12-02 08:30:00")
+        self.log(1, "stage", 5, "2026-12-02 12:00:00")
+        self.log(1, "stage", 4, "2026-12-02 12:01:00")
+        self.log(2, "is_made", 1, "2026-11-03 08:30:00")
+        self.log(2, "is_made", 1, "2026-12-02 12:00:00")
+        self.log(3, "is_delivered", 1, "2026-12-03 07:00:00")
+        self.log(4, "is_made", 1, "2026-12-03 08:30:00")
+        result = self.cycle("morning", "2026-12-03 08:30:00")
+        self.assertEqual(result["cycle_made"], 1)
+        self.assertEqual(result["unmade_total"], 0)
+        self.assertEqual(result["unmade_items"], [])
+        self.db.conn.execute("UPDATE workflow_order SET is_made=0 WHERE id=4")
+        self.log(4, "stage", 2, "2026-12-03 08:30:00")
+        result = self.cycle("morning", "2026-12-03 08:30:00")
+        self.assertEqual(result["cycle_made"], 0)
+        self.assertEqual(result["unmade_total"], 1)
+
+    def test_invalid_cycle_parameters(self):
+        for bad in [dict(slot="no"), dict(morning_time="24:00"), dict(as_of="2026-02-30T09:00:00"),
+                    dict(date="2026-12-01")]:
+            query = dict(slot="night", morning_time="08:30", as_of="2026-12-02T22:00:00")
+            self.assertEqual(self.cycle_request(**(query | bad)).status_code, 400)
 
 
 if __name__ == "__main__":
