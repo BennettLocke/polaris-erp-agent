@@ -254,16 +254,19 @@ class NativeProductModelsTest(unittest.TestCase):
     def test_pouch_asset_round_trip_and_mini_projection(self):
         from src.channels import http_api
         from src.services.business.pouch import metadata
-        self.metadata.update(metadata(), animation_count=0)
-        asset = self.record()
-        self.save(asset["id"], product_type="bag")
-        model = self.client.product_model_for_spu(10)
-        with http_api.app.test_request_context():
-            public = http_api._mini_product_payload(dict(id=20, model=model))["model"]
-        for key, value in metadata().items():
-            self.assertEqual(model[key], value)
-            self.assertEqual(public[key], value)
-        self.assertNotIn("oss_key", public)
+        for seal_style in ("center_seal", "side_seal"):
+            with self.subTest(seal_style=seal_style):
+                expected = metadata(seal_style)
+                self.metadata.update(expected, animation_count=0)
+                asset = self.record()
+                self.save(asset["id"], product_type="bag")
+                model = self.client.product_model_for_spu(10)
+                with http_api.app.test_request_context():
+                    public = http_api._mini_product_payload(dict(id=20, model=model))["model"]
+                for key, value in expected.items():
+                    self.assertEqual(model[key], value)
+                    self.assertEqual(public[key], value)
+                self.assertNotIn("oss_key", public)
 
     def test_record_and_lookup_return_metadata_and_materials_list(self):
         asset = self.record()

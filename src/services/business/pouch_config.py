@@ -90,12 +90,22 @@ class Order(Record):
     draft: Config | None = None
 
 
-def resolve(row, skus, palette):
+def resolve(row, skus, palette, seal_style=None):
     raw = row.get("pouch_value")
     if raw is not None:
         return Config.model_validate_json(raw) if isinstance(raw, str) else Config.model_validate(raw)
+    if seal_style not in ("center_seal", "side_seal") and row.get("materials_json") is not None:
+        stored = row["materials_json"]
+        if isinstance(stored, str):
+            try:
+                stored = json.loads(stored)
+            except ValueError:
+                stored = None
+        _, family = pouch.unpack(stored)
+        if family.get("modelFamily") == "pouch":
+            seal_style = family.get("sealStyle")
     return Config(
-        seal_style="side_seal" if "侧封" in row["title"] else "center_seal",
+        seal_style="side_seal" if (seal_style == "side_seal" or "侧封" in (row.get("title") or "")) else "center_seal",
         small_machine=Machine(enabled=True, colors=[
             Blank(name=s["color"] or s["sku_no"], hex=palette[str(s["id"])], sku_id=s["id"])
             for s in skus if str(s["id"]) in palette
