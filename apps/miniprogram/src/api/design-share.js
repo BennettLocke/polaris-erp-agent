@@ -45,7 +45,10 @@ export function createShareViewer(token, { api = globalThis.wx } = {}) {
           manifest: data.manifest, pattern: SHARE_FILE,
           get: path => request({ path, binary: true }),
           // A revoked or expired share surfaces here as SHARE_* and ends the preview.
-          refresh: async () => (await resolve()).manifest,
+          refresh: async () => {
+            const next = await resolve();
+            return next.styles?.flatMap(s => s.items).find(m => m.versionId === data.manifest.versionId) || next.manifest;
+          },
         }),
       };
     },

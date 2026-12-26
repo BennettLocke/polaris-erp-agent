@@ -32,7 +32,7 @@ describe('miniapp sharing', () => {
     assert.ok(pagePaths.length >= 10);
     for (const pagePath of pagePaths) {
       const page = read(`src/${pagePath}.vue`);
-      if (pagePath === 'pages/design/index' || pagePath === 'pages/design/preview') {
+      if (pagePath === 'pages/design/index' || pagePath === 'pages/design/preview' || pagePath === 'pages/design/model') {
         assert.match(page, /uni\.hideShareMenu\(\)/);
         assert.doesNotMatch(page, /enablePageShare|onShareTimeline/);
         if (pagePath === 'pages/design/index') {

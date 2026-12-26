@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="referrer" content="no-referrer"><title>3D立体预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4f5;color:#18181b;font:14px system-ui;height:100dvh;display:flex;flex-direction:column;padding:12px;gap:10px}
+header{padding:14px;border-radius:13px;background:#18181b;color:white;font-size:17px;font-weight:700}
+small{display:block;font-weight:400;font-size:12px;color:#d4d4d8;margin-top:5px}
+nav,footer{display:flex;gap:5px;background:white;padding:5px;border-radius:12px;overflow-x:auto}
+button{font:600 13px system-ui;border:0;background:white;color:#52525b;white-space:nowrap;flex:auto;border-radius:8px;height:44px;padding:0 10px}
+.selected{background:#18181b;color:white}
+main{position:relative;flex:1;min-height:0;background:radial-gradient(white,#e4e4e7);border-radius:16px;overflow:hidden}
+canvas{display:block}output{position:absolute;inset:45% 5% auto;text-align:center;pointer-events:none}
+aside{text-align:center;color:#71717a;font-size:12px;padding-bottom:env(safe-area-inset-bottom)}
+</style></head><body>
+<header><span>3D立体预览</span><small>360° 拖动旋转 · 双指缩放</small></header>
+<nav></nav><main><output>正在准备模型…</output></main><footer></footer>
+<aside>效果仅供参考，颜色与工艺以实物为准</aside>
+<script type="module" src="/suite.js"></script></body></html>

@@ -76,6 +76,16 @@ class StudioArchive(Archive):
                         title=title, boxLabel=product, color={"label": ""}, sku=body.get("sku", {}),
                         process=body.get("process", {}), note=note,
                         faces={k: "face_"+k for k in faces}, resources={})
+        for field, alias, default in (("bag_diff_sides", "bagDiffSides", False),
+                                      ("pouch_shared_side", "pouchSharedSide", True)):
+            manifest[field] = body.get(field, body.get(alias, default))
+            require(type(manifest[field]) is bool)
+        for field, alias in (("style_group_name", "styleGroupName"), ("product_kind", "productKind"),
+                             ("base_color_hex", "baseColorHex")):
+            value = body.get(field) or body.get(alias)
+            if value:
+                manifest[field] = text(value)
+        require(re.fullmatch("#[a-fA-F0-9]{6}", manifest.get("base_color_hex", "#ffffff")))
         with self.connection(True) as c:
             prior = c.execute("SELECT * FROM design_batch WHERE actor=? AND request_id=?", (actor,key)).fetchone()
             if prior:

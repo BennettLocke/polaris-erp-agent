@@ -25,6 +25,20 @@ def create(store, actor, oid, body):
         c.execute("""INSERT INTO design_share(id,order_id,issued_version,token_digest,scope,
                      created_by,request_id,created_at,expires_at) VALUES(?,?,?,?,'link',?,?,?,?)""",
                   (sid, oid, vid, digest(token), actor, opaque(), now, now+ttl))
+        members = body.get("versionIds", [])
+        require(isinstance(members, list) and len(members) <= 19)
+        if members:
+            require(order["customer_id"] and all(isinstance(v, str) for v in members))
+            require(len(set([vid, *members])) == len(members)+1)
+            for position, version in enumerate([vid, *members]):
+                member = c.execute("""SELECT v.manifest FROM design_version v JOIN design_order o
+                    ON v.order_id=o.id WHERE v.id=? AND o.customer_id=? AND o.status='published'""",
+                                   (version, order["customer_id"])).fetchone()
+                require(member, "请选择同一客户已发布的设计稿")
+                projected = preview(json.loads(member["manifest"]))
+                require(projected.get("schema") == "studio-v1" and projected["faces"], "套装需要完整的设计面")
+                if position:
+                    c.execute("INSERT INTO design_share_member VALUES(?,?,?)", (sid, position, version))
         event(c, sid, vid, "create", now)
     return dict(shareId=sid, versionId=vid, token=token, createdAt=now, expiresAt=now+ttl, status="active")
 
@@ -41,6 +55,9 @@ def listing(store, oid, page, size):
         query = " FROM design_share WHERE order_id=? AND scope='link'"
         total = c.execute("SELECT count(*)"+query, (oid,)).fetchone()[0]
         rows = c.execute("""SELECT id AS shareId,issued_version AS versionId,created_at AS createdAt,
+                            EXISTS(SELECT 1 FROM design_share_member m JOIN design_version v ON v.id=m.version_id
+                                   JOIN design_order o ON o.id=v.order_id WHERE m.share_id=design_share.id
+                                   AND o.status!='published') AS member_disabled,
                             expires_at AS expiresAt,revoked_at AS revokedAt,
                             (SELECT confirmed_at FROM design_share_confirmation
                              WHERE share_id=design_share.id) AS confirmedAt"""+query+
@@ -50,8 +67,9 @@ def listing(store, oid, page, size):
         for row in rows:
             status = ("revoked" if row["revokedAt"] is not None else
                       "expired" if row["expiresAt"] <= now else
-                      "disabled" if order["status"] != "published" else "active")
+                      "disabled" if order["status"] != "published" or row["member_disabled"] else "active")
             items.append(dict(row, status=status))
+            items[-1].pop("member_disabled")
     return dict(items=items, total=total, page=page, pageSize=size)
 
 
@@ -78,12 +96,21 @@ def confirm(store, token, version):
                            WHERE s.id=? AND s.issued_version=? AND s.revoked_at IS NULL
                            AND s.expires_at>? AND o.status='published'""", (sid, version, now)).fetchone()
         require(row, "分享已失效", "SHARE_DISABLED", 410)
+        members(c, sid)
         c.execute("INSERT OR IGNORE INTO design_share_confirmation VALUES(?,?)", (sid, now))
         stamp = c.execute("SELECT confirmed_at FROM design_share_confirmation WHERE share_id=?", (sid,)).fetchone()[0]
     return dict(versionId=version, confirmedAt=stamp)
 
 
-def resolve(store, *, token=None, sid=None):
+def members(c, sid):
+    rows = c.execute("""SELECT v.manifest,o.status FROM design_share_member m
+        JOIN design_version v ON v.id=m.version_id JOIN design_order o ON o.id=v.order_id
+        WHERE m.share_id=? ORDER BY m.position""", (sid,)).fetchall()
+    require(all(r["status"] == "published" for r in rows), "设计稿已停用", "SHARE_DISABLED", 410)
+    return [json.loads(r["manifest"]) for r in rows]
+
+
+def resolve(store, *, token=None, sid=None, bundle=None, version=None):
     if sid is None:
         require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", token),
                 "分享不存在，请检查链接", "SHARE_NOT_FOUND", 404)
@@ -92,17 +119,24 @@ def resolve(store, *, token=None, sid=None):
         # Only after verifying a signed resource URL.
         clause, value = "s.id=?", sid
     with store.connection() as c:
+        c.execute("BEGIN")
         row = c.execute("""SELECT s.id,s.revoked_at,s.expires_at,o.status,v.manifest,
                            (SELECT confirmed_at FROM design_share_confirmation WHERE share_id=s.id) AS confirmed
                            FROM design_share s JOIN design_order o ON o.id=s.order_id
                            JOIN design_version v ON v.order_id=o.id AND v.id=s.issued_version
                            WHERE s.scope='link' AND """+clause, (value,)).fetchone()
+        extra = members(c, row["id"]) if row and not row["revoked_at"] and row["expires_at"] > time.time() else []
     require(row, "分享不存在，请检查链接", "SHARE_NOT_FOUND", 404)
     require(row["revoked_at"] is None, "分享已撤销，请联系分享人", "SHARE_REVOKED", 410)
     require(row["expires_at"] > time.time(), "分享已过期，请联系分享人", "SHARE_EXPIRED", 410)
     require(row["status"] == "published", "设计稿已停用，请联系分享人", "SHARE_DISABLED", 410)
     # Confirmation belongs only to this link and its immutable version.
-    manifest = preview(json.loads(row["manifest"]))
+    snapshots = [json.loads(row["manifest"]), *extra]
+    if bundle is not None:
+        bundle.extend(snapshots)
+    selected = next((m for m in snapshots if m["versionId"] == version), None) if version else snapshots[0]
+    resource(selected)
+    manifest = preview(selected)
     if row["confirmed"]:
         manifest["confirmedAt"] = row["confirmed"]
     return row["id"], row["expires_at"], manifest

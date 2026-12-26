@@ -79,6 +79,14 @@ def revoke(oid, sid):
     return reply(sharing.revoke(store(), actor(), oid, sid))
 
 
+@public_preview.get("/3d")
+def viewer():
+    from . import ADMIN_DIST_DIR
+    page = ADMIN_DIST_DIR / "suite.html"
+    require(page.is_file(), "预览页尚未构建", "UNAVAILABLE", 503)
+    return send_file(page)
+
+
 @public_preview.post("/confirm")
 def confirm():
     body = payload()
@@ -87,9 +95,30 @@ def confirm():
 
 @public_preview.post("/resolve")
 def resolve():
-    sid, expiry, manifest = sharing.resolve(store(), token=payload().get("token"))
-    sign(manifest, sid, min(expiry, int(time.time())+600), public=True)
-    return reply(dict(manifest=manifest, expiresAt=expiry))
+    snapshots = []
+    sid, expiry, manifest = sharing.resolve(store(), token=payload().get("token"), bundle=snapshots)
+    until = min(expiry, int(time.time())+600)
+    sign(manifest, sid, until, public=True)
+    styles = {}
+    for i, raw in enumerate(snapshots):
+        if raw.get("schema") != "studio-v1":
+            continue
+        item = sharing.preview(raw)
+        if not item["faces"]:
+            continue
+        sign(item, sid, until, public=True)
+        product = raw.get("productPreview", {})
+        url = product.get("glb_url", "") if product.get("hasModel") else ""
+        group = raw.get("style_group_name", "")
+        item.update(style_group_name=group, product_kind=raw.get("product_kind", ""),
+                    bag_diff_sides=raw.get("bag_diff_sides", False),
+                    pouch_shared_side=raw.get("pouch_shared_side", True),
+                    glb_url=url, has_3d_model=bool(url),
+                    base_color_hex=raw.get("base_color_hex") or product.get("colorHex") or "#ffffff",
+                    face_urls={k: item["resources"][v]["url"] for k, v in item["faces"].items()})
+        style = styles.setdefault(group or i, dict(name=group or item["title"], items=[]))
+        style["items"].append(item)
+    return reply(dict(manifest=manifest, expiresAt=expiry, styles=list(styles.values())))
 
 
 def signature(principal, vid, rid, until, public):
@@ -124,7 +153,7 @@ def download(principal, vid, rid, public):
         "资源签名无效，请重新打开设计稿", "RESOURCE_INVALID", 403)
     archive_store = store()
     if public:
-        _, _, manifest = sharing.resolve(archive_store, sid=principal)
+        _, _, manifest = sharing.resolve(archive_store, sid=principal, version=vid)
         resource(manifest["versionId"] == vid)
     else:
         manifest = viewer_manifest(archive_store.snapshot(vid)["manifest"])

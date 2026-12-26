@@ -136,7 +136,7 @@ def product_preview(db, body):
             COALESCE((SELECT pm.url FROM product_media pm WHERE pm.spu_id=sp.id
                 AND pm.sku_id IS NULL AND pm.media_type='main_image' AND pm.is_active=1
                 ORDER BY pm.sort_order,pm.id DESC LIMIT 1),s.main_image_url) AS image,
-            a.id AS model_id, b.model_config, s.id AS sku_id, s.color, fd.setting_value AS draft
+            a.id AS model_id, a.url AS glb_url, b.model_config, s.id AS sku_id, s.color, fd.setting_value AS draft
             FROM product_spu sp JOIN product_sku s ON s.spu_id=sp.id
             LEFT JOIN product_model_binding b ON b.spu_id=sp.id
             LEFT JOIN product_model_asset a ON a.id=b.model_asset_id AND a.deleted_at IS NULL
@@ -144,12 +144,14 @@ def product_preview(db, body):
             WHERE sp.id=%s AND sp.deleted_at IS NULL AND sp.status='active'
             AND s.deleted_at IS NULL AND s.status='active' AND s.is_listed=1
             ORDER BY (s.sku_no=%s) DESC,s.id LIMIT 1""", (int(match[1]), str(body.get("productCode", ""))))
-    if not rows or (rows[0]["model_id"] and body.get("render3d")):
+    if not rows:
         return None
     from src.services.business.gift_dimensions import measurements
     from src.services.business.model_proof import decode
     row = rows[0]
     product = dict(title=row["title"], dimensions=measurements(row), hasModel=bool(row["model_id"]))
+    if row["model_id"] and (row.get("glb_url") or "").startswith("https://"):
+        product["glb_url"] = row["glb_url"]
     key = str(row.get("sku_id"))
     colors = palette(decode(row["draft"], {}), decode(row.get("model_config"), {}) if row["model_id"] else {}, [key])
     product.update(color=row.get("color") or "", colorHex=colors.get(key, ""))

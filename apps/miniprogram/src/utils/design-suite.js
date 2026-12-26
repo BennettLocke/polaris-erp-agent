@@ -1,0 +1,58 @@
+const tabs = { all: '全部', box: '礼盒', bag: '提袋', pouch: '泡袋', model: '3D立体' };
+const clean = key => key.replace(/[-_]/g, '').toLowerCase();
+
+export function suiteStyle(style) {
+  const tiles = [], pouches = [], models = [], renders = [];
+  for (const item of style.items) {
+    if (item.render3d && item.productPreview?.hasModel !== false)
+      renders.push({ version: item.versionId, title: item.productPreview?.title || item.title });
+    const kind = item.product_kind || '';
+    const pouch = /pouch|泡袋/i.test(kind + item.templateId + (item.productPreview?.title || ''))
+      || (!Object.keys(item.faces).some(k => /bag|box/i.test(k)) && /泡袋/.test(item.title))
+      || Object.keys(item.faces).some(k => /^(backleft|backright|gusset)/.test(clean(k)));
+    const bag = {}, parts = {};
+    for (const [key, id] of Object.entries(item.faces)) {
+      const k = clean(key);
+      const face = { id, key, version: item.versionId, hash: item.resources[id].sha256, ratio: item.resources[id].width / item.resources[id].height,
+        name: item.productPreview?.names?.[key] || '', src: '' };
+      if (/^(bag|carrybag|handbag)/.test(k) || kind === 'bag') {
+        bag[k.replace(/^(carrybag|handbag|bag)/, '') || 'front'] = face;
+      } else if (pouch || k.startsWith('pouch')) {
+        parts[k.replace(/^pouch/, '').replace('gusset', 'side').replace(/^(left|right)side$/, 'side$1')] = face;
+      } else {
+        face.type = 'box';
+        face.name ||= ({ front: '主盒正面', back: '主盒背面', lid: '盒盖', top: '顶面', bottom: '底面',
+          left: '左侧', right: '右侧', inner: '内衬' })[k] || (/small|inner/.test(k) ? '小盒' + k.replace(/[^0-9]/g, '') : '礼盒 · ' + key);
+        tiles.push(face);
+      }
+    }
+    const front = bag.front || bag.back || bag.side;
+    if (front) {
+      const diff = item.bag_diff_sides === true && bag.back && bag.back.hash !== front.hash;
+      tiles.push({ ...front, type: 'bag', name: diff ? '提袋正面' : '提袋 · 双面相同' });
+      if (diff) tiles.push({ ...bag.back, type: 'bag', name: '提袋背面' });
+    }
+    const columns = [];
+    function column(name, ...faces) {
+      const images = faces.filter(Boolean);
+      if (images.length) columns.push({ name, images, ratio: images.reduce((n, f) => n + f.ratio, 0) });
+    }
+    column('正面', parts.front);
+    if (parts.back) column('完整背面', parts.back);
+    else column('完整背面', parts.backleft || parts.leftback, parts.backright || parts.rightback);
+    const shared = item.pouch_shared_side !== false;
+    column(shared ? '侧面 · 左右相同' : '左侧', parts.side || parts.sideleft || parts.sharedside || parts.left || (shared && parts.sideright));
+    if (!shared) column('右侧', parts.sideright || parts.right);
+    const used = columns.flatMap(c => c.images);
+    for (const f of Object.values(parts)) {
+      if (!used.includes(f) && !/side|gusset|right|left/i.test(f.key)) column(f.name || f.key, f);
+    }
+    if (columns.length) pouches.push({ columns, title: item.productPreview?.title || '泡袋' });
+    if (item.has_3d_model && item.glb_url) models.push(item.versionId);
+  }
+  const types = new Set(['all', ...tiles.map(t => t.type)]);
+  if (pouches.length) types.add('pouch');
+  if (models.length) types.add('model');
+  return { name: style.name, tiles, pouches, models, renders,
+    tabs: Object.keys(tabs).filter(id => types.has(id)).map(id => ({ id, name: tabs[id] })) };
+}
