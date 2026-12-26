@@ -1,3 +1,4 @@
+import { canAdvance, rollbackLabel } from "./progress";
 import { useEffect, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, ImageIcon, Plus, RefreshCw, Search, LayoutGrid, List } from "lucide-react";
@@ -196,6 +197,7 @@ function OrderNotice({ notice }: { notice: string }) {
 }
 
 type OrderActions = {
+  advance: boolean;
   edit: boolean;
   remove: boolean;
   busyOrderId: number | null;
@@ -332,6 +334,7 @@ function OrderHead({ order }: { order: ProcessOrder }) {
 
 function Actions({ order, actions, detail }: ItemProps & { detail?: boolean }) {
   const busy = actions.busyOrderId !== null;
+  const undo = rollbackLabel("uv", !!order.completed);
   return (
     <div className="card-actions" onClick={(event) => event.stopPropagation()}>
       {detail && actions.remove && (
@@ -340,20 +343,20 @@ function Actions({ order, actions, detail }: ItemProps & { detail?: boolean }) {
         </Button>
       )}
       <div className="card-actions-right">
-        {(order.made || order.completed) && (
+        {actions.advance && (order.made || order.completed) && (
           <Button
             variant="outline"
             className="act-ghost"
             disabled={busy}
-            onClick={() => actions.onStatusChange(order, order.completed ? 4 : 2)}
+            onClick={() => confirm("确认" + undo + "并退回上一步？") && actions.onStatusChange(order, order.completed ? 4 : 2)}
           >
-            撤回
+            {undo}
           </Button>
         )}
         {actions.edit && <Button variant="outline" className="act-ghost" disabled={busy} onClick={() => actions.onEdit(order)}>
           编辑
         </Button>}
-        {!order.completed && (
+        {actions.advance && !order.completed && (
           <Button
             className="act-primary"
             disabled={busy}
@@ -1092,6 +1095,7 @@ function GiftOrders({user}: {user: AuthUser}) {
   }
 
   const actions: OrderActions = {
+    advance: canAdvance(user, "uv"),
     edit: user.permissions.includes("开单"),
     remove: user.permissions.includes("删单"),
     busyOrderId,

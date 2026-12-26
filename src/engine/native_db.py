@@ -7843,6 +7843,11 @@ class NativeDBClient:
             "yesterday_unmade_items": [_serialize_item(row) for row in yesterday_rows],
         }
 
+    def _sync_screen_print(self, cursor, order_id, actor):
+        from src.services.business.bag_print import sync_from_workflow_order
+
+        sync_from_workflow_order(self, order_id, actor, cursor=cursor)
+
     def correct_workflow_order_product(self, order_id: int, *, goods_name: str, color: str) -> dict:
         goods_name = str(goods_name or "").strip()
         color = str(color or "").strip()
@@ -7890,6 +7895,8 @@ class NativeDBClient:
                         now,
                     ),
                 )
+
+                self._sync_screen_print(cursor, order_id, operator_user_id)
 
         return {
             "code": 0,
@@ -7958,6 +7965,7 @@ class NativeDBClient:
                     """,
                     (int(order_id), operator_user_id, "native workflow order update", now),
                 )
+                self._sync_screen_print(cursor, order_id, operator_user_id)
             return {"code": 0, "data": {"id": int(order_id)}}
         workflow_no = f"WF{datetime.now().strftime('%Y%m%d%H%M%S')}{int(time.time() * 1000) % 1000:03d}"
         with self.transaction() as cursor:
@@ -7994,6 +8002,8 @@ class NativeDBClient:
                 "INSERT INTO workflow_order_log (workflow_order_id, action, operator_user_id, note, created_at) VALUES (%s, 'create', %s, %s, %s)",
                 (new_id, operator_user_id, "native workflow order", now),
             )
+            if is_screen_print:
+                self._sync_screen_print(cursor, new_id, operator_user_id)
         return {"code": 0, "data": {"id": new_id, "workflow_no": workflow_no}}
 
     @staticmethod
@@ -8132,6 +8142,8 @@ class NativeDBClient:
                     "INSERT INTO workflow_order_log (workflow_order_id, action, operator_user_id, note, created_at) VALUES (%s, 'create', %s, %s, %s)",
                     (new_id, operator_user_id, "native workflow order", now),
                 )
+                if row.get("is_screen_print"):
+                    self._sync_screen_print(cursor, new_id, operator_user_id)
                 result.append({"id": new_id, "workflow_no": workflow_no})
         return {"code": 0, "data": result}
 
@@ -8143,8 +8155,10 @@ class NativeDBClient:
         with self.transaction() as cursor:
             cursor.execute(
                 "UPDATE workflow_order SET is_made=%s, is_delivered=%s, status=%s, updated_at=%s "
-                "WHERE id=%s AND deleted_at IS NULL",
-                (int(value >= 4), int(value == 5), "completed" if value == 5 else "pending", now, order_id),
+                "WHERE id=%s AND deleted_at IS NULL AND status NOT IN ('canceled','deleted') "
+                "AND ((%s IN (2,5) AND is_made=1 AND is_delivered=0 AND status<>'completed') "
+                "OR (%s=4 AND (is_made=0 OR is_delivered=1 OR status='completed')))",
+                (int(value >= 4), int(value == 5), "completed" if value == 5 else "pending", now, order_id, value, value),
             )
             if not cursor.rowcount:
                 return {"code": 409, "msg": "工单已变更，请刷新"}
@@ -8166,6 +8180,11 @@ class NativeDBClient:
         if field == "order_type":
             status = "completed" if int(value or 0) == 1 else "pending"
             with self.transaction() as cursor:
+                if status == "completed":
+                    cursor.execute("SELECT is_made,is_delivered FROM workflow_order WHERE id=%s FOR UPDATE", (order_id,))
+                    row = cursor.fetchone()
+                    if not row or not row["is_made"] or not row["is_delivered"]:
+                        return {"code": 409, "msg": "请先完成制作与配送"}
                 cursor.execute("UPDATE workflow_order SET status=%s, updated_at=%s WHERE id=%s", (status, now, order_id))
                 cursor.execute(
                     """
@@ -8177,6 +8196,15 @@ class NativeDBClient:
                 )
         else:
             with self.transaction() as cursor:
+                if field == "is_made" and int(value or 0) == 0:
+                    cursor.execute("SELECT status,is_delivered FROM workflow_order WHERE id=%s FOR UPDATE", (order_id,))
+                    row = cursor.fetchone()
+                    if not row or row["is_delivered"] or row["status"] == "completed":
+                        return {"code": 409, "msg": "请先取消配送完成"}
+                if field == "is_delivered" and int(value or 0) == 1:
+                    cursor.execute("SELECT is_made FROM workflow_order WHERE id=%s FOR UPDATE", (order_id,))
+                    if not (cursor.fetchone() or {}).get("is_made"):
+                        return {"code": 409, "msg": "请先完成制作"}
                 cursor.execute(f"UPDATE workflow_order SET {field}=%s, updated_at=%s WHERE id=%s", (int(value or 0), now, order_id))
                 cursor.execute(
                     """
@@ -8198,6 +8226,7 @@ class NativeDBClient:
         with self.transaction() as cursor:
             cursor.execute(f"UPDATE workflow_order SET deleted_at=%s, updated_at=%s WHERE id IN ({placeholders})", [now, now] + raw_ids)
             for order_id in raw_ids:
+                self._sync_screen_print(cursor, order_id, operator_user_id)
                 cursor.execute(
                     """
                     INSERT INTO workflow_order_log

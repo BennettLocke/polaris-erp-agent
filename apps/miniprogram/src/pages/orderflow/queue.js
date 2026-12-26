@@ -4,8 +4,8 @@ const stages = {
     ["待配送", "配送完成"],
   ],
   tea: [
-    ["已接收", "转待包茶"],
-    ["待包茶", "完成包茶"],
+    ["待包茶", "确认接收"],
+    ["包茶中", "确认完工"],
   ],
   bag: [
     ["待印刷", "开始印刷"],
@@ -13,29 +13,62 @@ const stages = {
   ],
 };
 
-export function jobView(row) {
-  const [state, action] =
-    row.phase === "done" ? ["已完成", ""] : stages[row.line][row.phase === "waiting" ? 0 : 1];
-  return { ...row, key: row.line + "-" + row.id, state, action };
-}
+export const lines = { uv: 'UV', tea: '包茶', bag: '提袋' };
 
-export function queueTiles(counts) {
-  const result = Object.entries({ uv: "UV制作", tea: "包茶", bag: "提袋印刷" }).map(([id, label]) => {
-    const count = counts.find((row) => row.line === id);
-    return { id, label, pending: count?.pending || 0, urgent: count?.urgent || 0 };
-  });
+export function productionFilters(line) {
+  const labels = { uv: ['待制作', '待配送'], tea: ['待包茶', '包茶中'], bag: ['待印刷', '印刷中'] };
+  const [waiting, printing] = labels[line] || ['待处理', '进行中'];
   return [
-    {
-      id: "all",
-      label: "全部待办",
-      pending: result.reduce((n, row) => n + row.pending, 0),
-      urgent: result.some((row) => row.urgent),
-    },
-    ...result,
+    { value: 'all', label: '全部' },
+    { value: 'waiting', label: waiting },
+    { value: 'printing', label: printing },
+    { value: 'urgent', label: '加急' },
+    { value: 'done', label: '已完成' },
   ];
 }
 
-export function actionRequest({ id, line, phase, revision }) {
+export function jobView(row) {
+  const done = row.phase === 'done';
+  const first = row.phase === 'waiting';
+  const [state, action] = done ? ['已完成', ''] : stages[row.line][first ? 0 : 1];
+  const base = {
+    ...row, key: row.line + '-' + row.id, state, action,
+    rollback: done ? '取消完成' : row.phase === 'printing'
+      ? { uv: '取消制作完成', tea: '取消接收', bag: '取消开始' }[row.line] : '',
+    priority_text: row.urgent ? '加急' : '',
+    status_key: done ? 'done' : first ? 'pending_make' : 'pending_delivery',
+    goods_name: row.bag_spec, goods_color: row.color_name,
+    created_at: String(row.created_at || '').slice(0, 16),
+  };
+  if (row.line === 'uv') return base;
+  const bag = row.line === 'bag';
+  const fields = bag ? [
+    ['客户', row.customer_name], ['提袋规格', [row.bag_spec, row.bag_size].filter(Boolean).join(' · ')],
+    ['提袋颜色', row.color_name], ['印刷数量', row.qty], ['丝印工艺', row.craft], ['网版编号', row.plate_no],
+  ] : [
+    ['客户', row.customer_name], ['茶品', row.bag_spec], ['每泡克重', row.craft],
+    ['包茶总量', row.qty], ['泡袋', row.bag_name], ['礼盒', row.box_name],
+  ];
+  const labels = bag ? ['已下单', '待印刷', '印刷晾干', '已完成'] : ['已下单', '待包茶', '包茶中', '已完成'];
+  return {
+    ...base, fields: fields.map(([label, value]) => ({ label, value: value || '—' })),
+    steps: labels.map(label => ({ key: label, label })),
+    progress_level: done ? 4 : first ? 2 : 3,
+  };
+}
+
+export function actionRequest({ id, line, phase, revision }, undo = false) {
+  if (!lines[line]) return null;
+  if (undo) {
+    if (!['printing', 'done'].includes(phase)) return null;
+    const done = phase === 'done';
+    if (line === 'uv')
+      return { url: '/api/workflow/orders/' + id + '/status', data: { field: 'stage', value: done ? 4 : 2 } };
+    if (line === 'tea')
+      return { url: '/api/tea-orders/' + id + '/action', data: { revision, action: done ? 'reopen' : 'unqueue', reason: done ? '取消完成' : '取消接收' } };
+    return { url: '/api/bag-print-orders/' + id + '/action', data: { revision, action: 'withdraw' } };
+  }
+  if (!['waiting', 'printing'].includes(phase)) return null;
   const start = phase === "waiting";
   if (line === "uv")
     return { url: "/api/workflow/orders/" + id + "/status", data: { field: "stage", value: start ? 4 : 5 } };

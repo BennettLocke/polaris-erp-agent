@@ -1,7 +1,7 @@
 import { request, requestForm } from "@/api";
 
-export const stages = { received: "接收", waiting: "待包茶", done: "完成", canceled: "已取消" };
-export const actions = { queue: "转待包茶", complete: "完成", reopen: "撤回完成", cancel: "取消工单" };
+export const stages = { received: "待包茶", waiting: "包茶中", done: "已完成", canceled: "已取消" };
+export const actions = { queue: "确认接收", unqueue: "取消接收", complete: "完成", reopen: "取消完成", cancel: "取消工单" };
 export type Action = keyof typeof actions;
 export type Kind = "bag" | "box";
 export type Lookup = Kind | "customer";

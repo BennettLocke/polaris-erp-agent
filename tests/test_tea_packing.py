@@ -249,6 +249,19 @@ def test_edit_and_transitions(store):
     )
 
 
+def test_reversible_steps(store):
+    initial = tea.save(store, draft(), actor, {})
+    queued = step(store, initial, "queue")
+    done = step(store, queued, "complete")
+    reopened = step(store, done, "reopen", "取消完成")
+    assert reopened["queued_at"] == queued["queued_at"] and not reopened["completed_at"]
+    with pytest.raises(tea.Conflict):
+        step(store, queued, "unqueue")
+    reset = step(store, reopened, "unqueue")
+    assert reset["status"] == "received" and not reset["queued_at"]
+    assert step(store, step(store, reset, "queue"), "complete")["status"] == "done"
+
+
 def test_queue_and_snapshot(store, monkeypatch):
     first, second = [tea.save(store, draft(), actor, {}) for _ in range(2)]
     times = iter(["2026-12-19 10:00:00", "2026-12-19 11:00:00"])

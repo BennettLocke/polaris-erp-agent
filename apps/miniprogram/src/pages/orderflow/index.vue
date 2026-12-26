@@ -1,7 +1,6 @@
 <template>
   <view class="orderflow-page">
     <view v-if="identityError" class="role-retry" @tap="loadIdentity">{{ identityError }} · 点此重试</view>
-    <work-queue v-else-if="workCenter" :key="workCenter.role" :center="workCenter" :refresh="queueRefresh" />
     <sj-order-page v-else-if="roleReady"
       :keyword="currentKeyword"
       :role="orderRole"
@@ -10,10 +9,20 @@
       :loading="currentLoading"
       :total="total"
       :active-status="activeStatus"
+      :production="!!workCenter"
+      :line-options="lineOptions"
+      :active-line="line"
+      :status-options="statusOptions"
+      :more="more"
+      @line-change="changeLine"
+      @advance="advance"
+      @rollback="rollback"
+      @contact="contact"
+      @more="loadMore"
       :active-mode="activeMode"
       :mode-options="orderModeOptions"
       :placeholder="searchPlaceholder"
-      :list-title="customerMode ? '我的定制订单' : '订单'"
+      :list-title="listTitle"
       @search="handleSearch"
       @mode-change="handleModeChange"
       @status-change="handleStatusChange"
@@ -109,7 +118,7 @@
 import { getMiniInventoryList } from '../../api/inventory';
 import { completeWorkflowOrderAction, getOrderFlow, saveWorkflowOrder } from '../../api/orders';
 import SjInventoryCard from '../../components/sj-inventory-card/sj-inventory-card.vue';
-import WorkQueue from './work-queue.vue';
+import { jobView, lines, actionRequest, productionFilters } from './queue.js';
 import { request } from '../../api/request';
 import SjOrderPage from '../../components/sj-order-page/sj-order-page.vue';
 import { getAuthState, refreshCurrentUser, setAuthSession } from '../../stores/auth';
@@ -122,7 +131,7 @@ import {
   updateWorkflowOrderInPlace,
 } from '../../utils/order';
 import { canLoadOrdersByDefault, canRequestOrderList, getOrderPermissions, hasLinkedCustomer, productionCenter } from '../../utils/permission';
-import { PAGE_ROUTES, syncCustomTabBar } from '../../utils/route';
+import { PAGE_ROUTES, syncCustomTabBar, openCustomerService } from '../../utils/route';
 import { buildShareOptions, buildTimelineShareOptions, enablePageShare } from '../../utils/share.js';
 
 const ORDERFLOW_KEYWORD = 'sj_orderflow_keyword';
@@ -166,11 +175,15 @@ function actionLoadingText(action) {
 }
 
 export default {
-  components: { SjOrderPage, SjInventoryCard, WorkQueue },
+  components: { SjOrderPage, SjInventoryCard },
   data() {
     return {
       workCenter: null,
-      queueRefresh: 0,
+      line: 'all',
+      page: 1,
+      more: false,
+      sequence: 0,
+      inventorySequence: 0,
       roleReady: false,
       identityError: '',
       accountKey: '',
@@ -200,20 +213,34 @@ export default {
     };
   },
   computed: {
+    listTitle() {
+      if (this.customerMode) return '我的定制订单';
+      if (!this.workCenter) return '订单';
+      return {uv:'礼盒制作（UV）',tea:'包茶工单',bag:'提袋印刷'}[this.line] || '全部工单';
+    },
+    lineOptions() {
+      if (!this.workCenter || this.workCenter.scopes.length < 2) return [];
+      return [{label:'全部',value:'all'}, ...this.workCenter.scopes.map(value => ({value,label:lines[value]}))];
+    },
+    statusOptions() {
+      return this.workCenter ? productionFilters(this.line) : undefined;
+    },
     orderRole() {
+      if (this.workCenter) return 'employee';
       if (this.customerMode) return 'customer';
       if (this.permissions.canEdit) return 'employee';
       if (hasLinkedCustomer(getAuthState())) return 'customer';
       return 'guest';
     },
     canViewInventory() {
+      if (this.workCenter) return ['admin', 'designer'].includes(this.workCenter.role);
       return !this.customerMode && this.permissions.canEdit;
     },
     orderModeOptions() {
       if (!this.canViewInventory) return [];
       return [
-        { label: '订单', value: 'orders' },
-        { label: '库存', value: 'inventory' },
+        { label: '订单与工单', value: 'orders' },
+        { label: '查库存', value: 'inventory' },
       ];
     },
     currentKeyword() {
@@ -227,6 +254,7 @@ export default {
     },
     searchPlaceholder() {
       if (this.customerMode) return '搜索我的订单号或商品名称';
+      if (this.workCenter && this.activeMode === 'orders') return '搜单号、客户、商品、规格、网版';
       return this.activeMode === 'inventory' ? '搜索商品编号、名称、颜色' : '搜索订单号、客户名称、商品名称';
     },
     inventorySummary() {
@@ -242,17 +270,14 @@ export default {
   },
   onHide() {
     this.loadVersion++;
+    this.sequence++;
+    this.inventorySequence++;
     this.workCenter = null;
     this.roleReady = false;
     this.loading = false;
   },
   onPullDownRefresh() {
     if (!this.roleReady && !this.workCenter) {
-      uni.stopPullDownRefresh();
-      return;
-    }
-    if (this.workCenter) {
-      this.queueRefresh++;
       uni.stopPullDownRefresh();
       return;
     }
@@ -289,14 +314,16 @@ export default {
           if (this.accountKey !== accountKey) {
             this.keyword = '';
             this.activeStatus = 'all';
+            this.line = 'all';
             this.activeMode = 'orders';
             this.accountKey = accountKey;
           }
           if (center.user) setAuthSession({ user: center.user });
           this.workCenter = productionCenter(center);
           if (this.workCenter) {
-            this.queueRefresh++;
-            return;
+            const scopes = this.workCenter.scopes;
+            if (scopes.length === 1) this.line = scopes[0];
+            else if (!scopes.includes(this.line)) this.line = 'all';
           }
           this.customerMode = center.role === 'customer';
         } catch (error) {
@@ -314,6 +341,7 @@ export default {
         this.reloadInventory();
         return;
       }
+      if (this.workCenter) return this.reload();
       this.syncOrdersForPermission();
     },
     updatePermissions() {
@@ -358,6 +386,7 @@ export default {
       }
     },
     clearOrders() {
+      this.more = false;
       this.workflows = [];
       this.total = 0;
     },
@@ -371,7 +400,66 @@ export default {
     refreshCurrentView() {
       return this.activeMode === 'inventory' ? this.reloadInventory() : this.reload();
     },
-    async reload() {
+    contact() {
+      openCustomerService();
+    },
+    changeLine(line) {
+      if (!this.workCenter || (line !== 'all' && !this.workCenter.scopes.includes(line))) return;
+      this.line = line;
+      this.activeStatus = 'all';
+      return this.reload();
+    },
+    loadMore() {
+      if (!this.loading && this.more) return this.reload(this.page + 1);
+    },
+    rollback(job) {
+      return this.advance(job, true);
+    },
+    async confirmRollback(title) {
+      const result = await uni.showModal({
+        title, content: '确认将此工单退回上一步？', confirmText: '确认撤回', confirmColor: '#18181b',
+      });
+      return result.confirm;
+    },
+    async advance(job, undo = false) {
+      if (!this.workCenter?.scopes.includes(job.line) || this.updatingOrderId || !(undo ? job.rollback : job.action)) return;
+      const action = actionRequest(job, undo);
+      if (!action) return;
+      this.updatingOrderId = job.key;
+      try {
+        if (undo && !(await this.confirmRollback(job.rollback))) return;
+        if (!this.workCenter?.scopes.includes(job.line)) return;
+        await request(action.url, { method: 'POST', data: action.data });
+        uni.showToast({title:'进度已更新'});
+      } catch (error) {
+        uni.showToast({title:error.msg || '更新失败',icon:'none'});
+      } finally {
+        this.updatingOrderId = '';
+      }
+      if (this.workCenter) await this.reload(1);
+    },
+    async loadProduction(page, sequence) {
+      this.loading = page === 1;
+      const {line, keyword, activeStatus: phase} = this;
+      try {
+        const result = await request('/api/mini/workorders/summary', {data:{line, keyword, phase, page}});
+        if (this.sequence !== sequence) return;
+        const jobs = result.items.map(row => ({...jobView(row), lineLabel:line === 'all' ? lines[row.line] : ''}));
+        this.workflows = page === 1 ? jobs : this.workflows.concat(jobs);
+        this.total = result.total ?? this.workflows.length;
+        this.page = page;
+        this.more = result.more;
+      } catch (error) {
+        if (this.sequence !== sequence) return;
+        if (page === 1) this.clearOrders();
+        uni.showToast({title:error.msg || '工单加载失败',icon:'none'});
+      } finally {
+        if (this.sequence === sequence) this.loading = false;
+      }
+    },
+    async reload(page = 1) {
+      const sequence = ++this.sequence;
+      if (this.workCenter) return this.loadProduction(page, sequence);
       const version = this.loadVersion;
       const authState = await this.ensureAuthState();
       const keyword = cleanText(this.keyword);
@@ -386,21 +474,24 @@ export default {
       this.loading = true;
       try {
         const data = await getOrderFlow({
-          page: 1,
+          page,
           page_size: 30,
           keyword,
           status: this.activeStatus === 'all' ? 'all' : this.activeStatus,
         }, this.permissions.canEdit);
-        if (version !== this.loadVersion) return;
+        if (version !== this.loadVersion || sequence !== this.sequence) return;
         const sourceWorkflows = data.workflows || data.workflow_orders || data.list || [];
-        this.workflows = sortWorkflowOrdersByProgress(filterWorkflowOrdersByStatus(sourceWorkflows, this.activeStatus));
+        const matches = filterWorkflowOrdersByStatus(sourceWorkflows, this.activeStatus);
+        this.workflows = sortWorkflowOrdersByProgress(page === 1 ? matches : this.workflows.concat(matches));
         this.total = this.workflows.length;
+        this.page = page;
+        this.more = page * 30 < Number(data.workflow_total || 0);
       } catch (error) {
-        if (version !== this.loadVersion) return;
+        if (version !== this.loadVersion || sequence !== this.sequence) return;
         this.clearOrders();
         uni.showToast({ title: error.msg || '订单加载失败', icon: 'none' });
       } finally {
-        this.loading = false;
+        if (sequence === this.sequence) this.loading = false;
       }
       return Promise.resolve();
     },
@@ -424,10 +515,12 @@ export default {
       if (nextMode === 'inventory' && !this.inventoryGroups.length) {
         await this.reloadInventory();
       } else if (nextMode === 'orders') {
+        if (this.workCenter) return this.reload();
         await this.syncOrdersForPermission();
       }
     },
     async reloadInventory() {
+      const sequence = ++this.inventorySequence;
       await this.ensureAuthState();
       if (!this.canViewInventory) {
         this.clearInventory();
@@ -443,16 +536,18 @@ export default {
           page_size: 30,
           keyword,
         });
+        if (sequence !== this.inventorySequence) return;
         this.inventoryItems = data.items || [];
         this.inventoryGroups = data.groups || [];
         this.inventoryWarehouses = data.warehouses || [];
         this.inventoryTotal = Number(data.total_items || this.inventoryGroups.length || this.inventoryItems.length || 0);
         this.inventoryTotalQty = String(data.total_qty || '0');
       } catch (error) {
+        if (sequence !== this.inventorySequence) return;
         this.clearInventory();
         uni.showToast({ title: error.msg || '库存加载失败', icon: 'none' });
       } finally {
-        this.inventoryLoading = false;
+        if (sequence === this.inventorySequence) this.inventoryLoading = false;
       }
       return Promise.resolve();
     },
@@ -485,6 +580,9 @@ export default {
         return;
       }
 
+      if (action.endsWith('_cancel') && !(await this.confirmRollback(
+        action === 'make_cancel' ? '取消制作完成' : '取消完成'
+      ))) return;
       this.updatingOrderId = id;
       this.updatingAction = action;
       if (typeof uni.showLoading === 'function') {

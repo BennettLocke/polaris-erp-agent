@@ -1,3 +1,4 @@
+import { canAdvance, rollbackLabel } from "./progress";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, LayoutGrid, List, ImageIcon, Search, ArrowRight, RefreshCw, Upload } from "lucide-react";
@@ -120,6 +121,7 @@ export function BagPrintOrders({ user }: { user: AuthUser }) {
     const url = path + "/" + order.id;
     const { status, revision } = order;
     const active = status === "waiting" || status === "printing";
+    const undo = status === "canceled" ? "恢复工单" : rollbackLabel("bag", status === "done");
     function act(action: string) {
       void save(url + "/action", "POST", { action, revision });
     }
@@ -157,12 +159,12 @@ export function BagPrintOrders({ user }: { user: AuthUser }) {
             删除
           </Button>
         )}
-        {status !== "waiting" && (status !== "canceled" || edit) && (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => act("withdraw")}>
-            撤回
+        {canAdvance(user, "bag") && status !== "waiting" && (status !== "canceled" || edit) && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => confirm("确认" + undo + "？") && act("withdraw")}>
+            {undo}
           </Button>
         )}
-        {active && (
+        {active && canAdvance(user, "bag") && (
           <Button size="sm" disabled={busy} onClick={() => act(status === "waiting" ? "start" : "complete")}>
             {status === "waiting" ? "开始印刷" : "确认完工"}
             <ArrowRight />

@@ -27,13 +27,19 @@ import {
   type Filters,
   type Permissions,
 } from "./tea-orders";
+import { teaRollback } from "./progress";
 import "./tea-orders.css";
 
 const initial: Filters = { q: "", bag: "", box: "", status: "active" };
-const views = { active: "待处理", received: "接收", waiting: "待包茶", done: "完成", all: "全部", canceled: "已取消" };
+const views = { active: "待处理", received: "待包茶", waiting: "包茶中", done: "已完成", all: "全部", canceled: "已取消" };
 const titles = { ...actions, create: "接收工单", edit: "编辑工单" };
 type Editor = { order: Order | null; initial: Customer | null; key: number };
 type Decision = { order: Order; action: Action };
+
+function UndoTea({ order, act }: { order: Order; act: (o: Order, action: Action) => void }) {
+  const action = teaRollback(order.status);
+  return action && <Button size="sm" variant="outline" onClick={() => act(order, action)}>{actions[action]}</Button>;
+}
 
 function Packaging({ material: m, name }: { material: Material | null; name: string }) {
   if (!m) return <span className="tea-muted">不入盒</span>;
@@ -168,19 +174,15 @@ function Detail({
               取消工单
             </Button>
           )}
-          {o && rights.reverse && o.status === "done" && (
-            <Button variant="outline" onClick={() => act(o, "reopen")}>
-              撤回完成
-            </Button>
-          )}
-          {current && (rights.advance || rights.edit) && (
+          {o && rights.advance && <UndoTea order={o} act={act} />}
+          {current && (rights.advance ?? rights.edit) && (
             <>
               {rights.edit && <Button variant="outline" onClick={() => edit(o)}>
                 <Pencil />
                 编辑
               </Button>}
               <Button onClick={() => act(o, o.status === "received" ? "queue" : "complete")}>
-                {o.status === "received" ? "转待包茶" : "完成"}
+                {o.status === "received" ? "确认接收" : "完成"}
               </Button>
             </>
           )}
@@ -204,13 +206,13 @@ function Confirm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const lock = useRef(false);
-  const required = action === "cancel" || action === "reopen";
+  const required = action === "cancel";
   async function submit() {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     try {
-      done(await teaApi.advance(order, action, reason));
+      done(await teaApi.advance(order, action, reason || (action === "reopen" ? actions.reopen : "")));
     } catch (err) {
       setError(err instanceof Error ? err.message : "操作失败");
     } finally {
@@ -229,7 +231,7 @@ function Confirm({
         <DialogHeader>
           <DialogTitle>{actions[action]}</DialogTitle>
           <DialogDescription>
-            {order.order_no} · {action === "reopen" ? "将退回待包茶" : stages[order.status]}
+            {order.order_no} · {action === "reopen" ? "将退回包茶中" : action === "unqueue" ? "将退回待包茶" : stages[order.status]}
           </DialogDescription>
         </DialogHeader>
         <div className="tea-scroll">
@@ -258,7 +260,7 @@ function Confirm({
             disabled={busy || (required && !reason.trim())}
             onClick={() => void submit()}
           >
-            确认{actions[action]}
+            {action === "queue" ? actions.queue : "确认" + actions[action]}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -445,7 +447,8 @@ export function TeaOrders() {
                   <Button size="sm" variant="ghost" onClick={() => setDetail(o.id)}>
                     详情
                   </Button>
-                  {active && (data.permissions.advance || data.permissions.edit) && (
+                  {data.permissions.advance && <UndoTea order={o} act={act} />}
+                  {active && (data.permissions.advance ?? data.permissions.edit) && (
                     <>
                       {data.permissions.edit && <Button
                         size="icon-sm"
@@ -467,7 +470,7 @@ export function TeaOrders() {
                             完成
                           </>
                         ) : (
-                          "转待包茶"
+                          "确认接收"
                         )}
                       </Button>
                     </>

@@ -1,5 +1,7 @@
 """Bag printing and the scoped mini-program production queue."""
 import json
+from contextlib import nullcontext
+from decimal import Decimal
 import re
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlsplit
@@ -73,20 +75,89 @@ def change(db, oid, data, actor, operation):
             if oid is not None and old["status"] in ("done", "canceled"):
                 raise Conflict("请先撤回再编辑")
             values = validate({**(old if oid is not None else {}), **data})
-        events.append(dict(action=action, actor=actor, at=now))
-        values.update(updated_at=now, events_json=json.dumps(events))
-        if oid is None:
-            values.update(created_by=actor, created_at=now)
-            cur.execute(f"INSERT INTO bag_print_workorders ({','.join(values)}) VALUES ({','.join(['%s']*len(values))})",
-                        tuple(values.values()))
-            oid = cur.lastrowid
-            number = f"TD-{now[:10].replace('-', '')}-{oid:02d}"
-            cur.execute("UPDATE bag_print_workorders SET order_no=%s WHERE id=%s", (number, oid))
-        else:
-            assignments = ",".join(f"{k}=%s" for k in values)
-            cur.execute(f"UPDATE bag_print_workorders SET {assignments} WHERE id=%s", (*values.values(), oid))
+        oid = _persist(cur, oid, values, events, action, actor, now)
         cur.execute("SELECT * FROM bag_print_workorders WHERE id=%s", (oid,))
         return public(cur.fetchone())
+
+
+def _persist(cur, oid, values, events, action, actor, now):
+    events.append(dict(action=action, actor=actor, at=now))
+    values.update(updated_at=now, events_json=json.dumps(events))
+    if oid is None:
+        values.update(created_by=actor, created_at=now)
+        cur.execute(f"INSERT INTO bag_print_workorders ({','.join(values)}) VALUES ({','.join(['%s']*len(values))})",
+                    tuple(values.values()))
+        oid = cur.lastrowid
+        number = f"TD-{now[:10].replace('-', '')}-{oid:02d}"
+        cur.execute("UPDATE bag_print_workorders SET order_no=%s WHERE id=%s", (number, oid))
+    else:
+        assignments = ",".join(f"{k}=%s" for k in values)
+        cur.execute(f"UPDATE bag_print_workorders SET {assignments} WHERE id=%s", (*values.values(), oid))
+    return oid
+
+
+def _first_artwork(raw):
+    try:
+        images = json.loads(raw or "[]") if isinstance(raw, (str, bytes)) else raw
+        if isinstance(images, list) and images and isinstance(images[0], str):
+            image = images[0].strip()
+            url = urlsplit(image)
+            if len(image) <= 2048 and url.scheme in ("http", "https") and url.hostname:
+                return image
+    except ValueError:
+        pass
+    return ""
+
+
+def sync_from_workflow_order(db, order_id, actor, *, cursor=None, backfill=False):
+    """Lock the source before its bag, joining the UV transaction when supplied."""
+    actor = actor or 0  # system task or no native operator
+    with nullcontext(cursor) if cursor is not None else db.transaction() as cur:
+        cur.execute("""SELECT customer_name_snapshot, customer_phone_snapshot, goods_name_snapshot,
+                       color_snapshot, quantity, order_image_urls, remark, is_screen_print,
+                       deleted_at, status, is_delivered FROM workflow_order WHERE id=%s FOR UPDATE""", (order_id,))
+        source = cur.fetchone()
+        if not source:
+            return
+        active = (int(source["is_screen_print"] or 0) == 1 and source["deleted_at"] is None
+                  and source["status"] not in ("canceled", "deleted"))
+        if backfill and (not active or source["status"] == "completed" or source["is_delivered"] != 0):
+            return
+        cur.execute("SELECT * FROM bag_print_workorders WHERE source_workflow_order_id=%s FOR UPDATE", (order_id,))
+        old = cur.fetchone()
+        if old and backfill:
+            return
+        if not active:
+            if not old or old["status"] != "waiting":
+                return
+            values = {"status": "canceled"}
+            action = "source_cancel"
+        else:
+            quantity = Decimal(str(source["quantity"] or 0))
+            if not 1 <= quantity <= 999999999 or quantity != int(quantity):
+                raise ValueError("丝印工单数量必须为正整数，最多九位")
+            values = validate(dict(
+                customer_name=(source["customer_name_snapshot"] or "未指定客户")[:120],
+                customer_phone=source["customer_phone_snapshot"] or "",
+                bag_spec=source["goods_name_snapshot"] or "未指定规格",
+                color_name=source["color_snapshot"] or "",
+                qty=int(quantity), artwork_url=_first_artwork(source["order_image_urls"]),
+                note=(source["remark"] or "")[:1000],
+                urgent=int((source["remark"] or "").lstrip().startswith(("【加急】", "[加急]"))),
+            ))
+            action = "source_sync"
+            if old:
+                for key in ("bag_size", "color_hex", "craft", "plate_no"):
+                    del values[key]
+                if old["status"] == "canceled":
+                    values["status"] = "waiting"
+                if all(old[k] == v for k, v in values.items()):
+                    return
+            else:
+                values["source_workflow_order_id"] = order_id
+        events = json.loads(old["events_json"]) if old else []
+        now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+        return _persist(cur, old["id"] if old else None, values, events, action, actor, now)
 
 
 def list_orders(db, args):
@@ -134,9 +205,9 @@ LINES = {
         FROM bag_print_workorders WHERE status<>'canceled'""",
 }
 DETAIL = {
-    "uv": """SELECT id,workflow_no order_no,customer_name_snapshot customer_name,
+    "uv": """SELECT id,workflow_no,customer_name_snapshot customer_name,
         goods_name_snapshot bag_spec,color_snapshot color_name,quantity qty,remark note,
-        order_image_urls FROM workflow_order""",
+        created_at,is_screen_print,order_image_urls FROM workflow_order""",
     "tea": "SELECT id,order_no,status,revision,details FROM tea_packing_order",
     "bag": "SELECT * FROM bag_print_workorders",
 }
@@ -150,13 +221,34 @@ def summary(db, scopes, args):
                   "urgent": "urgent=1 AND phase<>'done'", "all": "1=1"}
     if phase not in conditions or line not in (*scopes, "all"):
         raise ValueError("产线或状态无效")
-    union = " UNION ALL ".join(LINES[key] for key in scopes)
-    counts = db.query(f"""SELECT line,COUNT(*) pending,SUM(urgent) urgent FROM ({union}) jobs
-                       WHERE phase<>'done' GROUP BY line""")
-    source = union if line == "all" else LINES[line]
+    keyword = args.get("keyword", "").strip()[:100]
+    fields = {
+        "uv": "id,workflow_no,customer_name_snapshot,goods_name_snapshot,color_snapshot,remark",
+        "tea": "id,order_no,search_text",
+        "bag": "id,order_no,customer_name,bag_spec,bag_size,color_name,craft,plate_no",
+    }
+
+    def source_for(keys):
+        sql, params = [], []
+        for key in keys:
+            query = LINES[key]
+            if keyword:
+                query += f" AND CONCAT_WS(' ',{fields[key]}) LIKE %s ESCAPE '='"
+                params.append(like(keyword))
+            sql.append(query)
+        return " UNION ALL ".join(sql), params
+
+    union, count_params = source_for(scopes)
+    counts = db.query(f"""SELECT line,
+                       SUM(CASE WHEN phase<>'done' THEN 1 ELSE 0 END) pending,
+                       SUM(CASE WHEN phase<>'done' THEN urgent ELSE 0 END) urgent,
+                       SUM(CASE WHEN {conditions[phase]} THEN 1 ELSE 0 END) matched
+                       FROM ({union}) jobs GROUP BY line""", count_params)
+    total = sum(int(r["matched"]) for r in counts if line in ("all", r["line"]))
+    source, params = source_for(scopes if line == "all" else [line])
     offset = (max(1, int(args.get("page", 1))) - 1) * 20
     rows = db.query(f"""SELECT line,id,phase,urgent FROM ({source}) jobs WHERE {conditions[phase]}
-                     ORDER BY urgent DESC,created_at DESC,line,id DESC LIMIT 21 OFFSET %s""", (offset,))
+                     ORDER BY urgent DESC,created_at DESC,line,id DESC LIMIT 21 OFFSET %s""", (*params, offset))
     items = {}
     for key in scopes:
         ids = [row["id"] for row in rows[:20] if row["line"] == key]
@@ -165,16 +257,27 @@ def summary(db, scopes, args):
         for row in db.query(DETAIL[key]+" WHERE id IN ("+",".join(["%s"]*len(ids))+")", ids):
             if key == "tea":
                 d = decode(row)
-                row = dict(id=d["id"], order_no=d["order_no"], revision=d["revision"],
+                def material(kind):
+                    item = d.get(kind) or {}
+                    return (item.get("sku") or {}).get("name") or item.get("note") or ("自带" if item else "无")
+                row = dict(bag_name=material("bag"), box_name=material("box"), id=d["id"], order_no=d["order_no"], revision=d["revision"],
                            customer_name=d["customer"]["name"], bag_spec=d["tea"],
                            qty=f"{d['total']}{d['total_unit']}", note=d["note"], craft=f"{d['grams']}g/泡")
             elif key == "uv":
                 images = json.loads(row.pop("order_image_urls") or "[]")
                 row["artwork_url"] = images[0] if images else ""
-                row["qty"] = str(row["qty"])
+                # Keep short business numbers, otherwise follow the original UV list.
+                number = str(row.pop("workflow_no") or "").strip()
+                if not re.fullmatch(r"\d{1,12}|(?=.*[A-Za-z_-])[A-Za-z0-9][A-Za-z0-9_-]{0,22}", number):
+                    number = str(row["id"]) if re.fullmatch(r"\d{1,12}", str(row["id"])) else ""
+                row["order_no"] = number
+                qty = str(row["qty"])
+                row["qty"] = qty.rstrip("0").rstrip(".") if "." in qty else qty
+                row["created_at"] = str(row["created_at"])
             else:
                 row = public(row)
             items[key, row["id"]] = row
-    return dict(counts=[dict(line=r["line"], pending=int(r["pending"]), urgent=int(r["urgent"])) for r in counts],
+    return dict(counts=[dict(line=r["line"], pending=int(r["pending"]), urgent=int(r["urgent"])) for r in counts if r["pending"]],
+                total=total,
                 items=[{**items[r["line"], r["id"]], **r} for r in rows[:20] if (r["line"], r["id"]) in items],
                 more=len(rows)>20)

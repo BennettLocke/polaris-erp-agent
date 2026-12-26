@@ -10,6 +10,7 @@
           confirm-type="search"
           :placeholder="placeholder"
           placeholder-class="sj-order-page__placeholder"
+          @input="scheduleSearch"
           @confirm="submit"
         />
       </view>
@@ -28,7 +29,15 @@
           </view>
         </view>
 
-        <view v-if="activeMode === 'orders'" class="sj-order-page__tabs">
+        <view v-if="activeMode === 'orders' && lineOptions.length" class="production-pills">
+          <text v-for="item in lineOptions" :key="item.value" :class="{selected: item.value === activeLine}"
+            @tap="$emit('line-change', item.value)">{{ item.label }}</text>
+        </view>
+        <view v-if="activeMode === 'orders' && production" class="production-pills">
+          <text v-for="item in statusOptions" :key="item.value" :class="{selected: item.value === activeStatus}"
+            @tap="selectStatus(item.value)">{{ item.label }}</text>
+        </view>
+        <view v-else-if="activeMode === 'orders'" class="sj-order-page__tabs">
           <view
             v-for="item in statusOptions"
             :key="item.value"
@@ -64,10 +73,13 @@
               <view class="sj-order-page__list">
                 <sj-order-card
                   v-for="item in displayOrders"
-                  :key="item.id || item.order_no || item.orderNo"
+                  :key="item.key || item.id || item.order_no || item.orderNo"
                   :order="item"
                   :role="role"
                   :can-edit="canEditOrders"
+                  @rollback="$emit('rollback', item)"
+                  @advance="$emit('advance', item)"
+                  @contact="$emit('contact')"
                   @tap="emitOrderTap(item)"
                   @detail="emitOrderTap(item)"
                   @make-done="emitMakeDone(item)"
@@ -86,6 +98,7 @@
                 <text class="sj-order-page__empty-text">换个关键词再试</text>
               </view>
             </view>
+            <view v-if="more && !loading" class="load-more" @tap="$emit('more')">加载更多</view>
           </template>
 
           <view v-else-if="activeMode === 'inventory'" class="sj-order-page__inventory-slot">
@@ -126,8 +139,12 @@ const STATUS_ICON_ASSETS = {
 export default {
   name: "SjOrderPage",
   components: { SjOrderCard },
-  emits: ["search", "status-change", "mode-change", "order-tap", "make-done", "delivery-done", "cancel-make", "cancel-delivery", "edit", "refresh"],
+  emits: ["rollback", "advance", "contact", "line-change", "more", "search", "status-change", "mode-change", "order-tap", "make-done", "delivery-done", "cancel-make", "cancel-delivery", "edit", "refresh"],
   props: {
+    production: Boolean,
+    more: Boolean,
+    lineOptions: { type: Array, default: () => [] },
+    activeLine: String,
     keyword: { type: String, default: "" },
     placeholder: { type: String, default: "搜索订单号、客户名称、商品名称" },
     role: { type: String, default: "guest" },
@@ -216,6 +233,7 @@ export default {
       this.localKeyword = nextValue;
     },
   },
+  beforeUnmount() { clearTimeout(this.searchTimer); },
   mounted() {
     this.setupNavLayout();
   },
@@ -264,13 +282,20 @@ export default {
       const navHeight = Math.max(105, Math.round(Number(menu.bottom || top + height) + 10));
       this.navLayout = { left, right, top, height, navHeight };
     },
+    scheduleSearch(event) {
+      const keyword = event.detail.value;
+      clearTimeout(this.searchTimer);
+      this.searchTimer = setTimeout(() => this.$emit("search", keyword), 260);
+    },
     submit() {
+      clearTimeout(this.searchTimer);
       this.$emit("search", cleanText(this.localKeyword));
     },
     selectStatus(value) {
       this.$emit("status-change", value);
     },
     selectMode(value) {
+      clearTimeout(this.searchTimer);
       const mode = cleanText(value) || "orders";
       if (mode && mode !== this.activeMode) {
         this.$emit("mode-change", mode);
@@ -304,6 +329,25 @@ export default {
 </script>
 
 <style scoped>
+.production-pills {
+  margin-bottom: 12px;
+  display: flex;
+  padding: 4px;
+  border-radius: 24px;
+  background: #fff;
+  gap: 2px;
+}
+.production-pills text, .load-more {
+  flex: 1;
+  text-align: center;
+  font-size: 13px;
+  line-height: 32px;
+  white-space: nowrap;
+  color: #52525b;
+  border-radius: 20px;
+}
+.production-pills .selected { background: #18181b; color: #fff; }
+
 .sj-order-page {
   box-sizing: border-box;
   width: 100%;
