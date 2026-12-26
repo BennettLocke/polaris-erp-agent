@@ -1,4 +1,7 @@
-import { Search } from "lucide-react";
+import { useEffect, useState } from "react";
+import { request } from "@/api";
+import { MakingPage, type Project } from "../products/pouch-pricing";
+import { Plus, Search, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,9 +27,32 @@ function SalesProductSearch({
   onKeywordChange,
   onQtyChange,
   onSearchProducts,
+  onAddMaking,
   onAddLine
 }: ProductSearchProps) {
   const addedSet = new Set(addedProductIds);
+  const [showAll, setShowAll] = useState(false);
+  const [selected, setSelected] = useState<Project>();
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [error, setError] = useState("");
+  const keyword = productKeyword.trim();
+  const visible = Boolean(keyword || showAll);
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    setError("");
+    request<Project[]>("/api/making/projects", {signal:controller.signal})
+      .then(items => {
+        if (!controller.signal.aborted) setProjects(items.filter(p => p.config.enabled));
+      })
+      .catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [visible, showAll]);
+  const matches = projects.filter(p => showAll || p.name.includes(keyword));
+  function close() {
+    setSelected(undefined);
+    setShowAll(false);
+  }
 
   return (
     <div className="sales-create-product">
@@ -34,7 +60,7 @@ function SalesProductSearch({
         <Input
           value={productKeyword}
           placeholder="输入礼盒名称，回车搜索"
-          onChange={(event) => onKeywordChange(event.target.value)}
+          onChange={(event) => { close(); onKeywordChange(event.target.value); }}
           onKeyDown={(event) => {
             if (event.key === "Enter") onSearchProducts();
           }}
@@ -47,7 +73,34 @@ function SalesProductSearch({
         <Button variant="outline" type="button" onClick={onSearchProducts}>
           <Search data-icon="inline-start" /> 搜索商品
         </Button>
+        <Button type="button" variant="outline" aria-expanded={showAll || !!selected}
+          onClick={() => showAll || selected ? close() : setShowAll(true)}>
+          <Plus data-icon="inline-start" /> 添加制作项目
+        </Button>
       </div>
+
+      {selected ? (
+        <section className="sales-making-entry">
+          <div className="section-title">
+            <strong>{selected.name}</strong>
+            <Button type="button" variant="ghost" onClick={close} aria-label="关闭制作配置"><X /></Button>
+          </div>
+          <MakingPage key={selected.code} selected={selected} onAdd={line => {
+            onAddMaking(line);
+            close();
+            if (keyword && selected.name.includes(keyword)) onKeywordChange("");
+          }} />
+        </section>
+      ) : visible && (matches.length > 0 || showAll) ? (
+        <div className="sales-making-results" aria-label="制作项目">
+          {matches.map(project => (
+            <Button key={project.code} type="button" variant="outline" onClick={() => setSelected(project)}>
+              <Badge variant="secondary">制作</Badge>{project.name}
+            </Button>
+          ))}
+          {!matches.length && <span>{error || "暂无可用制作项目"}</span>}
+        </div>
+      ) : null}
 
       {loading === "product" ? (
         <Empty className="sales-create-inline-empty">

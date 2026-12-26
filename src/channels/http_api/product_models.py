@@ -25,6 +25,72 @@ def register_product_model_routes(app):
                 return None, http_api._permission_denied(permission)
         return user.get("native_user_id") or user["id"], None
 
+    @app.get("/api/making/projects")
+    @app.put("/api/making/projects/<project_code>")
+    @app.post("/api/making/quote")
+    def making_api(project_code=None):
+        from src.services.business import making_projects as making
+        from pydantic import ValidationError
+
+        user = http_api._current_web_user()
+        if not user:
+            return jsonify(code=401, msg="请先登录"), 401
+        admin = http_api._has_permission("设置")
+        if not admin and (project_code or not http_api._has_permission("开单")):
+            return http_api._permission_denied("设置" if project_code else "开单")
+        if (request.content_length or 0) > 262144:
+            return jsonify(code=413, msg="制作配置过大"), 413
+        body = request.get_json(silent=True)
+        if project_code and project_code not in making.PROJECTS:
+            return jsonify(code=404, msg="未知制作项目"), 404
+        try:
+            with get_product_service().db.transaction() as cur:
+                items = making.projects(cur, (project_code, body) if project_code else None,
+                                        user.get("native_user_id") or user["id"])
+                data = items
+                if request.method == "POST":
+                    draft = body.pop("draft", None) if isinstance(body, dict) else None
+                    if draft is not None and not admin:
+                        return http_api._permission_denied("设置")
+                    data = making.calculate(items, making.Selection.model_validate(body), draft)
+            return jsonify(code=0, data=data), 200, {"Cache-Control": "no-store"}
+        except ValidationError as exc:
+            issue = exc.errors()[0]
+            return jsonify(code=400, msg="请检查制作配置 " + ".".join(map(str, issue["loc"])) + " " + issue["msg"]), 400
+        except ValueError as exc:
+            return jsonify(code=400, msg=str(exc)), 400
+
+    @app.route("/api/pouch/config/<int:spu_id>", methods=["GET", "PUT"])
+    @app.post("/api/pouch/quote")
+    def pouch_printing(spu_id=None):
+        from pydantic import ValidationError
+        from src.services.business import pouch_config as printing
+
+        actor, error = actor_or_error()
+        if error:
+            return error
+        if request.method != "GET" and (not request.content_length or request.content_length > 262144):
+            return jsonify(code=400, msg="请检查泡袋配置大小"), 400
+        try:
+            db = get_product_service().db
+            if spu_id is None:
+                order = printing.Order.model_validate(request.get_json(silent=True))
+                current, _ = printing.settings(db, order.spu_id)
+                data = printing.quote(order.draft or current, order)
+            else:
+                body = printing.Config.model_validate(request.get_json(silent=True)) if request.method == "PUT" else None
+                config, meta = printing.settings(db, spu_id, body, actor)
+                data = config.model_dump()
+                if request.args.get("detail") == "1":
+                    data = dict(config=data, **meta)
+            return jsonify(code=0, data=data), 200, {"Cache-Control": "no-store"}
+        except ValidationError as exc:
+            issue = exc.errors()[0]
+            field = ".".join(map(str, issue["loc"]))
+            return jsonify(code=400, msg=f"请检查 {field} · {issue['msg']}"), 400
+        except ValueError as exc:
+            return jsonify(code=400, msg=str(exc)), 400
+
     @app.route("/api/product/models/<int:asset_id>/workbench", methods=["GET", "POST"], defaults={"workbench": True})
     @app.route("/api/product/models/<int:asset_id>/proof", methods=["GET", "POST"], defaults={"workbench": False})
     def product_proof_settings(asset_id, workbench):

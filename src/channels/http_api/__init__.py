@@ -6614,6 +6614,8 @@ def sales_add():
         if isinstance(result, dict) and result.get("code") not in (None, 0):
             return jsonify(result), 400
         return jsonify(result if isinstance(result, dict) else {"code": 0, "data": result})
+    except ValueError as e:
+        return jsonify(code=400, msg=str(e)), 400
     except Exception as e:
         logger.error(f"开单异常: {e}")
         return jsonify({"code": 500, "msg": str(e)}), 500

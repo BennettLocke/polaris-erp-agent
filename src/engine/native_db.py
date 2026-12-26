@@ -8830,7 +8830,34 @@ class NativeDBClient:
             sales_id = cursor.lastrowid
             total_qty = Decimal("0")
             total_amount = Decimal("0")
+            making_items = None
             for index, item in enumerate(products, start=1):
+                if "making" in item:
+                    from src.services.business import making_projects
+                    if making_items is None:
+                        making_items = making_projects.projects(cursor, lock=True)
+                    quote = making_projects.sales_line(making_items, item)
+                    # Service lines have no inventory SKU. The schema uses unsigned NOT NULL without a FK.
+                    sku_id = quote["sku_id"] or 0
+                    sku = self._get_sku_for_update(cursor, sku_id, require_sellable=True) if sku_id else {}
+                    qty = Decimal(str(item["making"]["qty"]))
+                    amount = Decimal(str(quote["total_price"]))
+                    wh = int(item.get("warehouse_id") or warehouse_id or default_out_warehouse_id)
+                    unit = int(sku.get("unit_id") or 1)
+                    cursor.execute("""
+                        INSERT INTO sales_order_item
+                        (sales_order_id,line_no,sku_id,sku_no_snapshot,title_snapshot,color_snapshot,
+                         warehouse_id,unit_id,quantity,unit_price,amount,price_source,remember_price,created_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'making',0,%s)
+                    """, (sales_id, index, sku_id, item["making"]["project_code"], quote["title"],
+                          item["making"]["color_name"], wh, unit, qty, quote["unit_price"], amount, now))
+                    if sku_id:
+                        self._change_inventory(cursor, sku, wh, unit, -qty, "sales_out", sales_id,
+                                               cursor.lastrowid, f"制作 {sales_no}", allow_negative=False,
+                                               operator_user_id=operator_user_id)
+                    total_qty += qty
+                    total_amount += amount
+                    continue
                 sku_id = self.resolve_sku_id(int(item.get("product_id") or item.get("id") or 0), cursor=cursor)
                 if not sku_id:
                     raise DBError("销售商品不存在")
@@ -9027,7 +9054,7 @@ class NativeDBClient:
                 """
                 SELECT i.*, sku.spu_id
                 FROM sales_order_item i
-                JOIN product_sku sku ON sku.id=i.sku_id
+                LEFT JOIN product_sku sku ON sku.id=i.sku_id
                 WHERE i.sales_order_id=%s
                 ORDER BY i.line_no ASC
                 FOR UPDATE
@@ -9043,6 +9070,8 @@ class NativeDBClient:
             group_prices: dict[tuple[int, int], Decimal] = {}
             for item_id, unit_price in requested_prices.items():
                 row = item_by_id[item_id]
+                if row.get("price_source") == "making":
+                    return {"code": 400, "msg": "制作行按阶梯计费，不能直接调价"}
                 key = (int(row.get("spu_id") or 0), int(row.get("unit_id") or 0))
                 if not key[0] or not key[1]:
                     return {"code": 400, "msg": "商品或销售单位信息不完整"}
@@ -9058,6 +9087,9 @@ class NativeDBClient:
                 quantity = Decimal(str(row.get("quantity") or "0"))
                 old_price = Decimal(str(row.get("unit_price") or "0")).quantize(Decimal("0.01"))
                 old_amount = Decimal(str(row.get("amount") or "0")).quantize(Decimal("0.01"))
+                if row.get("price_source") == "making":
+                    total_amount += old_amount
+                    continue
                 new_price = group_prices.get(key, old_price)
                 new_amount = (quantity * new_price).quantize(Decimal("0.01"))
                 total_amount += new_amount

@@ -1,0 +1,83 @@
+.pp-page {max-width:1300px;margin:auto;padding:0 32px 36px;color:#191a1b;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pp-page fieldset {padding:0;margin:0;min-width:0;border:0}
+.pp-page a {color:inherit;text-decoration:none}
+.pp-page header,.pp-title,.pp-options,.pp-sub,.pp-page label,.pp-page button,.pp-page small,.pp-switch,.pp-palette,.pp-result div {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pp-page>header {border-bottom:1px solid #dedede;padding:14px 0;color:#646464}
+.pp-page .pp-end {margin-left:auto}
+.pp-page button,.pp-page input,.pp-page select {background:white;border:1px solid #dedfe0;color:inherit;border-radius:7px;padding:5px 9px;min-width:0;max-width:100%;font-size:13px;height:32px}
+.pp-page button {justify-content:center;gap:4px}
+.pp-page button:hover,.pp-page button[aria-pressed=true] {border-color:#161616}
+.pp-page .pp-dark,.pp-switch button[aria-pressed=true] {background:#1c1c1d;color:#fff}
+.pp-page .pp-dark {padding:0 18px;height:36px}
+.pp-title {justify-content:space-between;margin:24px 0}
+.pp-page h1 {font-size:25px;letter-spacing:-.6px;margin:0 0 6px}
+.pp-page h2 {font-size:16px;margin:0}
+.pp-page small {color:#6c6e71;font-size:12px}
+.pp-layout {display:grid;grid-template-columns:minmax(0,1.95fr) minmax(310px,1fr);gap:20px;align-items:start}
+.pp-layout section,.pp-layout aside {border:1px solid #e1e2e3;background:white;padding:20px 22px;border-radius:14px;margin-bottom:16px;min-width:0}
+.pp-layout>div {min-width:0}
+.pp-layout aside {position:sticky;top:16px}
+.pp-page label {font-size:13px;gap:6px}
+.pp-page input[type=checkbox] {accent-color:#171717;margin:0;height:15px;width:15px}
+.pp-options,.pp-sub {margin:14px 0 9px}
+.pp-options input[type=number] {width:76px}
+.pp-sub {border-top:1px solid #ededed;padding-top:12px}
+.pp-switch {padding:3px;gap:2px;background:#f2f2f3;border-radius:9px;flex-wrap:nowrap}
+.pp-switch button {background:transparent;border-color:transparent;flex:1;white-space:nowrap;padding:4px 14px}
+.pp-color,.pp-tier {display:grid;grid-template-columns:32px 1fr 1fr 2fr 28px;gap:7px;margin:5px 0;align-items:center}
+.pp-stock {grid-template-columns:32px 1fr 1fr 1.45fr 1.15fr 28px}
+.pp-color input[type=color] {padding:0;width:32px;overflow:hidden}
+.pp-color input::-webkit-color-swatch-wrapper {padding:0}
+.pp-color input::-webkit-color-swatch {border:0}
+.pp-tier {grid-template-columns:repeat(4,minmax(0,1fr)) 28px}
+.pp-tier button,.pp-color button {border:0;color:#818181;padding:0}
+.pp-tier button:hover,.pp-color button:hover {color:#ab2517}
+.pp-hit input {border-color:#6f7172;background:#f8f8f8;font-weight:600}
+.pp-page input[type=number]::-webkit-inner-spin-button {appearance:none}
+.pp-layout aside header {margin-bottom:20px}
+.pp-layout aside>small {margin:20px 0 8px}
+.pp-palette button {height:auto;min-height:36px;gap:7px}
+.pp-palette i {width:19px;height:19px;border-radius:50%;box-shadow:inset 0 0 0 1px #0001}
+.pp-palette+small {margin-top:9px!important}
+.pp-layout aside>input {width:100%;height:39px;font-size:16px}
+.pp-result {margin-top:22px;border-radius:10px;padding:17px 19px;color:white;background:#1c1d1e}
+.pp-result div {justify-content:space-between;font-size:13px;color:#ccc;margin-bottom:9px}
+.pp-result b {color:#fff;font-weight:500}
+.pp-result div:last-child {margin:15px 0 0;border-top:1px solid #ffffff38;padding-top:13px;color:white}
+.pp-result output {font-size:27px;font-weight:600}
+@media(max-width:950px){.pp-layout {grid-template-columns:1fr}.pp-layout aside {position:static}.pp-page {padding:0 14px 20px}}
+@media(max-width:640px){
+  .pp-layout section,.pp-layout aside {padding:15px 11px}
+  .pp-page h1 {font-size:20px}
+  .pp-color {grid-template-columns:32px 1fr 1fr 23px}
+  .pp-color button {grid-column:4;grid-row:1}
+  .pp-color input:last-of-type {grid-column:1/5}
+  .pp-stock select {grid-column:1/3}
+  .pp-stock input:last-of-type {grid-column:3/5}
+  .pp-tier {gap:4px;grid-template-columns:repeat(4,minmax(0,1fr)) 20px}
+  .pp-tier input {padding:4px}
+  .pp-tier small {font-size:11px}
+  .pp-layout header small {order:3;width:100%}
+  .pp-page>header small {order:3;width:100%}
+  .pp-page>header button {margin-left:auto}
+  .pp-switch button {padding:4px 8px}
+}
+.pp-page {width:100%;padding:0;min-width:0}
+.pp-page aside>div>small {margin:14px 0 6px}
+.pp-page aside input,.pp-page aside select {width:100%}
+.pp-page button:disabled {opacity:.5;cursor:default}
+.pp-tabs {margin:0;width:max-content;max-width:100%}
+.pp-manual .pp-layout {display:block}
+.pp-manual .pp-layout aside {position:static;display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:14px}
+.pp-manual aside>div>small {margin:0 0 6px}
+.pp-manual .pp-result {margin:0;grid-column:1/-1;display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:10px 14px}
+.pp-manual .pp-result div {margin:0;padding:0;border:0}
+.pp-manual .pp-result div:last-child {margin-left:auto}
+.pp-manual .pp-result output {font-size:21px}
+.pp-manual aside>button {grid-column:1/-1;justify-self:end}
+.pp-manual>header {border:0}
+.pp-page .pp-title {margin:14px 0}
+.pp-page .pp-title h1 {font-size:20px}
+.pp-page .pp-options label {flex-wrap:wrap}
+@media(max-width:1150px){.pp-layout {grid-template-columns:minmax(0,1fr)}.pp-layout aside {position:static}}
+@media(max-width:700px){.pp-manual .pp-layout aside {grid-template-columns:minmax(0,1fr)}}

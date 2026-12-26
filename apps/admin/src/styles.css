@@ -4008,9 +4008,19 @@ nav button:hover {
   padding: 14px;
 }
 
+.sales-making-results {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sales-making-entry {
+  min-width: 0;
+}
+
 .sales-create-product-search {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 96px 128px;
+  grid-template-columns: minmax(0, 1fr) 76px auto auto;
   gap: 10px;
   align-items: center;
 }
@@ -4154,6 +4164,34 @@ nav button:hover {
 
 .sales-create-line-table .sj-select-trigger {
   min-width: 118px;
+}
+
+.sales-create-line-table:has(.sales-making-line) :is(th, td) {
+  padding-inline: 6px;
+}
+
+.sales-create-line-table:has(.sales-making-line) :is(th, td):first-child {
+  min-width: 132px;
+}
+
+.sales-create-line-table:has(.sales-making-line) :is(th, td):nth-child(2) {
+  min-width: 66px;
+}
+
+.sales-create-line-table:has(.sales-making-line) .sales-create-price-field {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  gap: 3px;
+}
+
+.sales-create-line-table:has(.sales-making-line) .sj-input {
+  width: 66px;
+}
+
+.sales-create-line-table:has(.sales-making-line) .sj-select-trigger {
+  min-width: 86px;
 }
 
 .sales-stock-shortage-list {

@@ -83,6 +83,13 @@ function SalesLineTable({ lines, warehouses, onUpdateLine, onRemoveLine }: LineT
       </TableHeader>
       <TableBody>
         {lines.map((line, index) => {
+          if (line.making) return <TableRow className="sales-making-line" key={`making-${index}`}>
+            <TableCell><strong>{line.title}</strong></TableCell><TableCell>{line.spec}</TableCell>
+            <TableCell>{line.buy_number}</TableCell>
+            <TableCell>{line.product_id ? warehouseName(warehouses.find(w=>Number(w.id)===line.warehouse_id)!) : "不扣库存"}</TableCell>
+            <TableCell>{money(line.price)}</TableCell><TableCell>{money(line.making_total ?? 0)}</TableCell>
+            <TableCell><Button variant="ghost" size="icon-sm" aria-label="移除制作行" onClick={()=>onRemoveLine(index)}><Trash2 size={14}/></Button></TableCell>
+          </TableRow>;
           const stockItem = Number(line.is_stock_item ?? 1) === 1;
           const hint = priceHint(line);
           return (

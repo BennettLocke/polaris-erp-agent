@@ -1,0 +1,27 @@
+export type Channel = "small_machine" | "factory_print";
+export type Color = { name:string; hex:string; sku_id?:number|null; stock_hint?:string; note?:string };
+export type Tier = { min_qty:number; max_qty:number|null; single_side_price?:number; double_side_price?:number;
+  unit_price?:number; plate_fee?:number };
+type Print = { enabled:boolean; colors:Color[]; tiers:Tier[] };
+export type Config = {
+  seal_style:"center_seal"|"side_seal";
+  small_machine:Print & {safe_inset_mm:number};
+  factory_print:Print & {min_qty:number; allow_custom_color:boolean};
+};
+
+export function palette(config:Config, channel:Channel) {
+  return config[channel].colors;
+}
+
+export function addTier(config:Config, channel:Channel) {
+  const tiers = config[channel].tiers;
+  const last = tiers[tiers.length - 1];
+  if (last && last.max_qty == null) last.max_qty = last.min_qty + 999;
+  const min_qty = last ? last.max_qty! + 1 : channel === "factory_print" ? config.factory_print.min_qty : 1;
+  tiers.push({min_qty, max_qty:null, ...(channel === "small_machine"
+    ? {single_side_price:0, double_side_price:0} : {unit_price:0, plate_fee:0})});
+}
+
+export function range(t:Tier) {
+  return t.max_qty == null ? t.min_qty + " 及以上" : t.min_qty + " – " + t.max_qty;
+}

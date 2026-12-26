@@ -7,7 +7,7 @@ import math
 import re
 
 from src.engine.product_model_config import render_config
-from . import flat_design, model_render, studio_design, pouch
+from . import flat_design, model_render, studio_design, pouch, pouch_config
 
 PREFIX = "proof_model_v1_"
 SELECT = """SELECT a.id,a.sha256,a.byte_size,a.url,a.materials_json,
@@ -350,6 +350,8 @@ def catalog(db, *, workspace=False):
     # awaiting calibration. The published proof library remains opt-in.
     join = " LEFT JOIN" if workspace else " JOIN"
     fields = "" if not workspace else """,
+        (SELECT pc.setting_value FROM system_setting pc
+         WHERE pc.setting_key=CONCAT('pouch_config_v1_',sp.id)) AS pouch_value,
         ss.updated_at AS proof_updated, a.created_at AS asset_created,
         sp.product_type,sp.length_mm,sp.width_mm,sp.height_mm,sp.updated_at AS product_updated,
         (SELECT JSON_ARRAYAGG(old.id) FROM product_model_asset old
@@ -409,7 +411,17 @@ def catalog(db, *, workspace=False):
         if workspace:
             items[-1]["skuColors"] = flat_design.palette(row.get("palette") or row.get("flat"),
                                                          decode(row["model_config"], {}), (s["id"] for s in skus))
+            if family["modelFamily"] == "pouch":
+                cfg = pouch_config.resolve(row, skus, items[-1]["skuColors"])
+                items[-1]["pouchConfig"] = dict(sealStyle=cfg.seal_style,
+                                                 smallMachine=cfg.small_machine.model_dump(),
+                                                 factoryPrint=cfg.factory_print.model_dump())
             meta = _bound_settings(row).get("_studio", {})
             studio_design.enrich(items[-1], row, meta, decode(row.get("previous_ids"), []))
     render = model_render.read(db)
-    return dict(items=items, profile=render["current"], renderRevision=render["revision"])
+    result = dict(items=items, profile=render["current"], renderRevision=render["revision"])
+    if workspace:
+        from . import making_projects
+        with db.transaction() as cur:
+            result["makingProjects"] = making_projects.projects(cur)
+    return result
