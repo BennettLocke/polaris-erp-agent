@@ -39,6 +39,10 @@ def test_missing_color_scope():
     assert pending() == []
     db.execute("UPDATE system_setting SET setting_value=?", (json.dumps({"faces":[{}]}),))
     assert pending() == [(1,)]
+    for kind in ("bag", "bubble_bag"):
+        db.execute("UPDATE product_spu SET product_type=?", (kind,))
+        assert pending() == []
+    db.execute("UPDATE product_spu SET product_type='gift_box'")
     db.executescript("INSERT INTO product_model_binding VALUES(1,8); INSERT INTO product_model_asset VALUES(8,NULL);")
     assert pending() == []
     db.execute("UPDATE product_model_asset SET deleted_at=1")

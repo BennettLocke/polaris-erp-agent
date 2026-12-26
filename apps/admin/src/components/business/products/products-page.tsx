@@ -86,6 +86,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { queryKeys } from "@/lib/admin-query";
 import type {Settings as ModelProof} from "./workbench-layout";
+import { PouchEditor } from "./pouch-editor";
 import { FlatPanel } from "./flat-panel";
 import { calibration, defaults } from "./flat-design";
 import type { FlatDesign, FlatFace } from "@/types";
@@ -634,7 +635,7 @@ function createProductDraft(
 ): ProductItem {
   const cleanCategoryId = Number(categoryId || 0);
   const selectedCategory = categories.find((category) => Number(category.id || 0) === cleanCategoryId);
-  const draftType = productType || (selectedCategory ? categoryProductType(selectedCategory) : "gift_box");
+  const draftType = selectedCategory ? selectedCategory.product_type || categoryProductType(selectedCategory) : productType || "gift_box";
   return {
     title: "",
     name: "",
@@ -1322,7 +1323,11 @@ function ProductEditorDialog({
   const [specs, setSpecs] = useState<ProductSpecForm[]>([]);
   const [mediaAssets, setMediaAssets] = useState<ProductMediaAsset[]>([]);
   const [model, setModel] = useState<ProductModelAsset | null>(null);
-  const generated = productType === "gift_box"
+  const primary = categories.find(c => Number(c.id) === categoryIds[0]);
+  const isBag = productType === "bag" || productType === "bubble_bag";
+  const pouch = model?.modelFamily === "pouch" || categories.some(c =>
+    categoryIds.includes(Number(c.id)) && (c.code === "bag_blank" || c.name.includes("空白泡袋")));
+  const generated = !pouch && productType === "gift_box"
     ? defaults(dims, title, sizeLabel, ...specs.map(row => row.spec)) : [];
   const automatic = !model && (flat.automatic || !flat.faces.length) && generated.length > 0;
   const visibleFaces = automatic ? generated : flat.automatic ? [] : flat.faces;
@@ -1351,10 +1356,11 @@ function ProductEditorDialog({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
-  function applyProduct(productData: ProductItem, nextUnits = units) {
+  function applyProduct(productData: ProductItem, nextUnits = units, options: ProductCategory[] = []) {
     setTitle(productData.title || productData.name || "");
     setSizeLabel(productData.size_label || "");
-    setProductType(productData.product_type || "gift_box");
+    const first = options.find(c => Number(c.id) === productCategoryIds(productData)[0]);
+    setProductType(first?.product_type || productData.product_type || "gift_box");
     setCategoryIds(productCategoryIds(productData));
     setManufacturerId(String(productData.default_supplier_id || productData.manufacturer_id || 0));
     setManufacturerLabel(productData.default_supplier_name || productData.manufacturer_name || "");
@@ -1421,12 +1427,12 @@ function ProductEditorDialog({
       setUnits(nextUnits);
       setStatuses(productStatusOptions(options.product_status_list || []));
       const merged = { ...product, ...optionProduct };
-      applyProduct(merged, nextUnits);
+      applyProduct(merged, nextUnits, nextCategories);
       setMediaAssets(Array.isArray(merged.media_assets) ? merged.media_assets : options.media_assets || []);
     }
     const cached = queryClient.getQueryData<ProductOptions>(queryKeys.products.options(id || undefined));
     if (cached) applyOptions(cached);
-    else applyProduct(product);
+    else applyProduct(product, undefined, availableCategories);
     setLoading(true);
     queryClient.fetchQuery({
       queryKey: queryKeys.products.options(id || undefined),
@@ -1444,7 +1450,10 @@ function ProductEditorDialog({
   }, [forcedNonStock, stockItem]);
 
   function toggleCategory(id: number) {
-    setCategoryIds((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : prev.concat(id));
+    const next = categoryIds.includes(id) ? categoryIds.filter(item => item !== id) : categoryIds.concat(id);
+    setCategoryIds(next);
+    const first = categories.find(c => Number(c.id) === next[0]);
+    if (first) setProductType(first.product_type || categoryProductType(first));
   }
 
   function updateSpec(index: number, patch: Partial<ProductSpecForm>) {
@@ -1552,7 +1561,7 @@ function ProductEditorDialog({
       };
     });
     return {
-      ...(flatChanged ? {flat_design: flat.sku_colors ? {
+      ...(flatChanged && !isBag && !pouch ? {flat_design: flat.sku_colors ? {
         revision:flat.revision, faces:flat.automatic ? [] : flat.faces,
         sku_colors:Object.fromEntries(productModelColorChoices(specs).flatMap(({key}, i) => {
           const color = flat.sku_colors?.[key];
@@ -1560,7 +1569,7 @@ function ProductEditorDialog({
         })),
       } : flat} : {}),
       ...(modelChanged ? { model_asset_id: model?.id ?? null } : {}),
-      ...(proof?{model_proof:proof}:{}),
+      ...(proof && !isBag && !pouch ? {model_proof:proof} : {}),
       ...(modelConfigChanged ? { model_config: productModelConfigForSave(modelConfig, specs) } : {}),
       id: isCreate ? undefined : productId || undefined,
       title: title.trim(),
@@ -1588,7 +1597,7 @@ function ProductEditorDialog({
       problem("请完整填写长、宽、高（厘米），或全部留空");
       return;
     }
-    if (flatChanged && flat.faces.some(f=>!f.name.trim() || ![f.width,f.height].every(n=>n>=4 && n<=100000 && +n.toFixed(2)===n))) {
+    if (!pouch && !isBag && flatChanged && flat.faces.some(f=>!f.name.trim() || ![f.width,f.height].every(n=>n>=4 && n<=100000 && +n.toFixed(2)===n))) {
       problem("请检查 2D 面位名称及尺寸（4 至 100000 mm，最多两位小数）");return;
     }
     if (!isProductModelConfigValid(work?.config??modelConfig)) {
@@ -1672,7 +1681,8 @@ function ProductEditorDialog({
               <TabsTrigger value="basic">基础信息</TabsTrigger>
               <TabsTrigger value="specs">规格/颜色</TabsTrigger>
               <TabsTrigger value="images">图片</TabsTrigger>
-              <TabsTrigger value="model">模型与设计区域</TabsTrigger>
+              {pouch ? <TabsTrigger value="model">定制泡袋 3D</TabsTrigger>
+                : !isBag && <TabsTrigger value="model">模型与设计区域</TabsTrigger>}
               <TabsTrigger value="rules">上架/起订</TabsTrigger>
               <TabsTrigger value="records">记录</TabsTrigger>
             </TabsList>
@@ -1691,7 +1701,7 @@ function ProductEditorDialog({
                       </Field>
                       <Field>
                         <FieldLabel>商品类型</FieldLabel>
-                        <Select value={productType} onValueChange={setProductType}>
+                        <Select disabled={!!primary?.product_type} value={productType} onValueChange={setProductType}>
                           <SelectTrigger>
                             <SelectValue placeholder="选择商品类型" />
                           </SelectTrigger>
@@ -1947,6 +1957,15 @@ function ProductEditorDialog({
               </TabsContent>
 
               <TabsContent value="model" forceMount className="product-editor-tab-panel product-model-tab">
+                {pouch ? <PouchEditor model={model} config={modelConfig} colors={productModelColorChoices(specs)}
+                  disabled={loading || saving || modelUploading} busy={setModelUploading}
+                  change={(asset, config) => {
+                    if (asset !== model) {
+                      if (asset) stagedModels.current.add(asset.id);
+                      setModel(asset); setModelChanged(true); setProof(undefined);
+                    }
+                    setModelConfig(config); setModelConfigChanged(true);
+                  }} /> : !isBag && <>
                 <FlatPanel colors={productModelColorChoices(specs)}
                   skuColors={flat.sku_colors ?? {}}
                   fallback={modelConfig}
@@ -1996,6 +2015,7 @@ function ProductEditorDialog({
                   onUploaded={(asset) => stagedModels.current.add(asset.id)}
                   onBusyChange={setModelUploading}
                 />
+                </>}
               </TabsContent>
 
               <TabsContent value="rules" className="product-editor-tab-panel">
