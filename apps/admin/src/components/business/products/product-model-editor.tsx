@@ -239,6 +239,10 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
       const asset = await api.uploadProductModel(file, (value) => { if (active.current) setProgress(value); });
       controller.abort();
       await localTask;
+      if (asset.modelFamily === "pouch") {
+        await api.deletePendingProductModel(asset.id);
+        throw Error("请在空白泡袋分类中绑定定制泡袋模型");
+      }
       if (!active.current || (localAsset&&localAsset.sha256!==asset.sha256)) {
         await api.deletePendingProductModel(asset.id).catch(() => undefined);
         if(active.current)throw Error("上传内容与本地文件不一致，请重新选择");

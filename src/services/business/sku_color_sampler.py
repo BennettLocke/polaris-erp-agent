@@ -137,9 +137,10 @@ def sample_product(db, spu, *, apply=False, actor=None, local=None, only_flat=Fa
             report.append((key, name, "-", "未校验", "跳过 "+type(exc).__name__))
     if apply and changes:
         with db.transaction() as cur:
-            cur.execute("SELECT id FROM product_spu WHERE id=%s AND deleted_at IS NULL FOR UPDATE", (spu,))
+            cur.execute("""SELECT id FROM product_spu WHERE id=%s AND deleted_at IS NULL
+                        AND product_type NOT IN ('bag','bubble_bag') FOR UPDATE""", (spu,))
             if not cur.fetchone():
-                raise ValueError("商品已删除")
+                raise ValueError("商品已删除或泡袋不支持平面配色")
             if only_flat:
                 cur.execute("""SELECT a.id FROM product_model_binding b JOIN product_model_asset a
                     ON a.id=b.model_asset_id AND a.deleted_at IS NULL WHERE b.spu_id=%s""", (spu,))

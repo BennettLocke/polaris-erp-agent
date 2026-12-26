@@ -1,10 +1,13 @@
+import { regions } from "./pouch-model";
 import { extract } from "./product-model-sampling";
 import { validateEmbeddedGlb } from "./product-model-preview.helpers";
 
 async function analyze({file,blob,name}:{file?:File;blob:Blob;name?:string}) {
   if(file){
     const bytes=await file.arrayBuffer();
-    const glb=validateEmbeddedGlb(bytes) as {materials?:Array<{name?:string}>;animations?:unknown[]};
+    const glb=validateEmbeddedGlb(bytes) as {nodes?:Array<{name?:string}>;materials?:Array<{name?:string}>;animations?:unknown[]};
+    // Pouch guides must never start a local rigid-box scan, even during upload.
+    if (glb.nodes?.some(n => regions.slice(1).some(([,name]) => n.name === name))) return;
     const hash=await crypto.subtle.digest("SHA-256",bytes);
     return {id:-1,url:"blob:local-preview",file_name:file.name,byte_size:file.size,
       sha256:Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join(""),
@@ -32,6 +35,6 @@ async function analyze({file,blob,name}:{file?:File;blob:Blob;name?:string}) {
 self.onmessage=async({data})=>{
   try {
     const result=await analyze(data);
-    postMessage(result,{transfer:result.data?[result.data.data.buffer]:[]});
+    postMessage(result,{transfer:result?.data?[result.data.data.buffer]:[]});
   } catch {postMessage(null);}
 };

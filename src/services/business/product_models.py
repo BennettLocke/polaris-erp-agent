@@ -473,7 +473,8 @@ def _geometry_and_metadata(doc, contents, accessors, views):
 
 
 def validate_model_bytes(data: bytes, max_bytes: int = MAX_MODEL_BYTES) -> dict:
-    """Return byte_size, sha256, animation_count and indexed material names."""
+    """Validate the container before deriving any family-specific metadata."""
+    from .pouch import identify
     _integer(max_bytes, 1)
     _require(isinstance(data, (bytes, bytearray, memoryview)), "模型必须为二进制数据")
     _require(0 < len(data) <= min(max_bytes, MAX_MODEL_BYTES), "模型为空或超过大小限制（最大 50MB）")
@@ -484,10 +485,11 @@ def validate_model_bytes(data: bytes, max_bytes: int = MAX_MODEL_BYTES) -> dict:
         contents, views = _buffers_and_views(doc, binary)
         accessors = _accessors(doc, contents, views)
         animation_count, materials = _geometry_and_metadata(doc, contents, accessors, views)
+        family = identify(doc)
     except (TypeError, KeyError, IndexError, OverflowError, RecursionError, struct.error):
         raise ValueError("模型数据结构或范围无效") from None
     return {"byte_size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-            "animation_count": animation_count, "materials": materials}
+            "animation_count": animation_count, "materials": materials, **family}
 
 
 def _read_model_file(path, max_bytes):

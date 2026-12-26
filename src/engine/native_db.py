@@ -1172,14 +1172,14 @@ class NativeDBClient:
         quality_value = str(quality or "").strip().lower()
         if quality_value == "missing_color":
             # Evaluate the whole SPU, independent of the SKU matched by keyword or stock.
-            where.append("""NOT EXISTS (
+            where.append("""sp.product_type='gift_box' AND NOT EXISTS (
                 SELECT 1 FROM product_model_binding mb JOIN product_model_asset ma
                 ON ma.id=mb.model_asset_id AND ma.deleted_at IS NULL WHERE mb.spu_id=sp.id)
                 AND EXISTS (SELECT 1 FROM product_sku variant
                     LEFT JOIN system_setting fd ON fd.setting_key=CONCAT('flat_design_v1_',variant.spu_id)
                     WHERE variant.spu_id=sp.id AND variant.deleted_at IS NULL
                     AND variant.status='active' AND variant.is_listed=1
-                    AND ((sp.product_type='gift_box' AND sp.length_mm>0 AND sp.width_mm>0)
+                    AND ((sp.length_mm>0 AND sp.width_mm>0)
                          OR JSON_LENGTH(fd.setting_value,'$.faces')>0)
                     AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(fd.setting_value,
                         CONCAT('$.sku_colors."',variant.id,'"'))),'') NOT REGEXP '^#[0-9a-fA-F]{6}$')""")
@@ -1263,7 +1263,7 @@ class NativeDBClient:
                 CASE WHEN EXISTS (SELECT 1 FROM product_model_binding mb JOIN product_model_asset ma
                       ON ma.id=mb.model_asset_id AND ma.deleted_at IS NULL WHERE mb.spu_id=sp.id) THEN '3D'
                      WHEN sp.product_type='gift_box' AND sp.length_mm>0 AND sp.width_mm>0 THEN '仅2D'
-                     WHEN EXISTS (SELECT 1 FROM system_setting fd WHERE fd.setting_key=CONCAT('flat_design_v1_',sp.id)
+                     WHEN sp.product_type NOT IN ('bag','bubble_bag') AND EXISTS (SELECT 1 FROM system_setting fd WHERE fd.setting_key=CONCAT('flat_design_v1_',sp.id)
                       AND JSON_LENGTH(fd.setting_value, '$.faces')>0) THEN '仅2D'
                      ELSE '未配置' END AS design_status,
                 sp.title, sp.product_type, sp.series, sp.size_label, sp.available_colors,
@@ -1458,6 +1458,8 @@ class NativeDBClient:
             flat = self.query("SELECT setting_value FROM system_setting WHERE setting_key=%s",
                               (PREFIX + str(product["spu_id"]),))
             saved = _json_loads(flat[0].get("setting_value"), {}) if flat else None
+            if product.get("product_type") in ("bag", "bubble_bag") or (product["model"] or {}).get("modelFamily") == "pouch":
+                saved = None
             if not listed_only:
                 product["flat_design"] = saved
             spec = "" if listed_only else ", " + SMALL_BOX_SPEC_SQL
@@ -1758,7 +1760,7 @@ class NativeDBClient:
         having_sql = "HAVING total > 0" if listed_only else ""
         rows = self.query(
             f"""
-            SELECT c.id, c.parent_id, c.name, c.product_type, c.inventory_policy, c.sort_order, c.is_enabled,
+            SELECT c.id, c.parent_id, c.code, c.name, c.product_type, c.inventory_policy, c.sort_order, c.is_enabled,
                    c.icon, c.icon_active, c.realistic_images, c.big_images,
                    COUNT(DISTINCT CASE WHEN sp.id IS NOT NULL THEN s.spu_id END) AS total
             FROM product_category c
@@ -1778,6 +1780,7 @@ class NativeDBClient:
             {
                 "id": row.get("id"),
                 "pid": row.get("parent_id") or 0,
+                "code": row.get("code") or "",
                 "name": row.get("name") or f"分类#{row.get('id')}",
                 "product_type": row.get("product_type") or "",
                 "inventory_policy": row.get("inventory_policy") or "",
@@ -2820,7 +2823,9 @@ class NativeDBClient:
     def _product_model_asset_dict(row: dict) -> dict:
         asset = dict(row)
         materials = _json_loads(asset.pop("materials_json", None), [])
-        asset["materials"] = materials if isinstance(materials, list) else []
+        from src.services.business.pouch import unpack
+        asset["materials"], family = unpack(materials)
+        asset.update(family)
         for field in ("created_at", "updated_at", "deleted_at", "storage_deleted_at"):
             if asset.get(field) is not None:
                 asset[field] = str(asset[field])
@@ -2849,6 +2854,8 @@ class NativeDBClient:
         materials = metadata.get("materials", [])
         if not isinstance(materials, list):
             raise ValueError("模型材质数据必须为列表")
+        if metadata.get("modelFamily") == "pouch":
+            materials = dict(model_family="pouch", materials=materials)
         values = []
         for field, limit in (("oss_key", 500), ("url", 1000), ("file_name", 255)):
             value = metadata.get(field)
@@ -3171,7 +3178,9 @@ class NativeDBClient:
             return {"code": 400, "msg": "商品名称不能为空"}
         product_type = str(payload.get("product_type") or "gift_box").strip() or "gift_box"
         default_bag_type = str(payload.get("bag_type") or "").strip()
-        category_ids = payload.get("product_category_id") or payload.get("categoryIds") or []
+        category_ids = payload.get("product_category_id") or payload.get("product_category_ids") or payload.get("categoryIds") or []
+        if type(category_ids) is int:
+            category_ids = [category_ids]
         if isinstance(category_ids, str):
             category_ids = [item for item in category_ids.split(",") if item.strip()]
         category_ids = [int(item) for item in category_ids if str(item).strip().isdigit()]
@@ -3231,6 +3240,12 @@ class NativeDBClient:
                 ensure_number_lock()
             cursor = stack.enter_context(self.transaction() if transaction_cursor is None else nullcontext(transaction_cursor))
             now = _now()
+            if primary_category_id:
+                cursor.execute("SELECT product_type FROM product_category WHERE id=%s", (primary_category_id,))
+                category = cursor.fetchone() or {}
+                product_type = str(category.get("product_type") or "").strip() or product_type
+            if product_type in ("bag", "bubble_bag") and "flat_design" in payload:
+                raise ValueError("泡袋不使用礼盒平面设计区域")
             if default_supplier_id:
                 cursor.execute(
                     """

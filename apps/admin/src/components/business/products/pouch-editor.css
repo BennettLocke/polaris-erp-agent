@@ -1,0 +1,18 @@
+.pouch-editor { min-width:0; overflow-wrap:anywhere; padding:16px; border:1px solid var(--sj-border); border-radius:12px; font-size:14px; }
+.pouch-editor header, .pouch-color { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.pouch-editor header div { margin-right:auto; }
+.pouch-editor h3 { margin:0; font-size:17px; }
+.pouch-editor small { display:block; width:100%; margin:6px 0; color:var(--sj-muted); }
+.pouch-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:20px; margin-top:16px; align-items:center; }
+.pouch-view { display:grid; place-items:center; position:relative; height:350px; background:radial-gradient(ellipse,#fff,#e4e7ec); color:#526175; border-radius:10px; }
+.pouch-view canvas { position:absolute; inset:0; }
+.pouch-region { display:flex; justify-content:space-between; gap:4px; padding:9px 0; border-bottom:1px solid var(--sj-border); font-variant-numeric:tabular-nums; }
+.pouch-color { margin-top:10px; }
+.pouch-color select { max-width:100%; padding:5px; border-radius:6px; border:1px solid var(--sj-border); }
+.pouch-color input { width:40px; height:30px; cursor:pointer; }
+.pouch-editor [role=alert] { color:var(--sj-danger,#b91c1c); }
+@media(max-width:700px) {
+  .pouch-grid { grid-template-columns:minmax(0,1fr); }
+  .pouch-editor { padding:10px; font-size:13px; }
+  .pouch-view { height:220px; }
+}

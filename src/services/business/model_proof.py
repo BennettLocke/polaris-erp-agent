@@ -7,7 +7,7 @@ import math
 import re
 
 from src.engine.product_model_config import render_config
-from . import flat_design, model_render, studio_design
+from . import flat_design, model_render, studio_design, pouch
 
 PREFIX = "proof_model_v1_"
 SELECT = """SELECT a.id,a.sha256,a.byte_size,a.url,a.materials_json,
@@ -244,7 +244,13 @@ def _read_settings(cur, asset_id, writing):
     cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s" + lock,
                 (PREFIX + str(asset_id),))
     row.update(cur.fetchone() or {})
-    return row, state(row)
+    current = state(row)
+    _, family = pouch.unpack(decode(row.get("materials_json"), []))
+    if family["modelFamily"] == "pouch":
+        if writing:
+            raise ValueError("泡袋使用固定满袋设计区域，请在商品页配置外膜颜色")
+        current.update(family)
+    return row, current
 
 
 def settings(db, asset_id, body=None, actor=None, *, cursor=None, spu_id=None):
@@ -333,6 +339,8 @@ def workbench(db, asset_id, body=None, actor=None):
         cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s",
                     (flat_design.PREFIX + str(spu),))
         saved = decode((cur.fetchone() or {}).get("setting_value"), {})
+        if current.get("modelFamily") == "pouch":
+            saved = {}
         return dict(proof=current, config=palette(row), skuKeys=keys,
                     skuColors=flat_design.palette(saved, decode(row.get("model_config"), {}), keys))
 
@@ -350,15 +358,26 @@ def catalog(db, *, workspace=False):
                     " system_setting ss ON ss.setting_key=CONCAT(%s,a.id)" +
                     ACTIVE + "AND sp.status='active' ORDER BY sp.title,a.id", (PREFIX,))
     if workspace:
-        by_spu = {row["spu_id"]: row for row in rows}
+        by_spu = {}
+        pouches = set()
+        for row in rows:
+            _, family = pouch.unpack(decode(row["materials_json"], []))
+            if family["modelFamily"] == "pouch":
+                pouches.add(row["spu_id"])
+            elif row.get("product_type") in ("bag", "bubble_bag"):
+                continue
+            by_spu[row["spu_id"]] = row
         for flat in db.query(f"""SELECT sp.id AS spu_id,sp.title,sp.size_label,sp.product_type,sp.length_mm,
                 {flat_design.SMALL_BOX_SPEC_SQL},
                 sp.width_mm,sp.height_mm,sp.updated_at AS product_updated,fd.setting_value AS draft
                 FROM product_spu sp LEFT JOIN system_setting fd ON fd.setting_key=CONCAT(%s,sp.id)
                 WHERE sp.deleted_at IS NULL AND sp.status='active'
+                AND sp.product_type NOT IN ('bag','bubble_bag')
                 AND (fd.setting_value IS NOT NULL OR
                      (sp.product_type='gift_box' AND sp.length_mm>0 AND sp.width_mm>0))""",
                 (flat_design.PREFIX,)):
+            if flat["spu_id"] in pouches:
+                continue
             draft = flat_design.resolve(flat, decode(flat.pop("draft"), {}), flat["spu_id"] in by_spu)
             if flat["spu_id"] in by_spu:
                 by_spu[flat["spu_id"]]["palette"] = draft
@@ -382,9 +401,10 @@ def catalog(db, *, workspace=False):
         skus = groups[row["spu_id"]]
         if not skus:
             continue
+        materials, family = pouch.unpack(decode(row["materials_json"], []))
         items.append(dict(**template, title=row["title"], url=row["url"], bytes=row["byte_size"],
                           codes=[s["sku_no"] for s in skus], skus=skus,
-                          materials=decode(row["materials_json"], []),
+                          materials=materials, **family,
                           config=render_config(decode(row["model_config"], {}) or {})))
         if workspace:
             items[-1]["skuColors"] = flat_design.palette(row.get("palette") or row.get("flat"),

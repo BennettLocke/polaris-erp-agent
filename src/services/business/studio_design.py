@@ -123,14 +123,20 @@ def layout_fields(item, size, cleared):
 
 
 def enrich(item, row, meta, history):
-    size = measurements(row) if row.get("product_type") == "gift_box" else None
+    is_pouch = item.get("modelFamily") == "pouch"
+    size = measurements(row) if not is_pouch and row.get("product_type") == "gift_box" else None
     saved_layout = "layout" in item
     saved_bag = "bag" in item
     if saved_layout or item["boards"] or (size and min(size[:2]) >= 1):
         item["layout"] = layout_fields(item, size, meta.get("cleared", []))
     item["defaultInsetMm"] = flat_design.INSET
     item["model_url"] = item["url"] or ""
-    draft = row.get("flat")
+    draft = None if is_pouch else row.get("flat")
+    if is_pouch:
+        item["defaultInsetMm"] = 0
+        faces = [dict(id=r["id"], name=r["name"], width=r["widthMm"], height=r["heightMm"],
+                      insetMm=0, bleedMm=0) for r in item["designRegions"]]
+        flat_design.project(item, {"automatic": True, "faces": faces}, rectangle, inset=0)
     if draft:
         if saved_layout:
             item["modelLayout"] = item["layout"]

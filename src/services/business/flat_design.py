@@ -14,6 +14,8 @@ SMALL_BOX_SPEC_SQL = """EXISTS (SELECT 1 FROM product_sku variant
 
 def resolve(row, saved=None, has_model=False):
     """Return a transient layout. A cleared override resumes dimension tracking."""
+    if row.get("product_type") in ("bag", "bubble_bag"):
+        return None
     saved = saved or {}
     if saved.get("faces") or has_model or row.get("product_type") != "gift_box":
         return saved or None
@@ -104,10 +106,10 @@ def save(cursor, spu, draft, actor, sku_keys=None):
         (key, old, value, actor, now))
 
 
-def project(item, draft, rectangle):
+def project(item, draft, rectangle, *, inset=INSET):
     faces = draft["faces"] if draft.get("automatic") else normalize(draft["faces"])
     boards, surfaces, sheets, placements = [], [], [], []
-    d = INSET
+    d = inset
     for face in faces:
         key, w, h = face["id"], face["width"], face["height"]
         boards.append([w, h])

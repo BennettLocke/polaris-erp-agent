@@ -369,3 +369,21 @@ def test_gift_task_color_report_and_inline_save(store):
     gift_import.change(store,42,body)
     assert read_colors() == dict(total=3,auto_count=1,missing_color_skus=[],pending=False,revision=3)
     assert read(store)["skuColors"] == {"6":"#121212","7":"#993344","8":"#1122EE"}
+
+
+@pytest.mark.parametrize("kind", ["bag", "bubble_bag"])
+def test_pouch_catalog_isolation(store, kind):
+    import json
+    store.conn.execute("UPDATE product_spu SET product_type=?", (kind,))
+    store.conn.execute("INSERT INTO system_setting(setting_key,setting_value) VALUES('flat_design_v1_9',?)",
+                       (json.dumps({"faces": [{}]}),))
+    assert model_proof.catalog(store, workspace=True)["items"] == []
+    store.conn.execute("UPDATE product_model_asset SET materials_json=?",
+                       (json.dumps(dict(model_family="pouch", materials=[])),))
+    item = read(store)
+    assert item["modelFamily"] == "pouch" and item["defaultInsetMm"] == 0
+    assert item["boards"] == [[w, 150] for w in [55, 22.5, 27.5, 25, 25]]
+    assert [f["id"] for f in item["designFaces"]] == ["front", "backLeft", "backRight", "left", "right"]
+    assert "bag" not in item and item["margins"] == [0]*4
+    store.conn.execute("DELETE FROM product_model_binding")
+    assert model_proof.catalog(store, workspace=True)["items"] == []

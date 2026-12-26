@@ -170,7 +170,7 @@ test('material overrides follow draft keys and are not reused across assets', ()
 
 test('product payload includes config-only edits atomically and omits untouched config', () => {
   const ctx = {
-    flatChanged:false, specs: [], effectiveStockItem: true, proof:undefined, modelChanged: false, model: { id: 9 }, modelConfig: config(), modelConfigChanged: true,
+    isBag:false, pouch:false, flatChanged:false, specs: [], effectiveStockItem: true, proof:undefined, modelChanged: false, model: { id: 9 }, modelConfig: config(), modelConfigChanged: true,
     isCreate: false, productId: 7, title: 'Product', productType: 'gift_box', categoryIds: [1], manufacturerId: '0', status: 0,
     oneCase: false, casePackQty: '', detailImages: [], mainImages: [], detailImagesToHtml: () => '', ...page(),
   };
@@ -181,6 +181,9 @@ test('product payload includes config-only edits atomically and omits untouched 
   ctx.flatChanged=true;
   ctx.flat={revision:1,faces:[{id:"front",name:"正面",width:100,height:80}]};
   assert.deepEqual(build().flat_design,ctx.flat);
+  ctx.isBag = true;
+  assert.equal(Object.hasOwn(build(), 'flat_design'), false);
+  ctx.isBag = false;
   ctx.specs=[{model_key:"new_2",spec:"咖色"},{id:7,spec:"黑色"}];
   ctx.flat={...ctx.flat, automatic:true, sku_colors:{new_2:"#634538",7:"#171717",8:"#FFFFFF"}};
   assert.deepEqual(plain(build().flat_design),{revision:1,faces:[],sku_colors:{new_0:"#634538",7:"#171717"}});
@@ -205,10 +208,23 @@ test('product payload includes config-only edits atomically and omits untouched 
   assert.equal(build().model_asset_id, null);
 });
 
+test('blank pouch selection overrides a stale product type on create and edit', () => {
+  const categories = [{id:9, product_type:'bag', name:'空白泡袋'}, {id:8, product_type:'gift_box', name:'礼盒'}];
+  let categoryIds = [], type;
+  const ctx = {categories, categoryIds, setCategoryIds:ids => {categoryIds = ids;}, setProductType:t => {type=t;}};
+  const load = () => functions('products-page.tsx', ['createProductDraft','categoryProductType','toggleCategory'], {...ctx, categoryIds});
+  assert.equal(load().createProductDraft(categories,'other',9).product_type, 'bag');
+  load().toggleCategory(8);
+  load().toggleCategory(9);
+  assert.equal(type,'gift_box');
+  load().toggleCategory(8);
+  assert.equal(type,'bag');
+});
+
 test('save rejects incomplete HEX before calling the product API', async () => {
   let saves = 0, message = '';
   const { save } = functions('products-page.tsx', ['save'], {
-    flatChanged:false, ...editor(), modelConfig: config({ sku_colors: { '10': '#12' } }), modelUploading: false, saving: false, loading: false,
+    isBag:false, pouch:false, flatChanged:false, ...editor(), modelConfig: config({ sku_colors: { '10': '#12' } }), modelUploading: false, saving: false, loading: false,
     title: 'Product', categoryIds: [1], productType: 'gift_box', dims: ['', '', ''], setError: (value) => { message = value; },
     setSaving: () => {}, api: { saveProduct: async () => { saves++; } }, buildPayload: () => ({}),
     releaseStagedModels: () => {}, model: null, queryClient: { invalidateQueries() {} }, queryKeys: { products: { root: [] } },
