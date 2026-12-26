@@ -86,7 +86,7 @@ class ProductService(BusinessService):
         return self.db.product_options(product_id)
 
     def save(self, payload: dict, *, operator_user_id: Any = None) -> dict:
-        if "model_asset_id" in payload or "model_config" in payload or "model_proof" in payload:
+        if "flat_design" in payload or "model_asset_id" in payload or "model_config" in payload or "model_proof" in payload:
             result = self.db.save_product(payload, operator_user_id=operator_user_id)
             cleanup = (result.get("data") or {}).get("model_cleanup")
             if result.get("code") == 0 and cleanup and cleanup.get("asset_ids"):

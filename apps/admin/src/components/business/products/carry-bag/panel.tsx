@@ -7,7 +7,7 @@ import "./panel.css";
 export function defaultBag(box?: Scan["box"]): BagSettings {
   return {
     view: "both", strap: box ? defaultStrap(bagDimensions(box)) : STRAP,
-    extra: BAG_ALLOWANCE, margins:[50,50,50,50],
+    extra: BAG_ALLOWANCE, margins:[1.5,1.5,1.5,1.5],
     finish: { mode: "cover", roughness: .79, metalness: 0 }
   };
 }

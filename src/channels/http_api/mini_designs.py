@@ -78,6 +78,12 @@ def revoke(oid, sid):
     return reply(sharing.revoke(store(), actor(), oid, sid))
 
 
+@public_preview.post("/confirm")
+def confirm():
+    body = payload()
+    return reply(sharing.confirm(store(), body.get("token"), body.get("versionId")))
+
+
 @public_preview.post("/resolve")
 def resolve():
     sid, expiry, manifest = sharing.resolve(store(), token=payload().get("token"))

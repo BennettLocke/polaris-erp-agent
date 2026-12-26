@@ -125,6 +125,39 @@ def download(store, actor, vid, rid):
     return response
 
 
+def product_preview(db, body):
+    """Snapshot public product data only. Never trust client-supplied image addresses."""
+    match = re.fullmatch(r"spu:([1-9][0-9]{0,17})", str(body.get("templateId")))
+    if not match:
+        return None
+    rows = db.query("""SELECT sp.title,sp.length_mm,sp.width_mm,sp.height_mm,
+            COALESCE((SELECT pm.url FROM product_media pm WHERE pm.spu_id=sp.id
+                AND pm.sku_id IS NULL AND pm.media_type='main_image' AND pm.is_active=1
+                ORDER BY pm.sort_order,pm.id DESC LIMIT 1),s.main_image_url) AS image,
+            a.id AS model_id, fd.setting_value AS draft
+            FROM product_spu sp JOIN product_sku s ON s.spu_id=sp.id
+            LEFT JOIN product_model_binding b ON b.spu_id=sp.id
+            LEFT JOIN product_model_asset a ON a.id=b.model_asset_id AND a.deleted_at IS NULL
+            LEFT JOIN system_setting fd ON fd.setting_key=CONCAT('flat_design_v1_',sp.id)
+            WHERE sp.id=%s AND sp.deleted_at IS NULL AND sp.status='active'
+            AND s.deleted_at IS NULL AND s.status='active' AND s.is_listed=1
+            ORDER BY (s.sku_no=%s) DESC,s.id LIMIT 1""", (int(match[1]), str(body.get("productCode", ""))))
+    if not rows or (rows[0]["model_id"] and body.get("render3d")):
+        return None
+    from src.services.business.gift_dimensions import measurements
+    from src.services.business.model_proof import decode
+    row = rows[0]
+    product = dict(title=row["title"], dimensions=measurements(row), hasModel=bool(row["model_id"]))
+    image = (row["image"] or "").split("?")[0]
+    if image.startswith("https://img.513sjbz.com/"):
+        product["image"] = image
+    faces = body.get("faces")
+    if isinstance(faces, dict):
+        product["names"] = {face["id"]: face["name"] for face in decode(row["draft"], {}).get("faces", [])
+                            if face["id"] in faces}
+    return product
+
+
 def dispatch(db, user, route, params, reply):
     try:
         if route == "customers":
@@ -140,7 +173,7 @@ def dispatch(db, user, route, params, reply):
             body = request.get_json(silent=True)
             require(isinstance(body, dict))
             client = customer(db, body.get("customerId"))
-            return reply(**store.publish_studio(actor, user["name"], body, client))
+            return reply(**store.publish_studio(actor, user["name"], body, client, product_preview=product_preview(db, body)))
         if route == "designs/history":
             cid = number(request.args["customer_id"]) if "customer_id" in request.args else None
             return reply(**store.history(cid, request.args.get("product_code"), *pagination()))

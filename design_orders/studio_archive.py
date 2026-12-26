@@ -39,7 +39,7 @@ class StudioArchive(Archive):
         resource(spec["mime"] == mime)
         return spec
 
-    def publish_studio(self, actor, designer, body, customer):
+    def publish_studio(self, actor, designer, body, customer, *, product_preview=None):
         key = text(body.get("requestId"))
         digest = sha(encode(body).encode())
         product = text(body.get("productCode"))
@@ -53,7 +53,7 @@ class StudioArchive(Archive):
         manifest = dict(schema="studio-v1", customerId=customer["customerId"], productCode=product,
                         templateId=text(body.get("templateId")), designRevision=text(body.get("designRevision")),
                         title=title, boxLabel=product, color={"label": ""}, sku=body.get("sku", {}),
-                        process=body.get("process", {}), note=note, render3d="render3d",
+                        process=body.get("process", {}), note=note,
                         faces={k: "face_"+k for k in faces}, resources={})
         with self.connection(True) as c:
             prior = c.execute("SELECT * FROM design_batch WHERE actor=? AND request_id=?", (actor,key)).fetchone()
@@ -69,7 +69,11 @@ class StudioArchive(Archive):
                 require("baseVersionId" not in body)
             manifest["source"] = self.resolve(c, actor, body.get("source"), "application/octet-stream")
             resources = manifest["resources"]
-            resources["render3d"] = self.resolve(c, actor, body.get("render3d"), "image/png")
+            if product_preview:
+                manifest["productPreview"] = product_preview
+            if body.get("render3d"):
+                manifest["render3d"] = "render3d"
+                resources["render3d"] = self.resolve(c, actor, body["render3d"], "image/png")
             for face, uid in faces.items():
                 resources["face_"+face] = self.resolve(c, actor, uid, "image/png")
             unique = {spec["sha256"]: spec for spec in [manifest["source"], *resources.values()]}

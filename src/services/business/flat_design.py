@@ -1,0 +1,69 @@
+"""SPU-owned full-size boards, independent of the GLB lifecycle."""
+from datetime import datetime
+import json
+import re
+
+PREFIX = "flat_design_v1_"
+INSET = 1.5
+
+
+def normalize(faces):
+    if not isinstance(faces, list) or len(faces) > 64:
+        raise ValueError("最多配置 64 个面")
+    result = {}
+    for face in faces:
+        key = face.get("id") if isinstance(face, dict) else None
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", key) or key in result:
+            raise ValueError("面位编号无效或重复")
+        name = face.get("name")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 32:
+            raise ValueError("请填写面位名称")
+        w, h = face.get("width"), face.get("height")
+        if not all(type(n) in (int, float) and 4 <= n <= 100000 and round(n, 2) == n for n in (w, h)):
+            raise ValueError("面位尺寸应为 4 至 100000 mm，最多两位小数")
+        result[key] = dict(id=key, name=name.strip(), width=w, height=h)
+    return list(result.values())
+
+
+def save(cursor, spu, draft, actor):
+    if not isinstance(draft, dict) or type(draft.get("revision")) is not int:
+        raise ValueError("请重新打开商品后配置设计区域")
+    faces = normalize(draft.get("faces"))
+    key = PREFIX + str(spu)
+    cursor.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s FOR UPDATE", (key,))
+    old = (cursor.fetchone() or {}).get("setting_value")
+    previous = json.loads(old) if old else {}
+    if draft["revision"] != previous.get("revision", 0):
+        raise ValueError("2D 设计区域已更新，请重新打开商品")
+    if previous.get("faces", []) == faces:
+        return
+    removed = set(previous.get("removed", [])) | {f["id"] for f in previous.get("faces", [])}
+    now = datetime.now()
+    value = json.dumps(dict(revision=draft["revision"]+1, faces=faces,
+                            removed=sorted(removed - {f["id"] for f in faces}),
+                            updated=now.isoformat()), ensure_ascii=False)
+    cursor.execute("""INSERT INTO system_setting
+        (setting_key,setting_value,note,updated_by_user_id,created_at,updated_at)
+        VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE
+        setting_value=VALUES(setting_value),updated_by_user_id=VALUES(updated_by_user_id),
+        updated_at=VALUES(updated_at)""", (key, value, "商品平面设计区域", actor, now, now))
+    cursor.execute("""INSERT INTO system_setting_log
+        (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
+        (key, old, value, actor, now))
+
+
+def project(item, draft, rectangle):
+    faces = normalize(draft["faces"])
+    boards, surfaces, sheets, placements = [], [], [], []
+    d = INSET
+    for face in faces:
+        key, w, h = face["id"], face["width"], face["height"]
+        boards.append([w, h])
+        sheets.append(dict(id=key, size=[w, h]))
+        cut = dict(kind="rect", box=[d, d, round(w-2*d, 2), round(h-2*d, 2)], radius=0, points=[], holes=[])
+        surfaces.append(dict(id=key, outline=rectangle(d, d, round(w-d, 2), round(h-d, 2)), holes=[], cut=cut))
+        placements.append(dict(face=key, sheet=key, matrix=[1, 0, 0, 1, 0, 0]))
+    item.update(boards=boards, margins=[d]*4, mode="individual", designFaces=faces,
+                layout=dict(version=2, boardBasis="full", surfaces=surfaces, sheets=sheets,
+                            placements=placements, clearedSurfaceIds=draft.get("removed", []),
+                            designAreaCleared=False))

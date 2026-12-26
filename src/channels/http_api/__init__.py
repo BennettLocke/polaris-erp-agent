@@ -5415,7 +5415,7 @@ def product_save_api():
             for permission in ("设置", "图片上传"):
                 if not _has_permission(permission):
                     return _permission_denied(permission)
-        if "model_asset_id" in payload or "model_config" in payload or "model_proof" in payload:
+        if "flat_design" in payload or "model_asset_id" in payload or "model_config" in payload or "model_proof" in payload:
             from src.engine.native_db import current_native_operator_user_id
             result = get_product_service().save(payload, operator_user_id=current_native_operator_user_id())
         else:

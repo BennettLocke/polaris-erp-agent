@@ -86,6 +86,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { queryKeys } from "@/lib/admin-query";
 import type {Settings as ModelProof} from "./workbench-layout";
+import { FlatPanel } from "./flat-panel";
+import { calibration } from "./flat-design";
+import type { FlatDesign, FlatFace } from "@/types";
 import { isProductModelConfigValid, ProductModelEditor, reconcileProductModelConfig } from "./product-model-editor";
 import { queueStagedModelUploads, releaseStagedModelUploads } from "./product-model-staging";
 import { BagImportDialog } from "./bag-import-dialog";
@@ -1290,6 +1293,12 @@ function ProductEditorDialog({
   const [statuses, setStatuses] = useState<ProductStatusOption[]>([]);
   const [status, setStatus] = useState<string | number>(0);
   const [casePackQty, setCasePackQty] = useState("");
+  const [flat,setFlat]=useState<FlatDesign>({revision:0,faces:[]});
+  const [flatChanged,setFlatChanged]=useState(false);
+  const [proposal,setProposal]=useState<FlatFace[]>();
+  function changeFaces(faces:FlatFace[]){
+    setFlat(old=>({...old,faces}));setFlatChanged(true);setProposal(undefined);
+  }
   const [dims, setDims] = useState(["", "", ""]);
   const initialDims = useRef(["", "", ""]);
   const [oneCase, setOneCase] = useState(false);
@@ -1345,6 +1354,8 @@ function ProductEditorDialog({
     setSpecs(nextSpecs);
     setMediaAssets(Array.isArray(productData.media_assets) ? productData.media_assets : []);
     setProof(undefined);
+    setFlat(productData.flat_design??{revision:0,faces:[]});
+    setFlatChanged(false);setProposal(undefined);
     setModel(productData.model || null);
     setModelChanged(false);
     setModelConfig(reconcileProductModelConfig(productData.model_config ?? null, productModelColorChoices(nextSpecs)));
@@ -1520,6 +1531,7 @@ function ProductEditorDialog({
       };
     });
     return {
+      ...(flatChanged ? {flat_design:flat} : {}),
       ...(modelChanged ? { model_asset_id: model?.id ?? null } : {}),
       ...(proof?{model_proof:proof}:{}),
       ...(modelConfigChanged ? { model_config: productModelConfigForSave(modelConfig, specs) } : {}),
@@ -1548,6 +1560,9 @@ function ProductEditorDialog({
     if (productType === "gift_box" && dims.some(Boolean) && dims.some(x => !(Number(x) >= .001 && Number(x) <= 10000))) {
       problem("请完整填写长、宽、高（厘米），或全部留空");
       return;
+    }
+    if (flatChanged && flat.faces.some(f=>!f.name.trim() || ![f.width,f.height].every(n=>n>=4 && n<=100000 && +n.toFixed(2)===n))) {
+      problem("请检查 2D 面位名称及尺寸（4 至 100000 mm，最多两位小数）");return;
     }
     if (!isProductModelConfigValid(work?.config??modelConfig)) {
       problem("请完善模型颜色的 HEX 值并选择换色材质");
@@ -1629,7 +1644,7 @@ function ProductEditorDialog({
               <TabsTrigger value="basic">基础信息</TabsTrigger>
               <TabsTrigger value="specs">规格/颜色</TabsTrigger>
               <TabsTrigger value="images">图片</TabsTrigger>
-              <TabsTrigger value="model">3D 模型</TabsTrigger>
+              <TabsTrigger value="model">模型与设计区域</TabsTrigger>
               <TabsTrigger value="rules">上架/起订</TabsTrigger>
               <TabsTrigger value="records">记录</TabsTrigger>
             </TabsList>
@@ -1904,7 +1919,25 @@ function ProductEditorDialog({
               </TabsContent>
 
               <TabsContent value="model" forceMount className="product-editor-tab-panel product-model-tab">
+                <FlatPanel faces={flat.faces} dimensions={dims} change={changeFaces} disabled={loading||saving||modelUploading}/>
+                <strong>3D 模型（可选，后续补传）</strong>
+                <AlertDialog open={!!proposal} onOpenChange={open=>{if(!open)setProposal(undefined);}}>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>部分面位与模型相差超过 1 mm</AlertDialogTitle>
+                      <AlertDialogDescription>可保留原配置，或只校准以下面位。{proposal?.map((f,i)=>f===flat.faces[i]?"":f.name+" → "+f.width+" × "+f.height+" mm ").join("")}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>保留原配置</AlertDialogCancel>
+                      <AlertDialogAction onClick={()=>proposal && changeFaces(proposal)}>按新模型校准</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
                 <ProductModelEditor
+                  onMeasured={flat.faces.length ? sizes=>{
+                    const next=calibration(flat.faces,sizes);
+                    if(next.some((f,i)=>f!==flat.faces[i]))setProposal(next);
+                  }:undefined}
                   model={model} proof={proof} staged={modelChanged} title={title}
                   spuId={Number(product?.spu_id)||undefined}
                   lightingId={lighting}
@@ -1922,7 +1955,7 @@ function ProductEditorDialog({
                   colors={productModelColorChoices(specs)}
                   detailImages={detailImages}
                   disabled={loading || saving}
-                  onChange={(nextModel) => { setProof(undefined);setModel(nextModel); setModelChanged(true); }}
+                  onChange={(nextModel) => { setProposal(undefined);setProof(undefined);setModel(nextModel); setModelChanged(true); }}
                   onConfigChange={(nextConfig) => { setModelConfig(nextConfig); setModelConfigChanged(true); }}
                   onUploaded={(asset) => stagedModels.current.add(asset.id)}
                   onBusyChange={setModelUploading}
@@ -2456,7 +2489,7 @@ function ProductCard({ product, staleCount, actionBusy, onEdit, onPrepareEdit, o
       <CardHeader>
         <div className="product-spu-title-copy">
           <CardTitle>{productName}</CardTitle>
-          <CardDescription>{product.product_category_text || "未分类"}</CardDescription>
+          <CardDescription><Badge variant="outline">{product.design_status ?? "未配置"}</Badge> {product.product_category_text || "未分类"}</CardDescription>
         </div>
         <CardAction className="product-spu-status-slot">
           <Badge

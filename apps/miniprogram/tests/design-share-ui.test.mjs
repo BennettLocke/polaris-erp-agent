@@ -379,3 +379,34 @@ test('previewMode restricts admin/staff views to one-shot manager navigation and
   assert.equal(previewMode({ staff: '1', orderId: 'o1' }, true, false), 'share');
   assert.equal(previewMode({ staff: '1', orderId: 'o1' }, true, true), 'staff');
 });
+
+
+test('flat studio share only downloads full-resolution faces and displays product information', async () => {
+  const png = makePng(1200, 800);
+  const fs = mockFs();
+  const manifest = { schema:'studio-v1', versionId:'v1', versionNo:1, title:'设计',
+    productPreview:{ title:'商品', dimensions:[280,205,46], image:'https://img.513sjbz.com/a.jpg', names:{ bagFront:'提袋正面' } },
+    faces:{ bagFront:'face_bagFront' }, resources:{ face_bagFront:{ mime:'image/png', width:1200, height:800 } } };
+  const snap = designSnapshot({ active:true, download:async (vid,key)=>{
+    assert.equal(key,'face_bagFront'); return png;
+  } }, manifest, fs.api);
+  assert.equal(snap.proof.render,null);
+  assert.equal(snap.proof.product.dimensions,'280 × 205 × 46 mm');
+  assert.equal(snap.proof.boards[0].name,'提袋正面');
+  assert.equal(fs.files.get(await snap.flat(0)),png);
+  snap.dispose();
+});
+
+test('confirmation is scoped to the pinned share and reflected in the admin list', async () => {
+  const { api } = mockApi(req => {
+    assert.ok(req.url.endsWith('/api/mini/design-share/confirm'));
+    assert.equal(req.method, 'POST');
+    assert.equal(req.header.Authorization, undefined);
+    assert.deepEqual(req.data, { token:TOKEN, versionId:'v1' });
+    return ok({ versionId:'v1', confirmedAt:123 });
+  });
+  const viewer = createShareViewer(TOKEN, { api });
+  const result = await viewer.confirm('v1');
+  assert.equal(shareRow(result).confirmedAt,123);
+  viewer.close();
+});

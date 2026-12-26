@@ -51,20 +51,24 @@ export function faceName(key) {
   return base && FACE_NAMES[base] ? FACE_NAMES[base] + ' ' + n : key;
 }
 
-// Studio orders archive a rendered image and one PNG per face, but no model (docs/mini-design-share.md).
+// Studio orders archive an optional rendered image and one PNG per face, but no model (docs/mini-design-share.md).
 function studioSnapshot(client, manifest, api) {
   const { versionId, resources, faces } = manifest;
-  if (manifest.render3d !== 'render3d' || !validId(versionId) || !Number.isInteger(manifest.versionNo) || !manifest.title ||
-      !faces || typeof faces !== 'object' || !resources || !image(resources.render3d, STUDIO_PIXELS)) throw failure();
+  const product = manifest.productPreview || {};
+  const rendered = product.hasModel !== false && manifest.render3d != null;
+  if ((rendered && manifest.render3d !== 'render3d') || !validId(versionId) || !Number.isInteger(manifest.versionNo) || !manifest.title ||
+      !faces || typeof faces !== 'object' || !resources || (rendered && !image(resources.render3d, STUDIO_PIXELS))) throw failure();
   const card = (key, resource, name) => {
     const r = resources[resource];
     if (!validId(resource) || !image(r, STUDIO_PIXELS)) throw failure();
     return { id: key, resource, name, size: [r.width, r.height], src: '' };
   };
-  const boards = Object.entries(faces).map(([key, id]) => card(key, id, faceName(key)));
+  const boards = Object.entries(faces).map(([key, id]) => card(key, id, product.names?.[key] || faceName(key)));
   if (!boards.length) throw failure();
   const proof = { studio: true, title: manifest.title, version: manifest.versionNo, label: manifest.boxLabel || '',
-    colorName: manifest.color?.label || '', boards, render: card('render3d', 'render3d', '效果图'), model: null };
+    colorName: manifest.color?.label || '', boards, render: rendered ? card('render3d', 'render3d', '效果图') : null,
+    product: { title: product.title || manifest.title, image: product.image || '',
+      dimensions: Array.isArray(product.dimensions) ? product.dimensions.join(' × ') + ' mm' : '' }, model: null };
   const files = temporaryFiles(api);
   const save = id => files.save(id, async () => {
     if (!client.active) throw failure('LOGIN_REQUIRED');

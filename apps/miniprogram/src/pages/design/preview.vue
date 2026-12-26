@@ -29,13 +29,13 @@
           </picker>
           <view v-else class="muted">{{ subtitle }}</view>
         </view>
-        <view class="switch">
+        <view v-if="!proof.studio || proof.render" class="switch">
           <button class="mode" :class="{ chosen: flat }" @tap="switchView(true)">设计稿</button>
           <button class="mode" :class="{ chosen: !flat }" @tap="switchView(false)">{{ proof.studio ? '效果图' : '3D 预览' }}</button>
         </view>
       </view>
       <view class="proof-stage">
-        <sj-three-scene v-if="scenePath && size.width" :key="generation" :data-generation="generation"
+        <sj-three-scene v-if="proof.model && scenePath && size.width" :key="generation" :data-generation="generation"
           class="surface" :src="scenePath" :config="proof.model.config" :sku-key="proof.skuKey"
           :width="size.width" :height="size.height" :display-width="size.displayWidth" :display-height="size.displayHeight"
           :antialias="size.antialias" :postprocessing="postprocessing" :scene-hidden="flat || !visible"
@@ -87,6 +87,13 @@
         </view>
         <view class="caption">效果仅供参考，颜色与工艺以实物为准</view>
       </view>
+      <view v-if="proof.studio && !proof.render" class="product-info">
+        <image v-if="proof.product.image" :src="proof.product.image" mode="aspectFill"
+          @error="proof.product.image = ''" @tap="showPhoto" />
+        <view><view>{{ proof.product.title }}</view><text class="muted">{{ proof.product.dimensions || '高清 2D 平面设计稿' }}</text></view>
+      </view>
+      <button v-if="mode === 'share'" class="action main finalize" :disabled="!!confirmed || confirming || !!paperError || !board.src"
+        @tap="confirmVersion">{{ confirmed ? '已确认定稿' : '确认定稿' }}</button>
     </template>
   </view>
 </template>
@@ -112,7 +119,7 @@ function gesture(points) {
 export default {
   components: { SjModelLoading },
   data() {
-    return { proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
+    return { confirmed: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
       managed: false, isolating: false, navTop: 0, navHeight: 0,
       mode: 'share', remoteError: '', gone: '', paperError: '', history: [], versionId: '',
       command: {}, open: false, ready: false, error: '', generation: 0, postprocessing: true, compatibility: false,
@@ -203,6 +210,7 @@ export default {
         const proof = this.snapshot.proof;
         proof.boards[0].src = await this.snapshot.flat(0);
         if (this.generation !== id) return;
+        this.confirmed = !!manifest.confirmedAt;
         this.versionId = manifest.versionId;
         this.history = history;
         this.proof = proof;
@@ -245,7 +253,25 @@ export default {
       this.navTop = menu?.height ? Math.max(status, menu.top + menu.height / 2 - 22) : status;
       this.navHeight = this.navTop + 44;
     },
+    showPhoto() { uni.previewImage({ urls: [this.proof.product.image] }); },
+    confirmVersion() {
+      const id = this.versionId;
+      if (this.confirming || this.confirmed || this.mode !== 'share') return;
+      this.confirming = true;
+      uni.showModal({ title: '确认定稿', content: '已核对所有面位，确认采用 V' + this.proof.version + ' 版设计稿？',
+        success: async result => {
+          try {
+            if (!result.confirm || !this.proof || this.versionId !== id) return;
+            await this.client.confirm(id);
+            this.confirmed = true;
+          } catch (e) {
+            if (isShareGone(e)) this.gone = designMessage(e);
+            else uni.showToast({ title: this.message(e), icon: 'none' });
+          } finally { this.confirming = false; }
+        }, fail: () => { this.confirming = false; } });
+    },
     switchView(flat) {
+      if (!flat && this.proof?.studio && !this.proof.render) return;
       if (!this.proof || this.flat === flat) return;
       this.cancel();
       this.flat = flat;
@@ -274,6 +300,7 @@ export default {
         uni.createSelectorQuery().in(this).select('.proof-stage').boundingClientRect().exec(([rect]) => {
           if (!rect || generation !== this.generation) return;
           this.center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+          if (this.proof?.studio) return;
           const info = uni.getWindowInfo ? uni.getWindowInfo() : uni.getSystemInfoSync();
           const render = buildModelRenderConfig({ width: rect.width, height: rect.height, pixelRatio: info.pixelRatio, compatibility: this.compatibility });
           if (render) this.size = { ...render, displayWidth: rect.width, displayHeight: rect.height };
@@ -443,7 +470,11 @@ export default {
 .main{background:#19191c;color:white;box-shadow:none}
 .main .icon{filter:brightness(0) invert(1)}
 .caption{text-align:center;padding:8px 0 3px}
-.choices{gap:4px}
+.choices{gap:4px;overflow-x:auto}
+.product-info{display:flex;align-items:center;gap:12px;padding:6px 16px;font-size:14px}
+.product-info image{width:56px;height:56px;border-radius:8px;flex:none}
+.action.finalize{margin:6px 16px 10px;flex:none}
+.finalize[disabled]{background:#e9edef;color:#516067}
 .choice{flex:1;font-size:13px;white-space:nowrap}
 .selected{background:#18181b;color:#fff}
 .dimensions{padding-top:5px;text-align:center}

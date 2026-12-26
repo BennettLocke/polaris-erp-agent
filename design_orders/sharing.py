@@ -40,7 +40,9 @@ def listing(store, oid, page, size):
         query = " FROM design_share WHERE order_id=? AND scope='link'"
         total = c.execute("SELECT count(*)"+query, (oid,)).fetchone()[0]
         rows = c.execute("""SELECT id AS shareId,issued_version AS versionId,created_at AS createdAt,
-                            expires_at AS expiresAt,revoked_at AS revokedAt"""+query+
+                            expires_at AS expiresAt,revoked_at AS revokedAt,
+                            (SELECT confirmed_at FROM design_share_confirmation
+                             WHERE share_id=design_share.id) AS confirmedAt"""+query+
                          " ORDER BY created_at DESC,id LIMIT ? OFFSET ?", (oid, size, (page-1)*size))
         now = time.time()
         items = []
@@ -65,6 +67,20 @@ def revoke(store, actor, oid, sid):
     return dict(shareId=sid, status="revoked", revokedAt=when)
 
 
+def confirm(store, token, version):
+    sid, _, manifest = resolve(store, token=token)
+    require(version == manifest["versionId"], "请重新打开对应版本", "VERSION_CONFLICT", 409)
+    with store.connection(True) as c:
+        now = int(time.time())
+        row = c.execute("""SELECT 1 FROM design_share s JOIN design_order o ON o.id=s.order_id
+                           WHERE s.id=? AND s.issued_version=? AND s.revoked_at IS NULL
+                           AND s.expires_at>? AND o.status='published'""", (sid, version, now)).fetchone()
+        require(row, "分享已失效", "SHARE_DISABLED", 410)
+        c.execute("INSERT OR IGNORE INTO design_share_confirmation VALUES(?,?)", (sid, now))
+        stamp = c.execute("SELECT confirmed_at FROM design_share_confirmation WHERE share_id=?", (sid,)).fetchone()[0]
+    return dict(versionId=version, confirmedAt=stamp)
+
+
 def resolve(store, *, token=None, sid=None):
     if sid is None:
         require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", token),
@@ -74,7 +90,8 @@ def resolve(store, *, token=None, sid=None):
         # Only after verifying a signed resource URL.
         clause, value = "s.id=?", sid
     with store.connection() as c:
-        row = c.execute("""SELECT s.id,s.revoked_at,s.expires_at,o.status,v.manifest
+        row = c.execute("""SELECT s.id,s.revoked_at,s.expires_at,o.status,v.manifest,
+                           (SELECT confirmed_at FROM design_share_confirmation WHERE share_id=s.id) AS confirmed
                            FROM design_share s JOIN design_order o ON o.id=s.order_id
                            JOIN design_version v ON v.order_id=o.id AND v.id=s.issued_version
                            WHERE s.scope='link' AND """+clause, (value,)).fetchone()
@@ -82,7 +99,11 @@ def resolve(store, *, token=None, sid=None):
     require(row["revoked_at"] is None, "分享已撤销，请联系分享人", "SHARE_REVOKED", 410)
     require(row["expires_at"] > time.time(), "分享已过期，请联系分享人", "SHARE_EXPIRED", 410)
     require(row["status"] == "published", "设计稿已停用，请联系分享人", "SHARE_DISABLED", 410)
-    return row["id"], row["expires_at"], preview(json.loads(row["manifest"]))
+    # Confirmation belongs only to this link and its immutable version.
+    manifest = preview(json.loads(row["manifest"]))
+    if row["confirmed"]:
+        manifest["confirmedAt"] = row["confirmed"]
+    return row["id"], row["expires_at"], manifest
 
 
 def pick(data, fields):
@@ -121,10 +142,14 @@ def preview(m):
     allowed = {}
     if m.get("schema") == "studio-v1":
         out.update(pick(m, "schema templateId designRevision render3d faces"))
-        resource(m["render3d"] == "render3d" and all(
+        resource(m.get("render3d") in (None, "render3d") and m["faces"] and all(
             re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", k) and v == "face_"+k
             for k, v in m["faces"].items()))
-        allowed = dict.fromkeys(["render3d", *m["faces"].values()], "image/png")
+        allowed = dict.fromkeys(m["faces"].values(), "image/png")
+        if m.get("render3d"):
+            allowed["render3d"] = "image/png"
+        if m.get("productPreview"):
+            out["productPreview"] = pick(m["productPreview"], "title dimensions image names hasModel")
     else:
         resource(m.get("schemaVersion") == 1)
         out.update(pick(m, "schemaVersion boxLabel cover mode faceToBoard"))

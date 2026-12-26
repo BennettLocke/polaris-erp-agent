@@ -112,11 +112,12 @@ type Props = {
   onConfigChange: (config: ProductModelConfig | null) => void;
   disabled: boolean;
   onChange: (model: ProductModelAsset | null) => void;
+  onMeasured?: (sizes:Record<string,number[]>)=>void;
   onUploaded: (model: ProductModelAsset) => void;
   onBusyChange: (busy: boolean) => void;
 };
 
-export function ProductModelEditor({ model:bound, config, title, proof, staged, spuId, onPersisted, onCommit, colors, detailImages=[], loading = false, disabled, onChange, onConfigChange, onUploaded, onBusyChange, lightingId }: Props) {
+export function ProductModelEditor({ model:bound, config, title, proof, staged, spuId, onPersisted, onCommit, colors, detailImages=[], loading = false, disabled, onChange, onConfigChange, onUploaded, onMeasured, onBusyChange, lightingId }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadLock = useRef(false);
   const active = useRef(true);
@@ -246,6 +247,11 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
       succeeded=true;
       onUploaded(asset);
       onChange(asset);
+      if(onMeasured){
+        const scan = await import("./workbench-scene").then(module=>module.scanFile(file,new AbortController().signal)).catch(()=>null);
+        if(!active.current)return;
+        if(scan)onMeasured(Object.fromEntries(Object.entries(scan.faces).map(([key,face])=>[key,face.region.board])));
+      }
       const next=reconcileProductModelConfig(replaceProductModelConfig(latestDraft.current.config, asset.id), latestDraft.current.colors);
       onConfigChange(next);
       if(localAsset){
@@ -355,7 +361,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
         <div className="product-model-loading" role="status" aria-label="正在加载模型资料"><Skeleton className="product-model-loading-icon" /><div><Skeleton /><Skeleton /></div></div>
       ) : (
         <Empty>
-          <EmptyHeader><Box aria-hidden="true" /><EmptyTitle>未绑定模型</EmptyTitle></EmptyHeader>
+          <EmptyHeader><Box aria-hidden="true" /><EmptyTitle>暂未上传 3D 模型，当前可先用 2D 模式</EmptyTitle></EmptyHeader>
           <EmptyContent><Button type="button" variant="outline" disabled={busy} onClick={() => inputRef.current?.click()}><Upload data-icon="inline-start" />上传 GLB 模型</Button></EmptyContent>
         </Empty>
       )}

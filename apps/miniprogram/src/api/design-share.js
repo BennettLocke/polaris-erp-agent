@@ -1,7 +1,7 @@
 import { call, designError, signedDownloader } from './design-api.js';
 import { buildShareOptions } from '../utils/share.js';
 
-// Anonymous, read-only access to one pinned version. Never sends the viewer's own session.
+// Anonymous preview and explicit confirmation access to one pinned version. Never sends the viewer's own session.
 const SHARE_FILE = /^\/api\/mini\/design-share\/file\/[\w-]{1,100}\/[\w-]{1,100}\/[\w-]{1,100}\?[\w=&-]{1,400}$/;
 export const validShareToken = token => typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
 
@@ -34,6 +34,10 @@ export function createShareViewer(token, { api = globalThis.wx } = {}) {
     get active() { return !closed; },
     close() { closed = true; for (const t of tasks) t?.abort?.(); tasks.clear(); },
     resolve,
+    confirm(versionId) {
+      if (!validShareToken(token)) throw designError('SHARE_NOT_FOUND', 404);
+      return request({ path: '/api/mini/design-share/confirm', method: 'POST', data: { token, versionId } });
+    },
     viewer(data) {
       return {
         get active() { return !closed; },
