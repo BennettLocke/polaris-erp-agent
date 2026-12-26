@@ -164,7 +164,49 @@ def test_flat_boards_survive_model_attachment_and_clear(store):
     flat_design.save(store, 9, dict(revision=1, faces=[]), 7)
     assert "designFaces" not in read(store)
     store.conn.execute("DELETE FROM product_model_binding")
+    assert read(store)["designFaces"][0]["width"] == 280
+
+
+def test_automatic_flat_without_depth(store):
+    store.conn.execute("DELETE FROM product_model_binding")
+    store.conn.execute("UPDATE product_spu SET length_mm=360,width_mm=230,height_mm=NULL")
+    item = read(store)
+    assert [f["id"] for f in item["designFaces"]] == ["front", "back", "bagFront", "bagBack"]
+    assert item["boards"] == [[360, 230]]*2 + [[375, 260]]*2
+    assert item["layout"]["surfaces"][0]["cut"]["box"] == [1.5, 1.5, 357, 227]
+    assert "bleed" not in str(item).lower()
+    store.conn.execute("UPDATE product_spu SET width_mm=NULL")
     assert not model_proof.catalog(store, workspace=True)["items"]
+
+
+def test_product_info_tracks_dimensions_until_custom_save():
+    from unittest.mock import Mock
+    from src.engine.native_db import NativeDBClient
+
+    db = Mock(spec=NativeDBClient)
+    db.resolve_sku_id.return_value = 20
+    db.product_model_for_spu.return_value = None
+    db._row_to_product.side_effect = dict
+
+    def detail(length, saved=None):
+        db.query.side_effect = [
+            [dict(spu_id=9, product_type="gift_box")],
+            [dict(setting_value=saved)] if saved else [],
+            [dict(length_mm=length, width_mm=230, height_mm=None)], [],
+        ]
+        return NativeDBClient.product_info(db, 20)
+
+    product = detail(360)
+    assert product["dimensions_mm"] == [360, 230]
+    assert product["flat_design"]["automatic"]
+    assert product["flat_design"]["faces"][0]["width"] == 360
+    assert detail(370)["flat_design"]["faces"][0]["width"] == 370
+    assert detail(None)["flat_design"] is None
+    saved = '{"revision":2,"faces":[{"id":"inner1","name":"小盒","width":60,"height":80}]}'
+    assert detail(360, saved)["flat_design"]["faces"][0]["id"] == "inner1"
+    db.product_model_for_spu.return_value = {"id": 1}
+    db.product_model_config_for_spu.return_value = None
+    assert detail(360)["flat_design"] is None
 
 
 def test_flat_face_validation():
@@ -187,6 +229,8 @@ def test_product_design_status_priority(store):
 
     assert status() == "3D"
     store.conn.execute("DELETE FROM product_model_binding")
+    assert status() == "仅2D"
+    store.conn.execute("UPDATE product_spu SET width_mm=NULL")
     assert status() == "未配置"
     flat_design.save(store, 9, dict(revision=0, faces=[dict(id="front", name="正面", width=100, height=40)]), 7)
     assert status() == "仅2D"

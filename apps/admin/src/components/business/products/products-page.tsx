@@ -87,7 +87,7 @@ import { cn } from "@/lib/utils";
 import { queryKeys } from "@/lib/admin-query";
 import type {Settings as ModelProof} from "./workbench-layout";
 import { FlatPanel } from "./flat-panel";
-import { calibration } from "./flat-design";
+import { calibration, defaults } from "./flat-design";
 import type { FlatDesign, FlatFace } from "@/types";
 import { isProductModelConfigValid, ProductModelEditor, reconcileProductModelConfig } from "./product-model-editor";
 import { queueStagedModelUploads, releaseStagedModelUploads } from "./product-model-staging";
@@ -1297,7 +1297,7 @@ function ProductEditorDialog({
   const [flatChanged,setFlatChanged]=useState(false);
   const [proposal,setProposal]=useState<FlatFace[]>();
   function changeFaces(faces:FlatFace[]){
-    setFlat(old=>({...old,faces}));setFlatChanged(true);setProposal(undefined);
+    setFlat(old=>({revision:old.revision,faces}));setFlatChanged(true);setProposal(undefined);
   }
   const [dims, setDims] = useState(["", "", ""]);
   const initialDims = useRef(["", "", ""]);
@@ -1309,6 +1309,9 @@ function ProductEditorDialog({
   const [specs, setSpecs] = useState<ProductSpecForm[]>([]);
   const [mediaAssets, setMediaAssets] = useState<ProductMediaAsset[]>([]);
   const [model, setModel] = useState<ProductModelAsset | null>(null);
+  const generated = productType === "gift_box" ? defaults(dims) : [];
+  const automatic = !model && (flat.automatic || !flat.faces.length) && generated.length > 0;
+  const visibleFaces = automatic ? generated : flat.automatic ? [] : flat.faces;
   const [modelChanged, setModelChanged] = useState(false);
   const [proof,setProof]=useState<ModelProof>();
   const [modelConfig, setModelConfig] = useState<ProductModelConfig | null>(null);
@@ -1343,7 +1346,10 @@ function ProductEditorDialog({
     setManufacturerStatus(productData.default_supplier_status || "");
     setStatus(productData.status_text === "停用" ? 1 : 0);
     setCasePackQty(casePackQtyFromProduct(productData));
-    initialDims.current = productData.dimensions_mm?.map(n => String(Number((n / 10).toFixed(3)))) ?? ["", "", ""];
+    initialDims.current = [0, 1, 2].map(i => {
+      const n = productData.dimensions_mm?.[i];
+      return n ? String(Number((n / 10).toFixed(3))) : "";
+    });
     setDims(initialDims.current);
     setOneCase((productData.purchase_policy || (Number(productData.is_one_case_purchase || 0) ? "one_case" : "order_qty")) === "one_case");
     setStockItem(Number(productData.is_stock_item ?? 1) !== 0);
@@ -1557,7 +1563,7 @@ function ProductEditorDialog({
       if(work)throw Error("商品或模型正在处理中，请稍后保存");
       return;
     }
-    if (productType === "gift_box" && dims.some(Boolean) && dims.some(x => !(Number(x) >= .001 && Number(x) <= 10000))) {
+    if (productType === "gift_box" && dims.some(Boolean) && dims.some((v,i) => v !== initialDims.current[i]) && dims.some(x => !(Number(x) >= .001 && Number(x) <= 10000))) {
       problem("请完整填写长、宽、高（厘米），或全部留空");
       return;
     }
@@ -1919,13 +1925,14 @@ function ProductEditorDialog({
               </TabsContent>
 
               <TabsContent value="model" forceMount className="product-editor-tab-panel product-model-tab">
-                <FlatPanel faces={flat.faces} dimensions={dims} change={changeFaces} disabled={loading||saving||modelUploading}/>
-                <strong>3D 模型（可选，后续补传）</strong>
+                <FlatPanel faces={visibleFaces} automatic={automatic} change={changeFaces}
+                  reset={generated.length ? () => changeFaces(model ? generated : []) : undefined}
+                  disabled={loading || saving || modelUploading} />
                 <AlertDialog open={!!proposal} onOpenChange={open=>{if(!open)setProposal(undefined);}}>
                   <AlertDialogContent>
                     <AlertDialogHeader>
                       <AlertDialogTitle>部分面位与模型相差超过 1 mm</AlertDialogTitle>
-                      <AlertDialogDescription>可保留原配置，或只校准以下面位。{proposal?.map((f,i)=>f===flat.faces[i]?"":f.name+" → "+f.width+" × "+f.height+" mm ").join("")}</AlertDialogDescription>
+                      <AlertDialogDescription>可保留原配置，或只校准以下面位。{proposal?.map((f,i)=>f===visibleFaces[i]?"":f.name+" → "+f.width+" × "+f.height+" mm ").join("")}</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>保留原配置</AlertDialogCancel>
@@ -1934,9 +1941,9 @@ function ProductEditorDialog({
                   </AlertDialogContent>
                 </AlertDialog>
                 <ProductModelEditor
-                  onMeasured={flat.faces.length ? sizes=>{
-                    const next=calibration(flat.faces,sizes);
-                    if(next.some((f,i)=>f!==flat.faces[i]))setProposal(next);
+                  onMeasured={visibleFaces.length ? sizes=>{
+                    const next=calibration(visibleFaces,sizes);
+                    if(next.some((f,i)=>f!==visibleFaces[i]))setProposal(next);
                   }:undefined}
                   model={model} proof={proof} staged={modelChanged} title={title}
                   spuId={Number(product?.spu_id)||undefined}

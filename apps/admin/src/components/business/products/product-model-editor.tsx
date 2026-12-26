@@ -360,8 +360,12 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
       ) : loading ? (
         <div className="product-model-loading" role="status" aria-label="正在加载模型资料"><Skeleton className="product-model-loading-icon" /><div><Skeleton /><Skeleton /></div></div>
       ) : (
-        <Empty>
-          <EmptyHeader><Box aria-hidden="true" /><EmptyTitle>暂未上传 3D 模型，当前可先用 2D 模式</EmptyTitle></EmptyHeader>
+        <Empty className="model-upload">
+          <Box aria-hidden="true" />
+          <EmptyHeader>
+            <EmptyTitle>3D 模型（可选）</EmptyTitle>
+            <span>可稍后上传 GLB 模型，不影响 2D 设计。</span>
+          </EmptyHeader>
           <EmptyContent><Button type="button" variant="outline" disabled={busy} onClick={() => inputRef.current?.click()}><Upload data-icon="inline-start" />上传 GLB 模型</Button></EmptyContent>
         </Empty>
       )}

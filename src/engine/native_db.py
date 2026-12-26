@@ -1249,6 +1249,7 @@ class NativeDBClient:
                 s.main_image_url, s.detail_image_urls, s.content_html, s.created_at, s.updated_at,
                 CASE WHEN EXISTS (SELECT 1 FROM product_model_binding mb JOIN product_model_asset ma
                       ON ma.id=mb.model_asset_id AND ma.deleted_at IS NULL WHERE mb.spu_id=sp.id) THEN '3D'
+                     WHEN sp.product_type='gift_box' AND sp.length_mm>0 AND sp.width_mm>0 THEN '仅2D'
                      WHEN EXISTS (SELECT 1 FROM system_setting fd WHERE fd.setting_key=CONCAT('flat_design_v1_',sp.id)
                       AND JSON_LENGTH(fd.setting_value, '$.faces')>0) THEN '仅2D'
                      ELSE '未配置' END AS design_status,
@@ -1441,13 +1442,18 @@ class NativeDBClient:
         if product.get("spu_id"):
             args = (product["spu_id"],)
             if not listed_only:
-                from src.services.business.flat_design import PREFIX
+                from src.services.business.flat_design import PREFIX, resolve
                 flat = self.query("SELECT setting_value FROM system_setting WHERE setting_key=%s",
                                   (PREFIX + str(product["spu_id"]),))
                 product["flat_design"] = _json_loads(flat[0].get("setting_value"), {}) if flat else None
             sizes = self.query("SELECT length_mm,width_mm,height_mm FROM product_spu WHERE id=%s", args)
             dims = [sizes[0].get(k) for k in ("length_mm","width_mm","height_mm")] if sizes else []
             product["dimensions_mm"] = [float(x) for x in dims] if dims and all(dims) else None
+            if not listed_only and sizes:
+                size = dict(sizes[0], product_type=product.get("product_type"))
+                product["flat_design"] = resolve(size, product["flat_design"], bool(product["model"]))
+                if all(dims[:2]) and not dims[2]:
+                    product["dimensions_mm"] = [float(x) for x in dims[:2]]
             images = self.query("SELECT url FROM product_media WHERE spu_id=%s AND sku_id IS NULL "
                                 "AND media_type='main_image' AND is_active=1 ORDER BY sort_order,id", args)
             if images:

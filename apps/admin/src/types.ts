@@ -543,7 +543,7 @@ export type CustomerBalanceActionPayload = {
 };
 
 export type FlatFace = {id:string; name:string; width:number; height:number};
-export type FlatDesign = {revision:number; faces:FlatFace[]};
+export type FlatDesign = {automatic?:boolean; revision:number; faces:FlatFace[]};
 export type SalesProduct = {
   flat_design?: FlatDesign | null;
   design_status?: "3D" | "仅2D" | "未配置";
