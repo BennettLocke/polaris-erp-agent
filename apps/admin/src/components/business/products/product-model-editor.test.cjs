@@ -98,7 +98,7 @@ test('finishing an upload preserves the latest SKU draft rather than the upload-
     preflight:{current:null}, AbortController, analyzer:()=>undefined, setPreview(){},
     openLocal(){}, task:{current:null}, setPending(){},setDraft(){},setStatus(){},
     chooseMaterials:()=>[],preview:null,local:null,setUploadError(){},
-    onBusyChange() {}, setUploading() {}, setProgress() {}, setError() {}, onUploaded() {}, onChange() {},
+    onMeasured: undefined, onBusyChange() {}, setUploading() {}, setProgress() {}, setError() {}, onUploaded() {}, onChange() {},
     onConfigChange: (value) => { emitted = value; }, api: { uploadProductModel: async () => ({ id: 22 }) },
   });
   await upload({ name: 'replacement.glb', size: 1024 });
@@ -170,13 +170,18 @@ test('material overrides follow draft keys and are not reused across assets', ()
 
 test('product payload includes config-only edits atomically and omits untouched config', () => {
   const ctx = {
-    specs: [], effectiveStockItem: true, proof:undefined, modelChanged: false, model: { id: 9 }, modelConfig: config(), modelConfigChanged: true,
+    flatChanged:false, specs: [], effectiveStockItem: true, proof:undefined, modelChanged: false, model: { id: 9 }, modelConfig: config(), modelConfigChanged: true,
     isCreate: false, productId: 7, title: 'Product', productType: 'gift_box', categoryIds: [1], manufacturerId: '0', status: 0,
     oneCase: false, casePackQty: '', detailImages: [], mainImages: [], detailImagesToHtml: () => '', ...page(),
   };
   ctx.initialDims = {current: ['', '', '']};
   ctx.dims = ['35', '22.3', '7.2'];
   const build = () => functions('products-page.tsx', ['buildPayload'], ctx).buildPayload();
+  assert.equal(Object.hasOwn(build(), 'flat_design'), false);
+  ctx.flatChanged=true;
+  ctx.flat={revision:1,faces:[{id:"front",name:"正面",width:100,height:80}]};
+  assert.deepEqual(build().flat_design,ctx.flat);
+  ctx.flatChanged=false;
   assert.deepEqual(Array.from(build().dimensions_mm), [350,223,72]);
   ctx.initialDims.current = [...ctx.dims];
   assert.equal(Object.hasOwn(build(), 'dimensions_mm'), false);
@@ -199,7 +204,7 @@ test('product payload includes config-only edits atomically and omits untouched 
 test('save rejects incomplete HEX before calling the product API', async () => {
   let saves = 0, message = '';
   const { save } = functions('products-page.tsx', ['save'], {
-    ...editor(), modelConfig: config({ sku_colors: { '10': '#12' } }), modelUploading: false, saving: false, loading: false,
+    flatChanged:false, ...editor(), modelConfig: config({ sku_colors: { '10': '#12' } }), modelUploading: false, saving: false, loading: false,
     title: 'Product', categoryIds: [1], productType: 'gift_box', dims: ['', '', ''], setError: (value) => { message = value; },
     setSaving: () => {}, api: { saveProduct: async () => { saves++; } }, buildPayload: () => ({}),
     releaseStagedModels: () => {}, model: null, queryClient: { invalidateQueries() {} }, queryKeys: { products: { root: [] } },
@@ -339,7 +344,7 @@ test('applying a different product resets config draft, dirty flag and temporary
     setModelConfig: (value) => events.push(['config', value]), setModelConfigChanged: (value) => events.push(['dirty', value]),
     setSpecs: (value) => events.push(['specs', value]),
   };
-  for (const name of ['setTitle', 'setProductType', 'setCategoryIds', 'setManufacturerId', 'setManufacturerLabel', 'setManufacturerStatus', 'setStatus', 'setCasePackQty', 'setOneCase', 'setStockItem', 'setMainImages', 'setDetailImages', 'setMediaAssets', 'setModel', 'setModelChanged', 'setProof']) ctx[name] = () => {};
+  for (const name of ['setFlat','setFlatChanged','setProposal','setTitle', 'setProductType', 'setCategoryIds', 'setManufacturerId', 'setManufacturerLabel', 'setManufacturerStatus', 'setStatus', 'setCasePackQty', 'setOneCase', 'setStockItem', 'setMainImages', 'setDetailImages', 'setMediaAssets', 'setModel', 'setModelChanged', 'setProof']) ctx[name] = () => {};
   ctx.initialDims = {current: []};
   ctx.setDims = value => {ctx.dims = value;};
   const { applyProduct } = functions('products-page.tsx', ['applyProduct'], ctx);

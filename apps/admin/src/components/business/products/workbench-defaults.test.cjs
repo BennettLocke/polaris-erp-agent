@@ -13,12 +13,12 @@ function face(key,w,h){
   return {key,board:[w,h],outline:layout.rectangle([0,0,w,h])};
 }
 
-test("new front, back and inner boards inset 3 mm and keep tiny boards valid",()=>{
+test("new front, back and inner boards inset 1.5 mm and keep tiny boards valid",()=>{
   for(const [i,key] of ["front","back","inner1","inner2"].entries()){
     const f=face(key,80,100);
-    assert.deepEqual(layout.initialCut(f,fresh,i).box,[3,3,74,94]);
+    assert.deepEqual(layout.initialCut(f,fresh,i).box,[1.5,1.5,77,97]);
   }
-  assert.deepEqual(layout.initialCut(face("inner1",5,7),fresh,2).box,[2,3,1,1]);
+  assert.deepEqual(layout.initialCut(face("inner1",5,7),fresh,2).box,[1.5,1.5,2,4]);
 });
 
 test("saved cuts and legacy zero or custom margins take precedence",()=>{
@@ -49,4 +49,18 @@ test("woven handle mesh rises with box size and honors saved strap lengths",asyn
     assert.ok(rise(d,{...strap,width:22,length:550})>rise(d,{...strap,width:22,length:450}));
     previous=y;
   }
+});
+
+
+test("flat boards generate in mm and only matching faces beyond 1 mm are proposed",()=>{
+  const flat={};
+  const source=require("node:fs").readFileSync(__dirname+"/flat-design.ts","utf8");
+  new Function("exports",ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText)(flat);
+  const faces=flat.defaults(["28","20.5","4.6"]);
+  assert.deepEqual(faces.map(f=>f.width),[280,280,140,295,295,56]);
+  const next=flat.calibration(faces,{front:[281,205],inner1:[151.1,204]});
+  assert.equal(next[0],faces[0]);
+  assert.equal(next[2].width,151.1);
+  assert.equal(faces[2].width,140);
+  assert.equal(next[3],faces[3]);
 });

@@ -6,6 +6,7 @@ import json
 import math
 
 from .gift_dimensions import measurements
+from . import flat_design
 
 
 def rectangle(left, top, right, bottom):
@@ -53,10 +54,10 @@ def default_length(width, height, depth):
 def default_bag(size):
     length, width, height = size
     w, h, d = round(length+15, 2), round(width+30, 2), round(height+10, 2)
-    if min(w, h) < 101 or height < 1 or max(w, h, d) > 1000:
+    if min(w, h) < 4 or height < 1 or max(w, h, d) > 1000:
         return None
     return dict(version=1, dimensions=dict(width=w, height=h, depth=d),
-                extra=dict(width=15, height=30, depth=10), margins=[50]*4,
+                extra=dict(width=15, height=30, depth=10), margins=[flat_design.INSET]*4,
                 finish=dict(mode="cover", roughness=.79, metalness=0),
                 strap=dict(type="inside", width=20, length=default_length(w, h, d),
                            color="#442808", metal="#000000"))
@@ -107,8 +108,8 @@ def layout_fields(item, size, cleared):
     for i, (name, (w, h)) in enumerate(zip(ids, boards)):
         sheet = "inner1" if i >= 2 and item["mode"] == "shared" else name
         if not item["boards"]:
-            l = r = min(3, (w-1)/2)
-            t = b = min(3, (h-1)/2)
+            l = r = min(flat_design.INSET, (w-1)/2)
+            t = b = min(flat_design.INSET, (h-1)/2)
         else:
             t, r, b, l = item["margins"] if not i else [0]*4
         outline = rectangle(l, t, round(w-r, 3), round(h-b, 3))
@@ -127,21 +128,26 @@ def enrich(item, row, meta, history):
     saved_bag = "bag" in item
     if saved_layout or item["boards"] or (size and min(size[:2]) >= 1):
         item["layout"] = layout_fields(item, size, meta.get("cleared", []))
-    if not saved_layout and not item["boards"]:
-        # Unknown inner geometry belongs to the GLB. Publish the website policy,
-        # never guess its face count or manufacture an empty saved layout.
-        item["defaultInsetMm"] = 3
+    item["defaultInsetMm"] = flat_design.INSET
+    item["model_url"] = item["url"] or ""
+    draft = row.get("flat")
+    if draft:
+        if saved_layout:
+            item["modelLayout"] = item["layout"]
+        flat_design.project(item, draft, rectangle)
     bag = item.get("bag") or (size and default_bag(size))
     if bag:
         item["bag"] = bag_fields(bag)
     previous = sorted(set(history) - {item["assetId"]})
     item.update(templateId=f"spu:{item['spuId']}", previousAssetIds=previous,
-                legacyKeys=[str(i) for i in [item["assetId"], *previous]])
+                legacyKeys=[str(i) for i in [item["assetId"], *previous] if i])
     content = {key: item.get(key) for key in (
-        "assetId", "sha256", "mode", "boards", "margins", "layout", "bag", "defaultInsetMm")}
+        "assetId", "sha256", "mode", "boards", "margins", "layout", "bag", "defaultInsetMm", "designFaces", "modelLayout")}
     raw = json.dumps(content, sort_keys=True, separators=(",", ":"))
     item["designRevision"] = hashlib.sha256(raw.encode()).hexdigest()
     stamp = meta.get("updated") or row.get("proof_updated") or row.get("asset_created")
+    if draft:
+        stamp = max(str(stamp or "").replace(" ", "T"), draft["updated"])
     if size and (not saved_layout or not saved_bag) and row.get("product_updated"):
         stamp = max(str(stamp or "").replace(" ", "T"), str(row["product_updated"]).replace(" ", "T"))
     item["designUpdatedAt"] = datetime.fromisoformat(str(stamp)).isoformat() if stamp else None

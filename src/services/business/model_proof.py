@@ -7,7 +7,7 @@ import math
 import re
 
 from src.engine.product_model_config import render_config
-from . import model_render, studio_design
+from . import flat_design, model_render, studio_design
 
 PREFIX = "proof_model_v1_"
 SELECT = """SELECT a.id,a.sha256,a.byte_size,a.url,a.materials_json,
@@ -36,10 +36,18 @@ def _bound_settings(row):
     return {"revision": saved.get("revision", 0)}
 
 
+def _without_bleed(value):
+    if isinstance(value, dict):
+        return {k: _without_bleed(v) for k, v in value.items() if not k.lower().startswith("bleed")}
+    if isinstance(value, list):
+        return [_without_bleed(v) for v in value]
+    return value
+
+
 def state(row):
     saved = _bound_settings(row)
     if "assetId" in saved:
-        return {k: v for k, v in saved.items() if k != "_studio"}
+        return _without_bleed({k: v for k, v in saved.items() if k != "_studio"})
     return dict(enabled=False, revision=saved.get("revision", 0), assetId=row["id"],
                 sha256=row["sha256"], spuId=row["spu_id"], margins=[0]*4, boards=[], mode="shared")
 
@@ -337,6 +345,19 @@ def catalog(db, *, workspace=False):
     rows = db.query(SELECT + ",ss.setting_value" + fields + SOURCE + join +
                     " system_setting ss ON ss.setting_key=CONCAT(%s,a.id)" +
                     ACTIVE + "AND sp.status='active' ORDER BY sp.title,a.id", (PREFIX,))
+    if workspace:
+        by_spu = {row["spu_id"]: row for row in rows}
+        for flat in db.query("""SELECT sp.id AS spu_id,sp.title,sp.product_type,sp.length_mm,
+                sp.width_mm,sp.height_mm,sp.updated_at AS product_updated,fd.setting_value AS draft
+                FROM product_spu sp JOIN system_setting fd ON fd.setting_key=CONCAT(%s,sp.id)
+                WHERE sp.deleted_at IS NULL AND sp.status='active'""", (flat_design.PREFIX,)):
+            draft = decode(flat.pop("draft"), {})
+            if not draft.get("faces"):
+                continue
+            row = by_spu.setdefault(flat["spu_id"], dict(flat, id=None, sha256="", url="", byte_size=0,
+                                                         materials_json=[], model_config=None))
+            row["flat"] = draft
+        rows = by_spu.values()
     templates = ((row, state(row)) for row in rows)
     enabled = [(row, template) for row, template in templates if workspace or template["enabled"]]
     groups = defaultdict(list)

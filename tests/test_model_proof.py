@@ -115,7 +115,7 @@ class TestModelProof(unittest.TestCase):
         db = MagicMock()
         row = dict(id=17, spu_id=31, sha256="a"*64, title="盒型", url="test.glb",
                    byte_size=123, materials_json="[]", model_config=None)
-        db.query.side_effect = [[row], [row], [dict(id=9, spu_id=31, sku_no="SJ1", color="红")]]
+        db.query.side_effect = [[row], [row], [], [dict(id=9, spu_id=31, sku_no="SJ1", color="红")]]
         with patch.object(proof.model_render, "read", return_value=dict(current={}, revision=1)):
             self.assertEqual(proof.catalog(db)["items"], [])
             item, = proof.catalog(db, workspace=True)["items"]

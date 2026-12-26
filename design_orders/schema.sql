@@ -86,3 +86,8 @@ CREATE TABLE IF NOT EXISTS design_share_event (
 );
 CREATE INDEX IF NOT EXISTS design_share_history ON design_share_event(share_id,occurred_at);
 COMMIT;
+
+CREATE TABLE IF NOT EXISTS design_share_confirmation (
+  share_id TEXT PRIMARY KEY REFERENCES design_share(id),
+  confirmed_at INTEGER NOT NULL
+);

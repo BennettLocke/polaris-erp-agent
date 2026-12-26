@@ -1,4 +1,4 @@
-# 小程序设计稿与只读分享
+# 小程序设计稿分享与定稿确认
 
 正式接口使用主站 HTTPS 域名和 SJAGENT_STUDIO_ARCHIVE 私有归档。复用 design_share 和 design_share_event，无新增数据库迁移。独立 design-test 站点及其测试票据保持隔离。
 
@@ -22,9 +22,10 @@
 ## 客户免登录
 
 - POST /api/mini/design-share/resolve，JSON `{"token":"<创建时的 token>"}`。返回 data.expiresAt 和 data.manifest，无需用户会话，不接受客户端切换版本。
+- POST /api/mini/design-share/confirm 需提交 token 和 versionId。持有效链接者可确认该链接绑定的版本，重复确认返回首次 confirmedAt，管理员在分享列表查看。此记录不能验证持有人的身份。
 - GET /api/mini/design-share/file/{shareId}/{versionId}/{resourceId}。将主站域名与 manifest.resources[id].url 拼接并保留 until、sig，直接读取二进制。每次下载复核分享及白名单。URL 最长 600 秒且不超过分享有效期，禁止缓存。撤销不能收回已经下载的副本。
 - 公开清单包括 title、versionId、versionNo、publishedAt、resources。资源字段为 mime、bytes、sha256、url、expiresAt，PNG 另有 width、height。
-- schema=studio-v1 时，使用 resources[render3d] 显示效果图、resources[faces[面名]] 读取各面 PNG，另有 templateId 和 designRevision。PR #6 未归档独立 GLB 或贴图定位几何，缺少匹配模板时展示效果图，不推断模型。
+- schema=studio-v1 时，有 render3d 且 productPreview.hasModel 不为 false 时使用 resources[render3d] 显示效果图，纯平面稿展示 productPreview 的商品主图和尺寸。使用 resources[faces[面名]] 读取各面 PNG，另有 templateId 和 designRevision。PR #6 未归档独立 GLB 或贴图定位几何，缺少匹配模板时展示效果图，不推断模型。
 - schemaVersion=1 时，使用 cover、boards 的 flat 展示平面图，按 model.glb、render.profile、render.environment、layout、faceToBoard、color、finish 和画板 art/mask/multiply 重建场景，携带提袋的版本另有 carryBag。提袋 source 仅包含材质与 UV 几何。
 
 | HTTP / error | 提示 |

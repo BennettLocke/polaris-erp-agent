@@ -40,7 +40,7 @@ application/json，最多 256 KiB。下例新建设计单。追加版本时同�
 {"requestId":"req1","customerId":17,"templateId":"spu:9","productCode":"P1","designRevision":"rev1","title":"春","sku":{"id":8},"process":{"foil":true},"note":"初版","source":"u1","render3d":"u2","faces":{"front":"u3","back":"u4"}}
 ```
 
-title 默认 productCode，sku、process 为可选 JSON 对象（默认 {}），note 可选，最长 2000 字符（默认空）。其余字段必填。文本编号与标题为 1–80 个可打印字符。templateId、designRevision 原样取自 products，作为客户端快照记录，服务端不校验模板新旧。source 为源稿 uploadId，render3d 为 3D 效果 PNG 的 uploadId。faces 为 1–64 个面名到 PNG uploadId 的映射，键匹配 [A-Za-z][A-Za-z0-9_-]{0,47}，如 front、back、left、flat。版本去重后最多 256 MiB。
+title 默认 productCode，sku、process 为可选 JSON 对象（默认 {}），note 可选，最长 2000 字符（默认空）。纯平面稿可省略 render3d，其余字段必填。文本编号与标题为 1–80 个可打印字符。templateId、designRevision 原样取自 products，作为客户端快照记录，服务端不校验模板新旧。source 为源稿 uploadId，render3d 为 3D 效果 PNG 的 uploadId。faces 为 1–64 个面名到 PNG uploadId 的映射，键匹配 [A-Za-z][A-Za-z0-9_-]{0,47}，如 front、back、left、flat。版本去重后最多 256 MiB。
 
 ```json
 {"orderId":"o1","orderNo":"DS20261224AABBCCDDEE","versionId":"v1","versionNo":1,"publishedAt":"2026-12-24T10:00:00.000000+00:00"}

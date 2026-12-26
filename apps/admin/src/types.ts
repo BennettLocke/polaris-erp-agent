@@ -542,7 +542,11 @@ export type CustomerBalanceActionPayload = {
   note?: string;
 };
 
+export type FlatFace = {id:string; name:string; width:number; height:number};
+export type FlatDesign = {revision:number; faces:FlatFace[]};
 export type SalesProduct = {
+  flat_design?: FlatDesign | null;
+  design_status?: "3D" | "仅2D" | "未配置";
   search_hit?: boolean;
   dimensions_mm?: number[] | null;
   model?: ProductModelAsset | null;
@@ -634,6 +638,7 @@ export type ProductOptions = {
 };
 
 export type ProductSavePayload = {
+  flat_design?: FlatDesign;
   dimensions_mm?: number[] | null;
   model_asset_id?: number | null;
   model_proof?: import("./components/business/products/workbench-layout").Settings;

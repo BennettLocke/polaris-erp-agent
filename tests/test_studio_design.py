@@ -93,11 +93,11 @@ def test_saved_geometry_removals_and_same_second_changes(store):
 
 def test_defaults_and_legacy(store):
     item = read(store)
-    assert item["layout"]["surfaces"][0]["outline"] == [[3,3],[277,3],[277,202],[3,202]]
+    assert item["layout"]["surfaces"][0]["outline"] == [[1.5,1.5],[278.5,1.5],[278.5,203.5],[1.5,203.5]]
     assert item["layout"]["boardBasis"] == "full"
     assert item["bag"] == dict(version=1, unit="mm", strapRuleVersion=1,
         dimensions=dict(width=295, height=235, depth=56), extra=dict(width=15, height=30, depth=10),
-        margins=[50]*4, outline=[[50,50],[245,50],[245,185],[50,185]],
+        margins=[1.5]*4, outline=[[1.5,1.5],[293.5,1.5],[293.5,233.5],[1.5,233.5]],
         finish=dict(mode="cover", roughness=.79, metalness=0),
         strap=dict(type="inside", width=20, length=416, spacing=145.73, color="#442808", metal="#000000"))
     model_proof.settings(store, 3, dict(model_proof.state(dict(id=3, sha256="a"*64, spu_id=9)),
@@ -116,7 +116,7 @@ def test_unknown_geometry_and_dimension_updates(store):
     store.conn.execute("UPDATE product_spu SET length_mm=NULL")
     missing = read(store)
     assert "layout" not in missing and "bag" not in missing
-    assert missing["defaultInsetMm"] == 3
+    assert missing["defaultInsetMm"] == 1.5
 
 
 def test_replacement_history_includes_tombstones_only_for_same_spu(store):
@@ -138,3 +138,64 @@ def test_replacement_history_includes_tombstones_only_for_same_spu(store):
                                          ((315,250,90),441), ((475,370,110),567)])
 def test_admin_default_strap_vectors(size, length):
     assert studio_design.default_length(*size) == length
+
+
+def test_flat_boards_survive_model_attachment_and_clear(store):
+    from src.services.business import flat_design
+    store.conn.execute("DELETE FROM product_model_binding")
+    faces = [dict(id="front", name="正面", width=281.25, height=205, bleed=3),
+             dict(id="inner1", name="小盒", width=90, height=60)]
+    flat_design.save(store, 9, dict(revision=0, faces=faces), 7)
+    flat = read(store)
+    assert flat["model_url"] == flat["url"] == "" and flat["assetId"] is None
+    assert flat["legacyKeys"] == [] and flat["templateId"] == "spu:9"
+    assert flat["boards"] == [[281.25, 205], [90, 60]]
+    assert flat["margins"] == [1.5]*4 and flat["defaultInsetMm"] == 1.5
+    assert "bleed" not in str(flat).lower()
+    assert flat["layout"]["surfaces"][1]["cut"]["box"] == [1.5, 1.5, 87, 57]
+    assert not model_proof.catalog(store)["items"]
+    store.conn.execute("INSERT INTO product_model_binding VALUES(3,9,NULL,NULL)")
+    store.conn.execute("UPDATE product_model_asset SET url='new.glb'")
+    bound = read(store)
+    assert bound["layout"] == flat["layout"] and bound["model_url"] == "new.glb"
+    assert bound["templateId"] == flat["templateId"] and bound["designRevision"] != flat["designRevision"]
+    with pytest.raises(ValueError, match="已更新"):
+        flat_design.save(store, 9, dict(revision=0, faces=[]), 7)
+    flat_design.save(store, 9, dict(revision=1, faces=[]), 7)
+    assert "designFaces" not in read(store)
+    store.conn.execute("DELETE FROM product_model_binding")
+    assert not model_proof.catalog(store, workspace=True)["items"]
+
+
+def test_flat_face_validation():
+    from src.services.business.flat_design import normalize
+    face = dict(id="front", name="正面", width=80, height=40)
+    for bad in [[face, face], [dict(face, width=3)], [dict(face, height=True)], [dict(face, id="../x")]]:
+        with pytest.raises(ValueError):
+            normalize(bad)
+
+
+def test_product_design_status_priority(store):
+    import json
+    from src.engine.native_db import NativeDBClient
+    from src.services.business import flat_design
+    store.conn.create_function("JSON_LENGTH", 2, lambda raw, path: len(json.loads(raw)["faces"]))
+    projection = NativeDBClient._product_select_sql(None).split("CASE WHEN EXISTS", 1)[1].split(" AS design_status", 1)[0]
+
+    def status():
+        return store.conn.execute("SELECT CASE WHEN EXISTS"+projection+" FROM product_spu sp").fetchone()[0]
+
+    assert status() == "3D"
+    store.conn.execute("DELETE FROM product_model_binding")
+    assert status() == "未配置"
+    flat_design.save(store, 9, dict(revision=0, faces=[dict(id="front", name="正面", width=100, height=40)]), 7)
+    assert status() == "仅2D"
+    store.conn.execute("INSERT INTO product_model_binding VALUES(3,9,NULL,NULL)")
+    assert status() == "3D"
+
+
+def test_legacy_bleed_is_not_projected_or_rewritten(store):
+    store.conn.execute("""UPDATE system_setting SET setting_value=json_set(setting_value,
+                       '$.bleed',3,'$.bleedMm',3)""")
+    assert "bleed" not in str(read(store)).lower()
+    assert "bleedMm" in store.conn.execute("SELECT setting_value FROM system_setting").fetchone()[0]

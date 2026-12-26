@@ -46,7 +46,7 @@ export function initialCut(face:Face,settings:Settings,index:number):Cut{
   if(settings.layout||settings.boards.length||settings.margins.some(Number))
     return defaultCut(face,index===0?settings.margins:undefined);
   const [w,h]=face.board;
-  const x=Math.min(3,Math.max(0,(w-1)/2)),y=Math.min(3,Math.max(0,(h-1)/2));
+  const x=Math.min(1.5,Math.max(0,(w-1)/2)),y=Math.min(1.5,Math.max(0,(h-1)/2));
   const inset=defaultCut(face,[y,x,y,x]);
   // An irregular outline can split into disconnected pieces when inset.
   try{clip(face,inset);return inset;}catch{return defaultCut(face);}

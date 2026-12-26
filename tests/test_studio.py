@@ -160,8 +160,24 @@ def test_throttle_and_reject_foreign_authority(client):
 @pytest.fixture
 def publishing(client, tmp_path, monkeypatch):
     db, post = client
+    db.conn.create_function("CONCAT", 2, lambda x,y:x+str(y))
     monkeypatch.setenv("SJAGENT_STUDIO_ARCHIVE", str(tmp_path))
     db.conn.executescript("""
+        CREATE TABLE product_model_binding(spu_id,model_asset_id);
+        CREATE TABLE product_model_asset(id,deleted_at);
+        CREATE TABLE system_setting(setting_key,setting_value);
+        ALTER TABLE product_spu ADD COLUMN title DEFAULT '礼盒';
+        ALTER TABLE product_spu ADD COLUMN length_mm DEFAULT 280;
+        ALTER TABLE product_spu ADD COLUMN width_mm DEFAULT 205;
+        ALTER TABLE product_spu ADD COLUMN height_mm DEFAULT 46;
+        ALTER TABLE product_spu ADD COLUMN deleted_at;
+        ALTER TABLE product_spu ADD COLUMN status DEFAULT 'active';
+        ALTER TABLE product_sku ADD COLUMN sku_no DEFAULT 'X';
+        ALTER TABLE product_sku ADD COLUMN status DEFAULT 'active';
+        ALTER TABLE product_sku ADD COLUMN is_listed DEFAULT 1;
+        ALTER TABLE product_sku ADD COLUMN deleted_at;
+        INSERT INTO product_spu(id) VALUES(9);
+        INSERT INTO product_sku(id,spu_id,main_image_url) VALUES(8,9,'https://img.513sjbz.com/tea.jpg?private');
         ALTER TABLE party ADD COLUMN kind TEXT;
         ALTER TABLE party ADD COLUMN deleted_at TEXT;
         ALTER TABLE party ADD COLUMN contact_name TEXT;
@@ -276,6 +292,8 @@ def test_studio_publish(publishing, tmp_path):
     manifest = call("designs/versions/"+first["versionId"]).json["data"]["manifest"]
     for key in ("customerId","sku","process","templateId","designRevision","note"):
         assert manifest[key] == body[key]
+    assert manifest["productPreview"] == dict(title="礼盒", dimensions=[280,205,46],
+        image="https://img.513sjbz.com/tea.jpg", hasModel=False, names={})
     url = manifest["source"]["url"]
     assert call(url).data == source
     assert call(url+"0").status_code == 410
@@ -283,6 +301,10 @@ def test_studio_publish(publishing, tmp_path):
     assert "source" not in manifest["resources"]
     for key in [manifest["render3d"], *manifest["faces"].values()]:
         assert call(manifest["resources"][key]["url"]).data == image.getvalue()
+    flat = publish(requestId="flat", baseVersionId=rows[0]["currentVersionId"], render3d=None).json["data"]
+    manifest = call("designs/versions/"+flat["versionId"]).json["data"]["manifest"]
+    assert "render3d" not in manifest and set(manifest["resources"]) == {"face_front","face_back"}
+    assert manifest["productPreview"]["dimensions"] == [280,205,46]
     with sqlite3.connect(tmp_path/"archive.sqlite3") as c:
         c.execute("UPDATE studio_upload SET expires=0")
-    assert publish(requestId="four", baseVersionId=rows[0]["currentVersionId"]).status_code == 410
+    assert publish(requestId="four", baseVersionId=flat["versionId"]).status_code == 410

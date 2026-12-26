@@ -154,3 +154,28 @@ def test_projection_rejects_source_aliases_and_drops_unlisted_fields(env):
     m["faces"]["front"] = "source"
     with pytest.raises(Rejected):
         preview(m)
+
+
+def test_flat_share_and_version_confirmation(env):
+    store, c = env.store, env.client
+    image = store.stage("actor", env.png, "image/png")["uploadId"]
+    source = store.stage("actor", b"source", "application/octet-stream")["uploadId"]
+    data = dict(requestId="flat", productCode="A", templateId="spu:9", designRevision="v1",
+                faces={"front":image}, source=source)
+    product = dict(title="礼盒", dimensions=[280,205,46], image="https://img.513sjbz.com/box.jpg", secret="private")
+    receipt = store.publish_studio("actor", "designer", data, dict(customerId=1, name="A"), product_preview=product)
+    path = BASE+"/"+receipt["orderId"]+"/shares"
+    link = c.post(path, headers=ADMIN, json={}).json["data"]
+    body = dict(token=link["token"], versionId=link["versionId"])
+    manifest = c.post(RESOLVE, json=body).json["data"]["manifest"]
+    assert "render3d" not in manifest and set(manifest["resources"]) == {"face_front"}
+    assert "private" not in str(manifest) and manifest["productPreview"]["dimensions"] == [280,205,46]
+    assert c.get(manifest["resources"]["face_front"]["url"]).data == env.png
+    confirm = RESOLVE.replace("resolve", "confirm")
+    assert c.post(confirm, json=dict(body, versionId="wrong")).status_code == 409
+    result = c.post(confirm, json=body).json["data"]
+    assert c.post(confirm, json=body).json["data"] == result
+    assert c.get(path, headers=ADMIN).json["data"]["items"][0]["confirmedAt"] == result["confirmedAt"]
+    assert c.post(RESOLVE, json=body).json["data"]["manifest"]["confirmedAt"] == result["confirmedAt"]
+    c.post(path+"/"+link["shareId"]+"/revoke", headers=ADMIN)
+    assert c.post(confirm, json=body).status_code == 410

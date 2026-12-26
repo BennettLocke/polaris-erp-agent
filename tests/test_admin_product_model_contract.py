@@ -7,7 +7,11 @@ ROOT = Path(__file__).resolve().parents[1]
 class AdminProductModelContractTest(unittest.TestCase):
     def test_editor_exposes_one_spu_model_and_only_saves_changed_binding(self):
         source = (ROOT / 'apps/admin/src/components/business/products/products-page.tsx').read_text(encoding='utf-8')
-        self.assertIn('<TabsTrigger value="model">3D 模型</TabsTrigger>', source)
+        self.assertIn('<TabsTrigger value="model">模型与设计区域</TabsTrigger>', source)
+        self.assertLess(source.index('<FlatPanel'), source.index('<ProductModelEditor'))
+        self.assertIn('按新模型校准', source)
+        self.assertIn('保留原配置', source)
+        self.assertIn('product.design_status', source)
         self.assertIn('ProductModelEditor', source)
         self.assertIn('modelChanged', source)
         self.assertIn('model_asset_id', source)

@@ -79,7 +79,7 @@
             <view v-if="shareMessage" class="detail">{{ shareMessage }}</view>
             <view v-for="s in shares" :key="s.shareId" class="share">
               <view class="line">
-                <text>V{{ s.versionNo || '?' }} · <text :class="'st-' + s.status">{{ s.statusText }}</text></text>
+                <text>V{{ s.versionNo || '?' }} · <text :class="'st-' + s.status">{{ s.statusText }}</text>{{ s.confirmedAt ? ' · 已确认定稿' : '' }}</text>
                 <text class="detail">{{ s.status === 'revoked' ? s.revoked + ' 撤销' : s.expires + ' 到期' }}</text>
               </view>
               <view v-if="s.status === 'active'" class="actions">

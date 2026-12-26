@@ -1247,6 +1247,11 @@ class NativeDBClient:
                 s.retail_price, s.min_price, s.max_price, s.cost_price, s.price_note,
                 s.is_stock_item, s.is_sellable, s.is_listed, s.status,
                 s.main_image_url, s.detail_image_urls, s.content_html, s.created_at, s.updated_at,
+                CASE WHEN EXISTS (SELECT 1 FROM product_model_binding mb JOIN product_model_asset ma
+                      ON ma.id=mb.model_asset_id AND ma.deleted_at IS NULL WHERE mb.spu_id=sp.id) THEN '3D'
+                     WHEN EXISTS (SELECT 1 FROM system_setting fd WHERE fd.setting_key=CONCAT('flat_design_v1_',sp.id)
+                      AND JSON_LENGTH(fd.setting_value, '$.faces')>0) THEN '仅2D'
+                     ELSE '未配置' END AS design_status,
                 sp.title, sp.product_type, sp.series, sp.size_label, sp.available_colors,
                 sp.case_pack_qty, sp.default_category_id, sp.default_supplier_id,
                 supplier.name AS default_supplier_name, supplier.status AS default_supplier_status,
@@ -1342,6 +1347,7 @@ class NativeDBClient:
             "spu_id": row.get("spu_id"),
             "sku_no": row.get("sku_no") or "",
             "coding": row.get("sku_no") or "",
+            "design_status": row.get("design_status", "未配置"),
             "product_code": row.get("sku_no") or "",
             "title": title,
             "name": title,
@@ -1434,6 +1440,11 @@ class NativeDBClient:
             product["model"] = None
         if product.get("spu_id"):
             args = (product["spu_id"],)
+            if not listed_only:
+                from src.services.business.flat_design import PREFIX
+                flat = self.query("SELECT setting_value FROM system_setting WHERE setting_key=%s",
+                                  (PREFIX + str(product["spu_id"]),))
+                product["flat_design"] = _json_loads(flat[0].get("setting_value"), {}) if flat else None
             sizes = self.query("SELECT length_mm,width_mm,height_mm FROM product_spu WHERE id=%s", args)
             dims = [sizes[0].get(k) for k in ("length_mm","width_mm","height_mm")] if sizes else []
             product["dimensions_mm"] = [float(x) for x in dims] if dims and all(dims) else None
@@ -3424,6 +3435,9 @@ class NativeDBClient:
                 "UPDATE product_spu SET available_colors=%s, updated_at=%s WHERE id=%s",
                 (_json_dumps(colors), now, spu_id),
             )
+            if "flat_design" in payload:
+                from src.services.business import flat_design
+                flat_design.save(cursor, spu_id, payload["flat_design"], operator_user_id)
             self._save_product_model_config(cursor, int(spu_id), payload, sku_keys, model_binding)
             if "model_proof" in payload:
                 from src.services.business import model_proof, model_render
