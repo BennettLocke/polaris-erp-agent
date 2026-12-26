@@ -8,8 +8,9 @@ import {
   formatDesignPreviewCounter,
   normalizeDesignPreviewIndex,
   shouldAutoplayDesignPreviews,
-  stepDesignPreviewIndex,
 } from '../src/utils/home.js';
+
+import { PAGE_ROUTES, resolveNavigationAction } from '../src/utils/route.js';
 
 const homePageSource = readFileSync(new URL('../src/pages/home/index.vue', import.meta.url), 'utf8');
 const homeApiSource = readFileSync(new URL('../src/api/home.js', import.meta.url), 'utf8');
@@ -46,25 +47,24 @@ describe('buildHomePayload', () => {
     assert.match(section, /v-for="\(item, index\) in designPreviews"/);
     assert.match(section, /:src="item\.asset_url"/);
     assert.match(section, /mode="aspectFill"/);
-    assert.match(section, /@tap="openCases"/);
-    assert.match(section, /@tap="openDesignPreview\(item, index\)"/);
-    assert.match(section, /v-if="hasMultipleDesignPreviews"[\s\S]*class="home-design-controls"/);
-    assert.match(section, /designPreviewCounter/);
-    assert.match(section, /@tap\.stop="prevDesignPreview"/);
-    assert.match(section, /@tap\.stop="nextDesignPreview"/);
+    assert.match(section, /class="home-design-header" @tap="openCases"/);
+    assert.match(section, /<swiper-item[^>]*>\s*<view class="home-design-card" @tap="openCases">/);
     assert.match(homePageSource, /openCases\(\)\s*\{\s*navigateToPage\(PAGE_ROUTES\.cases\)/);
-    assert.match(homePageSource, /openDesignPreview\([\s\S]*uni\.previewImage/);
-    assert.match(homePageSource, /resetDesignAutoplayRhythm\(\)/);
+    assert.deepEqual(resolveNavigationAction(PAGE_ROUTES.cases), { method: 'switchTab', url: '/pages/cases/index' });
+    assert.doesNotMatch(section, /上一张|下一张|home-design-controls|<button|openDesignPreview/);
+    assert.match(section, /<\/swiper>\s*<view v-if="hasMultipleDesignPreviews" class="home-design-counter">{{ designPreviewCounter }}/);
+    assert.match(section, /<view class="home-design-shade"><\/view>/);
+    assert.match(homePageSource, /\.home-design-shade\s*\{[^}]*radial-gradient[^}]*pointer-events:\s*none/);
+    assert.match(homePageSource, /\.home-design-counter\s*\{[^}]*position:\s*absolute[^}]*pointer-events:\s*none/);
     assert.match(homePageSource, /if \(detail\.source === ''\) return;/);
     assert.match(homePageSource, /\.home-design-header-row\s*\{/);
     assert.match(homePageSource, /\.home-design-subtitle\s*\{[^}]*-webkit-line-clamp:\s*2/);
     assert.match(homePageSource, /\.home-design-swiper\s*\{[^}]*height:\s*460rpx/);
-    assert.match(homePageSource, /\.home-design-controls\s*\{[^}]*padding-right:\s*112rpx/);
     assert.ok(pagesConfig.tabBar.list.some(item => item.pagePath === 'pages/cases/index'));
   });
 
   it('handles single and multi-item design preview carousel state cleanly', () => {
-    assert.ok(DESIGN_PREVIEW_AUTOPLAY_INTERVAL >= 4000 && DESIGN_PREVIEW_AUTOPLAY_INTERVAL <= 4500);
+    assert.equal(DESIGN_PREVIEW_AUTOPLAY_INTERVAL, 4200);
     assert.equal(shouldAutoplayDesignPreviews(0), false);
     assert.equal(shouldAutoplayDesignPreviews(1), false);
     assert.equal(shouldAutoplayDesignPreviews(2), true);
@@ -78,11 +78,6 @@ describe('buildHomePayload', () => {
     assert.equal(normalizeDesignPreviewIndex(5, 1), 0);
     assert.equal(normalizeDesignPreviewIndex(-1, 3), 2);
     assert.equal(normalizeDesignPreviewIndex(4, 3), 1);
-
-    assert.equal(stepDesignPreviewIndex(0, 1, 1), 0);
-    assert.equal(stepDesignPreviewIndex(0, 1, 3), 1);
-    assert.equal(stepDesignPreviewIndex(2, 1, 3), 0);
-    assert.equal(stepDesignPreviewIndex(0, -1, 3), 2);
   });
 
   it('uses fixed miniapp navigation instead of DIY navigation data', () => {

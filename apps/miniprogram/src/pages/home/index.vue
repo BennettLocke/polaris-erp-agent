@@ -121,33 +121,19 @@
             :key="`${item.asset_url}-${index}`"
             class="home-design-slide"
           >
-            <view class="home-design-card" @tap="openDesignPreview(item, index)">
+            <view class="home-design-card" @tap="openCases">
               <image
                 class="home-design-image"
                 :src="item.asset_url"
                 mode="aspectFill"
                 lazy-load
               ></image>
-              <view v-if="item.title" class="home-design-shade"></view>
-              <view v-if="item.title" class="home-design-caption">{{ item.title }}</view>
+              <view class="home-design-shade"></view>
+              <view v-if="item.title" class="home-design-caption" :class="{ 'home-design-caption--counted': hasMultipleDesignPreviews }">{{ item.title }}</view>
             </view>
           </swiper-item>
         </swiper>
-      </view>
-      <view v-if="hasMultipleDesignPreviews" class="home-design-controls">
-        <view class="home-design-counter">{{ designPreviewCounter }}</view>
-        <view class="home-design-actions">
-          <button
-            class="home-design-switch home-design-switch--prev"
-            hover-class="none"
-            @tap.stop="prevDesignPreview"
-          >上一张</button>
-          <button
-            class="home-design-switch home-design-switch--next"
-            hover-class="none"
-            @tap.stop="nextDesignPreview"
-          >下一张 ›</button>
-        </view>
+        <view v-if="hasMultipleDesignPreviews" class="home-design-counter">{{ designPreviewCounter }}</view>
       </view>
     </view>
 
@@ -324,7 +310,6 @@ import {
   formatDesignPreviewCounter,
   normalizeDesignPreviewIndex,
   shouldAutoplayDesignPreviews,
-  stepDesignPreviewIndex,
 } from '../../utils/home';
 import { buildCategoryCoverUrl, buildCategoryIconUrl, buildHomeHeroUrl } from '../../utils/image';
 import { buildProductDetailUrl, buildProductListUrl } from '../../utils/route';
@@ -445,7 +430,6 @@ export default {
       designPreviews: [],
       activeDesignIndex: 0,
       designAutoplayPaused: false,
-      designAutoplayTimer: null,
       designAutoplayInterval: DESIGN_PREVIEW_AUTOPLAY_INTERVAL,
       categories: [],
       featuredProducts: [],
@@ -555,11 +539,7 @@ export default {
     syncCustomTabBar(PAGE_ROUTES.home);
   },
   onHide() {
-    this.clearDesignAutoplayTimer();
     this.designAutoplayPaused = true;
-  },
-  onUnload() {
-    this.clearDesignAutoplayTimer();
   },
   onPullDownRefresh() {
     this.loadData().finally(() => uni.stopPullDownRefresh());
@@ -585,55 +565,11 @@ export default {
     openCases() {
       navigateToPage(PAGE_ROUTES.cases);
     },
-    clearDesignAutoplayTimer() {
-      if (this.designAutoplayTimer) {
-        clearTimeout(this.designAutoplayTimer);
-        this.designAutoplayTimer = null;
-      }
-    },
-    resetDesignAutoplayRhythm() {
-      this.clearDesignAutoplayTimer();
-      if (!this.hasMultipleDesignPreviews) {
-        this.designAutoplayPaused = false;
-        return;
-      }
-      this.designAutoplayPaused = true;
-      this.designAutoplayTimer = setTimeout(() => {
-        this.designAutoplayTimer = null;
-        this.designAutoplayPaused = false;
-      }, 380);
-    },
     onDesignSwiperChange(event = {}) {
       const detail = (event && event.detail) || {};
       if (detail.source === '') return;
       const next = detail.current;
       this.activeDesignIndex = normalizeDesignPreviewIndex(next, this.designPreviews.length);
-    },
-    stepDesignPreview(delta) {
-      if (!this.hasMultipleDesignPreviews) return;
-      this.activeDesignIndex = stepDesignPreviewIndex(this.activeDesignIndex, delta, this.designPreviews.length);
-      this.resetDesignAutoplayRhythm();
-    },
-    prevDesignPreview() {
-      this.stepDesignPreview(-1);
-    },
-    nextDesignPreview() {
-      this.stepDesignPreview(1);
-    },
-    openDesignPreview(item = {}, index = 0) {
-      const urls = this.designPreviews
-        .map((entry) => entry && entry.asset_url)
-        .filter(Boolean);
-      const current = (item && item.asset_url) || urls[index] || urls[0];
-      if (current && typeof uni !== 'undefined' && typeof uni.previewImage === 'function') {
-        uni.previewImage({
-          current,
-          urls: urls.length ? urls : [current],
-          fail: () => this.openCases(),
-        });
-        return;
-      }
-      this.openCases();
     },
     async loadData() {
       this.loading = true;
@@ -643,8 +579,6 @@ export default {
         this.banners = home.banners || [];
         this.designPreviews = home.designPreviews || [];
         this.activeDesignIndex = normalizeDesignPreviewIndex(this.activeDesignIndex, this.designPreviews.length);
-        this.clearDesignAutoplayTimer();
-        this.designAutoplayPaused = false;
         this.categories = home.categories || [];
         this.featuredProducts = home.featuredProducts || [];
         this.newProducts = home.newProducts || [];
@@ -1237,6 +1171,7 @@ export default {
 }
 
 .home-design-stage {
+  position: relative;
   width: 100%;
   overflow: hidden;
   border-radius: 22px;
@@ -1266,11 +1201,10 @@ export default {
 
 .home-design-shade {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 128rpx;
-  background: linear-gradient(180deg, rgba(24, 24, 27, 0), rgba(24, 24, 27, 0.58));
+  inset: 0;
+  background:
+    radial-gradient(ellipse at center, transparent 52%, rgba(24, 24, 27, 0.1) 100%),
+    linear-gradient(180deg, transparent 60%, rgba(24, 24, 27, 0.3));
   pointer-events: none;
 }
 
@@ -1278,6 +1212,7 @@ export default {
   position: absolute;
   left: 24rpx;
   right: 24rpx;
+  text-shadow: 0 1rpx 6rpx rgba(0, 0, 0, 0.4);
   bottom: 20rpx;
   z-index: 2;
   overflow: hidden;
@@ -1289,61 +1224,23 @@ export default {
   text-overflow: ellipsis;
 }
 
-.home-design-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16rpx;
-  margin-top: 20rpx;
-  padding-right: 112rpx;
+.home-design-caption--counted {
+  right: 116rpx;
 }
 
 .home-design-counter {
-  min-width: 72rpx;
-  height: 52rpx;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 18rpx;
+  position: absolute;
+  right: 20rpx;
+  bottom: 20rpx;
+  z-index: 2;
+  padding: 0 14rpx;
   border-radius: 999px;
-  background: #f4f4f5;
-  color: #52525b;
-  font-size: 22rpx;
-  line-height: 30rpx;
-  font-weight: 700;
-}
-
-.home-design-actions {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-}
-
-.home-design-switch {
-  margin: 0;
-  height: 52rpx;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 22rpx;
-  border-radius: 999px;
-  font-size: 22rpx;
-  line-height: 52rpx;
-  font-weight: 700;
-}
-
-.home-design-switch::after {
-  border: 0;
-}
-
-.home-design-switch--prev {
-  background: #f4f4f5;
-  color: #3f3f46;
-}
-
-.home-design-switch--next {
-  background: #18181b;
-  color: #ffffff;
+  background: rgba(24, 24, 27, 0.22);
+  backdrop-filter: blur(6px);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 20rpx;
+  line-height: 36rpx;
+  pointer-events: none;
 }
 
 .home-design-section,
