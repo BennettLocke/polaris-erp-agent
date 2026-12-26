@@ -367,3 +367,29 @@ test('applying a different product resets config draft, dirty flag and temporary
   assert.deepEqual(Array.from(ctx.dims), ['', '', '']);
   assert.equal(events.find(([name]) => name === 'config')[1], null);
 });
+
+test('missing color is a reversible server-side quality filter',()=>{
+  const {toggleMissingColor}=functions('products-page.tsx',['toggleMissingColor']);
+  assert.equal(toggleMissingColor(''),'missing_color');
+  assert.equal(toggleMissingColor('missing_color'),'');
+});
+
+test('saving follows the next SPU whether the previous one left the queue or stayed',()=>{
+  const {nextColorIndex}=functions('products-page.tsx',['nextColorIndex']);
+  assert.equal(nextColorIndex([5,4,3],4,1),2);
+  assert.equal(nextColorIndex([5,3],4,1),1);
+  assert.equal(nextColorIndex([],4,0),0);
+});
+
+test('picker uses scaled canvas coordinates and commits the real 7 by 7 average',()=>{
+  const lib={};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'product-model-sampling.ts'),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
+  }).outputText,{exports:lib});
+  const {pointColor}=functions('flat-panel.tsx',['pointColor'],lib);
+  const data=new Uint8ClampedArray(20*20*4);
+  for(let i=0;i<data.length;i+=4)data.set([0,0,0,255],i);
+  for(let y=7;y<=13;y++)for(let x=7;x<=13;x++)data.set([98,49,0,255],(y*20+x)*4);
+  data.set([0,0,0,255],(10*20+10)*4);
+  assert.equal(pointColor({data,width:20,height:20},{left:20,top:50,width:200,height:100},120,100),'#603000');
+});

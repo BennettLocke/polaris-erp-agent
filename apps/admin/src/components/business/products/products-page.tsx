@@ -430,6 +430,7 @@ function productModelConfigForSave(config: ProductModelConfig | null, specs: Pro
 }
 
 type ProductSaveContext = {
+  advance?: boolean;
   created: boolean;
   title: string;
   result: {
@@ -1266,13 +1267,24 @@ function SquareImageCropDialog({
   );
 }
 
+export function nextColorIndex(ids: number[], current: number, oldIndex: number) {
+  const index = ids.indexOf(current);
+  return index < 0 ? Math.max(0, oldIndex) : index + 1;
+}
+
+export function toggleMissingColor(quality: string) {
+  return quality === "missing_color" ? "" : "missing_color";
+}
+
 function ProductEditorDialog({
+  colorQueue = false,
   lighting,
   product,
   availableCategories,
   onClose,
   onSaved
 }: {
+  colorQueue?: boolean;
   product: ProductItem | null;
   lighting?:string;
   availableCategories: ProductCategory[];
@@ -1566,7 +1578,7 @@ function ProductEditorDialog({
     };
   }
 
-  async function save(work?:{config?:ProductModelConfig;proof?:ModelProof}) {
+  async function save(work?:{config?:ProductModelConfig;proof?:ModelProof}, advance=false) {
     function problem(msg:string){setError(msg);if(work)throw Error(msg);}
     if (modelUploading || saving || loading) {
       if(work)throw Error("商品或模型正在处理中，请稍后保存");
@@ -1603,8 +1615,9 @@ function ProductEditorDialog({
       void releaseStagedModels(model?.id);
       queryClient.removeQueries({ queryKey: queryKeys.products.options(productId || undefined), exact: true });
       queryClient.invalidateQueries({ queryKey: queryKeys.products.root });
-      onSaved({ created: isCreate, title: title.trim(), result: saved });
-      onClose();
+      const refresh = onSaved({ created: isCreate, title: title.trim(), result: saved, advance });
+      if (advance) await refresh;
+      else onClose();
     } catch (err) {
       problem(err instanceof Error ? err.message : "商品保存失败");
     } finally {
@@ -1654,7 +1667,7 @@ function ProductEditorDialog({
           </DialogHeader>
 
           {error ? <div className="form-error">{error}</div> : null}
-          <Tabs defaultValue="basic" className="product-editor-tabs">
+          <Tabs defaultValue={colorQueue ? "model" : "basic"} className="product-editor-tabs">
             <TabsList>
               <TabsTrigger value="basic">基础信息</TabsTrigger>
               <TabsTrigger value="specs">规格/颜色</TabsTrigger>
@@ -2035,6 +2048,9 @@ function ProductEditorDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" disabled={saving || modelUploading} onClick={onClose}>取消</Button>
+            {colorQueue && <Button type="button" variant="outline"
+              disabled={saving || loading || modelUploading || !isProductModelConfigValid(modelConfig)}
+              onClick={()=>void save(undefined,true)}>保存并下一款</Button>}
             <Button type="button" disabled={saving || loading || modelUploading || !isProductModelConfigValid(modelConfig)} onClick={()=>void save()}>{saving ? "保存中" : "保存商品"}</Button>
           </DialogFooter>
         </DialogContent>
@@ -2130,6 +2146,7 @@ function ProductToolbar({
 }
 
 function ProductQuickFilters({
+  missingCount,
   listedState,
   stockMode,
   quality,
@@ -2140,6 +2157,7 @@ function ProductQuickFilters({
   listedState: string;
   stockMode: string;
   quality: string;
+  missingCount?: number;
   onListedStateChange: (value: string) => void;
   onStockModeChange: (value: string) => void;
   onQualityChange: (value: string) => void;
@@ -2165,6 +2183,9 @@ function ProductQuickFilters({
               {option.label}
             </Button>
           ))}
+          {group.label === "资料" && <Button type="button" size="sm" className="pending-color-filter"
+            aria-pressed={quality==="missing_color"} variant={quality==="missing_color"?"default":"outline"}
+            onClick={()=>onQualityChange(toggleMissingColor(quality))}>待补底色 ({missingCount ?? "…"})</Button>}
         </div>
       ))}
     </div>
@@ -3077,6 +3098,8 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
     setGridElement(node);
   }, []);
 
+  const [missingCount,setMissingCount] = useState<number>();
+  const requestId = useRef(0);
   async function loadProducts(
     nextPage = page,
     nextKeyword = keyword,
@@ -3089,6 +3112,7 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
   ) {
     setLoading(true);
     setError("");
+    const serial = ++requestId.current;
     const query = {
       keyword: nextKeyword,
       page: nextPage,
@@ -3105,13 +3129,19 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
         queryFn: ({ signal }) => api.productList(query, { signal }),
         staleTime: 30_000
       });
+      if (serial !== requestId.current) return;
       setItems(data.list || []);
       setTotal(data.total || 0);
       setPage(nextPage);
+      if(nextQuality==="missing_color") setMissingCount(data.total || 0);
+      else void api.productList({...query,page:1,pageSize:1,quality:"missing_color"})
+        .then(result=>{if(serial===requestId.current)setMissingCount(result.total || 0);})
+        .catch(()=>{if(serial===requestId.current)setMissingCount(undefined);});
+      return data;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "商品加载失败");
+      if(serial===requestId.current)setError(err instanceof Error ? err.message : "商品加载失败");
     } finally {
-      setLoading(false);
+      if(serial===requestId.current)setLoading(false);
     }
   }
 
@@ -3130,7 +3160,18 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
       await loadProducts(1, context.title, "", "", "unlisted", "", "");
       return;
     }
-    await loadProducts(page, keyword, categoryId, productType, listedState, stockMode, quality);
+    const data = await loadProducts(page, keyword, categoryId, productType, listedState, stockMode, quality);
+    if (quality !== "missing_color") return;
+    const current = Number(editingProduct?.spu_id);
+    const index = nextColorIndex((data?.list || []).map(row=>Number(row.spu_id)), current,
+      items.findIndex(row=>Number(row.spu_id)===current));
+    let next = data?.list?.[index];
+    if (data && !next && (context?.advance || !data.list.length)) {
+      const target = page*pageSize < data.total ? page+1 : 1;
+      const other = target===page ? data : await loadProducts(target);
+      next = other?.list.find(row=>Number(row.spu_id)!==current);
+    }
+    if (context?.advance) setEditingProduct(next ?? null);
   }
 
   function resetFilters() {
@@ -3374,6 +3415,7 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
         }}
       />
       <ProductQuickFilters
+        missingCount={missingCount}
         listedState={listedState}
         stockMode={stockMode}
         quality={quality}
@@ -3438,6 +3480,8 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
         onNext={() => void loadProducts(page + 1, keyword, categoryId, productType, listedState, stockMode, quality)}
       />
       <ProductEditorDialog
+        key={editingProduct?.spu_id ?? "editor"}
+        colorQueue={quality==="missing_color" && !!editingProduct?.spu_id}
         lighting={calibration.lighting}
         product={editingProduct}
         availableCategories={categories}

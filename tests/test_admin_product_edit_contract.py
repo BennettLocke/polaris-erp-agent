@@ -38,7 +38,7 @@ class AdminProductEditContractTest(unittest.TestCase):
         self.assertIn("type ProductSaveContext", product_source)
         self.assertRegex(editor_source, r"const payload\s*=\s*buildPayload\(\);")
         self.assertIn("const saved = await api.saveProduct(payload);", editor_source)
-        self.assertIn("onSaved({ created: isCreate, title: title.trim(), result: saved });", editor_source)
+        self.assertIn("onSaved({ created: isCreate, title: title.trim(), result: saved, advance });", editor_source)
         self.assertIn("async function afterProductSaved(context?: ProductSaveContext)", page_source)
         self.assertIn("if (context?.created && context.title)", page_source)
         self.assertIn("setKeyword(context.title);", page_source)
