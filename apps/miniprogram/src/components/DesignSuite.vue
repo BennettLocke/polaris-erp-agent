@@ -22,7 +22,7 @@
           <view class="spread">
             <view v-for="(c,j) in p.columns" :key="j" class="column" @tap="zoom(c.images)">
               <view class="seam" :style="{ aspectRatio: c.ratio }">
-                <image v-for="(f,k) in c.images" :key="k" :class="{ join: k === 1 }" class="strip" :style="{ flex: f.ratio / c.ratio }" :src="f.src" mode="scaleToFill" @tap.stop="zoom(c.images,k)" />
+                <image v-for="(f,k) in c.images" :key="k" class="strip" :style="{ flex: f.ratio / c.ratio }" :src="f.src" mode="scaleToFill" @tap.stop="zoom(c.images,k)" />
               </view>
               <view>{{ c.name }}</view>
             </view>
@@ -80,18 +80,17 @@ export default {
 .suite button:after{border:none}
 .segments button{flex-shrink:0;flex-basis:auto;font-size:12px;line-height:32px;background:white}
 .suite .on{background:#18181b;color:white}
-.card{padding:11px;background:white;border:1px solid #e4e4e7}
+.card{padding:11px;background:white}
 .head{justify-content:space-between;font-size:14px;font-weight:700;margin-bottom:9px}
 .badge{background:#f4f4f5;color:#52525b;font-size:10px;padding:3px 8px;border-radius:12px;white-space:nowrap}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 .tile,.column{text-align:center;font-size:11px;color:#52525b;font-weight:600}
-.tile{background:#fafafa;padding:8px 3px;border-radius:9px}
+.tile{padding:8px 3px}
 .art{display:block;width:100%;height:15vh;margin-bottom:6px}
-.spread{justify-content:space-evenly;flex-wrap:wrap;background:#fafafa;padding:12px 2px;border-radius:9px}
+.spread{justify-content:space-evenly;flex-wrap:wrap;padding:12px 2px}
 .column{white-space:nowrap;min-width:20%}
 .seam{display:flex;height:min(21vh,44vw);max-width:25vw;margin:0 auto 7px}
 .strip{flex:1;min-width:0;width:0;height:100%}
-.join{border-left:1px dashed #d4b989}
 .hint{text-align:center;color:#71717a;font-size:11px;margin-bottom:6px}
 .dock{flex:none;background:white;border-top:1px solid #ddd;padding:9px 10px}
 .row+.row{margin-top:9px}

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { hideGuide, solid } from './suite-art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -114,7 +115,7 @@ async function show(item) {
       if (item.pouch_shared_side) maps.right = maps.left;
     }
     root.traverse(mesh => {
-      if (!mesh.isMesh) return;
+      if (hideGuide(mesh) || !mesh.isMesh) return;
       const region = mesh.userData.regionKey?.toLowerCase() ||
         ({ 正面设计区域: 'front', 背面设计区域: 'back' })[mesh.name] ||
         (/^小盒子设计区域/.test(mesh.name) ? 'inner' + (mesh.name.slice(7) || '1') : '');
@@ -127,7 +128,8 @@ async function show(item) {
         }
         return;
       }
-      const paint = material => {
+      const paint = original => {
+        const material = solid(original);
         if (guides && !/内衬|内里|五金|烫金|磁铁/.test(mesh.name + material.name)) {
           const film = material.clone();
           film.color.set(item.base_color_hex);
