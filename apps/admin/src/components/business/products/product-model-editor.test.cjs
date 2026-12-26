@@ -181,6 +181,10 @@ test('product payload includes config-only edits atomically and omits untouched 
   ctx.flatChanged=true;
   ctx.flat={revision:1,faces:[{id:"front",name:"正面",width:100,height:80}]};
   assert.deepEqual(build().flat_design,ctx.flat);
+  ctx.specs=[{model_key:"new_2",spec:"咖色"},{id:7,spec:"黑色"}];
+  ctx.flat={...ctx.flat, automatic:true, sku_colors:{new_2:"#634538",7:"#171717",8:"#FFFFFF"}};
+  assert.deepEqual(plain(build().flat_design),{revision:1,faces:[],sku_colors:{new_0:"#634538",7:"#171717"}});
+  ctx.specs=[];
   ctx.flatChanged=false;
   assert.deepEqual(Array.from(build().dimensions_mm), [350,223,72]);
   ctx.initialDims.current = [...ctx.dims];

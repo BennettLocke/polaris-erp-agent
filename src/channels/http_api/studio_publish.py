@@ -130,13 +130,13 @@ def product_preview(db, body):
     match = re.fullmatch(r"spu:([1-9][0-9]{0,17})", str(body.get("templateId")))
     if not match:
         return None
-    from src.services.business.flat_design import SMALL_BOX_SPEC_SQL, resolve
+    from src.services.business.flat_design import SMALL_BOX_SPEC_SQL, palette, resolve
     rows = db.query(f"""SELECT sp.title,sp.size_label,sp.product_type,sp.length_mm,sp.width_mm,sp.height_mm,
             {SMALL_BOX_SPEC_SQL},
             COALESCE((SELECT pm.url FROM product_media pm WHERE pm.spu_id=sp.id
                 AND pm.sku_id IS NULL AND pm.media_type='main_image' AND pm.is_active=1
                 ORDER BY pm.sort_order,pm.id DESC LIMIT 1),s.main_image_url) AS image,
-            a.id AS model_id, fd.setting_value AS draft
+            a.id AS model_id, b.model_config, s.id AS sku_id, s.color, fd.setting_value AS draft
             FROM product_spu sp JOIN product_sku s ON s.spu_id=sp.id
             LEFT JOIN product_model_binding b ON b.spu_id=sp.id
             LEFT JOIN product_model_asset a ON a.id=b.model_asset_id AND a.deleted_at IS NULL
@@ -150,6 +150,9 @@ def product_preview(db, body):
     from src.services.business.model_proof import decode
     row = rows[0]
     product = dict(title=row["title"], dimensions=measurements(row), hasModel=bool(row["model_id"]))
+    key = str(row.get("sku_id"))
+    colors = palette(decode(row["draft"], {}), decode(row.get("model_config"), {}) if row["model_id"] else {}, [key])
+    product.update(color=row.get("color") or "", colorHex=colors.get(key, ""))
     image = (row["image"] or "").split("?")[0]
     if image.startswith("https://img.513sjbz.com/"):
         product["image"] = image

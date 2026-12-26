@@ -275,3 +275,47 @@ def test_legacy_bleed_is_not_projected_or_rewritten(store):
                        '$.bleed',3,'$.bleedMm',3)""")
     assert "bleed" not in str(read(store)).lower()
     assert "bleedMm" in store.conn.execute("SELECT setting_value FROM system_setting").fetchone()[0]
+
+
+def test_sku_palette_tracks_flat_and_model_without_freezing_faces(store):
+    import json
+    from src.services.business import flat_design
+    config = dict(sku_colors={"6": "#223344"}, samples={"6": {"closed": {"target": "#772233"}}})
+    store.conn.execute("UPDATE product_model_binding SET model_config=?", (json.dumps(config),))
+    assert read(store)["skuColors"] == {"6": "#772233"}
+    del config["samples"]
+    store.conn.execute("UPDATE product_model_binding SET model_config=?", (json.dumps(config),))
+    assert read(store)["skuColors"] == {"6": "#223344"}
+    draft = dict(revision=0, faces=[], sku_colors={"new_0": "#ccaa33"})
+    flat_design.save(store, 9, draft, 7, {"new_0": "6"})
+    assert read(store)["skuColors"] == {"6": "#CCAA33"}
+    store.conn.execute("DELETE FROM product_model_binding")
+    assert read(store)["skuColors"] == {"6": "#CCAA33"}
+    flat_design.save(store, 9, dict(revision=1, faces=[dict(id="front", name="面", width=20, height=30)]), 7)
+    assert read(store)["skuColors"] == {"6": "#CCAA33"}
+    with pytest.raises(ValueError):
+        flat_design.save(store, 9, dict(revision=2, faces=[], sku_colors={"6": "red"}), 7)
+
+
+def test_sample_one_product_preview_then_apply(store, tmp_path):
+    from PIL import Image
+    from src.services.business.sku_color_sampler import sample_product
+
+    store.conn.executescript("""
+        DELETE FROM product_model_binding;
+        ALTER TABLE product_sku ADD COLUMN main_image_url;
+        UPDATE product_sku SET color='深红', main_image_url='local';
+        INSERT INTO product_sku(id,spu_id,color,main_image_url) VALUES(7,9,'咖色','missing');
+    """)
+    image = Image.new("RGB", (100, 100), "white")
+    image.paste("#921231", (12, 12, 88, 88))
+    image.save(tmp_path/"box.png")
+    photos = {"local": tmp_path/"box.png"}
+    result = sample_product(store, 9, local=photos)
+    assert result[0][2:] == ("#921231", "通过", "预览")
+    assert result[1][-1].startswith("跳过")
+    assert read(store)["skuColors"] == {}
+    sample_product(store, 9, local=photos, apply=True, only_flat=True)
+    assert read(store)["skuColors"] == {"6": "#921231"}
+    assert sample_product(store, 9, local={}, apply=True)[0][-1] == "保留"
+    assert store.conn.execute("SELECT COUNT(*) FROM system_setting_log").fetchone()[0] == 1

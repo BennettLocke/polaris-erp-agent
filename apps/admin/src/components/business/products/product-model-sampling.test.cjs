@@ -60,3 +60,10 @@ test("a target outside the renderable range keeps its smallest measured error",(
   assert.ok(best.error>32);
   assert.equal(best.value,"#FFFFFF");
 });
+
+test("flat preview contrast follows the actual SKU color",()=>{
+  for(const tone of ["#8F142B","#151515","#58372C","#14483C"])
+    assert.equal(lib.previewInk(tone),"#FFFFFF");
+  for(const tone of ["#FFE590","#F7F3E8"])
+    assert.equal(lib.previewInk(tone),"#000000");
+});

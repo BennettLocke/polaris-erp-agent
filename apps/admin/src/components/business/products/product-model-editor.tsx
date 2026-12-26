@@ -108,7 +108,7 @@ type Props = {
   loading?: boolean;
   model: ProductModelAsset | null;
   config: ProductModelConfig | null;
-  colors: Array<{ key: string; name: string; image?: string }>;
+  colors: Array<{ key: string; name: string; image?: string; target?:string }>;
   onConfigChange: (config: ProductModelConfig | null) => void;
   disabled: boolean;
   onChange: (model: ProductModelAsset | null) => void;
@@ -177,7 +177,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
     const rows=colors.filter(row=>!pending.base.sku_colors[row.key]&&!touched.current.has(row.key));
     if(!rows.length){setPending(undefined);setStatus(colors.length?"已保留原配色":"暂无商品颜色");return;}
     if(!productModelMaterialIndices(pending.base).length){setPending(undefined);setStatus("未识别到盒面材质，请在配色中勾选");return;}
-    if(!detailImages.length){setPending(undefined);setStatus("缺少闭盒实拍图");return;}
+    if(!detailImages.length && !rows.some(r=>r.target)){setPending(undefined);setStatus("缺少闭盒实拍图");return;}
     const controller=new AbortController();
     task.current=controller;
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(150000)]);

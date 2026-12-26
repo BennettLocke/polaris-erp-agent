@@ -5,7 +5,7 @@ import { photoId } from "./product-model-sample-id";
 export { photoId, signature, sampleImage } from "./product-model-sample-id";
 import { extract, hex, plausibleTone, type RGB } from "./product-model-sampling";
 
-export type Row = {key:string; name:string; image?:string};
+export type Row = {key:string; name:string; image?:string; target?:string};
 type Lid = {state:LidPose; color:string; center:[number,number]};
 export type Sample = {target:string; quality:number; image:string; center:Lid["center"]; radius:number};
 
@@ -175,8 +175,8 @@ async function processQueue(signal:AbortSignal,fn:(worker?:Processor)=>Promise<v
 }
 
 async function colorGuides(palette:Row[],signal:AbortSignal,create?:typeof import("./model-analysis").analyzer){
-  const refs=uniqueColors(palette).filter(row=>row.image&&!palette.some(r=>r.key!==row.key&&r.image===row.image));
-  const guides:Guide[]=[];
+  const refs=uniqueColors(palette).filter(row=>!row.target&&row.image&&!palette.some(r=>r.key!==row.key&&r.image===row.image));
+  const guides:Guide[]=uniqueColors(palette).flatMap(row=>row.target?[{row,tone:row.target}]:[]);
   async function worker(processor?:Processor){
     while(refs.length && !signal.aborted){
       const row=refs.shift()!;
