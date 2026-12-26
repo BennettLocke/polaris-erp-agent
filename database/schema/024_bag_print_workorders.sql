@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS bag_print_workorders (
+ id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT, order_no VARCHAR(40) UNIQUE,
+ customer_name VARCHAR(120) NOT NULL, customer_phone VARCHAR(40) NOT NULL,
+ bag_spec VARCHAR(200) NOT NULL, bag_size VARCHAR(80) NOT NULL,
+ color_name VARCHAR(80) NOT NULL, color_hex CHAR(7) NOT NULL,
+ qty INT UNSIGNED NOT NULL, craft VARCHAR(200) NOT NULL, plate_no VARCHAR(80) NOT NULL,
+ artwork_url TEXT NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'waiting',
+ urgent TINYINT NOT NULL DEFAULT 0, note TEXT NOT NULL, created_by BIGINT NOT NULL,
+ created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, events_json LONGTEXT NOT NULL,
+ INDEX queue_idx(status,urgent,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

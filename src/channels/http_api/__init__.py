@@ -278,7 +278,7 @@ def _issue_native_session(user_id: int, client_type: str = "miniapp") -> str:
 
 
 def _verify_native_token(token: str, force: bool = False) -> dict | None:
-    return get_auth_service().verify_token(token, force=force)
+    return get_auth_service().verify_token(token, force=force or request.path.startswith(("/api/mini/", "/api/workflow/", "/api/tea-orders", "/api/bag-print-orders")))
 
 
 def _native_user_can_access_miniapp(user: dict | None) -> bool:
@@ -557,8 +557,8 @@ def _miniapp_auth_guard():
         return jsonify({"code": 401, "msg": "请先登录北极星账号"}), 401
     if not _native_user_can_access_miniapp(user):
         return jsonify({"code": 403, "msg": "当前账号未开通业务操作权限"}), 403
-    if request.blueprint == designs.name and not get_auth_service().is_admin(user):
-        return jsonify(code=403, msg="仅管理员可查看或分享设计稿"), 403
+    if request.blueprint == designs.name and not get_auth_service().has_permission("设计发布", user):
+        return jsonify(code=403, msg="仅管理员或设计师可查看或分享设计稿"), 403
     request.native_user = user
     return None
 
@@ -611,6 +611,33 @@ def _api_permission_guard():
     path = request.path or ""
     if not path.startswith("/api/"):
         return None
+    from src.services.business.auth import workorder_scopes
+    # Only production pages and account operations are available to single-line roles.
+    user = None
+    if not path.startswith(("/api/auth/", "/api/web-auth/", "/api/device/", "/api/print-agent/")) and path != "/api/channel/inbound":
+        user = _request_user_for_permission()
+        if len(workorder_scopes(user)) == 1 and not (
+            path in {"/api/mini/workorders/summary", "/api/mini/user/center", "/api/miniapp/config",
+                     "/api/mini/workflow-order/status-update", "/api/workflow/orders"}
+            or path.startswith(("/api/tea-orders", "/api/bag-print-orders"))
+            or re.fullmatch(r"/api/workflow/orders/\d+/status", path)
+            or _miniapp_path_is_public(path)
+        ):
+            return _permission_denied("岗位访问")
+    if path.startswith(("/api/workflow/", "/api/tea-orders", "/api/bag-print-orders",
+                        "/api/mini/workflow-order/", "/api/mini/orderflow/", "/api/orders/recent")) and path != "/api/workflow/orders/uv-reminder-summary":
+        scopes = workorder_scopes(user)
+        line = "tea" if path.startswith("/api/tea-orders") else "bag" if path.startswith("/api/bag-print-orders") else "uv"
+        customer_read = (user or {}).get("role") == "customer" and path in {
+            "/api/mini/orderflow/list", "/api/mini/workflow-order/search",
+            "/api/mini/workflow-order/customer-list", "/api/mini/workflow-order/inventory-search",
+        }
+        # UV creation and editing already require 开单 below (includes legacy sessions).
+        uv_save = path == "/api/workflow/orders" and request.method == "POST" and _has_permission("开单", user)
+        if line not in scopes and not customer_read and not uv_save:
+            return _permission_denied("工单产线")
+        if request.method == "DELETE" and not _has_permission("删单", user):
+            return _permission_denied("删单")
     for methods, pattern, permission in API_PERMISSION_RULES:
         if request.method in methods and pattern.match(path):
             if not _has_permission(permission):
@@ -2595,7 +2622,7 @@ def design_admin_auth():
         if login:
             if not all(isinstance(body.get(k), str) for k in ("username", "password")):
                 return reply(400, "请输入网站账号和密码")
-            result = auth.login_web_user(username=body["username"], password=body["password"], admin_only=True)
+            result = auth.login_web_user(username=body["username"], password=body["password"], design_only=True)
             if result["code"] != 0:
                 return reply(result["_http_status"], result["msg"])
             uid = result["data"]["session_user_id"]
@@ -2605,8 +2632,8 @@ def design_admin_auth():
                 return reply(401, "请重新登录北极星")
             uid, stamp = signer.loads(ticket, max_age=8 * 3600)
         user = auth.current_web_user(uid)
-        if not auth.is_web_admin(user):
-            return reply(403, "仅限北极星网站管理员登录")
+        if not auth.has_permission("设计发布", user):
+            return reply(403, "仅限管理员或设计师登录")
         # Invalidate issued tickets on password reset without disclosing the password hash.
         key = app.secret_key.encode() if isinstance(app.secret_key, str) else app.secret_key
         current = hmac.digest(key, ("design-password:" + user["password_hash"]).encode(), "sha256").hex()
@@ -5356,7 +5383,7 @@ def mini_workflow_save_api():
 
 @app.route("/api/mini/workflow-order/status-update", methods=["POST"])
 def mini_workflow_status_update_api():
-    if not _mini_order_user_can_edit(_mini_request_user()):
+    if not _mini_order_user_can_edit(_mini_request_user()) and (_mini_request_user() or {}).get("role") != "uv_staff":
         return _mini_order_edit_denied_response()
     payload = _mini_request_payload()
     order_id = _mini_int(_mini_value(payload, "id", "order_id", default=0), 0)
@@ -5575,6 +5602,8 @@ register_supplier_accounts(app)
 
 from .tea_packing import register_tea_packing
 register_tea_packing(app)
+from .bag_print import register_bag_print
+register_bag_print(app)
 
 from .price_labels import register_price_labels
 register_price_labels(app)
@@ -6697,7 +6726,7 @@ def auth_me():
     if not token:
         return jsonify({"code": 401, "msg": "缺少登录 token"}), 401
     try:
-        user = get_auth_service().verify_token(token, force=request.args.get("force") in ("1", "true", "True"))
+        user = get_auth_service().verify_token(token, force=True)
         if not user:
             return jsonify({"code": 401, "msg": "登录已失效，请重新登录"}), 401
         if request.method == "POST":

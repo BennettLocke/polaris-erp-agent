@@ -20,7 +20,10 @@ class AdminOrderPageContractTest(unittest.TestCase):
         order_index = order_index_path.read_text(encoding="utf-8")
 
         self.assertIn('from "./components/business/orders"', app_source)
-        self.assertIn("<OrdersPage />", app_source)
+        self.assertIn("<OrdersPage user={user} />", app_source)
+        self.assertIn("user.workorder_scopes", order_source)
+        self.assertLess(order_source.index("礼盒制作（UV）"), order_source.index("包茶工单"))
+        self.assertLess(order_source.index("包茶工单"), order_source.index("提袋印刷"))
         self.assertIn('"orders"', app_source)
         self.assertIn('route === "workflow"', app_source)
         self.assertIn('label: "订单"', app_source)

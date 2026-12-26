@@ -42,7 +42,7 @@ def register_tea_packing(app):
     @app.post("/api/tea-orders")
     @app.post("/api/tea-orders/<int:oid>/action")
     def tea_orders(oid=None, photo_id=None):
-        user = http._current_web_user()
+        user = http._request_user_for_permission()
         if not http.get_auth_service().web_user_can_access_admin(
             user
         ) or not http._has_permission("查看", user):
@@ -58,7 +58,7 @@ def register_tea_packing(app):
         try:
             db = get_native_db_client()
             if request.method == "POST":
-                if not can("开单"):
+                if oid is None and not can("开单"):
                     return http._permission_denied("开单")
                 data = (
                     request.get_json(silent=True)
@@ -104,6 +104,7 @@ def register_tea_packing(app):
                 result = tea.list_orders(db, request.args)
                 result["permissions"] = {
                     "edit": can("开单"),
+                    "advance": True,
                     "reverse": can("开单") and can("删单"),
                     "upload": can("图片上传"),
                 }

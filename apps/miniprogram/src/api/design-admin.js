@@ -1,7 +1,7 @@
 import { getAuthToken } from './request.js';
 import { call, designError, signedDownloader, validId } from './design-api.js';
 
-// Formal administrator access: main-site miniapp session + server-side admin check (docs/mini-design-share.md).
+// Design access: main-site miniapp session + server-side role check (docs/mini-design-share.md).
 const ADMIN_FILE = /^\/api\/mini\/designs\/file\/[\w-]{1,100}\/[\w-]{1,100}\?[\w=&-]{1,400}$/;
 export const SHARE_TTL_DAYS = [1, 7, 30];
 export const SHARE_STATUS = { active: '分享中', revoked: '已撤销', expired: '已过期', disabled: '已停用' };
@@ -9,12 +9,12 @@ export const DESIGN_STATUS_TABS = [{ id: 'all', name: '全部' }, { id: 'publish
 
 const truthy = value => value === true || value === 1 || value === '1' || value === 'true';
 
-/** Show the entry to administrators of any build. The backend re-checks every request. */
+/** Show the entry to administrators and designers. The backend re-checks every request. */
 export function canManageDesigns(token, user) {
   if (!token || !user || typeof user !== 'object') return false;
   if (truthy(user.is_admin) || truthy(user.isAdmin)) return true;
   return [user.role, user.role_key, user.roleCode, user.role_code]
-    .some(role => String(role || '').trim().toLowerCase() === 'admin');
+    .some(role => ['admin', 'designer'].includes(String(role || '').trim().toLowerCase()));
 }
 
 /** A numeric value filters by customer ID; any other text is an exact snapshot name (legacy orders). */
