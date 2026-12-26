@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { request } from "@/api";
 import { MakingPage, type Project } from "../products/pouch-pricing";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { Plus, Search } from "lucide-react";
+import { ChevronRight, Factory, Package, Plus, Printer, Search } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,12 +12,28 @@ import { cn } from "@/lib/utils";
 import type { ProductSearchProps } from "./types";
 import { SalesNumberInput } from "./sales-number-input";
 import {
+  hasVariantPriceDiff,
   money,
-  productColorCount,
+  productBasePrice,
   productDisplaySpec,
   productDisplayTitle,
-  productVariants
+  productThumbnailUrl,
+  productVariantPrice,
+  productVariants,
+  productVariantSwatch
 } from "./utils";
+
+const MAKING_STYLE_LABELS: Record<string, string> = {
+  center_seal: "中封泡袋",
+  side_seal: "侧封泡袋"
+};
+
+function makingProjectMeta(project: Project) {
+  const styles = (project.bag_styles || [])
+    .map((style) => MAKING_STYLE_LABELS[style] || style)
+    .filter(Boolean);
+  return styles.length ? `${styles.join(" / ")} · 实时试算报价` : "按工艺与数量实时报价";
+}
 
 function SalesProductSearch({
   productKeyword,
@@ -36,6 +52,7 @@ function SalesProductSearch({
   const [selected, setSelected] = useState<Project>();
   const [projects, setProjects] = useState<Project[]>([]);
   const [error, setError] = useState("");
+  const [brokenImages, setBrokenImages] = useState<Record<string, true>>({});
   const keyword = productKeyword.trim();
   const visible = Boolean(keyword || showAll);
   useEffect(() => {
@@ -49,7 +66,14 @@ function SalesProductSearch({
       .catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [visible, showAll]);
-  const matches = projects.filter(p => showAll || p.name.includes(keyword));
+  const matches = keyword && !showAll && !selected
+    ? projects.filter(p => p.name.includes(keyword))
+    : [];
+  const hasAnyThumb = productResults.some((product) => {
+    const url = productThumbnailUrl(product);
+    return Boolean(url && !brokenImages[url]);
+  });
+  const hasResults = matches.length > 0 || productResults.length > 0;
   function close() {
     setSelected(undefined);
     setShowAll(false);
@@ -80,15 +104,6 @@ function SalesProductSearch({
         </Button>
       </div>
 
-      {keyword && !showAll && !selected && matches.length > 0 && (
-        <div className="sales-making-results" aria-label="制作项目">
-          {matches.map(project => (
-            <Button key={project.code} type="button" variant="outline" onClick={() => setSelected(project)}>
-              <Badge variant="secondary">制作</Badge>{project.name}
-            </Button>
-          ))}
-        </div>
-      )}
       <Dialog open={showAll || !!selected} onOpenChange={open => { if (!open) close(); }}>
         <DialogContent className="sale-project-dialog" aria-describedby={undefined}>
           <DialogTitle>添加制作项目</DialogTitle>
@@ -116,42 +131,131 @@ function SalesProductSearch({
         </Empty>
       ) : null}
 
-      {productResults.length ? (
+      {hasResults ? (
         <div className="sales-create-product-results" aria-label="商品搜索结果">
-          {productResults.map((product) => (
-            <article className="sales-create-product-card" key={product.id || product.product_id}>
-              <header>
-                <div>
-                  <strong>{productDisplayTitle(product)}</strong>
-                  <div className="sales-create-product-meta">
-                    {product.product_category_text ? <span className="sales-create-product-category">{product.product_category_text}</span> : null}
-                    {product.piece_text ? <span className="sales-create-product-piece">件规：{product.piece_text}</span> : null}
+          {matches.map((project) => {
+            const isSmallMachine = project.code === "pouch_hotstamp_small";
+            return (
+              <Button
+                key={project.code}
+                type="button"
+                variant="ghost"
+                className="sales-create-product-row sales-create-making-row"
+                onClick={() => setSelected(project)}
+              >
+                <div className="sales-create-product-info">
+                  {hasAnyThumb ? (
+                    <span className="sales-create-product-thumb sales-create-product-thumb--icon" aria-hidden="true">
+                      {isSmallMachine ? <Printer /> : <Factory />}
+                    </span>
+                  ) : null}
+                  <div className="sales-create-product-text">
+                    <div className="sales-create-product-title-line">
+                      <strong className="sales-create-product-title">{project.name}</strong>
+                      <Badge variant="secondary" className="sales-making-badge">制作</Badge>
+                    </div>
+                    <div className="sales-create-product-meta">
+                      <span className="sales-create-product-category">{makingProjectMeta(project)}</span>
+                    </div>
                   </div>
                 </div>
-                <Badge variant="outline">{productColorCount(product)} 个颜色</Badge>
-              </header>
-              <div className="sales-create-variant-list">
-                {productVariants(product).map((variant) => {
-                  const variantId = Number(variant.id || variant.product_id || product.id || product.product_id || 0);
-                  const alreadyAdded = addedSet.has(variantId);
-                  const stockLabel = Number(variant.is_stock_item ?? product.is_stock_item ?? 1) ? "扣库存" : "不扣库存";
-                  return (
-                    <Button
-                      type="button"
-                      variant={alreadyAdded ? "secondary" : "outline"}
-                      className={cn("sales-create-variant", alreadyAdded && "is-selected")}
-                      key={`${product.id || product.product_id}-${variantId}-${productDisplaySpec(variant)}`}
-                      disabled={loading === `line-${variantId}`}
-                      onClick={() => onAddLine(product, variant)}
-                    >
-                      <strong>{productDisplaySpec(variant)}</strong>
-                      <span>{money(variant.price || variant.min_price || product.price || 0)} · {alreadyAdded ? "已加入" : stockLabel}</span>
-                    </Button>
-                  );
-                })}
-              </div>
-            </article>
-          ))}
+                <span className="sales-create-product-price sales-making-price">按量计价</span>
+                <div className="sales-create-making-action">
+                  <span className="sales-making-action-pill">
+                    配置并加入
+                    <ChevronRight aria-hidden="true" />
+                  </span>
+                </div>
+              </Button>
+            );
+          })}
+
+          {productResults.map((product) => {
+            const title = productDisplayTitle(product);
+            const variants = productVariants(product);
+            const basePrice = productBasePrice(product);
+            const thumbUrl = productThumbnailUrl(product);
+            const showThumbImg = Boolean(thumbUrl && !brokenImages[thumbUrl]);
+            const hasMeta = Boolean(product.product_category_text || product.piece_text);
+
+            return (
+              <article className="sales-create-product-row" key={product.id || product.product_id}>
+                <div className="sales-create-product-info">
+                  {hasAnyThumb ? (
+                    showThumbImg ? (
+                      <img
+                        className="sales-create-product-thumb"
+                        src={thumbUrl}
+                        alt={title}
+                        loading="lazy"
+                        onError={() => setBrokenImages((prev) => (prev[thumbUrl] ? prev : { ...prev, [thumbUrl]: true }))}
+                      />
+                    ) : (
+                      <span className="sales-create-product-thumb sales-create-product-thumb--icon" aria-hidden="true">
+                        <Package />
+                      </span>
+                    )
+                  ) : null}
+                  <div className="sales-create-product-text">
+                    <strong className="sales-create-product-title" title={title}>{title}</strong>
+                    {hasMeta ? (
+                      <div className="sales-create-product-meta">
+                        {product.product_category_text ? (
+                          <span className="sales-create-product-category" title={product.product_category_text}>
+                            {product.product_category_text}
+                          </span>
+                        ) : null}
+                        {product.product_category_text && product.piece_text ? (
+                          <span className="sales-create-product-sep" aria-hidden="true">·</span>
+                        ) : null}
+                        {product.piece_text ? (
+                          <span className="sales-create-product-piece">{product.piece_text}</span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                <span className="sales-create-product-price">{money(basePrice)}</span>
+
+                <div className="sales-create-variant-list">
+                  {variants.map((variant) => {
+                    const variantId = Number(variant.id || variant.product_id || product.id || product.product_id || 0);
+                    const spec = productDisplaySpec(variant);
+                    const variantPrice = productVariantPrice(product, variant);
+                    const priceDiff = hasVariantPriceDiff(basePrice, variantPrice);
+                    const swatchHex = productVariantSwatch(product, variant);
+                    const alreadyAdded = addedSet.has(variantId);
+
+                    return (
+                      <Button
+                        type="button"
+                        variant={alreadyAdded ? "secondary" : "outline"}
+                        size="xs"
+                        className={cn("sales-create-variant", alreadyAdded && "is-selected")}
+                        key={`${product.id || product.product_id}-${variantId}-${spec}`}
+                        disabled={loading === `line-${variantId}`}
+                        onClick={() => onAddLine(product, variant)}
+                      >
+                        <i
+                          className="sales-create-variant-dot"
+                          style={{ backgroundColor: swatchHex }}
+                          aria-hidden="true"
+                        />
+                        <span className="sales-create-variant-name">{spec}</span>
+                        {priceDiff ? (
+                          <span className="sales-create-variant-price">{money(variantPrice)}</span>
+                        ) : null}
+                        {alreadyAdded ? (
+                          <span className="sales-create-variant-added">已加入</span>
+                        ) : null}
+                      </Button>
+                    );
+                  })}
+                </div>
+              </article>
+            );
+          })}
         </div>
       ) : null}
     </div>

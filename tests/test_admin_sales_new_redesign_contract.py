@@ -81,6 +81,18 @@ class AdminSalesNewRedesignContractTest(unittest.TestCase):
         self.assertIn(".sales-create-product-piece", styles)
         self.assertIn("white-space: nowrap", styles.split(".sales-create-product-piece", 1)[1].split("}", 1)[0])
 
+    def test_product_search_uses_compact_single_row_color_capsules(self):
+        product_search = (SALES_CREATE / "sales-product-search.tsx").read_text(encoding="utf-8")
+        workspace_css = (SALES_CREATE / "sales-workspace.css").read_text(encoding="utf-8")
+
+        self.assertIn("sales-create-product-row", product_search)
+        self.assertIn("sales-create-variant-dot", product_search)
+        self.assertIn("sales-create-making-row", product_search)
+        self.assertIn("hasVariantPriceDiff", product_search)
+        self.assertNotIn("扣库存", product_search)
+        self.assertIn(".sales-create-product-row", workspace_css)
+        self.assertIn("white-space: nowrap", workspace_css)
+
     def test_price_hint_is_compact_and_quantity_inputs_share_draft_behavior(self):
         line_table = (SALES_CREATE / "sales-line-table.tsx").read_text(encoding="utf-8")
         product_search = (SALES_CREATE / "sales-product-search.tsx").read_text(encoding="utf-8")

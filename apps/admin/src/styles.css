@@ -4032,33 +4032,11 @@ nav button:hover {
 }
 
 .sales-create-product-results {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
-  align-items: start;
-  margin-top: 6px;
-}
-
-.sales-create-product-card {
-  display: grid;
-  gap: 12px;
-  align-content: start;
-  min-width: 0;
-  padding: 14px;
-  border: 1px solid var(--sj-border);
-  border-radius: 12px;
-  background: var(--sj-surface);
-}
-
-.sales-create-product-card header {
   display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  align-items: flex-start;
+  flex-direction: column;
+  margin-top: 8px;
 }
 
-.sales-create-product-card strong,
-.sales-create-product-card span,
 .sales-create-line-title strong,
 .sales-create-line-title span {
   overflow: hidden;
@@ -4066,37 +4044,18 @@ nav button:hover {
   white-space: nowrap;
 }
 
-.sales-create-product-card header div,
 .sales-create-line-title {
   display: grid;
   gap: 3px;
   min-width: 0;
 }
 
-.sales-create-product-card .sales-create-product-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px 8px;
-  min-width: 0;
-}
-
-.sales-create-product-card .sales-create-product-meta span {
-  text-overflow: clip;
-}
-
-.sales-create-product-category {
-  flex: 1 1 90px;
-  min-width: 0;
-}
-
-.sales-create-product-card .sales-create-product-piece {
+.sales-create-product-piece {
   flex: 0 0 auto;
   overflow: visible;
   white-space: nowrap;
 }
 
-.sales-create-product-card span,
 .sales-create-line-title span {
   color: var(--sj-muted);
   font-size: 12px;
@@ -4105,24 +4064,16 @@ nav button:hover {
 .sales-create-variant-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  align-items: flex-start;
-  align-content: flex-start;
+  gap: 6px;
+  align-items: center;
 }
 
 .sales-create-variant {
-  min-width: 106px;
-  justify-content: flex-start;
-  display: grid;
-  gap: 2px;
-  height: auto;
-  min-height: 42px;
-  padding: 7px 10px;
-  align-self: flex-start;
-}
-
-.sales-create-variant span {
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sales-create-variant.is-selected {
