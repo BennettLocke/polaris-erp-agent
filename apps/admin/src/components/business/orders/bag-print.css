@@ -260,12 +260,58 @@
   margin: auto;
   object-fit: contain;
 }
+.role-panel {
+  container: roles / inline-size;
+}
+.role-panel [role="combobox"] {
+  white-space: nowrap;
+  min-width: 112px;
+}
+@container roles (max-width: 610px) {
+  .role-panel .sj-card-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .role-panel .sj-card-action {
+    grid-area: auto;
+    justify-self: stretch;
+  }
+  .role-panel .settings-search-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .role-panel .settings-user-guard-note {
+    flex-direction: column;
+    align-items: start;
+  }
+  .role-panel table, .role-panel tbody {
+    display: block;
+    min-width: 0;
+  }
+  .role-panel thead { display: none; }
+  .role-panel tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 12px 0;
+    align-items: center;
+  }
+  .role-panel tbody td {
+    padding: 0;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .role-panel .settings-user-binding { min-width: 0; }
+  .role-panel tbody td:last-child { text-align: right; }
+}
 .role-guide {
+  container-type: inline-size;
+  min-width: 0;
   margin-bottom: 16px;
   font-size: 14px;
 }
 .role-guide > div {
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   margin-top: 12px;
 }
 .role-guide > div > div {
@@ -273,7 +319,24 @@
   padding: 12px;
   border-radius: 10px;
 }
+.role-guide span {
+  float: right;
+  font-size: 12px;
+  color: #52525b;
+}
+.role-guide [data-role="customer"] {
+  background: #ecfdf5;
+  color: #065f46;
+}
+@container (max-width: 730px) {
+  .role-guide > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 470px) {
+  .role-guide > div { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; }
+}
 .role-guide p {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
   font-size: 12px;
   margin: 6px 0 0;
   color: #52525b;

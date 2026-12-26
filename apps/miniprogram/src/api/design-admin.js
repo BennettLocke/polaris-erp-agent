@@ -12,6 +12,7 @@ const truthy = value => value === true || value === 1 || value === '1' || value 
 /** Show the entry to administrators and designers. The backend re-checks every request. */
 export function canManageDesigns(token, user) {
   if (!token || !user || typeof user !== 'object') return false;
+  if (user.role === 'customer') return false;
   if (truthy(user.is_admin) || truthy(user.isAdmin)) return true;
   return [user.role, user.role_key, user.roleCode, user.role_code]
     .some(role => ['admin', 'designer'].includes(String(role || '').trim().toLowerCase()));

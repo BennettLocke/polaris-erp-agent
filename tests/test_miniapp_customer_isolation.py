@@ -28,6 +28,9 @@ class MiniAppCustomerIsolationTests(unittest.TestCase):
             "is_admin": 0,
         })
 
+        self.assertEqual(payload["role"], "customer")
+        self.assertEqual(payload["role_text"], "普通客户")
+        self.assertEqual(payload["workorder_scopes"], [])
         self.assertEqual(payload["user_order_count"], 12)
         self.assertEqual(payload["user_order_status"][1]["count"], 5)
         self.assertEqual(payload["user_order_status"][2]["count"], 7)

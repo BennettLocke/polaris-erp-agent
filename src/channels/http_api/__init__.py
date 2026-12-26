@@ -616,6 +616,18 @@ def _api_permission_guard():
     user = None
     if not path.startswith(("/api/auth/", "/api/web-auth/", "/api/device/", "/api/print-agent/")) and path != "/api/channel/inbound":
         user = _request_user_for_permission()
+        # X-SJ-Client also authenticates requests outside /api/mini/. Keep ERP
+        # routes private even when the client supplies a valid customer token.
+        if (user or {}).get("role") == "customer" and not (
+            _miniapp_path_is_public(path)
+            or request.blueprint == public_preview.name
+            or path in {
+                "/api/mini/user/center", "/api/mini/customer/summary",
+                "/api/mini/orderflow/list", "/api/mini/workflow-order/search",
+                "/api/mini/sales-orders",
+            }
+        ):
+            return _permission_denied("内部业务")
         if len(workorder_scopes(user)) == 1 and not (
             path in {"/api/mini/workorders/summary", "/api/mini/user/center", "/api/miniapp/config",
                      "/api/mini/workflow-order/status-update", "/api/workflow/orders"}
@@ -630,7 +642,6 @@ def _api_permission_guard():
         line = "tea" if path.startswith("/api/tea-orders") else "bag" if path.startswith("/api/bag-print-orders") else "uv"
         customer_read = (user or {}).get("role") == "customer" and path in {
             "/api/mini/orderflow/list", "/api/mini/workflow-order/search",
-            "/api/mini/workflow-order/customer-list", "/api/mini/workflow-order/inventory-search",
         }
         # UV creation and editing already require 开单 below (includes legacy sessions).
         uv_save = path == "/api/workflow/orders" and request.method == "POST" and _has_permission("开单", user)

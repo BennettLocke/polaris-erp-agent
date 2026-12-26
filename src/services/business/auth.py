@@ -24,7 +24,7 @@ ROLE_CODE_TO_LABEL = {
     "uv_staff": "UV员工",
     "screen_staff": "丝印员工",
     "tea_staff": "包茶员工",
-    "customer": "客户",
+    "customer": "普通客户",
     "guest": "访客",
 }
 WORKORDER_SCOPES = {
@@ -34,10 +34,12 @@ WORKORDER_SCOPES = {
     "uv_staff": ("uv",),
     "screen_staff": ("bag",),
     "tea_staff": ("tea",),
+    "customer": (),
 }
 ROLE_LABEL_TO_CODE = {
     **{label: code for code, label in ROLE_CODE_TO_LABEL.items()},
     "老板": "admin",
+    "客户": "customer",
 }
 PERMISSION_CATALOG = {"设计发布", "开单", "删单", "打印", "查看库存", "调库存", "盘点", "调拨", "调余额", "图片上传", "图片绑定", "设置", "查看", "供货商对账"}
 FIXED_ROLE_PERMISSIONS = {
@@ -174,7 +176,7 @@ class AuthService(BusinessService):
             "approval_status": row.get("approval_status") or "",
             "is_active": int(row.get("is_active") or 0),
             "is_admin": is_admin,
-            "miniapp_allowed": role in WORKORDER_SCOPES or role == "customer",
+            "miniapp_allowed": role == "customer" or bool(WORKORDER_SCOPES.get(role)),
             "source": "native",
             "raw": row,
         }
@@ -297,7 +299,7 @@ class AuthService(BusinessService):
             return False
         if self.is_admin(user):
             return True
-        return role_code(user.get("role")) in WORKORDER_SCOPES
+        return bool(workorder_scopes(user))
 
     def user_can_access_miniapp(self, user: dict | None) -> bool:
         return bool(isinstance(user, dict) and user.get("miniapp_allowed") is True)

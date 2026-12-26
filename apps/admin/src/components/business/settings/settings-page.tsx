@@ -185,7 +185,7 @@ const roleOptions = [
   { value: "uv_staff", label: "UV员工" },
   { value: "screen_staff", label: "丝印员工" },
   { value: "tea_staff", label: "包茶员工" },
-  { value: "customer", label: "客户" },
+  { value: "customer", label: "普通客户" },
   { value: "guest", label: "访客" }
 ];
 
@@ -2652,7 +2652,7 @@ function UserPermissionsPanel({ onSaved, onError, currentUser }: UserPermissions
 
   return (
     <>
-      <Card>
+      <Card className="role-panel">
         <CardHeader>
           <div>
             <CardTitle>员工与角色管理</CardTitle>
@@ -2673,9 +2673,16 @@ function UserPermissionsPanel({ onSaved, onError, currentUser }: UserPermissions
         </CardHeader>
         <CardContent>
           <section className="role-guide">
-            <strong>五角色工单权限对照</strong>
-            <div>{["全部产线 · 全部权限","全部产线 · 开单与设计发布","礼盒制作 · 查看与流转","提袋印刷 · 查看与流转","包茶工单 · 查看与流转"].map((hint,i)=>
-              <div key={hint}><b>{roleOptions[i].label}</b><p>{hint}</p></div>)}</div>
+            <strong>六角色权限对照</strong>
+            <div>{["全部产线 · 全部权限","全部产线 · 开单与设计发布","礼盒制作 · 查看与流转","提袋印刷 · 查看与流转","包茶工单 · 查看与流转",
+              "仅看本人/绑定客户订单与设计稿 · 无内部生产工单与后台管理权限"
+            ].map((hint, i) => (
+              <div key={roleOptions[i].value} data-role={roleOptions[i].value}>
+                <b>{roleOptions[i].label}</b>
+                <span>{roleOptions[i].value === "customer" ? "外部" : "内部"}</span>
+                <p>{hint}</p>
+              </div>
+            ))}</div>
           </section>
           <div className="settings-user-guard-note">
             <Badge variant="secondary">安全保护</Badge>
