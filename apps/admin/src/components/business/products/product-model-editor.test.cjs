@@ -346,11 +346,14 @@ test('applying a different product resets config draft, dirty flag and temporary
   };
   for (const name of ['setFlat','setFlatChanged','setProposal','setTitle', 'setProductType', 'setCategoryIds', 'setManufacturerId', 'setManufacturerLabel', 'setManufacturerStatus', 'setStatus', 'setCasePackQty', 'setOneCase', 'setStockItem', 'setMainImages', 'setDetailImages', 'setMediaAssets', 'setModel', 'setModelChanged', 'setProof']) ctx[name] = () => {};
   ctx.initialDims = {current: []};
+  ctx.setSizeLabel = value => {ctx.sizeLabel = value;};
   ctx.setDims = value => {ctx.dims = value;};
   const { applyProduct } = functions('products-page.tsx', ['applyProduct'], ctx);
-  applyProduct({ model_config: config(), dimensions_mm: [350,223,72] });
+  applyProduct({ model_config: config(), dimensions_mm: [350,223,72], size_label: "三小盒" });
+  assert.equal(ctx.sizeLabel, "三小盒");
   assert.deepEqual(Array.from(ctx.dims), ['35','22.3','7.2']);
   applyProduct({ model_config: config(), dimensions_mm: [360,230] });
+  assert.equal(ctx.sizeLabel, '');
   assert.deepEqual(Array.from(ctx.dims), ['36','23','']);
   assert.equal(events.find(([name]) => name === 'dirty')[1], false);
   assert.equal(nextModelSkuKey.current, 2);

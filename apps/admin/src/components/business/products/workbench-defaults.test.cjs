@@ -61,6 +61,16 @@ test("flat boards generate in mm and only matching faces beyond 1 mm are propose
   assert.deepEqual(flat.defaults(["36","23",""]).map(f=>f.id),["front","back","bagFront","bagBack"]);
   assert.deepEqual(flat.defaults(["36","","5"]),[]);
   assert.ok(!faces.some(f=>f.id==="inner1"));
+  for (const label of ["3小盒","三小盒","6小盒","六小盒","10小盒","十小盒"]) {
+    for (const labels of [["【喜悦】"+label], ["礼盒",label], ["礼盒",undefined,label,label]]) {
+      const generated=flat.defaults(["36","23","5"],...labels);
+      assert.deepEqual(generated.map(f=>f.id),["front","back","inner1","bagFront","bagBack","bagSide"]);
+      assert.deepEqual(generated[2],{id:"inner1",name:"小盒正面",width:64,height:150});
+    }
+  }
+  for (const label of ["半斤","二三两"]) {
+    assert.deepEqual(flat.defaults(["28","20.5","4.6"],"【大吉】"+label),faces);
+  }
   const next=flat.calibration(faces,{front:[281,205],bagFront:[151.1,204]});
   assert.equal(next[0],faces[0]);
   assert.equal(next[2].width,151.1);

@@ -347,7 +347,8 @@ def catalog(db, *, workspace=False):
                     ACTIVE + "AND sp.status='active' ORDER BY sp.title,a.id", (PREFIX,))
     if workspace:
         by_spu = {row["spu_id"]: row for row in rows}
-        for flat in db.query("""SELECT sp.id AS spu_id,sp.title,sp.product_type,sp.length_mm,
+        for flat in db.query(f"""SELECT sp.id AS spu_id,sp.title,sp.size_label,sp.product_type,sp.length_mm,
+                {flat_design.SMALL_BOX_SPEC_SQL},
                 sp.width_mm,sp.height_mm,sp.updated_at AS product_updated,fd.setting_value AS draft
                 FROM product_spu sp LEFT JOIN system_setting fd ON fd.setting_key=CONCAT(%s,sp.id)
                 WHERE sp.deleted_at IS NULL AND sp.status='active'

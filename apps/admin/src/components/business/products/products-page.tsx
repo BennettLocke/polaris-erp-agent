@@ -1299,6 +1299,7 @@ function ProductEditorDialog({
   function changeFaces(faces:FlatFace[]){
     setFlat(old=>({revision:old.revision,faces}));setFlatChanged(true);setProposal(undefined);
   }
+  const [sizeLabel, setSizeLabel] = useState("");
   const [dims, setDims] = useState(["", "", ""]);
   const initialDims = useRef(["", "", ""]);
   const [oneCase, setOneCase] = useState(false);
@@ -1309,7 +1310,8 @@ function ProductEditorDialog({
   const [specs, setSpecs] = useState<ProductSpecForm[]>([]);
   const [mediaAssets, setMediaAssets] = useState<ProductMediaAsset[]>([]);
   const [model, setModel] = useState<ProductModelAsset | null>(null);
-  const generated = productType === "gift_box" ? defaults(dims) : [];
+  const generated = productType === "gift_box"
+    ? defaults(dims, title, sizeLabel, ...specs.map(row => row.spec)) : [];
   const automatic = !model && (flat.automatic || !flat.faces.length) && generated.length > 0;
   const visibleFaces = automatic ? generated : flat.automatic ? [] : flat.faces;
   const [modelChanged, setModelChanged] = useState(false);
@@ -1339,6 +1341,7 @@ function ProductEditorDialog({
 
   function applyProduct(productData: ProductItem, nextUnits = units) {
     setTitle(productData.title || productData.name || "");
+    setSizeLabel(productData.size_label || "");
     setProductType(productData.product_type || "gift_box");
     setCategoryIds(productCategoryIds(productData));
     setManufacturerId(String(productData.default_supplier_id || productData.manufacturer_id || 0));

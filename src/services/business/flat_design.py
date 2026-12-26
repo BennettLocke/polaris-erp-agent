@@ -6,6 +6,11 @@ import re
 PREFIX = "flat_design_v1_"
 INSET = 1.5
 
+# Product specifications are stored in SKU color. The layout belongs to the SPU.
+SMALL_BOX_SPEC_SQL = """EXISTS (SELECT 1 FROM product_sku variant
+    WHERE variant.spu_id=sp.id AND variant.deleted_at IS NULL
+    AND INSTR(variant.color, '小盒')>0) AS small_box_spec"""
+
 
 def resolve(row, saved=None, has_model=False):
     """Return a transient layout. A cleared override resumes dimension tracking."""
@@ -17,6 +22,9 @@ def resolve(row, saved=None, has_model=False):
         return saved or None
     faces = [dict(id="front", name="主盒正面", width=w, height=h),
              dict(id="back", name="主盒背面", width=w, height=h)]
+    if row.get("small_box_spec") or any(
+            "小盒" in (row.get(field) or "") for field in ("title", "name", "size_label", "spec")):
+        faces.append(dict(id="inner1", name="小盒正面", width=64, height=150))
     bw, bh = round(w + 15, 2), round(h + 30, 2)
     faces.extend([dict(id="bagFront", name="提袋正面", width=bw, height=bh),
                   dict(id="bagBack", name="提袋背面", width=bw, height=bh)])

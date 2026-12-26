@@ -1441,16 +1441,17 @@ class NativeDBClient:
             product["model"] = None
         if product.get("spu_id"):
             args = (product["spu_id"],)
+            from src.services.business.flat_design import PREFIX, SMALL_BOX_SPEC_SQL, resolve
             if not listed_only:
-                from src.services.business.flat_design import PREFIX, resolve
                 flat = self.query("SELECT setting_value FROM system_setting WHERE setting_key=%s",
                                   (PREFIX + str(product["spu_id"]),))
                 product["flat_design"] = _json_loads(flat[0].get("setting_value"), {}) if flat else None
-            sizes = self.query("SELECT length_mm,width_mm,height_mm FROM product_spu WHERE id=%s", args)
+            spec = "" if listed_only else ", " + SMALL_BOX_SPEC_SQL
+            sizes = self.query(f"SELECT length_mm,width_mm,height_mm{spec} FROM product_spu sp WHERE sp.id=%s", args)
             dims = [sizes[0].get(k) for k in ("length_mm","width_mm","height_mm")] if sizes else []
             product["dimensions_mm"] = [float(x) for x in dims] if dims and all(dims) else None
             if not listed_only and sizes:
-                size = dict(sizes[0], product_type=product.get("product_type"))
+                size = {**product, **sizes[0]}
                 product["flat_design"] = resolve(size, product["flat_design"], bool(product["model"]))
                 if all(dims[:2]) and not dims[2]:
                     product["dimensions_mm"] = [float(x) for x in dims[:2]]
