@@ -3,6 +3,7 @@ import { call, designError, signedDownloader, validId } from './design-api.js';
 
 // Design access: main-site miniapp session + server-side role check (docs/mini-design-share.md).
 const ADMIN_FILE = /^\/api\/mini\/designs\/file\/[\w-]{1,100}\/[\w-]{1,100}\?[\w=&-]{1,400}$/;
+export const validPreviewToken = token => typeof token === 'string' && /^adm1\.[A-Za-z0-9_-]{8,256}\.[0-9a-f]{64}$/.test(token);
 export const SHARE_TTL_DAYS = [1, 7, 30];
 export const SHARE_STATUS = { active: '分享中', revoked: '已撤销', expired: '已过期', disabled: '已停用' };
 export const DESIGN_STATUS_TABS = [{ id: 'all', name: '全部' }, { id: 'published', name: '已发布' }, { id: 'disabled', name: '已停用' }];
@@ -46,7 +47,11 @@ export function shareRow(item, { versions = {}, tokens, now = Date.now() } = {})
     expiresAt: item.expiresAt, forwardable: status === 'active' && !!tokens?.has(item.shareId) };
 }
 
-export function createDesignAdmin({ api = globalThis.wx, token = getAuthToken } = {}) {
+const defaultApi = () => ({
+  request: options => (typeof wx !== 'undefined' && typeof wx['request'] === 'function' ? wx['request'](options) : uni.request(options)),
+});
+
+export function createDesignAdmin({ api = defaultApi(), token = getAuthToken } = {}) {
   const tasks = new Set();
   let closed = false;
   function request(options) {
@@ -67,6 +72,12 @@ export function createDesignAdmin({ api = globalThis.wx, token = getAuthToken } 
       const data = await request({ path: order(orderId), data: versionId ? { version_id: versionId } : {} });
       if (data?.order?.orderId !== orderId || !validId(data.manifest?.versionId) ||
           (versionId && data.manifest.versionId !== versionId)) throw designError('VERSION_UNAVAILABLE');
+      return data;
+    },
+    async previewToken(orderId, versionId) {
+      if (versionId !== undefined && versionId !== '' && !validId(versionId)) throw designError('INVALID_INPUT');
+      const data = await request({ path: order(orderId) + '/preview-token', method: 'POST', data: versionId ? { versionId } : {} });
+      if (!validPreviewToken(data?.token)) throw designError('RESOURCE_INVALID');
       return data;
     },
     async createShare(orderId, { versionId, ttlSeconds, versionIds } = {}) {

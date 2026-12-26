@@ -5,7 +5,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const $ = selector => document.querySelector(selector);
-const [token, index] = location.hash.slice(1).split('/');
+const [rawToken = '', index = '0'] = location.hash.slice(1).split('/');
+const internalPreview = rawToken.startsWith('p:');
+const token = internalPreview ? rawToken.slice(2) : rawToken;
 history.replaceState(null, '', location.pathname);
 const stage = $('main'), status = $('output');
 const scene = new T.Scene(), camera = new T.PerspectiveCamera(34, 1, 0.01, 100);
@@ -169,12 +171,18 @@ async function show(item) {
 }
 
 async function start() {
+  const payload = internalPreview ? { previewToken: token } : { token };
   const res = await fetch('/api/mini/design-share/resolve', { method:'POST', credentials:'omit',
-    headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ token }) });
-  const { data } = await res.json();
+    headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(payload) });
+  const body = await res.json();
+  if (!res.ok || body.code !== 0 || !body.data?.styles?.[index]) {
+    throw new Error(body.msg || '');
+  }
+  const { data } = body;
   const style = data.styles[index];
   const models = style.items.filter(m => m.has_3d_model);
-  $('span').textContent = style.name + ' · 3D立体';
+  if (!models.length) throw new Error('');
+  $('span').textContent = style.name + (data.internalPreview ? ' · 3D立体（内部预览）' : ' · 3D立体');
   setup();
   buttons($('footer'), ['正斜','正面','侧面','背面'], i => {
     camera.position.set(...[[.58,.3,1],[0,0,1],[1,0,0],[0,0,-1]][i]).setLength(4.65);
@@ -190,7 +198,7 @@ async function start() {
     current = null;
     $('nav').replaceChildren();
     draw();
-    status.textContent = '分享已过期';
+    status.textContent = data.internalPreview ? '预览已过期，请返回重新打开' : '分享已过期';
   }
   checkExpiry();
 }

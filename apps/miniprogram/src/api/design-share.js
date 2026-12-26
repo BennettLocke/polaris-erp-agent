@@ -19,7 +19,11 @@ export function shareCard({ title, token, share, now = Date.now() }) {
     path: previewPath(token), imageUrl: SHARE_CARD_IMAGE });
 }
 
-export function createShareViewer(token, { api = globalThis.wx } = {}) {
+const defaultApi = () => ({
+  request: options => (typeof wx !== 'undefined' && typeof wx['request'] === 'function' ? wx['request'](options) : uni.request(options)),
+});
+
+export function createShareViewer(token, { api = defaultApi() } = {}) {
   const tasks = new Set();
   let closed = false;
   const request = options => closed ? Promise.reject(designError('SHARE_NOT_FOUND', 404))

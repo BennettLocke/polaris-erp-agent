@@ -15,7 +15,34 @@ export function checkPng(buffer, r, max) {
 
 // Each list or preview owns its own files. URLs and auth never enter page data.
 let next = 0;
-export function temporaryFiles(api = wx) {
+export function temporaryFiles(api = typeof wx !== 'undefined' ? wx : null) {
+  if (typeof api?.getFileSystemManager !== 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    const local = new Map();
+    const urls = [];
+    let disposed = false;
+    return {
+      async save(id, getBytes, suffix = '.png') {
+        if (disposed || !validId(id)) throw failure();
+        if (!local.has(id)) {
+          local.set(id, getBytes().then(data => {
+            if (disposed) throw failure();
+            const type = suffix === '.png' ? 'image/png' : suffix === '.json' ? 'application/json' : 'application/octet-stream';
+            const url = URL.createObjectURL(new Blob([data], { type }));
+            urls.push(url);
+            return url;
+          }).catch(err => { local.delete(id); throw err; }));
+        }
+        return local.get(id);
+      },
+      dispose() {
+        disposed = true;
+        local.clear();
+        for (const url of urls.splice(0)) {
+          try { URL.revokeObjectURL(url); } catch { /* Ignore cleanup failure. */ }
+        }
+      },
+    };
+  }
   const fs = api.getFileSystemManager();
   const parent = api.env.USER_DATA_PATH + '/design-staff';
   const root = parent + '/' + Date.now() + '-' + (++next);

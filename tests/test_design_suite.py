@@ -1,4 +1,5 @@
-from tests.test_mini_designs import ADMIN, RESOLVE, env
+from tests.test_mini_designs import ADMIN, BASE, RESOLVE, env
+from src.channels.http_api import mini_designs
 
 
 def test_suite_is_pinned_scoped_and_revocable(env):
@@ -33,3 +34,121 @@ def test_suite_is_pinned_scoped_and_revocable(env):
     assert client.post(confirm, json=dict(body, versionId=link["versionId"])).status_code == 200
     client.post(path+"/"+link["shareId"]+"/revoke", headers=ADMIN)
     assert client.get(url).json["error"] == "SHARE_REVOKED"
+
+
+def test_admin_detail_returns_v3_styles_and_keeps_legacy_fallback(env):
+    client = env.client
+    image = env.store.stage("a", env.png, "image/png")["uploadId"]
+    source = env.store.stage("a", b"vectorcraft", "application/octet-stream")["uploadId"]
+    v1_body = dict(
+        requestId="admin-v3-1",
+        productCode="tea-box",
+        title="茶礼盒 V1",
+        templateId="spu:10",
+        designRevision="r1",
+        styleGroupName="大红袍套装",
+        productKind="box",
+        bagDiffSides=True,
+        pouchSharedSide=False,
+        baseColorHex="#223344",
+        note="privateNote",
+        faces=dict(front=image, bagFront=image, bagBack=image),
+        source=source,
+    )
+    v1 = env.store.publish_studio(
+        "a", "privateDesigner", v1_body, dict(customerId=10, name="privateCustomer"),
+        product_preview=dict(hasModel=True, glb_url="https://example.org/box.glb", colorHex="#abcdef"),
+    )
+    v2 = env.store.publish_studio(
+        "a", "privateDesigner",
+        dict(v1_body, requestId="admin-v3-2", title="茶礼盒 V2", orderId=v1["orderId"], baseVersionId=v1["versionId"]),
+        dict(customerId=10, name="privateCustomer"),
+        product_preview=dict(hasModel=True, glb_url="https://example.org/box-v2.glb"),
+    )
+
+    detail = client.get(f"{BASE}/{v1['orderId']}", headers=ADMIN).json["data"]
+    assert len(detail["history"]) == 2
+    assert len(detail["styles"]) == 1
+    style = detail["styles"][0]
+    assert style["name"] == "大红袍套装"
+    item = style["items"][0]
+    assert item["versionId"] == v2["versionId"]
+    assert item["product_kind"] == "box"
+    assert item["bag_diff_sides"] is True
+    assert item["pouch_shared_side"] is False
+    assert item["base_color_hex"] == "#223344"
+    assert item["has_3d_model"] is True
+    assert item["glb_url"] == "https://example.org/box-v2.glb"
+    assert set(item["face_urls"]) == {"front", "bagFront", "bagBack"}
+    assert "privateNote" not in str(style) and "source" not in item["resources"]
+    face_url = item["face_urls"]["front"]
+    assert client.get(face_url).status_code == 401
+    assert client.get(face_url, headers=ADMIN).data == env.png
+
+    # Querying a historical version returns that exact version in styles.
+    hist = client.get(f"{BASE}/{v1['orderId']}?version_id={v1['versionId']}", headers=ADMIN).json["data"]
+    assert hist["styles"][0]["items"][0]["versionId"] == v1["versionId"]
+    assert hist["styles"][0]["items"][0]["glb_url"] == "https://example.org/box.glb"
+
+    # Legacy non-studio-v1 order keeps styles empty for backward-compatible fallback.
+    legacy = client.get(f"{BASE}/{env.old['orderId']}", headers=ADMIN).json["data"]
+    assert legacy["manifest"]["schemaVersion"] == 1
+    assert legacy["styles"] == []
+
+
+def test_admin_3d_preview_token_auth_scoping_and_expiry(env):
+    client = env.client
+    image = env.store.stage("a", env.png, "image/png")["uploadId"]
+    source = env.store.stage("a", b"vectorcraft", "application/octet-stream")["uploadId"]
+    rec = env.store.publish_studio(
+        "a", "privateDesigner",
+        dict(requestId="admin-3d", productCode="tea", title="3D 预览单", templateId="spu:2",
+             designRevision="r1", styleGroupName="肉桂礼盒", productKind="pouch",
+             pouchSharedSide=True, note="privateNote",
+             faces=dict(front=image, backLeft=image, backRight=image, left=image), source=source),
+        dict(customerId=10, name="privateCustomer"),
+        product_preview=dict(hasModel=True, glb_url="https://example.org/pouch.glb", colorHex="#123456"),
+    )
+    token_path = f"{BASE}/{rec['orderId']}/preview-token"
+
+    # Strict admin auth check on minting preview token.
+    assert client.post(token_path, json={}).status_code == 401
+    for role in ("staff", "customer", "guest"):
+        assert client.post(token_path, headers={"Authorization": "Bearer " + role}, json={}).status_code == 403
+    # Legacy order cannot mint V3 preview token; mismatched version is 404.
+    assert client.post(f"{BASE}/{env.old['orderId']}/preview-token", headers=ADMIN, json={}).status_code == 400
+    assert client.post(token_path, headers=ADMIN, json=dict(versionId=env.first["versionId"])).status_code == 404
+
+    issued = client.post(token_path, headers=ADMIN, json=dict(versionId=rec["versionId"])).json["data"]
+    token = issued["token"]
+    assert token.startswith("adm1.") and issued["versionId"] == rec["versionId"]
+
+    # Resolve with previewToken returns safe V3 styles with short-lived preview-file URLs.
+    resolved = client.post(RESOLVE, json=dict(previewToken=token)).json["data"]
+    assert resolved["internalPreview"] is True
+    assert resolved["expiresAt"] == issued["expiresAt"]
+    assert "private" not in str(resolved)
+    assert "source" not in resolved["manifest"] and "source" not in resolved["manifest"]["resources"]
+    item = resolved["styles"][0]["items"][0]
+    assert "source" not in item["resources"]
+    assert item["glb_url"] == "https://example.org/pouch.glb" and item["has_3d_model"] is True
+    face_url = item["face_urls"]["front"]
+    assert "/api/mini/design-share/preview-file/" in face_url
+    assert client.get(face_url).data == env.png
+
+    # Tampered preview-file requests are rejected; source is never exposed.
+    assert client.get(face_url.replace("face_front", "source")).status_code == 403
+    assert client.get(face_url.replace(rec["versionId"], env.first["versionId"])).status_code == 403
+    assert client.get(face_url + "0").status_code == 403
+
+    # Preview token cannot confirm customer finalization.
+    confirm = client.post("/api/mini/design-share/confirm", json=dict(token=token, versionId=rec["versionId"]))
+    assert confirm.status_code == 404 and confirm.json["error"] == "SHARE_NOT_FOUND"
+
+    # Tampered or expired preview tokens are rejected.
+    bad = client.post(RESOLVE, json=dict(previewToken=token[:-1] + ("0" if token[-1] != "0" else "1")))
+    assert bad.status_code == 403 and bad.json["error"] == "RESOURCE_INVALID"
+    with env.client.application.app_context():
+        expired_token = mini_designs.issue_preview_token(rec["orderId"], rec["versionId"], 1)
+    expired = client.post(RESOLVE, json=dict(previewToken=expired_token))
+    assert expired.status_code == 410 and expired.json["error"] == "RESOURCE_EXPIRED"

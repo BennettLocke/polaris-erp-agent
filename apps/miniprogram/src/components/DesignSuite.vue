@@ -1,7 +1,18 @@
 <template>
   <view class="suite">
     <scroll-view scroll-y class="body">
-      <view class="banner">{{ title }}<view class="sub">{{ styles.length }} 款设计 · 点击图片放大核对</view></view>
+      <view class="banner">
+        <view class="banner-top">
+          <text class="banner-title">{{ title }}</text>
+          <text v-if="internal" class="internal-tag">内部预览</text>
+        </view>
+        <view class="banner-meta">
+          <view class="sub">{{ bannerSub }}</view>
+          <picker v-if="internal && versions.length > 1" :range="versions" :value="versionIndex" @change="$emit('pick-version', $event)">
+            <view class="ver-btn">切换版本 ▾</view>
+          </picker>
+        </view>
+      </view>
       <scroll-view v-if="styles.length > 1" scroll-x class="selector">
         <view class="segments">
           <button v-for="(s,i) in styles" :key="i" :class="{ on: i === index }" @tap="select(i)">{{ s.name }}</button>
@@ -35,28 +46,47 @@
       <view v-if="error" class="retry" @tap="$emit('retry')">图片读取失败，点击重试</view>
     </scroll-view>
     <view class="dock">
-      <view v-if="!loaded && !confirmed && styles.length > 1" class="hint">请查看所有款式后确认整套定稿</view>
+      <view v-if="!internal && !loaded && !confirmed && styles.length > 1" class="hint">请查看所有款式后确认整套定稿</view>
       <view class="row">
         <button v-for="tab in active.tabs" :key="tab.id" class="tab" :class="{ on: filter === tab.id }" @tap="choose(tab.id)">
           <image class="icon" :src="'/static/icons/suite-' + tab.id + (filter === tab.id ? '-on' : '') + '.svg'" />
           <text>{{ tab.name }}</text>
         </button>
       </view>
-      <view class="row">
+      <view v-if="!internal" class="row">
         <button open-type="contact">提出修改意见</button>
         <button class="on" :disabled="confirmed || busy || !loaded" @tap="$emit('confirm')">{{ confirmed ? '已确认定稿' : '确认定稿' }}</button>
       </view>
+      <view v-else class="hint internal-note">管理员内部预览 · 客户确认定稿仅通过分享链接生效</view>
     </view>
   </view>
 </template>
 <script>
 export default {
-  props: ['styles', 'title', 'confirmed', 'busy', 'error', 'loaded'],
-  emits: ['model', 'confirm', 'retry', 'select', 'render'],
+  props: {
+    styles: { type: Array, required: true },
+    title: { type: String, default: '' },
+    confirmed: { type: Boolean, default: false },
+    busy: { type: Boolean, default: false },
+    error: { type: String, default: '' },
+    loaded: { type: Boolean, default: false },
+    internal: { type: Boolean, default: false },
+    subtitle: { type: String, default: '' },
+    versions: { type: Array, default: () => [] },
+    versionIndex: { type: Number, default: 0 },
+  },
+  emits: ['model', 'confirm', 'retry', 'select', 'render', 'pick-version'],
   data: () => ({ index: 0, filter: 'all' }),
+  watch: {
+    styles() { this.index = 0; this.filter = 'all'; }
+  },
   computed: {
-    active() { return this.styles[this.index]; },
-    tiles() { return this.active.tiles.filter(f => this.filter === 'all' || this.filter === f.type); }
+    active() { return this.styles[this.index] || this.styles[0]; },
+    tiles() { return this.active.tiles.filter(f => this.filter === 'all' || this.filter === f.type); },
+    bannerSub() {
+      const base = this.styles.length + ' 款设计 · 点击图片放大核对';
+      return this.internal && this.subtitle ? this.subtitle + ' · ' + base : base;
+    },
   },
   methods: {
     select(i) { this.index = i; this.filter = 'all'; this.$emit('select', i); },
@@ -68,11 +98,15 @@ export default {
 };
 </script>
 <style scoped>
-.suite{height:100%;min-height:0;display:flex;flex-direction:column;background:#f4f4f5;color:#18181b;overflow:hidden}
+.suite{flex:1;min-height:0;width:100%;display:flex;flex-direction:column;background:#f4f4f5;color:#18181b;overflow:hidden}
 .body{flex:1;height:0;min-height:0}
 .banner,.card,.selector{margin:9px 10px;border-radius:13px;box-sizing:border-box}
 .banner{padding:12px 14px;background:#18181b;color:white;font-weight:700;font-size:16px}
-.sub{font-size:11px;color:#d4d4d8;font-weight:400;margin-top:5px}
+.banner-top,.banner-meta{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.banner-title{min-width:0;overflow-wrap:anywhere}
+.banner-meta{margin-top:5px}
+.internal-tag,.ver-btn{flex:none;white-space:nowrap;font-size:11px;font-weight:500;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.16);color:#f4f4f5;line-height:18px}
+.sub{font-size:11px;color:#d4d4d8;font-weight:400;min-width:0;flex:1}
 .selector{width:calc(100% - 20px);background:white;white-space:nowrap}
 .segments,.row,.spread,.head{display:flex;align-items:center;gap:5px}
 .segments{padding:4px}
@@ -92,6 +126,7 @@ export default {
 .seam{display:flex;height:min(21vh,44vw);max-width:25vw;margin:0 auto 7px}
 .strip{flex:1;min-width:0;width:0;height:100%}
 .hint{text-align:center;color:#71717a;font-size:11px;margin-bottom:6px}
+.internal-note{margin:7px 0 0}
 .dock{flex:none;background:white;border-top:1px solid #ddd;padding:9px 10px}
 .row+.row{margin-top:9px}
 .suite .tab{height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;line-height:14px;font-size:11px;padding:0}

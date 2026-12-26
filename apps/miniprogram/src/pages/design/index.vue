@@ -142,7 +142,7 @@ export default {
     this.tokens = new Map();
   },
   onLoad() {
-    uni.hideShareMenu();
+    if (typeof uni.hideShareMenu === 'function') uni.hideShareMenu();
   },
   onShow() {
     if (this.staff) {
@@ -364,11 +364,11 @@ export default {
     },
     visit(share) {
       const token = this.liveToken(share);
-      if (token) openManagedPreview(uni, { s: token });
+      if (token) openManagedPreview({ navigateTo: options => uni.navigateTo(options) }, { s: token });
     },
     open(order, versionId) {
       if (!this.ready()) return;
-      openManagedPreview(uni, { [this.staff ? 'staff' : 'admin']: '1', orderId: order.key, versionId });
+      openManagedPreview({ navigateTo: options => uni.navigateTo(options) }, { [this.staff ? 'staff' : 'admin']: '1', orderId: order.key, versionId });
     },
   },
 };

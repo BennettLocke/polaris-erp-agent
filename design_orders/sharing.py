@@ -231,3 +231,31 @@ def boards(mapping, allowed):
                 resource(rid == name+slot.capitalize())
                 allowed[rid] = "image/png"
     return result
+
+
+def build_styles(snapshots, sign_item):
+    """Build V3 suite styles from studio-v1 snapshots; skip legacy or plate-only versions."""
+    styles = {}
+    for i, raw in enumerate(snapshots):
+        if raw.get("schema") != "studio-v1" or not raw.get("faces"):
+            continue
+        item = preview(raw)
+        if not item["faces"]:
+            continue
+        sign_item(item)
+        product = raw.get("productPreview") or {}
+        url = product.get("glb_url", "") if product.get("hasModel") else ""
+        group = raw.get("style_group_name") or ""
+        item.update(
+            style_group_name=group,
+            product_kind=raw.get("product_kind") or "",
+            bag_diff_sides=bool(raw.get("bag_diff_sides", False)),
+            pouch_shared_side=raw.get("pouch_shared_side") is not False,
+            glb_url=url,
+            has_3d_model=bool(url),
+            base_color_hex=raw.get("base_color_hex") or product.get("colorHex") or "#ffffff",
+            face_urls={k: item["resources"][v]["url"] for k, v in item["faces"].items()},
+        )
+        style = styles.setdefault(group or i, dict(name=group or item["title"], items=[]))
+        style["items"].append(item)
+    return list(styles.values())

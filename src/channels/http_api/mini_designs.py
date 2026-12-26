@@ -1,7 +1,9 @@
 """Native administrator reads and isolated anonymous preview capabilities."""
+import base64
 import hmac
 import json
 import os
+import re
 import time
 
 from flask import Blueprint, current_app, jsonify, request, send_file, url_for
@@ -13,6 +15,7 @@ from .studio_publish import archive, number, pagination
 
 designs = Blueprint("mini_designs", __name__, url_prefix="/api/mini/designs")
 public_preview = Blueprint("design_preview", __name__, url_prefix="/api/mini/design-share")
+PREVIEW_TOKEN_TTL = 600
 
 
 def store():
@@ -21,6 +24,55 @@ def store():
 
 def actor():
     return "mini:"+str(request.native_user["id"])
+
+
+def _secret_bytes():
+    key = current_app.secret_key
+    return key.encode() if isinstance(key, str) else key
+
+
+def _preview_token_sig(encoded):
+    message = b"mini-admin-preview-3d-v1:" + encoded.encode("ascii")
+    return hmac.digest(_secret_bytes(), message, "sha256").hex()
+
+
+def issue_preview_token(oid, vid, until):
+    raw = json.dumps([oid, vid, until], separators=(",", ":")).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    return f"adm1.{encoded}.{_preview_token_sig(encoded)}"
+
+
+def verify_preview_token(token):
+    require(isinstance(token, str) and len(token) <= 400, "预览签名无效，请重新打开设计稿", "RESOURCE_INVALID", 403)
+    parts = token.split(".")
+    require(len(parts) == 3 and parts[0] == "adm1"
+            and re.fullmatch(r"[A-Za-z0-9_-]{8,256}", parts[1])
+            and re.fullmatch(r"[0-9a-f]{64}", parts[2])
+            and hmac.compare_digest(parts[2], _preview_token_sig(parts[1])),
+            "预览签名无效，请重新打开设计稿", "RESOURCE_INVALID", 403)
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        oid, vid, until = json.loads(base64.urlsafe_b64decode(padded))
+    except (ValueError, TypeError):
+        raise Rejected("预览签名无效，请重新打开设计稿", "RESOURCE_INVALID", 403) from None
+    require(isinstance(oid, str) and isinstance(vid, str) and type(until) is int
+            and 0 < until <= time.time() + PREVIEW_TOKEN_TTL + 1,
+            "预览签名无效，请重新打开设计稿", "RESOURCE_INVALID", 403)
+    require(until > time.time(), "预览已过期，请返回重新打开", "RESOURCE_EXPIRED", 410)
+    return oid, vid, until
+
+
+def preview_file_signature(vid, rid, until):
+    message = json.dumps(["mini-admin-preview-file-v1", vid, rid, until]).encode()
+    return hmac.digest(_secret_bytes(), message, "sha256").hex()
+
+
+def sign_preview(manifest, until):
+    vid = manifest["versionId"]
+    for rid, spec in manifest["resources"].items():
+        sig = preview_file_signature(vid, rid, until)
+        spec.update(expiresAt=until, url=url_for("design_preview.preview_file",
+                                                 vid=vid, rid=rid, until=until, sig=sig))
 
 
 @designs.after_request
@@ -60,11 +112,31 @@ def orders():
 @designs.get("/<oid>")
 def detail(oid):
     data = store().detail(dict(orderId=oid, versionId=request.args.get("version_id")))
+    raw = data["manifest"]
+    until = int(time.time()) + 600
+    principal = actor()
+    styles = sharing.build_styles([raw], lambda item: sign(item, principal, until))
     # Do not issue Studio source credentials to a miniapp session.
-    manifest = data["manifest"] = viewer_manifest(data["manifest"])
+    manifest = data["manifest"] = viewer_manifest(raw)
     manifest.pop("source", None)
-    sign(manifest, actor(), int(time.time())+600)
+    sign(manifest, principal, until)
+    data["styles"] = styles
     return reply(data)
+
+
+@designs.post("/<oid>/preview-token")
+def preview_token(oid):
+    body = payload() if request.content_length else {}
+    vid_arg = body.get("versionId")
+    if vid_arg is not None:
+        require(isinstance(vid_arg, str) and bool(vid_arg), "版本编号无效")
+    data = store().detail(dict(orderId=oid, versionId=vid_arg))
+    raw = data["manifest"]
+    require(raw.get("schema") == "studio-v1" and viewer_manifest(raw).get("faces"),
+            "当前版本不支持 V3 立体预览", "VERSION_UNAVAILABLE", 400)
+    vid = raw["versionId"]
+    until = int(time.time()) + PREVIEW_TOKEN_TTL
+    return reply(dict(token=issue_preview_token(oid, vid, until), versionId=vid, expiresAt=until))
 
 
 @designs.route("/<oid>/shares", methods=["GET", "POST"])
@@ -95,36 +167,26 @@ def confirm():
 
 @public_preview.post("/resolve")
 def resolve():
+    body = payload()
+    if "previewToken" in body:
+        oid, vid, until = verify_preview_token(body.get("previewToken"))
+        data = store().detail(dict(orderId=oid, versionId=vid))
+        raw = data["manifest"]
+        manifest = sharing.preview(raw)
+        sign_preview(manifest, until)
+        styles = sharing.build_styles([raw], lambda item: sign_preview(item, until))
+        return reply(dict(manifest=manifest, expiresAt=until, styles=styles, internalPreview=True))
     snapshots = []
-    sid, expiry, manifest = sharing.resolve(store(), token=payload().get("token"), bundle=snapshots)
+    sid, expiry, manifest = sharing.resolve(store(), token=body.get("token"), bundle=snapshots)
     until = min(expiry, int(time.time())+600)
     sign(manifest, sid, until, public=True)
-    styles = {}
-    for i, raw in enumerate(snapshots):
-        if raw.get("schema") != "studio-v1":
-            continue
-        item = sharing.preview(raw)
-        if not item["faces"]:
-            continue
-        sign(item, sid, until, public=True)
-        product = raw.get("productPreview", {})
-        url = product.get("glb_url", "") if product.get("hasModel") else ""
-        group = raw.get("style_group_name", "")
-        item.update(style_group_name=group, product_kind=raw.get("product_kind", ""),
-                    bag_diff_sides=raw.get("bag_diff_sides", False),
-                    pouch_shared_side=raw.get("pouch_shared_side", True),
-                    glb_url=url, has_3d_model=bool(url),
-                    base_color_hex=raw.get("base_color_hex") or product.get("colorHex") or "#ffffff",
-                    face_urls={k: item["resources"][v]["url"] for k, v in item["faces"].items()})
-        style = styles.setdefault(group or i, dict(name=group or item["title"], items=[]))
-        style["items"].append(item)
-    return reply(dict(manifest=manifest, expiresAt=expiry, styles=list(styles.values())))
+    styles = sharing.build_styles(snapshots, lambda item: sign(item, sid, until, public=True))
+    return reply(dict(manifest=manifest, expiresAt=expiry, styles=styles))
 
 
 def signature(principal, vid, rid, until, public):
-    key = current_app.secret_key
     message = json.dumps(["mini-preview-v1", public, principal, vid, rid, until]).encode()
-    return hmac.digest(key.encode() if isinstance(key, str) else key, message, "sha256").hex()
+    return hmac.digest(_secret_bytes(), message, "sha256").hex()
 
 
 def sign(manifest, principal, until, public=False):
@@ -144,6 +206,21 @@ def admin_file(vid, rid):
 @public_preview.get("/file/<sid>/<vid>/<rid>")
 def file(sid, vid, rid):
     return download(sid, vid, rid, True)
+
+
+@public_preview.get("/preview-file/<vid>/<rid>")
+def preview_file(vid, rid):
+    until = request.args.get("until", 0, type=int)
+    require(0 < until <= time.time() + PREVIEW_TOKEN_TTL + 1 and hmac.compare_digest(
+        request.args.get("sig", "").encode(), preview_file_signature(vid, rid, until).encode()),
+        "资源签名无效，请重新打开设计稿", "RESOURCE_INVALID", 403)
+    require(until > time.time(), "资源已过期，请重新打开设计稿", "RESOURCE_EXPIRED", 410)
+    archive_store = store()
+    raw = archive_store.snapshot(vid)["manifest"]
+    manifest = sharing.preview(raw)
+    spec = manifest["resources"].get(rid)
+    resource(rid != "source" and spec and archive_store.valid(spec))
+    return send_file(archive_store.files/spec["sha256"], mimetype=spec["mime"], conditional=False, etag=False)
 
 
 def download(principal, vid, rid, public):
