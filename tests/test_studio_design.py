@@ -16,6 +16,7 @@ def store(monkeypatch):
     db.conn.executescript("""
         ALTER TABLE product_model_asset ADD COLUMN origin_spu_id DEFAULT 9;
         ALTER TABLE product_model_asset ADD COLUMN created_at DEFAULT '2026-01-01 00:00:00';
+        ALTER TABLE product_spu ADD COLUMN size_label TEXT;
         ALTER TABLE product_spu ADD COLUMN product_type DEFAULT 'gift_box';
         ALTER TABLE product_spu ADD COLUMN length_mm DEFAULT 280;
         ALTER TABLE product_spu ADD COLUMN width_mm DEFAULT 205;
@@ -167,6 +168,36 @@ def test_flat_boards_survive_model_attachment_and_clear(store):
     assert read(store)["designFaces"][0]["width"] == 280
 
 
+@pytest.mark.parametrize("label", ["3小盒", "三小盒", "6小盒", "六小盒", "10小盒", "十小盒", "半斤", "二三两"])
+def test_small_box_by_title(store, label):
+    store.conn.execute("UPDATE product_spu SET title=?", ("【大吉】" + label,))
+    assert "designFaces" not in read(store)
+    store.conn.execute("DELETE FROM product_model_binding")
+    item = read(store)
+    ids = [face["id"] for face in item["designFaces"]]
+    if "小盒" not in label:
+        assert ids == ["front", "back", "bagFront", "bagBack", "bagSide"]
+        return
+    assert ids == ["front", "back", "inner1", "bagFront", "bagBack", "bagSide"]
+    assert item["designFaces"][2] == dict(id="inner1", name="小盒正面", width=64, height=150)
+    assert item["layout"]["surfaces"][2]["cut"]["box"] == [1.5, 1.5, 61, 147]
+    assert item["margins"] == [1.5]*4
+    assert "bleed" not in str(item).lower()
+
+
+def test_small_box_by_spec_and_override(store):
+    from src.services.business import flat_design
+    store.conn.execute("DELETE FROM product_model_binding")
+    store.conn.execute("UPDATE product_sku SET color='红色三小盒'")
+    assert read(store)["designFaces"][2]["id"] == "inner1"
+    store.conn.execute("UPDATE product_sku SET color='红色'")
+    store.conn.execute("UPDATE product_spu SET size_label='六小盒'")
+    assert read(store)["designFaces"][2]["id"] == "inner1"
+    custom = [dict(id="front", name="正面", width=80, height=40)]
+    flat_design.save(store, 9, dict(revision=0, faces=custom), 7)
+    assert read(store)["designFaces"] == custom
+
+
 def test_automatic_flat_without_depth(store):
     store.conn.execute("DELETE FROM product_model_binding")
     store.conn.execute("UPDATE product_spu SET length_mm=360,width_mm=230,height_mm=NULL")
@@ -190,7 +221,7 @@ def test_product_info_tracks_dimensions_until_custom_save():
 
     def detail(length, saved=None):
         db.query.side_effect = [
-            [dict(spu_id=9, product_type="gift_box")],
+            [dict(spu_id=9, product_type="gift_box", title="【喜悦】三小盒")],
             [dict(setting_value=saved)] if saved else [],
             [dict(length_mm=length, width_mm=230, height_mm=None)], [],
         ]
@@ -200,6 +231,7 @@ def test_product_info_tracks_dimensions_until_custom_save():
     assert product["dimensions_mm"] == [360, 230]
     assert product["flat_design"]["automatic"]
     assert product["flat_design"]["faces"][0]["width"] == 360
+    assert product["flat_design"]["faces"][2]["id"] == "inner1"
     assert detail(370)["flat_design"]["faces"][0]["width"] == 370
     assert detail(None)["flat_design"] is None
     saved = '{"revision":2,"faces":[{"id":"inner1","name":"小盒","width":60,"height":80}]}'

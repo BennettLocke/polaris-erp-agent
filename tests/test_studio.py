@@ -167,12 +167,14 @@ def publishing(client, tmp_path, monkeypatch):
         CREATE TABLE product_model_asset(id,deleted_at);
         CREATE TABLE system_setting(setting_key,setting_value);
         ALTER TABLE product_spu ADD COLUMN title DEFAULT '礼盒';
+        ALTER TABLE product_spu ADD COLUMN size_label TEXT;
         ALTER TABLE product_spu ADD COLUMN product_type DEFAULT 'gift_box';
         ALTER TABLE product_spu ADD COLUMN length_mm DEFAULT 280;
         ALTER TABLE product_spu ADD COLUMN width_mm DEFAULT 205;
         ALTER TABLE product_spu ADD COLUMN height_mm DEFAULT 46;
         ALTER TABLE product_spu ADD COLUMN deleted_at;
         ALTER TABLE product_spu ADD COLUMN status DEFAULT 'active';
+        ALTER TABLE product_sku ADD COLUMN color TEXT;
         ALTER TABLE product_sku ADD COLUMN sku_no DEFAULT 'X';
         ALTER TABLE product_sku ADD COLUMN status DEFAULT 'active';
         ALTER TABLE product_sku ADD COLUMN is_listed DEFAULT 1;

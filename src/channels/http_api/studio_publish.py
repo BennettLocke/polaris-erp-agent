@@ -130,7 +130,9 @@ def product_preview(db, body):
     match = re.fullmatch(r"spu:([1-9][0-9]{0,17})", str(body.get("templateId")))
     if not match:
         return None
-    rows = db.query("""SELECT sp.title,sp.product_type,sp.length_mm,sp.width_mm,sp.height_mm,
+    from src.services.business.flat_design import SMALL_BOX_SPEC_SQL, resolve
+    rows = db.query(f"""SELECT sp.title,sp.size_label,sp.product_type,sp.length_mm,sp.width_mm,sp.height_mm,
+            {SMALL_BOX_SPEC_SQL},
             COALESCE((SELECT pm.url FROM product_media pm WHERE pm.spu_id=sp.id
                 AND pm.sku_id IS NULL AND pm.media_type='main_image' AND pm.is_active=1
                 ORDER BY pm.sort_order,pm.id DESC LIMIT 1),s.main_image_url) AS image,
@@ -153,7 +155,6 @@ def product_preview(db, body):
         product["image"] = image
     faces = body.get("faces")
     if isinstance(faces, dict):
-        from src.services.business.flat_design import resolve
         draft = resolve(row, decode(row["draft"], {}), product["hasModel"])
         product["names"] = {face["id"]: face["name"] for face in (draft or {}).get("faces", [])
                             if face["id"] in faces}
