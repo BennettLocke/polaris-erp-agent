@@ -7742,6 +7742,9 @@ class NativeDBClient:
         date_str: str,
         scope: str = "all",
         limit: int = 20,
+        slot: str = "",
+        cycle_start: str = "",
+        as_of: str = "",
     ) -> dict:
         target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
         safe_limit = max(1, min(int(limit or 20), 50))
@@ -7827,7 +7830,7 @@ class NativeDBClient:
                 "created_at": _datetime_text(row.get("created_at")),
             }
 
-        return {
+        result = {
             "ok": True,
             "date": target_date.strftime("%Y-%m-%d"),
             "generated_at": int(time.time()),
@@ -7841,6 +7844,83 @@ class NativeDBClient:
             },
             "today_unmade_items": [_serialize_item(row) for row in today_rows],
             "yesterday_unmade_items": [_serialize_item(row) for row in yesterday_rows],
+        }
+
+        if slot:
+            result["reminder"] = self._uv_reminder_cycle(
+                base_where_sql, base_params, made_expr, slot, cycle_start, as_of,
+            )
+        return result
+
+    def _uv_reminder_cycle(self, where, params, made_expr, slot, start, end):
+        # stage 4 can also undo stage 5 (delivery). Only a transition
+        # from unmade counts. Use the log id to break same-second ties.
+        event = """
+            l.workflow_order_id = wo.id AND l.action = 'status_update'
+            AND ((l.field_name = 'is_made' AND l.new_value IN ('0','1'))
+              OR (l.field_name = 'stage' AND l.new_value IN ('2','4','5')))
+        """
+        # For a replay before a later change, use the last recorded state
+        # at the cutoff. Otherwise the order flags remain authoritative.
+        snapshot = f"""
+            FROM workflow_order wo
+            WHERE {where}
+              AND wo.status NOT IN ('canceled','cancelled','deleted')
+              AND wo.created_at <= %s
+        """
+        made = f"""
+            CASE WHEN EXISTS (SELECT 1 FROM workflow_order_log l WHERE {event} AND l.created_at > %s)
+            THEN COALESCE((
+                SELECT l.new_value IN ('1','4','5') FROM workflow_order_log l
+                WHERE {event} AND l.created_at <= %s
+                ORDER BY l.created_at DESC, l.id DESC LIMIT 1
+            ), 0) ELSE {made_expr} END
+        """
+        # MySQL 5.7 has no LAG. Look up the previous production state
+        # only for candidate completions within this cycle.
+        transition = f"""
+            EXISTS (
+                SELECT 1 FROM workflow_order_log c
+                WHERE c.workflow_order_id = wo.id AND c.action = 'status_update'
+                  AND c.created_at > %s AND c.created_at <= %s
+                  AND ((c.field_name = 'is_made' AND c.new_value = '1')
+                    OR (c.field_name = 'stage' AND c.new_value = '4'))
+                  AND COALESCE((
+                      SELECT l.new_value IN ('1','4','5') FROM workflow_order_log l
+                      WHERE {event}
+                        AND (l.created_at < c.created_at OR (l.created_at = c.created_at AND l.id < c.id))
+                      ORDER BY l.created_at DESC, l.id DESC LIMIT 1
+                  ), 0) = 0
+            )
+        """
+        counts = self.query(
+            f"""SELECT COUNT(CASE WHEN NOT ({made}) THEN 1 END) AS unmade_total,
+                       COUNT(CASE WHEN ({transition}) AND ({made}) THEN 1 END) AS cycle_made
+                {snapshot}""",
+            [end, end, start, end, end, end, *params, end],
+        )[0]
+        rows = self.query(
+            f"""SELECT wo.id, wo.customer_name_snapshot, wo.goods_name_snapshot,
+                       wo.color_snapshot, wo.quantity
+                {snapshot} AND NOT ({made})
+                ORDER BY wo.created_at, wo.id LIMIT 15""",
+            [*params, end, end, end],
+        )
+        items = []
+        for row in rows:
+            quantity = format(Decimal(str(row["quantity"] or 0)), "f")
+            items.append({
+                "id": int(row["id"]),
+                "customer_name": row["customer_name_snapshot"] or "",
+                "goods_name": row["goods_name_snapshot"] or "",
+                "color": (row["color_snapshot"] or "").strip(),
+                "quantity": quantity.rstrip("0").rstrip(".") if "." in quantity else quantity,
+            })
+        return {
+            "slot": slot, "cycle_start": start, "as_of": end,
+            "unmade_total": int(counts["unmade_total"]),
+            "cycle_made": int(counts["cycle_made"]),
+            "unmade_items": items,
         }
 
     def _sync_screen_print(self, cursor, order_id, actor):

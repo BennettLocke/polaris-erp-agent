@@ -4296,7 +4296,36 @@ def workflow_orders_uv_reminder_summary():
     else:
         date_str = _shanghai_today_str()
 
-    scope = str(request.args.get("scope") or "all").strip() or "all"
+    cycle = {}
+    if any(key in request.args for key in ("slot", "morning_time", "as_of")):
+        from datetime import datetime, timedelta, timezone
+
+        slot = request.args.get("slot")
+        if slot not in {"evening", "night", "morning"}:
+            return jsonify({"ok": False, "error": "invalid_slot"}), 400
+        morning = request.args.get("morning_time", "")
+        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", morning):
+            return jsonify({"ok": False, "error": "invalid_morning_time"}), 400
+        now = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None, microsecond=0)
+        raw_as_of = request.args.get("as_of", now.isoformat())
+        try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}", raw_as_of):
+                raise ValueError
+            as_of = datetime.fromisoformat(raw_as_of)
+            if as_of.year in (1, 9999):
+                raise ValueError
+        except ValueError:
+            return jsonify({"ok": False, "error": "invalid_as_of"}), 400
+        date_str = as_of.date().isoformat()
+        if raw_date and raw_date != date_str:
+            return jsonify({"ok": False, "error": "invalid_date"}), 400
+        start = datetime.fromisoformat(f"{date_str}T{morning}")
+        if slot == "morning" or start > as_of:
+            start -= timedelta(days=1)
+        cycle = dict(slot=slot, cycle_start=start.isoformat(" "), as_of=as_of.isoformat(" "))
+
+    default_scope = "uv_only" if cycle else "all"
+    scope = str(request.args.get("scope") or default_scope).strip() or default_scope
     if scope not in {"all", "exclude_screen_print", "uv_only"}:
         return jsonify({"ok": False, "error": "invalid_scope"}), 400
 
@@ -4315,6 +4344,7 @@ def workflow_orders_uv_reminder_summary():
             date_str=date_str,
             scope=scope,
             limit=limit,
+            **cycle,
         )
         return jsonify(summary)
     except Exception as e:

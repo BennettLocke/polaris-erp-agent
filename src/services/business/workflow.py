@@ -68,8 +68,14 @@ class WorkflowService(BusinessService):
         date_str: str,
         scope: str = "all",
         limit: int = 20,
+        slot: str = "",
+        cycle_start: str = "",
+        as_of: str = "",
     ) -> dict:
-        return self.db.uv_reminder_summary(date_str=date_str, scope=scope, limit=limit)
+        return self.db.uv_reminder_summary(
+            date_str=date_str, scope=scope, limit=limit,
+            slot=slot, cycle_start=cycle_start, as_of=as_of,
+        )
 
     def detail(self, order_id: int) -> dict:
         rows = self.db.query(
