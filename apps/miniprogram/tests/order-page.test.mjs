@@ -239,7 +239,7 @@ describe('miniapp order page', () => {
   it('adds an internal-only inventory mode inside the order tab page', () => {
     assert.match(orderPage, /import\s+\{\s*getMiniInventoryList\s*\}\s+from\s+'..\/..\/api\/inventory'/);
     assert.match(orderPage, /import SjInventoryCard/);
-    assert.match(orderPage, /components:\s*\{\s*SjOrderPage,\s*SjInventoryCard\s*\}/);
+    assert.match(orderPage, /components:\s*\{\s*SjOrderPage,\s*SjInventoryCard,\s*WorkQueue\s*\}/);
     assert.match(orderPage, /activeMode:\s*'orders'/);
     assert.match(orderPage, /inventoryItems:\s*\[\]/);
     assert.match(orderPage, /inventoryGroups:\s*\[\]/);

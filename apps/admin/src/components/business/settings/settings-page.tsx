@@ -173,7 +173,7 @@ const sectionItems: Array<{
   { key: "case-categories", label: "案例分类", desc: "分类名称、排序和启用状态", icon: FolderTree },
   { key: "miniapp", label: "小程序设置", desc: "轮播、分类、导航", icon: Smartphone },
   { key: "ai-models", label: "AI 模型", desc: "业务模型及 设计助手", icon: Cpu },
-  { key: "users", label: "用户权限", desc: "账号角色和启用", icon: Users },
+  { key: "users", label: "员工与角色管理", desc: "账号角色和启用", icon: Users },
   { key: "print", label: "打印", desc: "销售单与商品价签", icon: Printer }
 ];
 
@@ -181,7 +181,10 @@ const sectionKeySet = new Set(sectionItems.map((item) => item.key));
 
 const roleOptions = [
   { value: "admin", label: "管理员" },
-  { value: "staff", label: "员工" },
+  { value: "designer", label: "设计师" },
+  { value: "uv_staff", label: "UV员工" },
+  { value: "screen_staff", label: "丝印员工" },
+  { value: "tea_staff", label: "包茶员工" },
   { value: "customer", label: "客户" },
   { value: "guest", label: "访客" }
 ];
@@ -2652,7 +2655,7 @@ function UserPermissionsPanel({ onSaved, onError, currentUser }: UserPermissions
       <Card>
         <CardHeader>
           <div>
-            <CardTitle>用户权限</CardTitle>
+            <CardTitle>员工与角色管理</CardTitle>
             <CardDescription>管理后台账号角色、启用状态和客户绑定关系。</CardDescription>
           </div>
           <CardAction>
@@ -2669,6 +2672,11 @@ function UserPermissionsPanel({ onSaved, onError, currentUser }: UserPermissions
           </CardAction>
         </CardHeader>
         <CardContent>
+          <section className="role-guide">
+            <strong>五角色工单权限对照</strong>
+            <div>{["全部产线 · 全部权限","全部产线 · 开单与设计发布","礼盒制作 · 查看与流转","提袋印刷 · 查看与流转","包茶工单 · 查看与流转"].map((hint,i)=>
+              <div key={hint}><b>{roleOptions[i].label}</b><p>{hint}</p></div>)}</div>
+          </section>
           <div className="settings-user-guard-note">
             <Badge variant="secondary">安全保护</Badge>
             <span>当前账号不能在这里停用或修改角色；最后一个管理员也会被后端拦截，避免后台锁死。</span>
@@ -2712,6 +2720,7 @@ function UserPermissionsPanel({ onSaved, onError, currentUser }: UserPermissions
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
+                            {user.role === "staff" && <SelectItem value="staff">员工（历史）</SelectItem>}
                             {roleOptions.map((role) => (
                               <SelectItem value={role.value} key={role.value}>{role.label}</SelectItem>
                             ))}

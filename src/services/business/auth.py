@@ -20,20 +20,33 @@ from .base import BusinessService
 ROLE_CODE_TO_LABEL = {
     "admin": "管理员",
     "staff": "员工",
+    "designer": "设计师",
+    "uv_staff": "UV员工",
+    "screen_staff": "丝印员工",
+    "tea_staff": "包茶员工",
     "customer": "客户",
     "guest": "访客",
 }
-ROLE_LABEL_TO_CODE = {
-    "管理员": "admin",
-    "老板": "admin",
-    "员工": "staff",
-    "客户": "customer",
-    "访客": "guest",
+WORKORDER_SCOPES = {
+    "admin": ("uv", "tea", "bag"),
+    "designer": ("uv", "tea", "bag"),
+    "staff": ("uv", "tea", "bag"),
+    "uv_staff": ("uv",),
+    "screen_staff": ("bag",),
+    "tea_staff": ("tea",),
 }
-PERMISSION_CATALOG = {"开单", "删单", "打印", "查看库存", "调库存", "盘点", "调拨", "调余额", "图片上传", "图片绑定", "设置", "查看", "供货商对账"}
+ROLE_LABEL_TO_CODE = {
+    **{label: code for code, label in ROLE_CODE_TO_LABEL.items()},
+    "老板": "admin",
+}
+PERMISSION_CATALOG = {"设计发布", "开单", "删单", "打印", "查看库存", "调库存", "盘点", "调拨", "调余额", "图片上传", "图片绑定", "设置", "查看", "供货商对账"}
 FIXED_ROLE_PERMISSIONS = {
     "admin": set(PERMISSION_CATALOG),
     "staff": {"开单", "打印", "查看库存", "图片上传", "图片绑定", "查看"},
+    "designer": {"开单", "打印", "查看库存", "图片上传", "图片绑定", "查看", "设计发布"},
+    "uv_staff": {"查看"},
+    "screen_staff": {"查看"},
+    "tea_staff": {"查看"},
     "customer": {"查看"},
     "guest": set(),
 }
@@ -72,7 +85,7 @@ def role_code(value: Any) -> str:
     if not role:
         return "guest"
     role = ROLE_LABEL_TO_CODE.get(role, role)
-    if role in {"warehouse", "designer"}:
+    if role == "warehouse":
         return "staff"
     if role == "readonly":
         return "guest"
@@ -81,6 +94,12 @@ def role_code(value: Any) -> str:
 
 def role_label(value: Any) -> str:
     return ROLE_CODE_TO_LABEL.get(role_code(value), "访客")
+
+
+def workorder_scopes(user):
+    user = user or {}
+    role = "admin" if int(user.get("is_admin") or 0) else role_code(user.get("role"))
+    return list(WORKORDER_SCOPES.get(role, ()))
 
 
 class AuthService(BusinessService):
@@ -118,6 +137,8 @@ class AuthService(BusinessService):
             row = {}
         role = role_code(row.get("role"))
         is_admin = int(row.get("is_admin") or 0) == 1 or role == "admin"
+        if is_admin:
+            role = "admin"
         user_id = row.get("id") or row.get("user_id") or ""
         public_phone = normalized_phone(row.get("phone"))
         account_display_name = (
@@ -147,12 +168,13 @@ class AuthService(BusinessService):
             "avatar": row.get("avatar") or "",
             "role": role,
             "role_text": role_label(role),
+            "workorder_scopes": workorder_scopes(row),
             "linked_party_id": linked_party_id,
             "linked_party_name": linked_party_name,
             "approval_status": row.get("approval_status") or "",
             "is_active": int(row.get("is_active") or 0),
             "is_admin": is_admin,
-            "miniapp_allowed": is_admin or role in {"staff", "customer"},
+            "miniapp_allowed": role in WORKORDER_SCOPES or role == "customer",
             "source": "native",
             "raw": row,
         }
@@ -177,11 +199,12 @@ class AuthService(BusinessService):
             "native_user_id": user_id,
             "username": user.get("username") or "",
             "display_name": user.get("display_name") or user.get("username") or "",
-            "role": role,
-            "role_text": role_label(user.get("role")),
+            "role": effective_role,
+            "role_text": role_label(effective_role),
+            "workorder_scopes": workorder_scopes(user),
             "permissions": sorted(FIXED_ROLE_PERMISSIONS.get(effective_role, set())),
             "approval_status": user.get("approval_status") or "",
-            "is_admin": int(user.get("is_admin") or 0),
+            "is_admin": int(effective_role == "admin"),
             "is_active": int(user.get("is_active") or 0),
             "last_login_at": str(user.get("last_login_at") or ""),
         }
@@ -267,14 +290,14 @@ class AuthService(BusinessService):
         return user
 
     def is_admin(self, user: dict | None) -> bool:
-        return bool(isinstance(user, dict) and int(user.get("is_admin") or 0) == 1)
+        return bool(isinstance(user, dict) and (int(user.get("is_admin") or 0) == 1 or user.get("role") == "admin"))
 
     def web_user_can_access_admin(self, user: dict | None) -> bool:
         if not isinstance(user, dict):
             return False
         if self.is_admin(user):
             return True
-        return role_code(user.get("role")) in {"admin", "staff"}
+        return role_code(user.get("role")) in WORKORDER_SCOPES
 
     def user_can_access_miniapp(self, user: dict | None) -> bool:
         return bool(isinstance(user, dict) and user.get("miniapp_allowed") is True)
@@ -310,7 +333,7 @@ class AuthService(BusinessService):
             """
             SELECT COUNT(*) AS total
             FROM auth_user
-            WHERE is_admin=1 OR role IN ('admin','staff')
+            WHERE is_admin=1 OR role IN ('admin','staff','designer','uv_staff','screen_staff','tea_staff')
             """
         )
         is_first_user = not admin_rows or int(admin_rows[0].get("total") or 0) == 0
@@ -360,7 +383,7 @@ class AuthService(BusinessService):
     def is_web_admin(self, user: dict | None) -> bool:
         return bool(user and (self.is_admin(user) or role_code(user.get("role")) == "admin"))
 
-    def login_web_user(self, *, username: str, password: str, admin_only: bool = False) -> dict:
+    def login_web_user(self, *, username: str, password: str, admin_only: bool = False, design_only: bool = False) -> dict:
         username = str(username or "").strip()
         password = str(password or "")
         if not username or not password:
@@ -370,6 +393,8 @@ class AuthService(BusinessService):
             return {"code": 401, "msg": "账号或密码不正确", "_http_status": 401}
         if str(user.get("approval_status") or "") != "approved" or int(user.get("is_active") or 0) != 1:
             return {"code": 403, "msg": "账号还在审批中，请联系管理员通过后再登录", "_http_status": 403}
+        if design_only and not self.has_permission("设计发布", user):
+            return {"code": 403, "msg": "仅限管理员或设计师登录", "_http_status": 403}
         if admin_only and not self.is_web_admin(user):
             return {"code": 403, "msg": "仅限北极星网站管理员登录", "_http_status": 403}
         if not self.web_user_can_access_admin(user):
@@ -394,7 +419,7 @@ class AuthService(BusinessService):
         sql = """
             SELECT id, username, display_name, role, approval_status, is_admin, is_active, created_at, last_login_at
             FROM auth_user
-            WHERE (is_admin=1 OR role IN ('admin','staff'))
+            WHERE (is_admin=1 OR role IN ('admin','staff','designer','uv_staff','screen_staff','tea_staff'))
         """
         params: list[Any] = []
         if clean_status != "all":

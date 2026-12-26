@@ -173,12 +173,12 @@ function Detail({
               撤回完成
             </Button>
           )}
-          {current && rights.edit && (
+          {current && (rights.advance || rights.edit) && (
             <>
-              <Button variant="outline" onClick={() => edit(o)}>
+              {rights.edit && <Button variant="outline" onClick={() => edit(o)}>
                 <Pencil />
                 编辑
-              </Button>
+              </Button>}
               <Button onClick={() => act(o, o.status === "received" ? "queue" : "complete")}>
                 {o.status === "received" ? "转待包茶" : "完成"}
               </Button>
@@ -445,9 +445,9 @@ export function TeaOrders() {
                   <Button size="sm" variant="ghost" onClick={() => setDetail(o.id)}>
                     详情
                   </Button>
-                  {active && data.permissions.edit && (
+                  {active && (data.permissions.advance || data.permissions.edit) && (
                     <>
-                      <Button
+                      {data.permissions.edit && <Button
                         size="icon-sm"
                         variant="ghost"
                         aria-label="编辑工单"
@@ -455,7 +455,7 @@ export function TeaOrders() {
                         onClick={() => openEditor(o)}
                       >
                         <Pencil />
-                      </Button>
+                      </Button>}
                       <Button
                         size="sm"
                         variant={o.status === "waiting" ? "default" : "outline"}

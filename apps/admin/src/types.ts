@@ -97,6 +97,7 @@ export type ApiResult<T> = {
 };
 
 export type AuthUser = {
+  workorder_scopes?: string[];
   id: number;
   native_user_id?: number;
   username: string;

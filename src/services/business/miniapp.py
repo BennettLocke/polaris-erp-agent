@@ -648,11 +648,14 @@ class MiniAppService(BusinessService):
 
     def user_center_payload(self, user: dict | None = None) -> dict:
         user_data = user if isinstance(user, dict) else {}
+        from .auth import workorder_scopes, role_label, role_code
+        scopes = workorder_scopes(user_data)
+        role = "admin" if user_data.get("is_admin") in (1, "1") else role_code(user_data.get("role"))
         customer_id = None if self._user_is_internal(user_data) else self._linked_customer_id(user_data)
         should_query_orders = self._user_is_internal(user_data) or bool(customer_id)
         workflow_total = 0
         sales_total = 0
-        if should_query_orders:
+        if should_query_orders and len(scopes) != 1:
             try:
                 _rows, workflow_total = self.db.workflow_orders(
                     keyword="",
@@ -673,6 +676,9 @@ class MiniAppService(BusinessService):
         order_total = workflow_count + sales_count
         return {
             "user": user,
+            "role": role,
+            "role_text": role_label(role),
+            "workorder_scopes": scopes,
             "message_total": 0,
             "cart_total": {"buy_number": 0},
             "user_order_count": order_total,

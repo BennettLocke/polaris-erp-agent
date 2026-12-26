@@ -1535,15 +1535,17 @@ function PlaceholderPage({ route }: { route: RouteKey }) {
 }
 
 function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
-  const [route, setRoute] = useState<RouteKey>(routeFromLocation);
+  const specialist = user.workorder_scopes?.length === 1;
+  const [selectedRoute, setRoute] = useState<RouteKey>(routeFromLocation);
+  const route = specialist ? "orders" : selectedRoute;
   const [salesDraftSession] = useState(() => createSalesDraftSession(Number(user.native_user_id || user.id), defaultSalesDraft));
-  const [salesVisited, setSalesVisited] = useState(() => routeFromLocation() === "sales-new");
+  const [salesVisited, setSalesVisited] = useState(() => !specialist && routeFromLocation() === "sales-new");
   const { submitting } = useSyncExternalStore(salesDraftSession.subscribe, salesDraftSession.getSnapshot);
   const managePolaris = user.is_admin === 1 || user.role === "admin";
   const allowedNavGroups = useMemo(() => navGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => (item.key !== "polaris" || managePolaris)
+      items: group.items.filter((item) => (!specialist || item.key === "orders") && (item.key !== "polaris" || managePolaris)
         && (item.key !== "settings" || hasPermission(user, "设置"))
         && (item.key !== "suppliers" || hasPermission(user, "供货商对账")))
     }))
@@ -1638,7 +1640,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
       ) : route === "inventory" ? (
         <InventoryPage currentUser={user} />
       ) : route === "orders" ? (
-        <OrdersPage />
+        <OrdersPage user={user} />
       ) : route === "cases" ? (
         <CasesPage />
       ) : route === "suppliers" && hasPermission(user, "供货商对账") ? (

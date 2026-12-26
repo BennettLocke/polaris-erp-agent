@@ -1,6 +1,7 @@
 <template>
   <view class="orderflow-page">
-    <sj-order-page
+    <work-queue v-if="workCenter" :key="workCenter.role" :center="workCenter" :refresh="queueRefresh" />
+    <sj-order-page v-else-if="roleReady"
       :keyword="currentKeyword"
       :role="orderRole"
       :orders="workflows"
@@ -107,6 +108,8 @@
 import { getMiniInventoryList } from '../../api/inventory';
 import { completeWorkflowOrderAction, getOrderFlow, saveWorkflowOrder } from '../../api/orders';
 import SjInventoryCard from '../../components/sj-inventory-card/sj-inventory-card.vue';
+import WorkQueue from './work-queue.vue';
+import { request } from '../../api/request';
 import SjOrderPage from '../../components/sj-order-page/sj-order-page.vue';
 import { getAuthState, refreshCurrentUser } from '../../stores/auth';
 import {
@@ -162,9 +165,12 @@ function actionLoadingText(action) {
 }
 
 export default {
-  components: { SjOrderPage, SjInventoryCard },
+  components: { SjOrderPage, SjInventoryCard, WorkQueue },
   data() {
     return {
+      workCenter: null,
+      queueRefresh: 0,
+      roleReady: false,
       loading: false,
       activeMode: 'orders',
       keyword: '',
@@ -222,13 +228,35 @@ export default {
       return total ? `${total} 款 · ${qty} 库存` : '';
     },
   },
-  onLoad() {
-    if (!this.applyStoredKeyword()) this.bootstrapOrders();
-  },
-  onShow() {
+  async onShow() {
     enablePageShare();
     syncCustomTabBar(PAGE_ROUTES.order);
+    const {token} = getAuthState();
+    if (token) {
+      try {
+        const center = await request('/api/mini/user/center');
+        if (token !== getAuthState().token) return;
+        const scopes = center.workorder_scopes || [];
+        if (scopes.length && center.role !== 'staff') {
+          this.editingOrder = null;
+          this.workCenter = {role: center.role, scopes};
+          this.queueRefresh++;
+          return;
+        }
+      } catch (error) {
+        if (getAuthState().user?.workorder_scopes?.length && getAuthState().user.role !== 'staff') {
+          this.workCenter = null;
+          this.roleReady = false;
+          uni.showToast({title: error.msg || '岗位加载失败', icon: 'none'});
+          return;
+        }
+      }
+    }
+    this.workCenter = null;
+    const first = !this.roleReady;
+    this.roleReady = true;
     if (this.applyStoredKeyword()) return;
+    if (first) return this.bootstrapOrders();
     if (this.activeMode === 'inventory') {
       this.reloadInventory();
       return;
@@ -236,6 +264,11 @@ export default {
     this.syncOrdersForPermission();
   },
   onPullDownRefresh() {
+    if (this.workCenter) {
+      this.queueRefresh++;
+      uni.stopPullDownRefresh();
+      return;
+    }
     this.refreshCurrentView().finally(() => uni.stopPullDownRefresh());
   },
   onShareAppMessage() {

@@ -650,7 +650,7 @@ class NativeDBClient:
                         FROM auth_user
                         WHERE approval_status='approved'
                           AND is_active=1
-                          AND (is_admin=1 OR role IN ('admin','staff'))
+                          AND (is_admin=1 OR role IN ('admin','staff','designer','uv_staff','screen_staff','tea_staff'))
                         ORDER BY is_admin DESC, id ASC
                         LIMIT 1
                         """
@@ -5010,15 +5010,8 @@ class NativeDBClient:
                 row["account_display"] = f"ID {username.split(':', 1)[1]}"
             else:
                 row["account_display"] = username
-            row["role_text"] = {
-                "admin": "管理员",
-                "staff": "员工",
-                "warehouse": "员工",
-                "designer": "员工",
-                "readonly": "访客",
-                "customer": "客户",
-                "guest": "访客",
-            }.get(str(row.get("role") or ""), str(row.get("role") or ""))
+            from src.services.business.auth import role_label
+            row["role_text"] = role_label(row.get("role"))
         return rows, total
 
     def update_user(
@@ -5032,15 +5025,9 @@ class NativeDBClient:
         updates = []
         params: list[Any] = []
         if role is not None:
-            role_map = {
-                "管理员": "admin",
-                "老板": "admin",
-                "员工": "staff",
-                "客户": "customer",
-                "访客": "guest",
-            }
-            role = role_map.get(str(role or "").strip(), str(role or "").strip())
-            allowed_roles = {"admin", "staff", "customer", "guest"}
+            from src.services.business.auth import ROLE_LABEL_TO_CODE, ROLE_CODE_TO_LABEL
+            role = ROLE_LABEL_TO_CODE.get(role.strip(), role.strip())
+            allowed_roles = ROLE_CODE_TO_LABEL
             if role not in allowed_roles:
                 return {"code": 400, "msg": "角色不正确"}
             updates.append("role=%s")

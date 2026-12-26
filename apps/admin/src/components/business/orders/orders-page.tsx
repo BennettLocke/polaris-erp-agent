@@ -29,6 +29,8 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { AuthUser } from "@/types";
+import { BagPrintOrders } from "./bag-print-orders-page";
 import { TeaOrders } from "./tea-orders-page";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
@@ -194,6 +196,8 @@ function OrderNotice({ notice }: { notice: string }) {
 }
 
 type OrderActions = {
+  edit: boolean;
+  remove: boolean;
   busyOrderId: number | null;
   onStatusChange: (order: ProcessOrder, stage: 2 | 4 | 5) => void;
   onOpenDetail: (order: ProcessOrder) => void;
@@ -330,7 +334,7 @@ function Actions({ order, actions, detail }: ItemProps & { detail?: boolean }) {
   const busy = actions.busyOrderId !== null;
   return (
     <div className="card-actions" onClick={(event) => event.stopPropagation()}>
-      {detail && (
+      {detail && actions.remove && (
         <Button variant="ghost" className="delete-order" disabled={busy} onClick={() => actions.onDelete(order)}>
           删除
         </Button>
@@ -346,9 +350,9 @@ function Actions({ order, actions, detail }: ItemProps & { detail?: boolean }) {
             撤回
           </Button>
         )}
-        <Button variant="outline" className="act-ghost" disabled={busy} onClick={() => actions.onEdit(order)}>
+        {actions.edit && <Button variant="outline" className="act-ghost" disabled={busy} onClick={() => actions.onEdit(order)}>
           编辑
-        </Button>
+        </Button>}
         {!order.completed && (
           <Button
             className="act-primary"
@@ -894,24 +898,24 @@ function OrderDeleteDialog({
   );
 }
 
-function OrdersPage() {
+function OrdersPage({user}: {user: AuthUser}) {
+  const scopes = user.workorder_scopes ?? (["admin","staff","designer"].includes(user.role) ? ["uv","tea","bag"] : []);
+  const tabs = [["uv","礼盒制作（UV）"],["tea","包茶工单"],["bag","提袋印刷"]].filter(([key])=>scopes.includes(key));
   return (
-    <Tabs defaultValue="gift" className="tea-workspace">
+    <Tabs defaultValue={tabs[0]?.[0]} className="tea-workspace">
       <TabsList aria-label="工单类型">
-        <TabsTrigger value="gift">礼盒制作</TabsTrigger>
-        <TabsTrigger value="tea">包茶工单</TabsTrigger>
+        {tabs.map(([key,title])=><TabsTrigger key={key} value={key}>{title}</TabsTrigger>)}
       </TabsList>
-      <TabsContent value="gift" forceMount>
-        <GiftOrders />
-      </TabsContent>
-      <TabsContent value="tea">
-        <TeaOrders />
-      </TabsContent>
+      {scopes.includes("uv") && <TabsContent value="uv" forceMount>
+        <GiftOrders user={user} />
+      </TabsContent>}
+      {scopes.includes("tea") && <TabsContent value="tea"><TeaOrders /></TabsContent>}
+      {scopes.includes("bag") && <TabsContent value="bag"><BagPrintOrders user={user} /></TabsContent>}
     </Tabs>
   );
 }
 
-function GiftOrders() {
+function GiftOrders({user}: {user: AuthUser}) {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<ProcessOrderFilter>("all");
@@ -1088,6 +1092,8 @@ function GiftOrders() {
   }
 
   const actions: OrderActions = {
+    edit: user.permissions.includes("开单"),
+    remove: user.permissions.includes("删单"),
     busyOrderId,
     onStatusChange: updateOrderStatus,
     onOpenDetail: setDetailOrder,
@@ -1180,10 +1186,10 @@ function GiftOrders() {
           <Button variant="ghost" size="icon" aria-label="刷新" onClick={() => void refetch()}>
             <RefreshCw />
           </Button>
-          <Button className="act-primary" onClick={openCreate}>
+          {actions.edit && <Button className="act-primary" onClick={openCreate}>
             <Plus />
             新建工单
-          </Button>
+          </Button>}
         </div>
       </div>
       {error || loadError ? (

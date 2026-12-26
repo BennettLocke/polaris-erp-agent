@@ -4,16 +4,10 @@ from __future__ import annotations
 
 from .base import BusinessService
 from .identity import IdentityLinkService
+from .auth import ROLE_CODE_TO_LABEL, ROLE_LABEL_TO_CODE
 
-
-ROLE_ALIASES = {
-    "管理员": "admin",
-    "老板": "admin",
-    "员工": "staff",
-    "客户": "customer",
-    "访客": "guest",
-}
-ALLOWED_ROLES = {"admin", "staff", "customer", "guest"}
+ROLE_ALIASES = ROLE_LABEL_TO_CODE
+ALLOWED_ROLES = set(ROLE_CODE_TO_LABEL)
 _UNSET = object()
 
 

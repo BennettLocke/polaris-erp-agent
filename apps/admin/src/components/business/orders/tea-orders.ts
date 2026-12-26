@@ -45,7 +45,7 @@ type Event = {
   created_at: string;
   snapshot: Order;
 };
-export type Permissions = { edit: boolean; reverse: boolean; upload: boolean };
+export type Permissions = { advance?: boolean; edit: boolean; reverse: boolean; upload: boolean };
 export type Draft = Pick<Order, "bag" | "box" | "tea" | "tea_source" | "grams" | "total" | "total_unit" | "note"> & {
   customer: Customer | null;
 };
