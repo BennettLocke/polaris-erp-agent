@@ -2,11 +2,12 @@
   <view class="sj-order-card" :style="cardStyle" @tap="$emit('tap', order)">
     <view class="sj-order-card__top">
       <view class="sj-order-card__badges">
+        <text v-if="order.lineLabel" class="sj-order-card__badge sj-order-card__line">{{ order.lineLabel }}</text>
         <text v-if="orderNo" class="sj-order-card__badge sj-order-card__badge--code">{{ orderNo }}</text>
         <text class="sj-order-card__status" :class="statusClass">{{ statusText }}</text>
         <text v-if="priorityText" class="sj-order-card__priority">{{ priorityText }}</text>
       </view>
-      <text v-if="createdTime" class="sj-order-card__time">{{ createdTime }}</text>
+      <text v-if="headerTime" class="sj-order-card__time">{{ headerTime }}</text>
     </view>
 
     <view class="sj-order-card__design">
@@ -22,7 +23,7 @@
       </view>
     </view>
 
-    <view class="sj-order-card__flow">
+    <view class="sj-order-card__flow" :class="{compact: order.steps}">
       <view
         v-for="step in flowSteps"
         :key="step.key"
@@ -63,6 +64,14 @@ function firstText(...values) {
     if (text) return text;
   }
   return "";
+}
+
+// Batch workflow numbers may contain a digest or UUID. Never shorten those
+// into a plausible business number. Only the legacy numeric id is a fallback.
+function shortOrderNo(value) {
+  const text = cleanText(value);
+  if (/^\d+$/.test(text)) return text.length <= 12 ? text : "";
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,22}$/.test(text) ? text : "";
 }
 
 function boolText(value) {
@@ -125,7 +134,7 @@ const DEFAULT_FLOW = [
 
 export default {
   name: "SjOrderCard",
-  emits: ["tap", "detail", "make-done", "delivery-done", "cancel-make", "cancel-delivery", "edit"],
+  emits: ["rollback", "advance", "contact", "tap", "detail", "make-done", "delivery-done", "cancel-make", "cancel-delivery", "edit"],
   props: {
     order: {
       type: Object,
@@ -149,16 +158,18 @@ export default {
       return { "--sj-order-card-scale": this.scale };
     },
     orderNo() {
-      return firstText(
+      const candidates = [
         this.order.order_no,
         this.order.orderNo,
+        this.order.orderNumber,
         this.order.workflow_no,
         this.order.workflowOrderNo,
         this.order.workflow_order_no,
         this.order.no,
         this.order.code,
-        this.order.id,
-      );
+      ];
+      const id = cleanText(this.order.id);
+      return candidates.map(shortOrderNo).find(Boolean) || (/^\d{1,12}$/.test(id) ? id : "");
     },
     rawStatusKey() {
       return normalizeCardStatusKey(this.order.status_key || this.order.status?.key || this.order.status || this.order.stage || this.order.flow_status);
@@ -179,7 +190,7 @@ export default {
       return this.rawStatusKey || this.inferredStatusKey;
     },
     statusText() {
-      return firstText(this.statusData.label, this.order.status_text, this.order.statusText);
+      return firstText(this.order.state, this.statusData.label, this.order.status_text, this.order.statusText);
     },
     statusClass() {
       return this.statusData.className;
@@ -190,7 +201,7 @@ export default {
       return this.statusData.level;
     },
     flowSteps() {
-      return DEFAULT_FLOW.map((item, index) => {
+      return (this.order.steps || DEFAULT_FLOW).map((item, index) => {
         const level = index + 1;
         return {
           ...item,
@@ -209,7 +220,15 @@ export default {
       return firstText(this.order.goods_color, this.order.color, this.order.color_text, "待确认");
     },
     orderQuantity() {
-      return firstText(this.order.order_quantity, this.order.quantity_text, this.order.quantityText, this.order.quantity, this.order.qty, "待确认");
+      const { order_quantity, quantity_text, quantityText, quantity, qty } = this.order;
+      const value = [order_quantity, quantity_text, quantityText, quantity, qty]
+        .find(item => item != null && String(item).trim());
+      if (value == null) return "待确认";
+      return String(value).trim().replace(/^(\d+)\.(\d*?)0+$/, (_, whole, fraction) =>
+        fraction ? whole + "." + fraction : whole);
+    },
+    headerTime() {
+      return this.createdTime.replace(/^\d{4}-(\d\d-\d\d)[ T](\d\d:\d\d).*$/, "$1 $2");
     },
     screenPrintText() {
       return boolText(this.order.is_screen_print ?? this.order.screen_print ?? this.order.screenPrint);
@@ -221,9 +240,11 @@ export default {
       return firstText(this.order.design_image, this.order.designImage, this.order.design_draft_url, this.order.draft_image, this.order.artwork_url, this.order.cover, this.order.image);
     },
     priorityText() {
+      if (this.role === "customer") return "";
       return firstText(this.order.priority_text, this.order.priorityText);
     },
     displayRows() {
+      if (this.order.fields) return this.order.fields;
       return [
         { label: "客户名称", value: this.customerName },
         { label: "商品名称", value: this.productName },
@@ -234,27 +255,39 @@ export default {
       ];
     },
     remarkText() {
+      if (this.role === "customer") return "";
       return firstText(this.order.remark, this.order.note, this.order.requirement, this.order.memo);
     },
     canMakeDone() {
       return this.canEdit && this.flowLevel < 4;
     },
     canDeliveryDone() {
-      return this.canEdit && this.flowLevel < 5;
+      return this.canEdit && this.flowLevel === 4;
     },
     canCancelMake() {
-      return this.canEdit && this.flowLevel >= 4;
+      return this.canEdit && this.flowLevel === 4;
     },
     canCancelDelivery() {
       return this.canEdit && this.flowLevel >= 5;
     },
     actionItems() {
+      if (this.role === "customer") return [
+        { label: "查看设计稿", event: "detail", disabled: !this.designImageUrl },
+        { label: "联系客服", event: "contact", primary: true },
+      ];
+      if (this.order.line) {
+        if (!this.canEdit) return [];
+        const buttons = [];
+        if (this.order.rollback) buttons.push({ label: this.order.rollback, event: "rollback" });
+        if (this.order.action) buttons.push({ label: this.order.action, event: "advance", primary: true });
+        return buttons;
+      }
       const items = [];
 
       if (this.canEdit) {
         if (this.canMakeDone) items.push({ label: "制作完成", event: "make-done", primary: true });
-        if (this.canCancelDelivery) items.push({ label: "取消配送", event: "cancel-delivery" });
-        if (this.canCancelMake) items.push({ label: "取消制作", event: "cancel-make" });
+        if (this.canCancelDelivery) items.push({ label: "取消完成", event: "cancel-delivery" });
+        if (this.canCancelMake) items.push({ label: "取消制作完成", event: "cancel-make" });
         if (this.canDeliveryDone) items.push({ label: "配送完成", event: "delivery-done", primary: !this.canMakeDone });
         items.push({ label: "编辑", event: "edit", ghost: true });
       }
@@ -265,6 +298,9 @@ export default {
   methods: {
     handleAction(item) {
       if (item.disabled) return;
+      if (item.event === "contact") this.$emit("contact");
+      if (item.event === "rollback") this.$emit("rollback", this.order);
+      if (item.event === "advance") this.$emit("advance", this.order);
       if (item.event === "detail") this.$emit("detail", this.order);
       if (item.event === "make-done") this.$emit("make-done", this.order);
       if (item.event === "delivery-done") this.$emit("delivery-done", this.order);
@@ -295,6 +331,7 @@ export default {
 }
 
 .sj-order-card__top {
+  flex-wrap: nowrap;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -303,6 +340,8 @@ export default {
 }
 
 .sj-order-card__badges {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -329,8 +368,19 @@ export default {
   text-overflow: ellipsis;
 }
 
+.sj-order-card__line,
+.sj-order-card__status {
+  flex: none;
+}
+
 .sj-order-card__badge--code {
-  flex: 0 0 auto;
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 38vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   background: #18181b;
   color: #fafafa;
 }
@@ -341,28 +391,39 @@ export default {
 }
 
 .sj-order-card__status.is-warning {
-  background: #fffbeb;
-  color: #92400e;
+  background: #f4f4f5;
+  color: #52525b;
 }
 
 .sj-order-card__status.is-done {
-  background: #ecfdf5;
-  color: #166534;
+  background: #e4e4e7;
+  color: #18181b;
 }
 
 .sj-order-card__priority {
   flex: 0 0 auto;
-  background: #fef2f2;
-  color: #991b1b;
+  background: #18181b;
+  color: #ffffff;
 }
 
 .sj-order-card__time {
   flex: 0 0 auto;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: #71717a;
   font-size: calc(11px * var(--sj-order-card-scale, 1));
   line-height: calc(16px * var(--sj-order-card-scale, 1));
   font-weight: 500;
   white-space: nowrap;
+}
+
+@media (max-width: 374px) {
+  .sj-order-card__top,
+  .sj-order-card__badges { gap: 4px; }
+  .sj-order-card__badge,
+  .sj-order-card__status,
+  .sj-order-card__priority { padding: 2px 5px; }
 }
 
 .sj-order-card__design {
@@ -439,13 +500,11 @@ export default {
 
 .sj-order-card__value {
   min-width: 0;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: #18181b;
   font-size: calc(12px * var(--sj-order-card-scale, 1));
   line-height: calc(18px * var(--sj-order-card-scale, 1));
   font-weight: 650;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .sj-order-card__flow {
@@ -455,6 +514,7 @@ export default {
   gap: calc(4px * var(--sj-order-card-scale, 1));
 }
 
+.sj-order-card__flow.compact { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .sj-order-card__flow-step {
   min-width: 0;
   display: grid;

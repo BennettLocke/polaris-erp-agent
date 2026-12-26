@@ -49,7 +49,7 @@ describe('miniapp order page', () => {
     assert.match(orderCard, /\$emit\("edit"/);
     assert.match(orderCard, /编辑/);
     assert.match(orderCard, /取消制作/);
-    assert.match(orderCard, /取消配送/);
+    assert.match(orderCard, /取消完成/);
     assert.doesNotMatch(orderCard, /更新提醒/);
     assert.doesNotMatch(orderCard, /开启中/);
     assert.doesNotMatch(orderCard, /已开启/);
@@ -58,7 +58,10 @@ describe('miniapp order page', () => {
     assert.doesNotMatch(orderCard, /update-reminder/);
     assert.doesNotMatch(orderCard, /reminderNotifyType/);
     assert.doesNotMatch(orderCard, /roleCanUseReminder/);
-    assert.doesNotMatch(orderCard, /查看设计稿/);
+    assert.match(orderCard, /查看设计稿/);
+    assert.match(orderCard, /联系客服/);
+    assert.doesNotMatch(orderPage, /work-queue|WorkQueue/);
+    assert.match(orderComponent, /scheduleSearch/);
     assert.doesNotMatch(orderCard, /复制单号/);
     assert.doesNotMatch(orderCard, /推进/);
   });
@@ -239,7 +242,7 @@ describe('miniapp order page', () => {
   it('adds an internal-only inventory mode inside the order tab page', () => {
     assert.match(orderPage, /import\s+\{\s*getMiniInventoryList\s*\}\s+from\s+'..\/..\/api\/inventory'/);
     assert.match(orderPage, /import SjInventoryCard/);
-    assert.match(orderPage, /components:\s*\{\s*SjOrderPage,\s*SjInventoryCard,\s*WorkQueue\s*\}/);
+    assert.match(orderPage, /components:\s*\{\s*SjOrderPage,\s*SjInventoryCard\s*\}/);
     assert.match(orderPage, /activeMode:\s*'orders'/);
     assert.match(orderPage, /inventoryItems:\s*\[\]/);
     assert.match(orderPage, /inventoryGroups:\s*\[\]/);

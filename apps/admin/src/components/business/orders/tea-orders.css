@@ -108,7 +108,7 @@
 }
 .tea-row {
   display: grid;
-  grid-template-columns: minmax(146px, 1fr) minmax(100px, 0.77fr) repeat(2, minmax(0, 1.25fr)) 56px 180px;
+  grid-template-columns: minmax(146px, 1fr) minmax(100px, 0.77fr) repeat(2, minmax(0, 1.25fr)) 64px 238px;
   align-items: center;
   gap: 10px;
   padding: 14px 12px;
@@ -171,6 +171,7 @@
   color: #087468;
 }
 .tea-actions {
+  flex-wrap: wrap;
   gap: 4px;
 }
 .tea-pager {

@@ -68,8 +68,10 @@ def register_tea_packing(app):
                 if not isinstance(data, dict):
                     raise ValueError("工单数据格式无效")
                 if oid is not None:
-                    if data.get("action") in ("cancel", "reopen") and not can("删单"):
+                    if data.get("action") == "cancel" and not can("删单"):
                         return http._permission_denied("删单")
+                    if data.get("action") == "reopen":
+                        data.setdefault("reason", "取消完成")
                     result = tea.advance(db, oid, data, actor)
                 else:
                     if request.files and not can("图片上传"):
@@ -104,7 +106,7 @@ def register_tea_packing(app):
                 result = tea.list_orders(db, request.args)
                 result["permissions"] = {
                     "edit": can("开单"),
-                    "advance": True,
+                    "advance": can("工单推进"),
                     "reverse": can("开单") and can("删单"),
                     "upload": can("图片上传"),
                 }

@@ -23,6 +23,7 @@ STEPS = {
     "queue": (("received",), "waiting"),
     "complete": (("waiting",), "done"),
     "reopen": (("done",), "waiting"),
+    "unqueue": (("waiting",), "received"),
     "cancel": (("received", "waiting"), "canceled"),
 }
 CATEGORIES = {
@@ -495,7 +496,7 @@ def advance(db, oid, body, actor):
             (
                 target,
                 now,
-                now if target == "waiting" else order["queued_at"],
+                None if action == "unqueue" else now if action == "queue" else order["queued_at"],
                 now if target == "done" else None,
                 actor["id"] if target == "done" else None,
                 oid,

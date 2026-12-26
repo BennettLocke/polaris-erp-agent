@@ -2674,7 +2674,7 @@ function UserPermissionsPanel({ onSaved, onError, currentUser }: UserPermissions
         <CardContent>
           <section className="role-guide">
             <strong>六角色权限对照</strong>
-            <div>{["全部产线 · 全部权限","全部产线 · 开单与设计发布","礼盒制作 · 查看与流转","提袋印刷 · 查看与流转","包茶工单 · 查看与流转",
+            <div>{["全部产线 · 全部权限","全部产线 · 开单、推进、查库存与设计发布","礼盒制作 · 查看与流转","提袋印刷 · 查看与流转","包茶工单 · 查看与流转",
               "仅看本人/绑定客户订单与设计稿 · 无内部生产工单与后台管理权限"
             ].map((hint, i) => (
               <div key={roleOptions[i].value} data-role={roleOptions[i].value}>

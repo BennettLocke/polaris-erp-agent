@@ -648,6 +648,9 @@ def _api_permission_guard():
         uv_save = path == "/api/workflow/orders" and request.method == "POST" and _has_permission("开单", user)
         if line not in scopes and not customer_read and not uv_save:
             return _permission_denied("工单产线")
+        if request.method == "POST" and path.endswith(("/status", "/action", "/status-update")):
+            if not _has_permission("工单推进", user):
+                return _permission_denied("工单推进")
         if request.method == "DELETE" and not _has_permission("删单", user):
             return _permission_denied("删单")
     for methods, pattern, permission in API_PERMISSION_RULES:
@@ -4429,7 +4432,7 @@ def workflow_order_status(order_id: int):
     try:
         result = get_workflow_service().update_status(order_id=order_id, field=field, value=int(value or 0))
         if isinstance(result, dict) and result.get("code", 0) != 0:
-            return jsonify({"code": result.get("code", 500), "msg": result.get("msg", "操作失败")}), 400
+            return jsonify({"code": result.get("code", 500), "msg": result.get("msg", "操作失败")}), 409 if result.get("code") == 409 else 400
         return jsonify({"code": 0, "data": result.get("data", result) if isinstance(result, dict) else result})
     except Exception as e:
         logger.error(f"工作流订单状态更新失败: {e}")
