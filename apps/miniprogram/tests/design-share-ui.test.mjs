@@ -10,6 +10,7 @@ import {
   formatTime,
   listQuery,
   shareRow,
+  validPreviewToken,
 } from '../src/api/design-admin.js';
 import {
   designMessage,
@@ -188,6 +189,28 @@ test('admin client sends Bearer session, manages versions and shares, and refres
   assert.equal(revoked.status, 'revoked');
   admin.close();
   await assert.rejects(() => admin.list(), { code: 'LOGIN_REQUIRED' });
+});
+
+test('admin previewToken validates format and sends Bearer auth without reusing share tokens', async () => {
+  const validTok = 'adm1.WyJvMSIsInYxIiwxOTAwMDAwMDAwXQ.' + 'a'.repeat(64);
+  assert.equal(validPreviewToken(validTok), true);
+  assert.equal(validPreviewToken(TOKEN), false);
+  assert.equal(validPreviewToken('adm1.bad'), false);
+  assert.equal(validPreviewToken('adm1.short.' + 'z'.repeat(64)), false);
+
+  const { calls, api } = mockApi((req) => {
+    if (req.url.endsWith('/api/mini/designs/o1/preview-token') && req.method === 'POST') {
+      return ok({ token: validTok, versionId: 'v1', expiresAt: Math.floor(Date.now() / 1000) + 600 });
+    }
+    return { statusCode: 404, data: { code: 404, error: 'VERSION_UNAVAILABLE', msg: 'not found' } };
+  });
+  const admin = createDesignAdmin({ api, token: () => 'mini-session-token' });
+  const issued = await admin.previewToken('o1', 'v1');
+  assert.equal(issued.token, validTok);
+  assert.equal(calls[0].header.Authorization, 'Bearer mini-session-token');
+  assert.deepEqual(calls[0].data, { versionId: 'v1' });
+  await assert.rejects(() => admin.previewToken('o1', '../bad'), { code: 'INVALID_INPUT' });
+  admin.close();
 });
 
 test('shareCard emits read-only preview path only for live tokens and never targets storefront', () => {

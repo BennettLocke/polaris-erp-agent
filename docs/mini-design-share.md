@@ -11,7 +11,8 @@
 | 方法与路径 | 入参和 data |
 | --- | --- |
 | GET /api/mini/designs | 可组合 customer_id、customer（快照姓名精确匹配，适用于旧单）、status（all/published/disabled）、keyword。items 含 orderId、customerId、customer、title、versionId、versionNo、status 等。 |
-| GET /api/mini/designs/{orderId} | 可选 version_id，缺省取当前版。返回 order（当前摘要）、history（版本倒序）、manifest（所选版本，含签名预览，无源文件）。 |
+| GET /api/mini/designs/{orderId} | 可选 version_id，缺省取当前版。返回 order（当前摘要）、history（版本倒序）、manifest（所选版本，含签名预览，无源文件）、styles（studio-v1 完整面稿返回标准 V3 套装数组，旧单为空数组）。 |
+| POST /api/mini/designs/{orderId}/preview-token | 可选 JSON `{"versionId":"…"}`，为合法管理员签发 600 秒有效的 3D 内部预览短期签名令牌（仅限只读预览，不可用于客户定稿确认）。 |
 | GET /api/mini/designs/file/{versionId}/{resourceId} | 使用 resources 返回的完整相对 URL 和管理员鉴权头，返回二进制。 |
 | POST /api/mini/designs/{orderId}/shares | JSON 如 `{"versionId":"…","ttlSeconds":604800}`，传 {} 默认当前版及 7 天，有效期 1 至 2592000 秒。返回 shareId、versionId、token、createdAt、expiresAt、status。每次新建，只有此时可取得明文。 |
 | GET /api/mini/designs/{orderId}/shares | 分页返回 shareId、versionId、createdAt、expiresAt、revokedAt、status（active/revoked/expired/disabled）。 |

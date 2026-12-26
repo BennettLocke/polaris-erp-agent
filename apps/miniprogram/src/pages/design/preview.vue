@@ -21,8 +21,10 @@
       </view>
     </view>
     <DesignSuite v-else-if="styles.length" :styles="styles" :title="proof.title" :confirmed="confirmed"
-      :busy="confirming" :error="paperError" :loaded="suiteReady" @select="loadStyle" @model="openModel" @render="openRender"
-      @confirm="confirmVersion" @retry="resolveRemote" />
+      :busy="confirming" :error="paperError" :loaded="suiteReady" :internal="mode !== 'share'"
+      :subtitle="mode !== 'share' ? subtitle : ''" :versions="mode === 'admin' && history.length > 1 ? versionLabels : []"
+      :version-index="versionIndex" @select="loadStyle" @model="openModel" @render="openRender"
+      @confirm="confirmVersion" @retry="resolveRemote" @pick-version="pickVersion" />
     <template v-else>
       <view class="heading">
         <view>
@@ -190,17 +192,28 @@ export default {
       if (this.mode === 'staff') {
         const client = staffSession();
         if (!client) throw Object.assign(failure('LOGIN_REQUIRED'), { msg: '请返回设计单管理重新连接测试站' });
-        const { manifest } = await client.detail(this.params);
-        return { manifest, viewer: client };
+        const data = await client.detail(this.params);
+        return { manifest: data.manifest, styles: data.styles, viewer: client, viewerFor: () => client, history: data.history || [] };
       }
       if (this.mode === 'admin') {
         const data = await this.client.detail({ orderId: this.params.orderId, versionId: this.params.versionId || undefined });
-        return { manifest: data.manifest, viewer: this.client.viewer(data), history: data.history || [] };
+        return {
+          manifest: data.manifest,
+          styles: data.styles,
+          viewer: this.client.viewer(data),
+          viewerFor: item => this.client.viewer({ order: data.order, manifest: item }),
+          history: data.history || [],
+        };
       }
       const data = await this.client.resolve();
       this.expiresAt = Number(data.expiresAt) || 0;
       this.clockAhead = this.expiresAt > 0 && this.expiresAt * 1000 <= Date.now();
-      return { styles: data.styles, manifest: data.manifest, viewer: this.client.viewer(data) };
+      return {
+        styles: data.styles,
+        manifest: data.manifest,
+        viewer: this.client.viewer(data),
+        viewerFor: item => this.client.viewer({ manifest: item }),
+      };
     },
     async openRender(version) {
       const id = this.generation;
@@ -213,8 +226,25 @@ export default {
         else uni.showToast({ title: this.message(e), icon: 'none' });
       }
     },
-    openModel(style) {
-      uni.navigateTo({ url: '/pages/design/model?s=' + encodeURIComponent(this.params.s) + '&style=' + style });
+    async openModel(style) {
+      if (this.mode === 'share') {
+        uni.navigateTo({ url: '/pages/design/model?s=' + encodeURIComponent(this.params.s) + '&style=' + style });
+        return;
+      }
+      if (this.mode === 'admin') {
+        if (this.openingModel) return;
+        this.openingModel = true;
+        try {
+          const { token } = await this.client.previewToken(this.params.orderId, this.versionId);
+          uni.navigateTo({ url: '/pages/design/model?p=' + encodeURIComponent(token) + '&style=' + style });
+        } catch (e) {
+          uni.showToast({ title: this.message(e), icon: 'none' });
+        } finally {
+          this.openingModel = false;
+        }
+        return;
+      }
+      uni.showToast({ title: '当前测试模式暂不支持 3D 立体预览', icon: 'none' });
     },
     async loadStyle(index) {
       const id = this.generation;
@@ -247,19 +277,20 @@ export default {
       this.flat = true;
       this.remoteError = this.error = this.paperError = this.gone = '';
       try {
-        const { manifest, viewer, styles, history = [] } = await this.source();
+        const { manifest, viewer, viewerFor, styles, history = [] } = await this.source();
         if (this.generation !== id) return;
-        if (styles?.length && this.mode === 'share') {
+        if (styles?.length) {
           this.suiteFiles = new Map();
           this.reviewed = new Set();
           this.snapshot = { dispose: () => this.suiteFiles.forEach(s => s.dispose()) };
           for (const item of styles.flatMap(s => s.items)) {
-            this.suiteFiles.set(item.versionId, designSnapshot(this.client.viewer({ manifest: item }), item));
+            this.suiteFiles.set(item.versionId, designSnapshot(viewerFor(item), item));
           }
           this.styles = styles.map(suiteStyle);
-          this.proof = this.suiteFiles.get(manifest.versionId).proof;
+          this.proof = (this.suiteFiles.get(manifest.versionId) || [...this.suiteFiles.values()][0]).proof;
           this.confirmed = !!manifest.confirmedAt;
           this.versionId = manifest.versionId;
+          this.history = history;
           this.loadStyle(0);
           this.watchExpiry();
           return;
@@ -306,11 +337,12 @@ export default {
       return this.mode === 'share' && isShareGone(e);
     },
     measureNav() {
-      if (typeof uni.getMenuButtonBoundingClientRect !== 'function') return;
       const info = uni.getWindowInfo ? uni.getWindowInfo() : uni.getSystemInfoSync();
-      const status = info.statusBarHeight || 0;
+      const status = info?.statusBarHeight || 0;
       let menu;
-      try { menu = uni.getMenuButtonBoundingClientRect(); } catch { /* Use the status bar inset. */ }
+      if (typeof uni.getMenuButtonBoundingClientRect === 'function') {
+        try { menu = uni.getMenuButtonBoundingClientRect(); } catch { /* Use the status bar inset. */ }
+      }
       this.navTop = menu?.height ? Math.max(status, menu.top + menu.height / 2 - 22) : status;
       this.navHeight = this.navTop + 44;
     },
@@ -501,7 +533,7 @@ export default {
 </script>
 
 <style scoped>
-.proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:#fff;color:#18181b;padding-bottom:env(safe-area-inset-bottom)}
+.proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:#fff;color:#18181b;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
 .proof-nav{position:relative;flex:none;box-sizing:border-box;text-align:center;font-size:16px;font-weight:600;line-height:44px}
 .proof-back{position:absolute;bottom:0;left:6px;display:flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;margin:0;background:transparent}
 .proof-back::after{border:0}

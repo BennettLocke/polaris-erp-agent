@@ -52,3 +52,29 @@ test('3D removes guide lines and wireframes but keeps textured planes', () => {
   assert.equal(solid(material).map, material.map);
   assert.equal(material.wireframe, true);
 });
+
+test('admin preview enters V3 DesignSuite, hides customer confirm, and uses short-lived 3D token', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const preview = read('../src/pages/design/preview.vue');
+  const suite = read('../src/components/DesignSuite.vue');
+  const model = read('../src/pages/design/model.vue');
+  const viewer = read('../../admin/suite.js');
+
+  // preview.vue enters DesignSuite whenever styles.length > 0, not gated on share mode.
+  assert.doesNotMatch(preview, /styles\?\.length\s*&&\s*this\.mode\s*===\s*['"]share['"]/);
+  assert.match(preview, /if\s*\(styles\?\.length\)/);
+  assert.match(preview, /:internal="mode !== 'share'"/);
+  assert.match(preview, /@pick-version="pickVersion"/);
+  assert.match(preview, /this\.client\.previewToken\(this\.params\.orderId,\s*this\.versionId\)/);
+
+  // DesignSuite hides customer confirm/contact row when internal preview is active.
+  assert.match(suite, /v-if="!internal"\s+class="row"/);
+  assert.match(suite, /v-if="internal"\s+class="internal-tag"/);
+  assert.match(suite, /v-if="internal && versions\.length > 1"/);
+
+  // model.vue & suite.js support both share token and short-lived admin preview token.
+  assert.match(model, /validPreviewToken\(p\)/);
+  assert.match(model, /#p:/);
+  assert.match(viewer, /rawToken\.startsWith\('p:'\)/);
+  assert.match(viewer, /previewToken:\s*token/);
+});
