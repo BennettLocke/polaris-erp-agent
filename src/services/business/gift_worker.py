@@ -96,8 +96,10 @@ def publish(db,row,data):
             result = db.save_product_in_cursor(payload(f,unit,main,details),cur,operator_user_id=row["owner_id"])
             if result.get("code")!=0:
                 raise ValueError(result.get("msg") or "商品保存失败")
-            cur.execute("UPDATE gift_import_task SET status='published',spu_id=%s,error=NULL,revision=revision+1 WHERE id=%s",
-                        (result["data"]["spu_id"],tid))
+            # Expire the in-progress hint even if the worker stops after commit.
+            cur.execute("UPDATE gift_import_task SET status='published',spu_id=%s,error=NULL,data=%s,"
+                        "revision=revision+1 WHERE id=%s",
+                        (result["data"]["spu_id"],dumps(dict(data,sampling_until=int(time.time())+120)),tid))
     except Exception:
         # Re-read after rollback: never delete assets on ambiguous commit success.
         with db.transaction() as cur:
@@ -114,10 +116,17 @@ def publish(db,row,data):
     # Published and committed. Reuse the exact uploaded crops without any network I/O.
     try:
         from .sku_color_sampler import sample_product
-        sample_product(db, result["data"]["spu_id"], apply=True, actor=row["owner_id"],
-                       local={url: folder/f"main-{i}.jpg" for i, url in enumerate(main)})
+        from .gift_colors import observations
+        report = sample_product(db, result["data"]["spu_id"], apply=True, actor=row["owner_id"],
+                                local={url: folder/f"main-{i}.jpg" for i, url in enumerate(main)})
+        data["color_report"] = observations(report, result["data"]["sku_ids"], main)
     except Exception:
         log.exception("Optional SKU sampling failed for gift task %s", tid)
+    try:
+        db.execute("UPDATE gift_import_task SET data=%s WHERE id=%s AND status='published' AND revision=%s",
+                   (dumps(data),tid,rev+1))
+    except Exception:
+        log.exception("Could not record color report for gift task %s", tid)
 
 
 def process(db,row):

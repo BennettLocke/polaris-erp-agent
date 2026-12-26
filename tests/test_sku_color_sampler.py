@@ -40,7 +40,7 @@ def test_publish_remains_committed_after_sampling_error(tmp_path, monkeypatch):
     monkeypatch.setattr(sampler, "sample_product", hook)
     gift_worker.publish(db, dict(id="test", revision=1, owner_id=7), dict(form=dict(rows=[]), photos=[]))
     hook.assert_called_once_with(db, 9, apply=True, actor=7, local={})
-    assert "status='published'" in db.execute.call_args.args[0]
+    assert any("SET status='published'" in c.args[0] for c in db.execute.call_args_list)
 
 
 def test_script_defaults_to_one_preview_and_requires_explicit_write_scope(monkeypatch, capsys):

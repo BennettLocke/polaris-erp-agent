@@ -320,3 +320,52 @@ def test_sample_one_product_preview_then_apply(store, tmp_path):
     assert read(store)["skuColors"] == {"6": "#921231"}
     assert sample_product(store, 9, local={}, apply=True)[0][-1] == "保留"
     assert store.conn.execute("SELECT COUNT(*) FROM system_setting_log").fetchone()[0] == 1
+
+
+def test_gift_task_color_report_and_inline_save(store):
+    import json
+    from src.services.business import gift_colors, gift_import
+
+    store.conn.create_function("JSON_LENGTH", 2, lambda *_: 0)
+    store.conn.create_function("DATE_FORMAT", 2, lambda *_: "tomorrow")
+    store.conn.create_function("NOW", 0, lambda: 1)
+    store.conn.executescript("""
+        DELETE FROM product_model_binding;
+        ALTER TABLE product_sku ADD COLUMN main_image_url;
+        UPDATE product_sku SET color='黑色',main_image_url='a';
+        INSERT INTO product_sku(id,spu_id,color,main_image_url) VALUES(7,9,'红色','b'),(8,9,'蓝色','c');
+        CREATE TABLE gift_import_task(id,owner_id,status,revision,spu_id,data,error,expires_at,created_at,batch_order);
+    """)
+    report = gift_colors.observations([("6","黑色","#121212","通过","写入"),
+        ("7","红色","#993344","未通过","待人工确认"),("8","蓝色","-","未校验","跳过 ValueError")],
+        [6,7,8], ["a","b","c"])
+    store.conn.execute("INSERT INTO gift_import_task VALUES('t',42,'published',3,9,?,NULL,2,0,0)",
+                       (json.dumps(dict(color_report=report)),))
+    store.conn.execute("INSERT INTO system_setting(setting_key,setting_value) VALUES('flat_design_v1_9',?)",
+                       (json.dumps(dict(revision=1,faces=[],sku_colors={"6":"#121212"})),))
+    store.conn.commit()
+
+    def read_colors():
+        return gift_import.listing(store,42)["tasks"][0]["color_summary"]
+
+    assert gift_import.listing(store,43)["tasks"] == []
+    s = read_colors()
+    assert s["auto_count"] == 1 and not s["pending"]
+    red, blue = s["missing_color_skus"]
+    assert red == dict(skuId="7",colorName="红色",imageUrl="b",candidateHex="#993344",reason="色相待确认")
+    assert blue["candidateHex"] is None and blue["reason"] == "提取失败"
+    item = dict(id="t",revision=3,colorRevision=1,colors={"7":dict(red,value="#993344")})
+    body = dict(action="colors",items=[item])
+    with pytest.raises(LookupError):
+        gift_import.change(store,43,body)
+    gift_import.change(store,42,body)
+    assert read_colors()["missing_color_skus"] == [blue]
+    with pytest.raises(ValueError):
+        gift_import.change(store,42,body)
+    item.update(colorRevision=2,colors={"8":dict(blue,value="#1122EE",imageUrl="wrong")})
+    with pytest.raises(ValueError):
+        gift_import.change(store,42,body)
+    item["colors"]["8"]["imageUrl"] = "c"
+    gift_import.change(store,42,body)
+    assert read_colors() == dict(total=3,auto_count=1,missing_color_skus=[],pending=False,revision=3)
+    assert read(store)["skuColors"] == {"6":"#121212","7":"#993344","8":"#1122EE"}

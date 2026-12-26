@@ -31,7 +31,7 @@ async function readablePhoto(url:string, signal:AbortSignal) {
   }
 }
 
-function PhotoPicker({url,disabled,pick}:{url:string;disabled:boolean;pick:(value:string)=>void}) {
+export function PhotoPicker({url,disabled,pick}:{url:string;disabled:boolean;pick:(value:string)=>void}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const lens = useRef<HTMLCanvasElement>(null);
   const [pixels,setPixels] = useState<ImageData>();

@@ -77,3 +77,22 @@
   .gi-sticky {bottom:-12px}
   .gi-card .gi-tools button {padding:4px}
 }
+
+.gi-colors,.gi-color-grid,.gi-color-grid article {display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.gi-colors {padding:16px;border:1px solid var(--sj-border);border-radius:10px;background:var(--sj-surface-subtle)}
+.gi-colors>.gi-foot strong::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#e4a335;margin-right:8px}
+.gi-color-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+.gi-color-grid article {align-content:start;background:var(--sj-surface);border:1px solid var(--sj-border);border-radius:8px;padding:12px}
+.gi-color-grid .flat-source:not([hidden]) {max-height:210px}
+.gi-face {padding:16px;text-align:center;border-radius:6px;color:var(--sj-muted);background:var(--sj-soft);font-size:13px;font-weight:500;outline:1px dashed currentColor;outline-offset:-5px}
+.gi-color-grid label,.gi-color-done {display:flex;align-items:center;gap:8px;font-size:13px}
+.gi-color-grid i {width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1px #0001}
+.gi .gi-color-grid label input[type=color] {padding:1px;width:32px;height:26px;cursor:pointer}
+.gi-colors .sj-button {white-space:nowrap}
+.gi-color-done {padding:12px;border-radius:6px;background:var(--sj-soft)}
+.gi-color-done svg {width:16px;height:16px}
+.gi-tasks .gi-task.active {background:var(--sj-soft);border-left-color:var(--sj-heading)}
+@media(max-width:760px) {
+  .gi-colors,.gi-color-grid article {padding:8px;gap:8px}
+  .gi-tasks .gi-layout aside>div {min-width:0;max-width:100%}
+}
