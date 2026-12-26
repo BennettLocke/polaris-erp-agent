@@ -1297,7 +1297,7 @@ function ProductEditorDialog({
   const [flatChanged,setFlatChanged]=useState(false);
   const [proposal,setProposal]=useState<FlatFace[]>();
   function changeFaces(faces:FlatFace[]){
-    setFlat(old=>({revision:old.revision,faces}));setFlatChanged(true);setProposal(undefined);
+    setFlat(old=>({...old,automatic:false,faces}));setFlatChanged(true);setProposal(undefined);
   }
   const [sizeLabel, setSizeLabel] = useState("");
   const [dims, setDims] = useState(["", "", ""]);
@@ -1540,7 +1540,13 @@ function ProductEditorDialog({
       };
     });
     return {
-      ...(flatChanged ? {flat_design:flat} : {}),
+      ...(flatChanged ? {flat_design: flat.sku_colors ? {
+        revision:flat.revision, faces:flat.automatic ? [] : flat.faces,
+        sku_colors:Object.fromEntries(productModelColorChoices(specs).flatMap(({key}, i) => {
+          const color = flat.sku_colors?.[key];
+          return color ? [[specs[i].id ? String(specs[i].id) : `new_${i}`,color]] : [];
+        })),
+      } : flat} : {}),
       ...(modelChanged ? { model_asset_id: model?.id ?? null } : {}),
       ...(proof?{model_proof:proof}:{}),
       ...(modelConfigChanged ? { model_config: productModelConfigForSave(modelConfig, specs) } : {}),
@@ -1928,7 +1934,14 @@ function ProductEditorDialog({
               </TabsContent>
 
               <TabsContent value="model" forceMount className="product-editor-tab-panel product-model-tab">
-                <FlatPanel faces={visibleFaces} automatic={automatic} change={changeFaces}
+                <FlatPanel colors={productModelColorChoices(specs)}
+                  skuColors={flat.sku_colors ?? {}}
+                  fallback={modelConfig}
+                  onColor={(key, value) => {
+                    setFlat(old => ({...old,sku_colors:{...old.sku_colors,[key]:value}}));
+                    setFlatChanged(true);
+                  }}
+                  faces={visibleFaces} automatic={automatic} change={changeFaces}
                   reset={generated.length ? () => changeFaces(model ? generated : []) : undefined}
                   disabled={loading || saving || modelUploading} />
                 <AlertDialog open={!!proposal} onOpenChange={open=>{if(!open)setProposal(undefined);}}>
@@ -1962,7 +1975,7 @@ function ProductEditorDialog({
                   }}
                   loading={loading && !!productId}
                   config={modelConfig}
-                  colors={productModelColorChoices(specs)}
+                  colors={productModelColorChoices(specs).map(row=>({...row,target:flat.sku_colors?.[row.key]}))}
                   detailImages={detailImages}
                   disabled={loading || saving}
                   onChange={(nextModel) => { setProposal(undefined);setProof(undefined);setModel(nextModel); setModelChanged(true); }}

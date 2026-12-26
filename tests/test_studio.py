@@ -163,7 +163,7 @@ def publishing(client, tmp_path, monkeypatch):
     db.conn.create_function("CONCAT", 2, lambda x,y:x+str(y))
     monkeypatch.setenv("SJAGENT_STUDIO_ARCHIVE", str(tmp_path))
     db.conn.executescript("""
-        CREATE TABLE product_model_binding(spu_id,model_asset_id);
+        CREATE TABLE product_model_binding(spu_id,model_asset_id,model_config);
         CREATE TABLE product_model_asset(id,deleted_at);
         CREATE TABLE system_setting(setting_key,setting_value);
         ALTER TABLE product_spu ADD COLUMN title DEFAULT '礼盒';
@@ -180,7 +180,8 @@ def publishing(client, tmp_path, monkeypatch):
         ALTER TABLE product_sku ADD COLUMN is_listed DEFAULT 1;
         ALTER TABLE product_sku ADD COLUMN deleted_at;
         INSERT INTO product_spu(id) VALUES(9);
-        INSERT INTO product_sku(id,spu_id,main_image_url) VALUES(8,9,'https://img.513sjbz.com/tea.jpg?private');
+        INSERT INTO system_setting VALUES('flat_design_v1_9','{"sku_colors":{"8":"#871D36"}}');
+        INSERT INTO product_sku(id,spu_id,color,main_image_url) VALUES(8,9,'红色','https://img.513sjbz.com/tea.jpg?private');
         ALTER TABLE party ADD COLUMN kind TEXT;
         ALTER TABLE party ADD COLUMN deleted_at TEXT;
         ALTER TABLE party ADD COLUMN contact_name TEXT;
@@ -296,7 +297,7 @@ def test_studio_publish(publishing, tmp_path):
     for key in ("customerId","sku","process","templateId","designRevision","note"):
         assert manifest[key] == body[key]
     assert manifest["productPreview"] == dict(title="礼盒", dimensions=[280,205,46],
-        image="https://img.513sjbz.com/tea.jpg", hasModel=False, names={"front": "主盒正面", "back": "主盒背面"})
+        image="https://img.513sjbz.com/tea.jpg", color="红色", colorHex="#871D36", hasModel=False, names={"front": "主盒正面", "back": "主盒背面"})
     url = manifest["source"]["url"]
     assert call(url).data == source
     assert call(url+"0").status_code == 410

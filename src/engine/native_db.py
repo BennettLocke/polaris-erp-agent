@@ -1442,10 +1442,11 @@ class NativeDBClient:
         if product.get("spu_id"):
             args = (product["spu_id"],)
             from src.services.business.flat_design import PREFIX, SMALL_BOX_SPEC_SQL, resolve
+            flat = self.query("SELECT setting_value FROM system_setting WHERE setting_key=%s",
+                              (PREFIX + str(product["spu_id"]),))
+            saved = _json_loads(flat[0].get("setting_value"), {}) if flat else None
             if not listed_only:
-                flat = self.query("SELECT setting_value FROM system_setting WHERE setting_key=%s",
-                                  (PREFIX + str(product["spu_id"]),))
-                product["flat_design"] = _json_loads(flat[0].get("setting_value"), {}) if flat else None
+                product["flat_design"] = saved
             spec = "" if listed_only else ", " + SMALL_BOX_SPEC_SQL
             sizes = self.query(f"SELECT length_mm,width_mm,height_mm{spec} FROM product_spu sp WHERE sp.id=%s", args)
             dims = [sizes[0].get(k) for k in ("length_mm","width_mm","height_mm")] if sizes else []
@@ -1464,6 +1465,11 @@ class NativeDBClient:
             product["model_config"] = None
         if listed_only:
             product = self._hydrate_product_group_summary(product, listed_only=True)
+        if product.get("spu_id"):
+            from src.services.business.flat_design import palette
+            keys = ([row["id"] for row in product.get("product_group_data") or [product]] if listed_only
+                    else set((saved or {}).get("sku_colors", {})) | set((product["model_config"] or {}).get("sku_colors", {})))
+            product["skuColors"] = palette(saved, product["model_config"], keys)
         return product
 
     def _hydrate_product_group_summary(self, product: dict, *, listed_only: bool = False) -> dict:
@@ -3444,7 +3450,7 @@ class NativeDBClient:
             )
             if "flat_design" in payload:
                 from src.services.business import flat_design
-                flat_design.save(cursor, spu_id, payload["flat_design"], operator_user_id)
+                flat_design.save(cursor, spu_id, payload["flat_design"], operator_user_id, sku_keys)
             self._save_product_model_config(cursor, int(spu_id), payload, sku_keys, model_binding)
             if "model_proof" in payload:
                 from src.services.business import model_proof, model_render

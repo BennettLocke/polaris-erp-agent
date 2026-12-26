@@ -172,6 +172,10 @@ def desktop(**params):
                 WHERE s.id IN (""" + ",".join(["%s"] * len(ids)) + ")", ids)}
             for item in items:
                 detail = details.get(item["skus"][0]["id"], {})
+                # Only pass through colors for the currently listed variants.
+                colors = item.get("skuColors", {})
+                item["skuColors"] = {str(s["id"]): colors[str(s["id"])] for s in item["skus"]
+                                     if str(s["id"]) in colors}
                 item["category"] = detail.get("category") or "未分类"
                 image = (detail.get("image") or "").split("?", 1)[0]
                 if image.startswith("https://img.513sjbz.com/"):

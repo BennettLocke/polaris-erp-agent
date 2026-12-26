@@ -54,7 +54,22 @@ def normalize(faces):
     return list(result.values())
 
 
-def save(cursor, spu, draft, actor):
+def palette(saved, config, keys):
+    """Expose photo targets independently of the model's compensated material colors."""
+    saved, config = saved or {}, config or {}
+    result = {}
+    for key in map(str, keys):
+        sample = (config.get("samples") or {}).get(key) or {}
+        for value in ((saved.get("sku_colors") or {}).get(key),
+                      (sample.get("closed") or {}).get("target"),
+                      (config.get("sku_colors") or {}).get(key)):
+            if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+                result[key] = value.upper()
+                break
+    return result
+
+
+def save(cursor, spu, draft, actor, sku_keys=None):
     if not isinstance(draft, dict) or type(draft.get("revision")) is not int:
         raise ValueError("请重新打开商品后配置设计区域")
     faces = normalize(draft.get("faces"))
@@ -64,11 +79,22 @@ def save(cursor, spu, draft, actor):
     previous = json.loads(old) if old else {}
     if draft["revision"] != previous.get("revision", 0):
         raise ValueError("2D 设计区域已更新，请重新打开商品")
-    if previous.get("faces", []) == faces:
+    colors = previous.get("sku_colors", {})
+    if "sku_colors" in draft:
+        if not isinstance(draft["sku_colors"], dict):
+            raise ValueError("商品底色格式无效")
+        colors = {}
+        for k, v in draft["sku_colors"].items():
+            sku_id = sku_keys.get(k) if sku_keys is not None else k
+            if not (isinstance(sku_id, str) and re.fullmatch(r"[1-9][0-9]*", sku_id)
+                    and isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v)):
+                raise ValueError("商品规格或底色无效")
+            colors[sku_id] = v.upper()
+    if previous.get("faces", []) == faces and previous.get("sku_colors", {}) == colors:
         return
     removed = set(previous.get("removed", [])) | {f["id"] for f in previous.get("faces", [])}
     now = datetime.now()
-    value = json.dumps(dict(revision=draft["revision"]+1, faces=faces,
+    value = json.dumps(dict(revision=draft["revision"]+1, faces=faces, sku_colors=colors,
                             removed=sorted(removed - {f["id"] for f in faces}),
                             updated=now.isoformat()), ensure_ascii=False)
     cursor.execute("""INSERT INTO system_setting

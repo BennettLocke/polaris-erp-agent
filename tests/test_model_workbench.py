@@ -107,7 +107,7 @@ class WorkbenchTest(unittest.TestCase):
         result = self.save(bag=self.bag)
         self.assertEqual(result.status_code, 200)
         self.assertEqual(self.read(), dict(proof=dict(self.state, bag=self.bag, revision=3),
-                                           config=self.config, skuKeys=["6"]))
+                                           config=self.config, skuKeys=["6"], skuColors={"6": "#000000"}))
         self.assertEqual(self.save(visible=False).status_code, 409)
         self.assertEqual(self.save(revision=3, visible=False).status_code, 200)
         self.assertEqual(self.read()["proof"]["bag"], self.bag)

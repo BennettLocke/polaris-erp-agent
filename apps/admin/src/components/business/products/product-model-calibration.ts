@@ -12,7 +12,7 @@ import { createModelColorController } from "./product-model-color-config.helpers
 import type { Profile } from "./global-render-controls";
 import { productModelMaterialIndices } from "./product-model-material-selection";
 import { delta, readLids, trimmed, innerOverride, type Sample, type Row } from "./product-model-lids";
-import { lightingId, sampleImage, staleSamples } from "./product-model-sample-id";
+import { photoId, lightingId, sampleImage, staleSamples } from "./product-model-sample-id";
 import { rgb, hex, type RGB } from "./product-model-sampling";
 
 
@@ -228,7 +228,7 @@ export async function calibrate(model:ProductModelAsset, config:ProductModelConf
   onCandidate?:(key:string,sample:ModelSample)=>void):Promise<Calibration>{
   const indices=productModelMaterialIndices(config);
   if(!indices.length||indices.length>16)throw Error("请在设置颜色中确认换色材质");
-  if(!rows.length||(!rows.some(r=>r.image)&&!details.length))throw Error("缺少颜色或实拍图");
+  if(!rows.length||(!rows.some(r=>r.image || r.target)&&!details.length))throw Error("缺少颜色或实拍图");
   const result:Calibration={samples:{},base:{},maps:{},review:[],missing:[]};
   const cleanup:Array<()=>void>=[];
   const processed=new Map<string,string>();
@@ -255,13 +255,20 @@ export async function calibrate(model:ProductModelAsset, config:ProductModelConf
   }
   try {
     let pipeline=Promise.resolve();
-    const samples=await readLids(rows,details,signal,progress,palette,analyzer,(row,ref)=>{
+    const missing = rows.filter(r=>!r.target);
+    const samples = missing.length && details.length
+      ? await readLids(missing,details,signal,progress,palette,analyzer,(row,ref)=>{
       if(!onCandidate)return;
       pipeline=pipeline.then(async()=>{
         const studio=await studioTask;
         if(!signal.aborted && !("error" in studio))process(row.key,ref,studio);
       }).catch(()=>{ /* Retry failed frames in the final pass below. */ });
-    });
+    }) : new Map<string, Sample>();
+    // A stored target has no manual point. Use a distinct identifier and require review.
+    for(const row of rows) if(row.target) {
+      samples.set(row.key,{target:row.target,quality:0,image:photoId("flat:"+row.key+row.target),
+        center:[500,500],radius:1});
+    }
     await pipeline;
     signal.throwIfAborted();
     result.missing=rows.filter(r=>!samples.has(r.key)).map(r=>r.name);

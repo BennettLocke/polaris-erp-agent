@@ -111,6 +111,14 @@ def publish(db,row,data):
                 log.exception("OSS cleanup pending: %s",key)
         raise
 
+    # Published and committed. Reuse the exact uploaded crops without any network I/O.
+    try:
+        from .sku_color_sampler import sample_product
+        sample_product(db, result["data"]["spu_id"], apply=True, actor=row["owner_id"],
+                       local={url: folder/f"main-{i}.jpg" for i, url in enumerate(main)})
+    except Exception:
+        log.exception("Optional SKU sampling failed for gift task %s", tid)
+
 
 def process(db,row):
     tid,rev = row["id"],row["revision"]

@@ -330,7 +330,11 @@ def workbench(db, asset_id, body=None, actor=None):
             if (any(current.get(k) != v for k, v in patch.items())
                     or ("config" in changes and palette(row) != expected)):
                 raise ValueError("工作台设置写入校验失败，已取消本次保存")
-        return dict(proof=current, config=palette(row), skuKeys=keys)
+        cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s",
+                    (flat_design.PREFIX + str(spu),))
+        saved = decode((cur.fetchone() or {}).get("setting_value"), {})
+        return dict(proof=current, config=palette(row), skuKeys=keys,
+                    skuColors=flat_design.palette(saved, decode(row.get("model_config"), {}), keys))
 
 
 def catalog(db, *, workspace=False):
@@ -356,6 +360,8 @@ def catalog(db, *, workspace=False):
                      (sp.product_type='gift_box' AND sp.length_mm>0 AND sp.width_mm>0))""",
                 (flat_design.PREFIX,)):
             draft = flat_design.resolve(flat, decode(flat.pop("draft"), {}), flat["spu_id"] in by_spu)
+            if flat["spu_id"] in by_spu:
+                by_spu[flat["spu_id"]]["palette"] = draft
             if not draft or not draft.get("faces"):
                 continue
             row = by_spu.setdefault(flat["spu_id"], dict(flat, id=None, sha256="", url="", byte_size=0,
@@ -381,6 +387,8 @@ def catalog(db, *, workspace=False):
                           materials=decode(row["materials_json"], []),
                           config=render_config(decode(row["model_config"], {}) or {})))
         if workspace:
+            items[-1]["skuColors"] = flat_design.palette(row.get("palette") or row.get("flat"),
+                                                         decode(row["model_config"], {}), (s["id"] for s in skus))
             meta = _bound_settings(row).get("_studio", {})
             studio_design.enrich(items[-1], row, meta, decode(row.get("previous_ids"), []))
     render = model_render.read(db)
