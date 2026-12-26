@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jobView, productionFilters, actionRequest } from "../src/pages/orderflow/queue.js";
+import { jobView, productionFilters, actionRequest, productionLines } from "../src/pages/orderflow/queue.js";
 
 test("UV production and delivery are separate states and actions", () => {
   const job = { id: 9, line: "uv", phase: "waiting" };
@@ -12,22 +12,23 @@ test("UV production and delivery are separate states and actions", () => {
   assert.equal(actionRequest({...job,phase:"done"}), null);
   assert.deepEqual(productionFilters("uv").slice(1,3).map(x=>x.label), ["待制作","待配送"]);
 });
-test("tea and bag use six fields, distinct keys and four steps", () => {
+test("tea and bag use six fields, distinct keys and production-specific steps", () => {
   const bag = jobView({line:"bag",id:1,phase:"printing",plate_no:"A02",urgent:1});
   const tea = jobView({line:"tea",id:1,phase:"waiting",bag_name:"自带"});
   assert.notEqual(bag.key,tea.key);
   assert.equal(bag.fields[5].value,"A02");
   assert.equal(tea.fields[4].value,"自带");
   assert.equal(tea.fields.length,6);
-  assert.equal(bag.steps.length,4);
+  assert.deepEqual(bag.steps.map(x => x.label), ["已下单","待印刷","已完成"]);
+  assert.equal(tea.steps.length,4);
   assert.equal(bag.priority_text,"加急");
 });
 test("production cards map to existing UV and tea endpoints and versioned bag actions", () => {
   const job = { line: "bag", id: 42, revision: 3, phase: "waiting" };
-  assert.equal(jobView(job).action, "开始印刷");
+  assert.equal(jobView(job).action, "完成");
   assert.deepEqual(actionRequest(job), {
     url: "/api/bag-print-orders/42/action",
-    data: { revision: 3, action: "start" },
+    data: { revision: 3, action: "complete" },
   });
   assert.equal(actionRequest({ ...job, line: "tea" }).data.action, "queue");
   assert.equal(actionRequest({ ...job, line: "uv", phase: "printing" }).data.value, 5);
@@ -50,7 +51,7 @@ test("shared card gives customers only preview and support, no urgency or worksh
   assert.equal(card.computed.priorityText.call(customer), "");
   assert.equal(card.computed.remarkText.call(customer), "");
   const employee = {role:"employee", canEdit:true, order};
-  assert.equal(card.computed.actionItems.call(employee)[0].label,"开始印刷");
+  assert.equal(card.computed.actionItems.call(employee)[0].label,"完成");
   assert.equal(card.computed.canDeliveryDone.call({canEdit:true,flowLevel:2}), false);
 });
 
@@ -79,7 +80,7 @@ test("card removes decimal padding without rounding or dropping units", async ()
 test("only employees see a one-step undo for each active and completed job", async () => {
   const { computed } = await loadCard();
   for (const [line, label, back, reopen] of [
-    ["uv", "取消制作完成", 2, 4], ["tea", "取消接收", "unqueue", "reopen"], ["bag", "取消开始", "withdraw", "withdraw"],
+    ["uv", "取消制作完成", 2, 4], ["tea", "取消接收", "unqueue", "reopen"],
   ]) {
     assert.equal(actionRequest({ line, phase: "waiting" }, true), null);
     for (const phase of ["printing", "done"]) {
@@ -114,4 +115,66 @@ test("rollback requires scope and confirmation before posting, then refreshes co
   page.accept = true;
   await page.rollback(job);
   assert.deepEqual(events, ["/api/workflow/orders/1/status", 1]);
+});
+
+test("screen print goes directly to done and back, with legacy printing pending", async () => {
+  const { computed } = await loadCard();
+  for (const phase of ["waiting", "printing", "done"]) {
+    const order = jobView({id:1, line:"bag", phase, revision:8});
+    const done = phase === "done";
+    const buttons = computed.actionItems.call({role:"employee", canEdit:true, order});
+    assert.deepEqual(buttons.map(x => x.label), [done ? "取消完成" : "完成"]);
+    assert.equal(order.progress_level, done ? 3 : 2);
+    assert.deepEqual(actionRequest(order, done).data, {revision:8, action:done ? "withdraw" : "complete"});
+  }
+  assert.deepEqual(productionFilters("bag").map(x => x.label), ["全部", "待印刷", "加急", "已完成"]);
+});
+
+test("line tabs have labels only and single-line roles skip them", async () => {
+  const tabs = productionLines(["uv","tea","bag"]);
+  assert.deepEqual(tabs.map(x => x.label), ["全部","UV","包茶","丝印"]);
+  assert.ok(tabs.every(tab => !("badge" in tab)));
+  assert.deepEqual(productionLines(["bag"]), []);
+  const { readFileSync } = await import("node:fs");
+  const template = readFileSync(new URL("../src/components/sj-order-page/sj-order-page.vue", import.meta.url), "utf8");
+  assert.doesNotMatch(template, /line-count|item\.badge/);
+});
+
+test("initial production load and each line switch request waiting, even after history", async () => {
+  const { readFileSync } = await import("node:fs");
+  const vue = readFileSync(new URL("../src/pages/orderflow/index.vue", import.meta.url), "utf8");
+  const methods = vue.slice(vue.indexOf("    async loadIdentity()"), vue.indexOf("    updatePermissions()"))
+    + vue.slice(vue.indexOf("    changeLine(line)"), vue.indexOf("    loadMore()"));
+  const scopes = ["uv", "tea", "bag"];
+  const page = Function("getAuthState", "request", "productionCenter", "return ({" + methods + "})")(
+    () => ({token:"test"}), async () => ({role:"designer"}), () => ({ scopes })
+  );
+  Object.assign(page, {
+    loadVersion:0, clearOrders(){}, clearInventory(){}, updatePermissions(){},
+    applyStoredKeyword:()=>false, reload:()=>[page.line,page.activeStatus],
+  });
+  assert.deepEqual(await page.loadIdentity(), ["all","waiting"]);
+  for (const line of [...scopes, "all"]) {
+    page.activeStatus = "done";
+    assert.deepEqual(page.changeLine(line), [line,"waiting"]);
+  }
+});
+
+test("legacy all skips bag-only pages and excludes mixed bag jobs, explicit bag remains visible", async () => {
+  const { readFileSync } = await import("node:fs");
+  const vue = readFileSync(new URL("../src/pages/orderflow/index.vue", import.meta.url), "utf8");
+  const methods = vue.slice(vue.indexOf("    async loadProduction"), vue.indexOf("    async reload(page"));
+  const bag = {id:1, line:"bag", phase:"waiting"};
+  const request = async (_, {data}) => data.page === 1
+    ? {items:[bag], more:data.line === "all", total:data.line === "all" ? 3 : 1}
+    : {items:[bag,{id:2,line:"uv",phase:"waiting"}], more:false, total:3};
+  const page = Function("request","jobView","lines","return ({" + methods + "})")(request, jobView, {uv:"UV"});
+  page.line = "all";
+  await page.loadProduction(1);
+  assert.deepEqual(page.workflows.map(row => row.line), ["uv"]);
+  assert.equal(page.page, 2);
+  assert.equal(page.total, 1);
+  page.line = "bag";
+  await page.loadProduction(1);
+  assert.deepEqual(page.workflows.map(row => row.line), ["bag"]);
 });

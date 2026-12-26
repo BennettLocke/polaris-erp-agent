@@ -23,7 +23,7 @@
       </view>
     </view>
 
-    <view class="sj-order-card__flow" :class="{compact: order.steps}">
+    <view class="sj-order-card__flow" :class="{compact: order.steps, 'bag-flow': order.line === 'bag'}">
       <view
         v-for="step in flowSteps"
         :key="step.key"
@@ -514,6 +514,7 @@ export default {
   gap: calc(4px * var(--sj-order-card-scale, 1));
 }
 
+.sj-order-card__flow.compact.bag-flow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .sj-order-card__flow.compact { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .sj-order-card__flow-step {
   min-width: 0;

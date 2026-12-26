@@ -100,7 +100,7 @@ def test_lifecycle(session):
     assert queue["counts"] == [dict(line="bag",pending=1,urgent=1)]
     assert client.patch(path+"/1",json=data).status_code == 403
     assert client.post(path+"/1/action",json=dict(action="start",revision=1)).status_code == 409
-    for rev, (action, status) in enumerate([("start","printing"),("complete","done"),("withdraw","printing")],2):
+    for rev, (action, status) in enumerate([("start","printing"),("complete","done"),("withdraw","waiting")],2):
         assert client.post(path+"/1/action",json=dict(action=action,revision=rev)).json["data"]["status"] == status
     assert client.post(path+"/1/action",json=dict(action="cancel",revision=5)).status_code == 403
     user["role"]="designer"
@@ -111,8 +111,10 @@ def test_lifecycle(session):
     assert not bag.list_orders(db,{})["items"]
 
 
-def test_combined_queue(session):
-    _, _, db = session
+@pytest.mark.parametrize("role", ["admin", "designer"])
+def test_combined_queue(session, role):
+    client, user, db = session
+    user["role"] = role
     db.db.executescript("""
     CREATE TABLE workflow_order(id,workflow_no,created_at,status,is_made,is_delivered,remark,deleted_at,
        customer_name_snapshot,goods_name_snapshot,color_snapshot,quantity,order_image_urls,is_screen_print);
@@ -122,13 +124,23 @@ def test_combined_queue(session):
       '{"customer":{"name":"甲"},"tea":"茶","total":3,"total_unit":"斤","grams":8,"note":""}');
     """)
     bag.change(db,None,dict(customer_name="甲",bag_spec="盒",qty=3),1,"create")
-    result = bag.summary(db,["uv","tea","bag"],{})
-    assert [r["line"] for r in result["items"]] == ["uv","bag","tea"]
-    assert len(result["counts"]) == 3
-    assert result["total"] == 3
+    path = "/api/mini/workorders/summary?phase=all&line="
+    result = client.get(path + "all").json["data"]
+    assert [r["line"] for r in result["items"]] == ["uv", "tea"]
+    assert result["total"] == 2
+    assert dict(line="bag", pending=1, urgent=0) in result["counts"]
+    bags = client.get(path + "bag").json["data"]
+    assert bags["total"] == 1 and [r["line"] for r in bags["items"]] == ["bag"]
+    assert bag.summary(db, ["uv", "tea", "bag"], {"keyword": "TD-"})["total"] == 0
     assert bag.summary(db, ["uv", "tea", "bag"], {"line": "bag", "page": 2})["total"] == 1
     assert bag.summary(db, ["uv", "tea", "bag"], {"phase": "done"})["total"] == 0
     assert result["items"][0]["order_no"] == "W1"
+    db.db.execute("UPDATE workflow_order SET status='completed', is_delivered=1")
+    waiting = client.get("/api/mini/workorders/summary?line=all&phase=waiting").json["data"]
+    assert waiting["total"] == 1 and [r["line"] for r in waiting["items"]] == ["tea"]
+    assert client.get(path + "all").json["data"]["total"] == 2
+    assert client.get("/api/mini/workorders/summary?line=bag&phase=waiting").json["data"]["total"] == 1
+    db.db.execute("UPDATE workflow_order SET status='pending', is_delivered=0")
     db.db.execute("UPDATE workflow_order SET workflow_no=?, quantity=?", ("WF" + "a"*64, "10.000"))
     uv = bag.summary(db, ["uv"], {"keyword": "WFaaaa"})["items"][0]
     assert (uv["order_no"], uv["qty"], uv["id"]) == ("1", "10", 1)
@@ -136,7 +148,7 @@ def test_combined_queue(session):
     uv = bag.summary(db, ["uv"], {})["items"][0]
     assert (uv["order_no"], uv["qty"]) == ("1", "10.5")
     for term, line in (("礼盒", "uv"), ("甲茶", "tea"), ("TD-", "bag")):
-        filtered = bag.summary(db, ["uv", "tea", "bag"], {"keyword": term})
+        filtered = bag.summary(db, ["uv", "tea", "bag"], {"keyword": term, "line": "bag" if line == "bag" else "all"})
         assert [r["line"] for r in filtered["items"]] == [line]
     assert not bag.summary(db, ["tea"], {"keyword": "TD-"})["items"]
 
@@ -212,7 +224,7 @@ def test_progress_scope_and_uv_steps(session, monkeypatch, role, allowed, mini):
         assert post("tea-orders/1/action", action=action, revision=revision) == (200 if "tea" in allowed else 403)
     assert advance.call_count == (4 if "tea" in allowed else 0)
     for revision, (action, state) in enumerate([
-        ("start", "printing"), ("complete", "done"), ("withdraw", "printing"),
+        ("complete", "done"), ("withdraw", "waiting"), ("start", "printing"),
         ("withdraw", "waiting"), ("start", "printing"), ("complete", "done"),
     ], 1):
         assert post("bag-print-orders/1/action", action=action, revision=revision) == (200 if "bag" in allowed else 403)
@@ -324,3 +336,17 @@ def test_screen_backfill(workflow_db, capsys):
     db.db.execute("UPDATE workflow_order SET status='canceled' WHERE id=1")
     bag.sync_from_workflow_order(db, 1, 7)
     assert db.query("SELECT status FROM bag_print_workorders") == [{"status": "canceled"}]
+
+
+def test_screen_direct_done_and_legacy_pending(session):
+    client, user, db = session
+    user["role"] = "screen_staff"
+    bag.change(db, None, dict(customer_name="甲", bag_spec="盒", qty=3), 1, "create")
+    path = "/api/mini/workorders/summary?phase=waiting"
+    for revision, action in enumerate(["complete", "withdraw", "start", "complete", "withdraw"], 1):
+        response = client.post("/api/bag-print-orders/1/action", json=dict(action=action, revision=revision))
+        expected = {"complete": "done", "withdraw": "waiting", "start": "printing"}[action]
+        assert response.json["data"]["status"] == expected
+        data = client.get(path).json["data"]
+        assert data["total"] == len(data["items"]) == int(action != "complete")
+        assert sum(r["pending"] for r in data["counts"]) == data["total"]

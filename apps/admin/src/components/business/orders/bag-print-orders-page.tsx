@@ -1,4 +1,4 @@
-import { canAdvance, rollbackLabel } from "./progress";
+import { canAdvance, bagProgress, bagSteps } from "./progress";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, LayoutGrid, List, ImageIcon, Search, ArrowRight, RefreshCw, Upload } from "lucide-react";
@@ -13,7 +13,6 @@ const path = "/api/bag-print-orders";
 const labels = {
   all: "全部提袋单",
   waiting: "待印刷",
-  printing: "印刷晾干中",
   done: "已完成",
   urgent: "待办加急",
   canceled: "已取消",
@@ -68,7 +67,7 @@ export function BagPrintOrders({ user }: { user: AuthUser }) {
   const params = new URLSearchParams({
     keyword,
     page: String(page),
-    status: filter === "urgent" ? "active" : filter,
+    status: filter === "urgent" || filter === "waiting" ? "active" : filter,
   });
   if (filter === "urgent") params.set("urgent", "1");
   const {
@@ -120,8 +119,7 @@ export function BagPrintOrders({ user }: { user: AuthUser }) {
   function actions(order: Order) {
     const url = path + "/" + order.id;
     const { status, revision } = order;
-    const active = status === "waiting" || status === "printing";
-    const undo = status === "canceled" ? "恢复工单" : rollbackLabel("bag", status === "done");
+    const { pending: active, undo } = bagProgress(status);
     function act(action: string) {
       void save(url + "/action", "POST", { action, revision });
     }
@@ -159,14 +157,14 @@ export function BagPrintOrders({ user }: { user: AuthUser }) {
             删除
           </Button>
         )}
-        {canAdvance(user, "bag") && status !== "waiting" && (status !== "canceled" || edit) && (
+        {canAdvance(user, "bag") && undo && (status !== "canceled" || edit) && (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => confirm("确认" + undo + "？") && act("withdraw")}>
             {undo}
           </Button>
         )}
         {active && canAdvance(user, "bag") && (
-          <Button size="sm" disabled={busy} onClick={() => act(status === "waiting" ? "start" : "complete")}>
-            {status === "waiting" ? "开始印刷" : "确认完工"}
+          <Button size="sm" disabled={busy} onClick={() => act("complete")}>
+            完成
             <ArrowRight />
           </Button>
         )}
@@ -205,11 +203,11 @@ export function BagPrintOrders({ user }: { user: AuthUser }) {
     <div className="bp">
       <div className="bp-kpis">
         {Object.entries(labels)
-          .slice(0, 5)
+          .filter(([key]) => key !== "canceled")
           .map(([key, title]) => (
             <button key={key} aria-pressed={filter === key} onClick={() => select(key)}>
               {title}
-              <b>{data?.counts[key] ?? "—"}</b>
+              <b>{data ? data.counts[key] + (key === "waiting" ? data.counts.printing || 0 : 0) : "—"}</b>
             </button>
           ))}
       </div>
@@ -270,13 +268,13 @@ export function BagPrintOrders({ user }: { user: AuthUser }) {
       )}
       <div className={table ? "bp-list" : "bp-cards"}>
         {data?.items.map((order) => {
-          const step = { waiting: 1, printing: 2, done: 3, canceled: -1 }[order.status];
+          const { step, state } = bagProgress(order.status);
           return (
             <article key={order.id}>
               <header>
                 <b>{order.order_no}</b>
                 {!!order.urgent && <em>加急</em>}
-                <span className={order.status}>{labels[order.status]}</span>
+                <span className={state}>{labels[state]}</span>
               </header>
               <section>
                 {art(order)}
@@ -287,7 +285,7 @@ export function BagPrintOrders({ user }: { user: AuthUser }) {
               </div>
               {!table && (
                 <div className="bp-track">
-                  {["已下单", "待印刷", "印刷晾干", "已完成"].map((title, i) => (
+                  {bagSteps.map((title, i) => (
                     <span key={title} data-active={i <= step}>
                       {title}
                     </span>

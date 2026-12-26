@@ -11,9 +11,9 @@ from .tea_packing import Conflict, like, decode
 FIELDS = dict(customer_name=120, customer_phone=40, bag_spec=200, bag_size=80,
               color_name=80, color_hex=7, craft=200, plate_no=80, artwork_url=2048, note=1000)
 STEPS = {
-    "waiting": {"start": "printing", "cancel": "canceled"},
+    "waiting": {"complete": "done", "start": "printing", "cancel": "canceled"},
     "printing": {"complete": "done", "withdraw": "waiting", "cancel": "canceled"},
-    "done": {"withdraw": "printing"},
+    "done": {"withdraw": "waiting"},
     "canceled": {"withdraw": "waiting"},
 }
 
@@ -201,7 +201,8 @@ LINES = {
         CASE status WHEN 'received' THEN 'waiting' WHEN 'waiting' THEN 'printing' ELSE 'done' END phase,
         CASE WHEN SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(details,'$.note')),1,4) IN ('【加急】','[加急]') THEN 1 ELSE 0 END urgent
         FROM tea_packing_order WHERE status IN ('received','waiting','done')""",
-    "bag": """SELECT 'bag' line,id,created_at,status phase,urgent
+    "bag": """SELECT 'bag' line,id,created_at,
+        CASE WHEN status='printing' THEN 'waiting' ELSE status END phase,urgent
         FROM bag_print_workorders WHERE status<>'canceled'""",
 }
 DETAIL = {
@@ -244,8 +245,10 @@ def summary(db, scopes, args):
                        SUM(CASE WHEN phase<>'done' THEN urgent ELSE 0 END) urgent,
                        SUM(CASE WHEN {conditions[phase]} THEN 1 ELSE 0 END) matched
                        FROM ({union}) jobs GROUP BY line""", count_params)
-    total = sum(int(r["matched"]) for r in counts if line in ("all", r["line"]))
-    source, params = source_for(scopes if line == "all" else [line])
+    # Count all authorized tabs, but avoid duplicating UV artwork in the combined feed.
+    visible = [line] if line != "all" else [key for key in scopes if key != "bag" or len(scopes) == 1]
+    total = sum(int(r["matched"]) for r in counts if r["line"] in visible)
+    source, params = source_for(visible)
     offset = (max(1, int(args.get("page", 1))) - 1) * 20
     rows = db.query(f"""SELECT line,id,phase,urgent FROM ({source}) jobs WHERE {conditions[phase]}
                      ORDER BY urgent DESC,created_at DESC,line,id DESC LIMIT 21 OFFSET %s""", (*params, offset))
