@@ -203,3 +203,16 @@ test("restores mixed goods and factory lines including plate fee without a stock
   session(storage).setField("lines", [line, factory]);
   assert.deepEqual(session(storage).getSnapshot().draft.lines,[line, factory]);
 });
+
+
+test("restores inclusive making prices with independent stock and pricing SKUs", () => {
+  const storage = memoryStorage();
+  const small = {product_id:6, is_stock_item:1, unit_id:1, warehouse_id:2, title:"小机器烫金泡袋", spec:"朱红",
+    making:{project_code:"pouch_hotstamp_small",bag_style:"center_seal",color_name:"朱红",qty:500,sides:2},
+    buy_number:500, price:.75, making_total:375};
+  const factory = {product_id:788, is_stock_item:0, unit_id:1, warehouse_id:2, title:"厂里烫金泡袋", spec:"松针绿",
+    making:{project_code:"pouch_hotstamp_factory",bag_style:"side_seal",color_name:"松针绿",qty:5000,sides:2},
+    buy_number:5000, price:.36, making_total:1800};
+  session(storage).setField("lines", [line, small, factory]);
+  assert.deepEqual(session(storage).getSnapshot().draft.lines,[line, small, factory]);
+});
