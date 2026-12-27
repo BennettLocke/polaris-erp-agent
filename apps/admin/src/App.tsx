@@ -129,7 +129,7 @@ const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?:
   { key: "sales", label: "销售单", icon: ReceiptText },
   { key: "data", label: "数据", icon: BarChart3 },
   { key: "customers", label: "客户", icon: Users },
-  { key: "making", label: "制作", icon: Factory },
+  { key: "making", label: "加工服务", icon: Factory },
   { key: "products", label: "商品", icon: Package },
   { key: "inventory", label: "库存", icon: Boxes },
   { key: "orders", label: "订单", icon: ClipboardList },
@@ -152,7 +152,7 @@ const pageMap: Record<RouteKey, { title: string; desc: string; status: string }>
   "sales-merge-preview": { title: "合并销售单预览", desc: "查看、打印或下载勾选销售单的连续明细。", status: "已接入" },
   data: { title: "数据", desc: "查看销售额、订单、客户和热销商品。", status: "已接入" },
   customers: { title: "客户", desc: "查看客户卡片、最近消费和余额。", status: "已接入基础版" },
-  making: { title: "制作", desc: "管理制作项目、袋型与阶梯报价。", status: "已接入" },
+  making: { title: "加工服务", desc: "管理加工服务的阶梯价、规格售价和计价单位。", status: "已接入" },
   products: { title: "商品", desc: "维护商品 SPU、SKU、颜色、件规、价格、上下架和图片绑定。", status: "已接入" },
   media: { title: "图片资产", desc: "在设置页集中维护图片上传、裁切、绑定、删除和小程序图片。", status: "已整合到设置" },
   "miniapp-images": { title: "小程序图片", desc: "维护首页、分类和底部导航使用的图片地址。", status: "已接入" },
@@ -398,7 +398,12 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
   const [purchaseResultOpen, setPurchaseResultOpen] = useState(false);
   const printFeedback = useSalesPrintFeedback();
 
-  const totalQty = lines.reduce((sum, line) => sum + toNumber(line.buy_number), 0);
+  const quantities = new Map<string,number>();
+  for (const line of lines) {
+    const unit = line.making && "unit" in line.making ? line.making.unit : "件";
+    quantities.set(unit, (quantities.get(unit) || 0) + toNumber(line.buy_number));
+  }
+  const totalQty = Array.from(quantities, ([unit,qty]) => salesQuantityText(qty) + " " + unit).join("、") || "0 件";
   const totalAmount = lines.reduce((sum, line) => sum + (line.making_total ?? toNumber(line.buy_number) * toNumber(line.price)), 0);
   const selectedCustomerName = customerDisplayName(selectedCustomer);
   const canSubmit = Boolean(selectedCustomer?.id && lines.length && createTime && !submitting && !addingProduct && !needsSubmissionReview);
@@ -1049,7 +1054,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
             <fieldset className="sales-create-fields" disabled={submitting || needsSubmissionReview}>
             <section className="sales-create-section">
               <div className="section-title">
-                <h3>商品与制作明细</h3>
+                <h3>商品与加工服务明细</h3>
               </div>
               <SalesProductSearch
                 onAddMaking={line => setLines(prev => [...prev, {...line, warehouse_id: defaultWarehouseId || 2}])}

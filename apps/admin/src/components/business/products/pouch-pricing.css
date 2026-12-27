@@ -1,7 +1,7 @@
 .pp-page {
   max-width: 1040px;
   margin: auto;
-  padding: 24px 32px 40px;
+  padding: 16px 32px 32px;
   background: var(--sj-page);
   color: var(--sj-foreground);
   font: 14px/1.5 var(--sj-font-sans);
@@ -9,7 +9,7 @@
 }
 .pp-page fieldset { margin: 0; padding: 0; min-width: 0; border: 0 }
 .pp-page .sj-toolbar { padding: 0; border: 0; box-shadow: none; flex-wrap: wrap }
-.pp-page > .sj-toolbar { padding-bottom: 18px; border-bottom: 1px solid var(--sj-border); border-radius: 0 }
+.pp-page > .sj-toolbar { padding-bottom: 12px; border-bottom: 1px solid var(--sj-border); border-radius: 0 }
 .pp-page :is(.sj-toolbar-main,.sj-toolbar-actions,.pp-row,label) {
   display: flex;
   align-items: center;
@@ -21,16 +21,19 @@
 .pp-page :is(small,p) { color: var(--sj-muted); font-size: 13px }
 .pp-page p { margin: 4px 0 12px }
 .pp-page [role="alert"] { color: var(--sj-danger) }
-.pp-settings fieldset { padding-top: 24px }
-.pp-settings section + section { margin-top: 24px; border-top: 1px solid var(--sj-border); padding-top: 20px }
+.pp-settings fieldset { padding-top: 16px }
+.pp-settings :is(section + section,section section) { margin-top: 16px; border-top: 1px solid var(--sj-border); padding-top: 16px }
 .pp-settings section > .pp-row { margin-top: 14px; gap: 24px }
 .pp-page label .sj-input { width: 84px }
 .pp-page table { border-collapse: collapse; width: 100%; text-align: left }
-.pp-page :is(th,td) { padding: 10px 0; border-bottom: 1px solid var(--sj-border); vertical-align: middle }
+.pp-page :is(th,td) { padding: 5px 0; border-bottom: 1px solid var(--sj-border); vertical-align: middle }
 .pp-page th { color: var(--sj-muted); font-weight: 500; font-size: 13px }
 .pp-page tbody tr:last-child td { border-bottom: none }
 .pp-page td:first-child { width: 26% }
-.pp-page td .pp-row { min-height: 24px }
+.pp-settings td:last-child { text-align: right; width: 44px }
+.pp-settings td .sj-input { max-width: 148px; width: 92% }
+.pp-settings a { color: var(--sj-muted); margin-left: auto; font-size: 13px }
+.pp-settings a:hover { color: var(--sj-foreground); text-decoration: underline }
 .pp-color { display: grid; align-items: center; gap: 8px; grid-template-columns: 36px 1fr 104px 2fr auto; margin-top: 8px }
 .pp-stock { grid-template-columns: 36px 1fr 104px 1.5fr 1fr auto }
 .pp-page :is(.sj-input,.sj-select-trigger) { min-width: 0; width: 100% }
@@ -41,3 +44,5 @@
   .pp-color .sj-select-trigger { grid-column: span 2 }
   .pp-page td { padding-right: 6px }
 }
+.pp-settings .pp-specs td:first-child { width: 54% }
+.pp-settings .pp-specs td .sj-input { max-width: none }

@@ -113,6 +113,7 @@ class TestModelProof(unittest.TestCase):
 
     def test_workspace_includes_bound_unpublished_box_only_for_staff_editor(self):
         db = MagicMock()
+        db.transaction.return_value.__enter__.return_value.fetchone.return_value = None
         row = dict(id=17, spu_id=31, sha256="a"*64, title="盒型", url="test.glb",
                    byte_size=123, materials_json="[]", model_config=None)
         db.query.side_effect = [[row], [row], [], [dict(id=9, spu_id=31, sku_no="SJ1", color="红")]]

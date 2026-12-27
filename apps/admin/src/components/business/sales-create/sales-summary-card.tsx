@@ -23,7 +23,7 @@ type SalesSummaryCardProps = {
   note: string;
   onNoteChange: (value:string)=>void;
   makingAmount: number;
-  totalQty: number;
+  totalQty: string;
   totalAmount: number;
   lineCount: number;
   loading: SalesLoadingKey;
@@ -56,9 +56,9 @@ function SalesSummaryCard({
       <CardContent>
         <div className="sale-totals">
           <div>客户<strong>{selectedCustomerName || "未选择"}</strong></div>
-          <div>数量<strong>{totalQty.toLocaleString("zh-CN")} 件 · {lineCount} 行</strong></div>
+          <div>数量<strong>{totalQty} · {lineCount} 行</strong></div>
           <div>商品小计<strong>{currency(totalAmount-makingAmount)}</strong></div>
-          <div>制作小计<strong>{currency(makingAmount)}</strong></div>
+          <div>加工服务小计<strong>{currency(makingAmount)}</strong></div>
           {payType === "balance" && <div>客户余额<strong>{currency(Number(selectedCustomer?.balance_amount || 0))}</strong></div>}
         </div>
         <div className="sale-due">本单应收<strong>{currency(totalAmount)}</strong></div>
