@@ -13,7 +13,7 @@ import "./making-quote.css";
 type Quote = {is_stock_item:number; title:string; sku_id:number|null; matched_tier:Tier|null; unit_price:number; plate_fee:number; total_price:number; min_qty_warning?:string};
 
 export function MakingQuote({project,onAdd}:{project:Project;onAdd:(line:SalesFormLine)=>void}) {
-  return project.code==="tea" ? <TeaQuote project={project} onAdd={onAdd}/> : <PouchQuote project={project} onAdd={onAdd}/>;
+  return !("bag_styles" in project) ? <TeaQuote project={project} onAdd={onAdd}/> : <PouchQuote project={project} onAdd={onAdd}/>;
 }
 
 function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormLine)=>void}) {
@@ -107,8 +107,9 @@ function TeaQuote({project,onAdd}:{project:TeaProject;onAdd:(line:SalesFormLine)
   const [note,setNote] = useState("");
   const making = {project_code:project.code,qty,unit};
   const {quote,warning} = useQuote(JSON.stringify(making),qty,0,true);
+  const ready = quote?.matched_tier && quote.unit_price > 0 && quote.total_price > 0;
   function add() {
-    if (!quote?.matched_tier) return;
+    if (!ready || !quote) return;
     onAdd({making:{...making,note},making_total:quote.total_price,product_id:0,title:quote.title,
       spec:note,unit_id:1,unit_name:unit,warehouse_id:2,buy_number:qty,price:quote.unit_price,
       price_source:"making",price_policy:"off",is_stock_item:0});
@@ -121,13 +122,13 @@ function TeaQuote({project,onAdd}:{project:TeaProject;onAdd:(line:SalesFormLine)
           onChange={e=>setQty(e.target.valueAsNumber)}/></div>
       <div><small>备注（选填）</small>
         <Input aria-label="包茶备注" placeholder="填写包茶要求" value={note} maxLength={500} onChange={e=>setNote(e.target.value)}/></div>
-      <div className="pp-result" aria-live="polite">{quote?.matched_tier ? <>
+      <div className="pp-result" aria-live="polite">{ready && quote?.matched_tier ? <>
         <div>命中档位<b>{quote.matched_tier.min_qty} {unit}起</b></div>
         <div>包茶单价<b>{money(quote.unit_price)} / {unit}</b></div>
         <div>预估总价<output>{money(quote.total_price)}</output></div>
-      </> : warning || quote?.min_qty_warning || "试算中…"}</div>
+      </> : warning || quote?.min_qty_warning || (quote?.matched_tier ? project.name+"暂未设置单价，请先在加工服务页设置价格" : "试算中…")}</div>
       <small>仅加入销售单，不扣库存，不会自动创建包茶工单。</small>
-      <Action variant="default" disabled={!quote?.matched_tier} onClick={add}><Plus/>加入本单明细</Action>
+      <Action variant="default" disabled={!ready} onClick={add}><Plus/>加入本单明细</Action>
     </Card>
   </div>;
 }

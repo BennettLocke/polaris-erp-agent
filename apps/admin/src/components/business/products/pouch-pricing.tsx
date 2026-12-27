@@ -15,7 +15,7 @@ type Options = {enabled:boolean;tiers:PriceTier[]};
 type PouchOptions = Options & {colors:Color[];safe_inset_mm?:number;allow_custom_color?:boolean};
 export type PouchProject = {code:"pouch_hotstamp_small"|"pouch_hotstamp_factory"; name:string; saved:boolean; bag_styles:Style[]; config:PouchOptions;
   models:Partial<Record<Style,{asset_id:number}>>; skus:{id:number;sku_no:string;color:string;bag_style:Style}[]};
-export type TeaProject = {code:"tea";name:string;saved:boolean;config:Options & {unit:string;note:string}};
+export type TeaProject = {code:"tea_packing_machine"|"tea_packing_manual";name:string;saved:boolean;config:Options & {unit:string;note:string}};
 export type Project = PouchProject | TeaProject;
 const defaultHex = () => getComputedStyle(document.documentElement).getPropertyValue("--sj-muted").trim();
 const url = "/api/making/projects";
@@ -37,7 +37,7 @@ function Settings() {
       variant={i===index ? "default" : "outline"} aria-pressed={i===index}
       onClick={()=>{
         if (i!==index && (!dirty || window.confirm("放弃该项目未保存的修改？"))) {setIndex(i);setDirty(false);}
-      }}>{project.code==="tea" ? <Leaf/> : i===0 ? <Printer/> : <Factory/>}{project.name}</Action>)}</Toolbar>
+      }}>{!("bag_styles" in project) ? <Leaf/> : i===0 ? <Printer/> : <Factory/>}{project.name}</Action>)}</Toolbar>
     {error || (projects[index] && <Editor key={projects[index].code} project={projects[index]}
       dirty={dirty} setDirty={setDirty} saving={saving} setSaving={setSaving} saved={setProjects}/>)}
   </div>;
@@ -48,9 +48,9 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
 }) {
   const small = project.code==="pouch_hotstamp_small";
   const [config,setConfig] = useState(project.config);
-  const [available,setAvailable] = useState(project.code==="tea" ? [] : project.bag_styles);
+  const [available,setAvailable] = useState(!("bag_styles" in project) ? [] : project.bag_styles);
   const [notice,setNotice] = useState("");
-  const draft = project.code==="tea" ? {config} : {bag_styles:available,config};
+  const draft = !("bag_styles" in project) ? {config} : {bag_styles:available,config};
   useEffect(()=>{
     if (!dirty) return;
     const leave=(e:BeforeUnloadEvent)=>e.preventDefault();
@@ -92,7 +92,7 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
           <Input aria-label="服务说明" placeholder="服务说明或备注（选填）" maxLength={500} value={config.note}
             onChange={e=>edit(d=>{if ("note" in d) d.note=e.target.value;})}/>
         </div>
-      </> : project.code!=="tea" && <PouchSettings project={project} config={config} small={small}
+      </> : "bag_styles" in project && <PouchSettings project={project} config={config} small={small}
         available={available} setAvailable={setAvailable} edit={apply=>edit(d=>{if ("colors" in d) apply(d);})}
         setDirty={setDirty} setNotice={setNotice}/>}
     </section>
@@ -157,7 +157,7 @@ function TierTable({small,unit,tiers,change}:{
   }
   return <section>
     <Toolbar title="阶梯售价" actions={<Action variant="outline" onClick={add}><Plus/>添加档位</Action>}/>
-    <p>{tea ? "起订量填 0 表示不限起订量，数量最多支持三位小数" :
+    <p>{tea ? "起订量填 0 表示不限起订量，数量最多支持三位小数。单价为 0 的档位暂不可开单。" :
       small ? "单价已含空白泡袋，不另收版费" : "满版双面含泡袋，不另收版费"}</p>
     <table><thead><tr><th>起订数量（{unit || "个"}）</th><th>生效区间</th>
       {fields.map(field=><th key={field}>{labels[field]}单价（元/{unit || "个"}）</th>)}<th aria-label="操作"/></tr></thead>

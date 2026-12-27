@@ -400,7 +400,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
 
   const quantities = new Map<string,number>();
   for (const line of lines) {
-    const unit = line.making?.project_code === "tea" ? line.unit_name || "斤" : "件";
+    const unit = line.making && "unit" in line.making ? line.making.unit : "件";
     quantities.set(unit, (quantities.get(unit) || 0) + toNumber(line.buy_number));
   }
   const totalQty = Array.from(quantities, ([unit,qty]) => salesQuantityText(qty) + " " + unit).join("、") || "0 件";

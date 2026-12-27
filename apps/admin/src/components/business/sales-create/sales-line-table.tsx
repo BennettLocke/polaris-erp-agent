@@ -92,7 +92,7 @@ function SalesLineTable({ lines, warehouses, onUpdateLine, onRemoveLine }: LineT
             <TableCell><div className="sales-create-line-title">
               <strong>{line.title.split(" · ")[0]}</strong>
               <span>{line.title.split(" · ").slice(1).join(" · ")}</span>
-            </div></TableCell><TableCell>{line.making.project_code === "tea" ? line.spec || "—" : <Swatch line={line}/>}</TableCell>
+            </div></TableCell><TableCell>{"unit" in line.making ? line.spec || "—" : <Swatch line={line}/>}</TableCell>
             <TableCell>{line.buy_number}</TableCell>
             <TableCell>{line.product_id ? warehouseName(warehouses.find(w=>Number(w.id)===line.warehouse_id)!) : <Badge variant="secondary">不扣库存</Badge>}</TableCell>
             <TableCell>{money(line.price)}</TableCell><TableCell><strong>{money(line.making_total ?? 0)}</strong></TableCell>

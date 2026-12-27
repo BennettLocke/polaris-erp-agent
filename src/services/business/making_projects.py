@@ -12,7 +12,9 @@ from . import flat_design, pouch, pouch_config as pc
 PREFIX = "making_project_v1_"
 SMALL = "pouch_hotstamp_small"
 FACTORY = "pouch_hotstamp_factory"
-TEA = "tea"
+TEA_MACHINE = "tea_packing_machine"
+TEA_MANUAL = "tea_packing_manual"
+TEA_CODES = (TEA_MACHINE, TEA_MANUAL)
 Price = Annotated[float, Field(ge=0, le=9999999999.99, multiple_of=.01)]
 Weight = Annotated[float, Field(ge=0, lt=1_000_000_000, multiple_of=.001)]
 
@@ -67,13 +69,14 @@ class TeaOptions(Options):
 
 
 PROJECTS = {SMALL: ("小机器烫金泡袋", SmallOptions), FACTORY: ("厂里烫金泡袋", FactoryOptions),
-            TEA: ("包茶", TeaOptions)}
+            TEA_MACHINE: ("机器包茶", TeaOptions), TEA_MANUAL: ("手工包茶", TeaOptions)}
 DEFAULT_TIERS = {
     SMALL: [dict(min_qty=1, single_side_price=.25, double_side_price=.30),
             dict(min_qty=500, single_side_price=.20, double_side_price=.25)],
     FACTORY: [dict(min_qty=n, unit_price=p) for n, p in
               [(1000, .56), (2000, .38), (3000, .30), (5000, .25), (10000, .18)]],
-    TEA: [dict(min_qty=0, unit_price=3)],
+    TEA_MACHINE: [dict(min_qty=0, unit_price=3)],
+    TEA_MANUAL: [dict(min_qty=0, unit_price=0)],
 }
 STYLES = {"center_seal": "15CM 中封泡袋", "side_seal": "15CM 侧封泡袋"}
 
@@ -83,7 +86,7 @@ class TeaSettings(pc.Record):
 
 
 class TeaSelection(pc.Record):
-    project_code: Literal["tea"]
+    project_code: Literal[TEA_MACHINE, TEA_MANUAL]
     qty: Weight = Field(gt=0)
     note: str = Field(default="", max_length=500)
     unit: str | None = None
@@ -103,12 +106,12 @@ class Selection(pc.Record):
 
 
 def selection(raw):
-    model = TeaSelection if isinstance(raw, dict) and raw.get("project_code") == TEA else Selection
+    model = TeaSelection if isinstance(raw, dict) and raw.get("project_code") in TEA_CODES else Selection
     return model.model_validate(raw)
 
 
 def validate(code, raw, skus):
-    if code == TEA:
+    if code in TEA_CODES:
         return TeaSettings.model_validate(raw).model_dump()
     if code not in PROJECTS:
         raise ValueError("未知加工服务")
@@ -180,7 +183,14 @@ def projects(cur, save=None, actor=None, lock=False):
                 (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
                         (key, old, value, actor, now))
             old = value
-        if code == TEA:
+        # Carry forward a single-service configuration only until the first machine save.
+        if code == TEA_MACHINE and not old:
+            for legacy in ("tea", "tea_packing"):
+                cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s", (PREFIX + legacy,))
+                old = (cur.fetchone() or {}).get("setting_value")
+                if old:
+                    break
+        if code in TEA_CODES:
             data = proof.decode(old, dict(config=dict(enabled=True, unit="斤")))
             extra = {}
         else:
@@ -208,7 +218,7 @@ def calculate(items, order, draft=None):
         raise ValueError("此加工服务已停用")
     tiers = data["config"]["tiers"]
     tier = next((t for t in reversed(tiers) if order.qty >= t["min_qty"]), None)
-    unit = cfg.unit if code == TEA else "个"
+    unit = cfg.unit if code in TEA_CODES else "个"
     if not tier:
         return dict(matched_tier=None, unit_price=None, plate_fee=0, total_price=None, sku_id=None,
                     min_qty_warning=f"{project['name']} {tiers[0]['min_qty']} {unit}起订", tiers=tiers)
@@ -220,10 +230,14 @@ def calculate(items, order, draft=None):
         raise ValueError("加工服务金额超出范围")
     result = dict(project_code=code, matched_tier=tier, tiers=tiers, unit_price=price,
                   plate_fee=0, total_price=float(total))
-    if code == TEA:
+    if code in TEA_CODES:
+        if price == 0:
+            raise ValueError(f"{project['name']}暂未设置单价，请先在加工服务页设置价格")
+        if total == 0:
+            raise ValueError("包茶金额不足一分，请增加数量")
         if order.unit is not None and order.unit != unit:
             raise ValueError("计价单位已变化，请重新加入订单")
-        return dict(result, title=f"包茶 · 按{unit}计价", unit=unit, note=order.note, sku_id=None, is_stock_item=0)
+        return dict(result, title=f"{project['name']} · 按{unit}计价", unit=unit, note=order.note, sku_id=None, is_stock_item=0)
     if order.bag_style not in data["bag_styles"]:
         raise ValueError("此项目未启用该袋型")
     color = next((c for c in cfg.colors if c.name == order.color_name), None)
@@ -244,7 +258,7 @@ def calculate(items, order, draft=None):
 def sales_line(items, item):
     order = selection(item["making"])
     result = calculate(items, order)
-    if not result["matched_tier"] or (order.project_code != TEA and not order.color_name):
+    if not result["matched_tier"] or (order.project_code not in TEA_CODES and not order.color_name):
         raise ValueError("请检查加工服务的颜色、数量和报价")
     if order.project_code == SMALL and not result["sku_id"]:
         raise ValueError("请先为当前颜色关联空白袋 SKU")

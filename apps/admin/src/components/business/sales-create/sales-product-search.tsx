@@ -29,7 +29,7 @@ const MAKING_STYLE_LABELS: Record<string, string> = {
 };
 
 function makingProjectMeta(project: Project) {
-  if (project.code === "tea") return "按" + project.config.unit + "计价";
+  if (!("bag_styles" in project)) return "按" + project.config.unit + "计价";
   const styles = (project.bag_styles || [])
     .map((style) => MAKING_STYLE_LABELS[style] || style)
     .filter(Boolean);
