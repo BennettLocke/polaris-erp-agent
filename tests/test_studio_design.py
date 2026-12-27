@@ -22,6 +22,9 @@ def store(monkeypatch):
         ALTER TABLE product_spu ADD COLUMN width_mm DEFAULT 205;
         ALTER TABLE product_spu ADD COLUMN height_mm DEFAULT 46;
         ALTER TABLE product_spu ADD COLUMN updated_at DEFAULT '2026-01-01 00:00:00';
+        ALTER TABLE product_sku ADD COLUMN retail_price;
+        ALTER TABLE product_sku ADD COLUMN inventory_policy DEFAULT 'strict';
+        ALTER TABLE product_sku ADD COLUMN is_stock_item DEFAULT 1;
         ALTER TABLE product_sku ADD COLUMN sku_no DEFAULT 'SJ';
         ALTER TABLE product_sku ADD COLUMN status DEFAULT 'active';
         ALTER TABLE product_sku ADD COLUMN is_listed DEFAULT 1;

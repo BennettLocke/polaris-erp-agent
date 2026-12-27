@@ -67,7 +67,8 @@ function SalesProductSearch({
     return () => controller.abort();
   }, [visible, showAll]);
   const matches = keyword && !showAll && !selected
-    ? projects.filter(p => p.name.includes(keyword))
+    ? projects.filter(p => p.name.includes(keyword) || (p.code === "pouch_hotstamp_factory"
+      && ["厂家烫金泡袋", "大机器烫金泡袋"].some(alias => alias.includes(keyword))))
     : [];
   const hasAnyThumb = productResults.some((product) => {
     const url = productThumbnailUrl(product);
@@ -109,7 +110,7 @@ function SalesProductSearch({
           <DialogTitle>添加制作项目</DialogTitle>
           <div className="sales-making-results">
             {projects.map(project => (
-              <Button type="button" key={project.code} variant={selected?.code === project.code ? "default" : "outline"}
+              <Button type="button" className="whitespace-nowrap shrink-0" key={project.code} variant={selected?.code === project.code ? "default" : "outline"}
                 onClick={()=>setSelected(project)}>{project.name}</Button>
             ))}
             {!projects.length && <span>{error || "暂无可用制作项目"}</span>}

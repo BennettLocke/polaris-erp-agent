@@ -4404,7 +4404,8 @@ class NativeDBClient:
             raise DBError("调整金额不能为0")
         return amount
 
-    def _sku_tracks_inventory(self, sku: dict | None) -> bool:
+    @staticmethod
+    def _sku_tracks_inventory(sku: dict | None) -> bool:
         if not sku:
             return True
         explicit_policy = str(sku.get("inventory_policy") or "").strip().lower()
@@ -8838,9 +8839,8 @@ class NativeDBClient:
                     if making_items is None:
                         making_items = making_projects.projects(cursor, lock=True)
                     quote = making_projects.sales_line(making_items, item)
-                    # Service lines have no inventory SKU. The schema uses unsigned NOT NULL without a FK.
-                    sku_id = quote["sku_id"] or 0
-                    sku = self._get_sku_for_update(cursor, sku_id, require_sellable=True) if sku_id else {}
+                    sku_id = quote["sku_id"]
+                    sku = self._get_sku_for_update(cursor, sku_id, require_sellable=True)
                     qty = Decimal(str(item["making"]["qty"]))
                     amount = Decimal(str(quote["total_price"]))
                     wh = int(item.get("warehouse_id") or warehouse_id or default_out_warehouse_id)
@@ -8850,9 +8850,10 @@ class NativeDBClient:
                         (sales_order_id,line_no,sku_id,sku_no_snapshot,title_snapshot,color_snapshot,
                          warehouse_id,unit_id,quantity,unit_price,amount,price_source,remember_price,created_at)
                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'making',0,%s)
-                    """, (sales_id, index, sku_id, item["making"]["project_code"], quote["title"],
+                    """, (sales_id, index, sku_id, sku["sku_no"], quote["title"],
                           item["making"]["color_name"], wh, unit, qty, quote["unit_price"], amount, now))
-                    if sku_id:
+                    if (quote["project_code"] == making_projects.SMALL
+                            and self._sku_tracks_inventory(sku)):
                         self._change_inventory(cursor, sku, wh, unit, -qty, "sales_out", sales_id,
                                                cursor.lastrowid, f"制作 {sales_no}", allow_negative=False,
                                                operator_user_id=operator_user_id)
