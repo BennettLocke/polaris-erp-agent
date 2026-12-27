@@ -77,6 +77,7 @@ class AdminSidebarContractTest(unittest.TestCase):
 
     def test_sidebar_visual_contract_follows_shadcn_reference(self):
         app_source = (ROOT / "apps" / "admin" / "src" / "components" / "layout" / "app-sidebar.tsx").read_text(encoding="utf-8")
+        tokens_source = (ROOT / "apps" / "admin" / "src" / "styles" / "tokens.generated.css").read_text(encoding="utf-8")
         css_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         for token in [
@@ -87,7 +88,7 @@ class AdminSidebarContractTest(unittest.TestCase):
             "--sj-sidebar-foreground: #3f3f46;",
             "--sj-sidebar-muted: #71717a;",
         ]:
-            self.assertIn(token, css_source)
+            self.assertIn(token, tokens_source)
 
         for rule in [
             "background: var(--sj-sidebar-background);",

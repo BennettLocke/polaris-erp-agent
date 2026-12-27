@@ -104,9 +104,10 @@ class AdminBagUploadDialogContractTest(unittest.TestCase):
 
     def test_scoped_css_uses_existing_project_tokens(self):
         css = self.source("bag-upload-dialog.css")
+        tokens_css = (ROOT / "apps/admin/src/styles/tokens.generated.css").read_text(encoding="utf-8")
         global_css = (ROOT / "apps/admin/src/styles.css").read_text(encoding="utf-8")
         referenced = set(re.findall(r"var\((--[\w-]+)", css))
-        declared = set(re.findall(r"(--[\w-]+)\s*:", global_css))
+        declared = set(re.findall(r"(--[\w-]+)\s*:", tokens_css + "\n" + global_css))
         self.assertFalse(referenced - declared, f"Undefined tokens: {referenced - declared}")
 
     def test_api_types_match_batch_contract(self):
