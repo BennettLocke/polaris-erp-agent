@@ -1,5 +1,5 @@
 .pp-page {
-  max-width: 1320px;
+  max-width: 1040px;
   margin: auto;
   padding: 24px 32px 40px;
   background: var(--sj-page);
@@ -21,8 +21,7 @@
 .pp-page :is(small,p) { color: var(--sj-muted); font-size: 13px }
 .pp-page p { margin: 4px 0 12px }
 .pp-page [role="alert"] { color: var(--sj-danger) }
-.pp-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(320px,30%); gap: 36px; align-items: start; padding-top: 24px }
-.pp-settings, .pp-settings section, .pp-preview > div { min-width: 0 }
+.pp-settings fieldset { padding-top: 24px }
 .pp-settings section + section { margin-top: 24px; border-top: 1px solid var(--sj-border); padding-top: 20px }
 .pp-settings section > .pp-row { margin-top: 14px; gap: 24px }
 .pp-page label .sj-input { width: 84px }
@@ -36,22 +35,8 @@
 .pp-stock { grid-template-columns: 36px 1fr 104px 1.5fr 1fr auto }
 .pp-page :is(.sj-input,.sj-select-trigger) { min-width: 0; width: 100% }
 .pp-page .sj-input[type=color] { padding: 2px; cursor: pointer }
-.pp-page .pp-preview { gap: 18px; padding: 20px; background: var(--sj-surface); box-shadow: none }
-.pp-preview small { display: block; margin-bottom: 6px }
-.pp-preview i { width: 14px; height: 14px; border: 1px solid var(--sj-border); border-radius: 50% }
-.pp-preview .pp-row + .sj-input { margin-top: 8px }
-.pp-result { border-top: 1px solid var(--sj-border); padding-top: 16px; display: grid; gap: 10px }
-.pp-result > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--sj-muted) }
-.pp-result :is(b,output) { color: var(--sj-foreground); font-weight: 500 }
-.pp-result output { font-size: 24px; font-weight: 600 }
-.pp-manual { padding: 0 }
-.pp-manual .pp-layout { display: block; padding: 0 }
-.pp-manual .pp-preview { border: 0; padding: 0 }
-@media (max-width: 1150px) {
-  .pp-layout { grid-template-columns: minmax(0,1fr) }
-}
 @media (max-width: 820px) {
-  .pp-page:not(.pp-manual) { padding: 16px }
+  .pp-settings { padding: 16px }
   .pp-color { grid-template-columns: 36px minmax(0,1fr) minmax(0,1fr) }
   .pp-color .sj-select-trigger { grid-column: span 2 }
   .pp-page td { padding-right: 6px }

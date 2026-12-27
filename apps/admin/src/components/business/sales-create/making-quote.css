@@ -1,0 +1,10 @@
+.pp-page .pp-preview { gap: 18px; padding: 20px; background: var(--sj-surface); box-shadow: none }
+.pp-preview small { display: block; margin-bottom: 6px }
+.pp-preview i { width: 14px; height: 14px; border: 1px solid var(--sj-border); border-radius: 50% }
+.pp-preview .pp-row + .sj-input { margin-top: 8px }
+.pp-result { border-top: 1px solid var(--sj-border); padding-top: 16px; display: grid; gap: 10px }
+.pp-result > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--sj-muted) }
+.pp-result :is(b,output) { color: var(--sj-foreground); font-weight: 500 }
+.pp-result output { font-size: 24px; font-weight: 600 }
+.pp-page.pp-manual { padding: 0 }
+.pp-manual .pp-preview { border: 0; padding: 0 }
