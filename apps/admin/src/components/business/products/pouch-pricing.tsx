@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Factory, Plus, Printer, Trash2, Leaf, Package } from "lucide-react";
+import { Check, Factory, Plus, Printer, Trash2, Leaf, Package, ShoppingBag, Tag } from "lucide-react";
 import { request } from "@/api";
 import type { SalesFormLine } from "../sales-create/types";
 import { Input } from "@/components/ui/input";
@@ -15,10 +15,10 @@ type Options = {enabled:boolean;tiers:PriceTier[]};
 type PouchOptions = Options & {colors:Color[];safe_inset_mm?:number;allow_custom_color?:boolean};
 export type PouchProject = {code:"pouch_hotstamp_small"|"pouch_hotstamp_factory"; name:string; saved:boolean; bag_styles:Style[]; config:PouchOptions;
   models:Partial<Record<Style,{asset_id:number}>>; skus:{id:number;sku_no:string;color:string;bag_style:Style}[]};
-export type TeaProject = {code:"tea_packing_machine"|"tea_packing_manual";name:string;saved:boolean;config:Options & {unit:string;note:string}};
-export type WrapSpec = {code:string;name:string;unit_price:number};
-export type WrapProject = {code:"shrink_wrap";name:string;saved:boolean;config:{enabled:boolean;unit:string;note:string;specs:WrapSpec[]}};
-export type Project = PouchProject | TeaProject | WrapProject;
+export type UnitTierProject = {code:"tea_packing_machine"|"tea_packing_manual"|"label_print";name:string;saved:boolean;config:Options & {unit:string;note:string}};
+export type ServiceSpec = {code:string;name:string;unit_price:number};
+export type SpecProject = {code:"shrink_wrap"|"bag_uv";name:string;saved:boolean;config:{enabled:boolean;unit:string;note:string;specs:ServiceSpec[]}};
+export type Project = PouchProject | UnitTierProject | SpecProject;
 const defaultHex = () => getComputedStyle(document.documentElement).getPropertyValue("--sj-muted").trim();
 const url = "/api/making/projects";
 export function MakingPage(props:{selected:Project;onAdd:(line:SalesFormLine)=>void} | {selected?:never;onAdd?:never}) {
@@ -39,7 +39,8 @@ function Settings() {
       variant={i===index ? "default" : "outline"} aria-pressed={i===index}
       onClick={()=>{
         if (i!==index && (!dirty || window.confirm("放弃该项目未保存的修改？"))) {setIndex(i);setDirty(false);}
-      }}>{project.code==="shrink_wrap" ? <Package/> : !("bag_styles" in project) ? <Leaf/> : i===0 ? <Printer/> : <Factory/>}{project.name}</Action>)}</Toolbar>
+      }}>{project.code==="bag_uv" ? <ShoppingBag/> : project.code==="label_print" ? <Tag/> :
+        project.code==="shrink_wrap" ? <Package/> : !("bag_styles" in project) ? <Leaf/> : i===0 ? <Printer/> : <Factory/>}{project.name}</Action>)}</Toolbar>
     {error || (projects[index] && <Editor key={projects[index].code} project={projects[index]}
       dirty={dirty} setDirty={setDirty} saving={saving} setSaving={setSaving} saved={setProjects}/>)}
   </div>;
@@ -77,7 +78,7 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
   return <fieldset disabled={saving}>
     {"specs" in config ? <SpecTable specs={config.specs} unit={config.unit}
       change={apply=>edit(d=>{if ("specs" in d) apply(d.specs);})}/> :
-    <TierTable small={small} unit={"unit" in config ? config.unit : undefined} tiers={config.tiers}
+    <TierTable small={small} label={project.code==="label_print"} unit={"unit" in config ? config.unit : undefined} tiers={config.tiers}
       change={apply=>edit(d=>{if ("tiers" in d) apply(d.tiers);})}/>}
     <section>
       <Toolbar title="服务配置" actions={<>
@@ -90,7 +91,7 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
         <div className="pp-row">
           <label>计价单位<Input aria-label="计价单位" value={config.unit} maxLength={12}
             onChange={e=>edit(d=>{if ("unit" in d) d.unit=e.target.value;})}/></label>
-          {!("specs" in config) && <a href="/admin/orders?line=tea">查看包茶工单 →</a>}
+          {project.code!=="label_print" && !("specs" in config) && <a href="/admin/orders?line=tea">查看包茶工单 →</a>}
         </div>
         <div className="pp-row">
           <Input aria-label="服务说明" placeholder="服务说明或备注（选填）" maxLength={500} value={config.note}
@@ -140,16 +141,16 @@ function PouchSettings({project,config,small,available,setAvailable,edit,setDirt
   </>;
 }
 
-function TierTable({small,unit,tiers,change}:{
-  small:boolean;unit?:string;tiers:PriceTier[];change:(apply:(rows:PriceTier[])=>void)=>void
+function TierTable({small,label,unit,tiers,change}:{
+  small:boolean;label:boolean;unit?:string;tiers:PriceTier[];change:(apply:(rows:PriceTier[])=>void)=>void
 }) {
-  const tea = unit !== undefined;
+  const tea = unit !== undefined && !label;
   const bounds = tiers.map(t=>t.min_qty).sort((a,b)=>a-b);
   const fields = small ? ["single_side_price","double_side_price"] as const : ["unit_price"] as const;
-  const labels = {single_side_price:"单面",double_side_price:"正反双面",unit_price:tea ? "包茶" : "满版双面"};
+  const labels = {single_side_price:"单面",double_side_price:"正反双面",unit_price:label ? "标签" : tea ? "包茶" : "满版双面"};
   const [focus,setFocus] = useState("");
   function add() {
-    const min_qty = Math.max(...bounds.filter(Number.isFinite),0) + (tea ? 1 : small ? 500 : 1000);
+    const min_qty = Math.max(...bounds.filter(Number.isFinite),0) + (tea || label ? 1 : small ? 500 : 1000);
     change(rows=>rows.push({min_qty,...(small ? {single_side_price:0,double_side_price:0} : {unit_price:0})}));
   }
   function interval(start:number) {
@@ -161,7 +162,7 @@ function TierTable({small,unit,tiers,change}:{
   }
   return <section>
     <Toolbar title="阶梯售价" actions={<Action variant="outline" onClick={add}><Plus/>添加档位</Action>}/>
-    <p>{tea ? "起订量填 0 表示不限起订量，数量最多支持三位小数。单价为 0 的档位暂不可开单。" :
+    <p>{label ? "按数量匹配阶梯单价，起订量为正整数。单价为 0 的档位暂不可开单。" : tea ? "起订量填 0 表示不限起订量，数量最多支持三位小数。单价为 0 的档位暂不可开单。" :
       small ? "单价已含空白泡袋，不另收版费" : "满版双面含泡袋，不另收版费"}</p>
     <table><thead><tr><th>起订数量（{unit || "个"}）</th><th>生效区间</th>
       {fields.map(field=><th key={field}>{labels[field]}单价（元/{unit || "个"}）</th>)}<th aria-label="操作"/></tr></thead>
@@ -184,7 +185,7 @@ function TierTable({small,unit,tiers,change}:{
 }
 
 function SpecTable({specs,unit,change}:{
-  specs:WrapSpec[];unit:string;change:(apply:(rows:WrapSpec[])=>void)=>void
+  specs:ServiceSpec[];unit:string;change:(apply:(rows:ServiceSpec[])=>void)=>void
 }) {
   const [focus,setFocus] = useState("");
   function add() {

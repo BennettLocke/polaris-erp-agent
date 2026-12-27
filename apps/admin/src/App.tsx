@@ -152,7 +152,7 @@ const pageMap: Record<RouteKey, { title: string; desc: string; status: string }>
   "sales-merge-preview": { title: "合并销售单预览", desc: "查看、打印或下载勾选销售单的连续明细。", status: "已接入" },
   data: { title: "数据", desc: "查看销售额、订单、客户和热销商品。", status: "已接入" },
   customers: { title: "客户", desc: "查看客户卡片、最近消费和余额。", status: "已接入基础版" },
-  making: { title: "加工服务", desc: "管理烫金泡袋和包茶的阶梯售价与服务配置。", status: "已接入" },
+  making: { title: "加工服务", desc: "管理加工服务的阶梯价、规格售价和计价单位。", status: "已接入" },
   products: { title: "商品", desc: "维护商品 SPU、SKU、颜色、件规、价格、上下架和图片绑定。", status: "已接入" },
   media: { title: "图片资产", desc: "在设置页集中维护图片上传、裁切、绑定、删除和小程序图片。", status: "已整合到设置" },
   "miniapp-images": { title: "小程序图片", desc: "维护首页、分类和底部导航使用的图片地址。", status: "已接入" },

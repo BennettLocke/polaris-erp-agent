@@ -13,9 +13,12 @@ PREFIX = "making_project_v1_"
 SMALL = "pouch_hotstamp_small"
 FACTORY = "pouch_hotstamp_factory"
 WRAP = "shrink_wrap"
+BAG_UV = "bag_uv"
+LABEL = "label_print"
 TEA_MACHINE = "tea_packing_machine"
 TEA_MANUAL = "tea_packing_manual"
 TEA_CODES = (TEA_MACHINE, TEA_MANUAL)
+UNIT_TIERS = (*TEA_CODES, LABEL)
 Price = Annotated[float, Field(ge=0, le=9999999999.99, multiple_of=.01)]
 Weight = Annotated[float, Field(ge=0, lt=1_000_000_000, multiple_of=.001)]
 
@@ -25,7 +28,7 @@ class SmallTier(pc.Tier):
     double_side_price: Price
 
 
-class FactoryTier(pc.Tier):
+class UnitTier(pc.Tier):
     unit_price: Price
 
 
@@ -60,7 +63,7 @@ class FactoryOptions(Options):
     allow_custom_color: bool = True
     colors: list[pc.Ink]
     min_qty: pc.Quantity | None = None
-    tiers: list[FactoryTier] = Field(min_length=1)
+    tiers: list[UnitTier] = Field(min_length=1)
 
 
 class TeaOptions(Options):
@@ -69,17 +72,23 @@ class TeaOptions(Options):
     tiers: list[TeaTier] = Field(min_length=1)
 
 
-class WrapSpec(pc.Record):
+class LabelOptions(Options):
+    unit: str = Field(min_length=1, max_length=12)
+    note: str = Field(default="", max_length=500)
+    tiers: list[UnitTier] = Field(min_length=1)
+
+
+class ServiceSpec(pc.Record):
     code: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=60)
     unit_price: Price
 
 
-class WrapOptions(pc.Record):
+class SpecOptions(pc.Record):
     enabled: bool
     unit: str = Field(min_length=1, max_length=12)
     note: str = Field(default="", max_length=500)
-    specs: list[WrapSpec] = Field(min_length=1)
+    specs: list[ServiceSpec] = Field(min_length=1)
 
     @model_validator(mode="after")
     def unique_specs(self):
@@ -90,12 +99,12 @@ class WrapOptions(pc.Record):
         return self
 
 
-class WrapSettings(pc.Record):
-    config: WrapOptions
+class SpecSettings(pc.Record):
+    config: SpecOptions
 
 
-class WrapSelection(pc.Record):
-    project_code: Literal[WRAP]
+class SpecSelection(pc.Record):
+    project_code: Literal[WRAP, BAG_UV]
     spec_code: str = Field(min_length=1, max_length=64)
     spec_name: str | None = None
     qty: pc.Quantity = Field(le=999_999_999)
@@ -103,11 +112,13 @@ class WrapSelection(pc.Record):
     note: str = Field(default="", max_length=500)
 
 
-DEFAULT_SPECS = [dict(code=code, name=name, unit_price=0) for code, name in
-                 [("three", "3小盒"), ("six", "6小盒"), ("half", "半斤"), ("single", "单独小盒子")]]
+DEFAULT_SPECS = {
+    WRAP: [("three", "3小盒"), ("six", "6小盒"), ("half", "半斤"), ("single", "单独小盒子")],
+    BAG_UV: [("single", "单面UV"), ("double", "双面UV")],
+}
 PROJECTS = {SMALL: ("小机器烫金泡袋", SmallOptions), FACTORY: ("厂里烫金泡袋", FactoryOptions),
             TEA_MACHINE: ("机器包茶", TeaOptions), TEA_MANUAL: ("手工包茶", TeaOptions),
-            WRAP: ("烫膜", WrapOptions)}
+            WRAP: ("烫膜", SpecOptions), BAG_UV: ("提袋UV", SpecOptions), LABEL: ("标签", LabelOptions)}
 DEFAULT_TIERS = {
     SMALL: [dict(min_qty=1, single_side_price=.25, double_side_price=.30),
             dict(min_qty=500, single_side_price=.20, double_side_price=.25)],
@@ -115,8 +126,20 @@ DEFAULT_TIERS = {
               [(1000, .56), (2000, .38), (3000, .30), (5000, .25), (10000, .18)]],
     TEA_MACHINE: [dict(min_qty=0, unit_price=3)],
     TEA_MANUAL: [dict(min_qty=0, unit_price=0)],
+    LABEL: [dict(min_qty=1, unit_price=5), dict(min_qty=20, unit_price=4)],
 }
 STYLES = {"center_seal": "15CM 中封泡袋", "side_seal": "15CM 侧封泡袋"}
+
+
+class LabelSettings(pc.Record):
+    config: LabelOptions
+
+
+class LabelSelection(pc.Record):
+    project_code: Literal[LABEL]
+    qty: pc.Quantity = Field(le=999_999_999)
+    note: str = Field(default="", max_length=500)
+    unit: str | None = None
 
 
 class TeaSettings(pc.Record):
@@ -144,15 +167,20 @@ class Selection(pc.Record):
 
 
 def selection(raw):
-    if isinstance(raw, dict) and raw.get("project_code") == WRAP:
-        return WrapSelection.model_validate(raw)
-    model = TeaSelection if isinstance(raw, dict) and raw.get("project_code") in TEA_CODES else Selection
+    code = raw.get("project_code") if isinstance(raw, dict) else None
+    if code in (WRAP, BAG_UV):
+        return SpecSelection.model_validate(raw)
+    if code == LABEL:
+        return LabelSelection.model_validate(raw)
+    model = TeaSelection if code in TEA_CODES else Selection
     return model.model_validate(raw)
 
 
 def validate(code, raw, skus):
-    if code == WRAP:
-        return WrapSettings.model_validate(raw).model_dump()
+    if code in DEFAULT_SPECS:
+        return SpecSettings.model_validate(raw).model_dump()
+    if code == LABEL:
+        return LabelSettings.model_validate(raw).model_dump()
     if code in TEA_CODES:
         return TeaSettings.model_validate(raw).model_dump()
     if code not in PROJECTS:
@@ -225,8 +253,9 @@ def projects(cur, save=None, actor=None, lock=False):
                 (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
                         (key, old, value, actor, now))
             old = value
-        if code == WRAP:
-            data = proof.decode(old, dict(config=dict(enabled=True, unit="个", specs=DEFAULT_SPECS)))
+        if code in DEFAULT_SPECS:
+            specs = [dict(code=k, name=n, unit_price=0) for k, n in DEFAULT_SPECS[code]]
+            data = proof.decode(old, dict(config=dict(enabled=True, unit="个", specs=specs)))
             result.append(dict(code=code, name=name, saved=bool(old), **validate(code, data, skus)))
             continue
         # Carry forward a single-service configuration only until the first machine save.
@@ -236,8 +265,8 @@ def projects(cur, save=None, actor=None, lock=False):
                 old = (cur.fetchone() or {}).get("setting_value")
                 if old:
                     break
-        if code in TEA_CODES:
-            data = proof.decode(old, dict(config=dict(enabled=True, unit="斤")))
+        if code in UNIT_TIERS:
+            data = proof.decode(old, dict(config=dict(enabled=True, unit="张" if code == LABEL else "斤")))
             extra = {}
         else:
             cfg = defaults.small_machine if code == SMALL else defaults.factory_print
@@ -269,21 +298,21 @@ def calculate(items, order, draft=None):
     cfg = PROJECTS[code][1].model_validate(data["config"])
     if not cfg.enabled:
         raise ValueError("此加工服务已停用")
-    if code == WRAP:
+    if code in DEFAULT_SPECS:
         spec = next((s for s in cfg.specs if s.code == order.spec_code), None)
         if not spec or (order.spec_name is not None and order.spec_name != spec.name):
-            raise ValueError("烫膜规格已变更，请重新选择")
+            raise ValueError(f"{project['name']}规格已变更，请重新选择")
         if order.unit is not None and order.unit != cfg.unit:
             raise ValueError("计价单位已变化，请重新加入订单")
         if spec.unit_price <= 0:
             raise ValueError("该规格暂未设置单价，请先在加工服务页设置价格")
-        return dict(project_code=code, title=f"烫膜（{spec.name}） · 按{cfg.unit}计价",
+        return dict(project_code=code, title=f"{project['name']}（{spec.name}） · 按{cfg.unit}计价",
                     matched_spec=spec.model_dump(), unit=cfg.unit, unit_price=spec.unit_price,
                     total_price=float(amount(spec.unit_price, order.qty)), note=order.note,
                     sku_id=None, is_stock_item=0)
     tiers = data["config"]["tiers"]
     tier = next((t for t in reversed(tiers) if order.qty >= t["min_qty"]), None)
-    unit = cfg.unit if code in TEA_CODES else "个"
+    unit = cfg.unit if code in UNIT_TIERS else "个"
     if not tier:
         return dict(matched_tier=None, unit_price=None, plate_fee=0, total_price=None, sku_id=None,
                     min_qty_warning=f"{project['name']} {tiers[0]['min_qty']} {unit}起订", tiers=tiers)
@@ -293,14 +322,15 @@ def calculate(items, order, draft=None):
     total = amount(price, order.qty)
     result = dict(project_code=code, matched_tier=tier, tiers=tiers, unit_price=price,
                   plate_fee=0, total_price=float(total))
-    if code in TEA_CODES:
-        if price == 0:
+    if code in UNIT_TIERS:
+        if price <= 0:
             raise ValueError(f"{project['name']}暂未设置单价，请先在加工服务页设置价格")
         if total == 0:
             raise ValueError("包茶金额不足一分，请增加数量")
         if order.unit is not None and order.unit != unit:
             raise ValueError("计价单位已变化，请重新加入订单")
-        return dict(result, title=f"{project['name']} · 按{unit}计价", unit=unit, note=order.note, sku_id=None, is_stock_item=0)
+        title = project["name"] if code == LABEL else f"{project['name']} · 按{unit}计价"
+        return dict(result, title=title, unit=unit, note=order.note, sku_id=None, is_stock_item=0)
     if order.bag_style not in data["bag_styles"]:
         raise ValueError("此项目未启用该袋型")
     color = next((c for c in cfg.colors if c.name == order.color_name), None)

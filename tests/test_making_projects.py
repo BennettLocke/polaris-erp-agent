@@ -149,6 +149,57 @@ def test_wrap_settings_and_quote(client, store):
     assert client.post(QUOTE, json=order).status_code == 400
 
 
+def test_bag_uv_specs(client, store):
+    wrap, uv = client.get(URL).json["data"][4:6]
+    assert uv["code"] == mp.BAG_UV and uv["name"] == "提袋UV"
+    cfg = uv["config"]
+    assert cfg["enabled"] and cfg["unit"] == "个"
+    assert [(s["name"], s["unit_price"]) for s in cfg["specs"]] == [("单面UV", 0), ("双面UV", 0)]
+    for spec in cfg["specs"]:
+        order = dict(project_code=mp.BAG_UV, spec_code=spec["code"], qty=1)
+        blocked = client.post(QUOTE, json=order)
+        assert blocked.status_code == 400 and "该规格暂未设置单价" in blocked.json["msg"]
+    cfg["specs"][1]["unit_price"] = .51
+    cfg.update(unit="套", note="提袋")
+    assert client.put(URL+"/"+mp.BAG_UV, json=dict(config=cfg)).status_code == 200
+    items = client.get(URL).json["data"]
+    assert items[4] == wrap and items[5]["config"] == cfg
+    assert store.conn.execute("SELECT setting_key FROM system_setting_log").fetchone()[0] == mp.PREFIX + mp.BAG_UV
+    assert client.post(QUOTE, json=dict(order, qty=3)).json["data"]["total_price"] == 1.53
+    for qty in (0, .5, True):
+        assert client.post(QUOTE, json=dict(order, qty=qty)).status_code == 400
+
+
+def test_label_tiers(client, store):
+    path = URL+"/"+mp.LABEL
+    label = client.get(URL).json["data"][6]
+    assert label["code"] == mp.LABEL and label["name"] == "标签"
+    cfg = label["config"]
+    assert cfg["enabled"] and cfg["unit"] == "张"
+    assert cfg["tiers"] == [dict(min_qty=1, max_qty=19, unit_price=5), dict(min_qty=20, max_qty=None, unit_price=4)]
+
+    def quote(qty):
+        return client.post(QUOTE, json=dict(project_code=mp.LABEL, qty=qty))
+
+    for qty, price, total in [(1, 5, 5), (19, 5, 95), (20, 4, 80), (25, 4, 100)]:
+        data = quote(qty).json["data"]
+        assert data["unit_price"] == price and data["total_price"] == total and data["title"] == "标签"
+    for qty in (0, -1, 2.5, True):
+        assert quote(qty).status_code == 400
+        assert client.put(path, json=dict(config=dict(cfg, tiers=[dict(min_qty=qty, unit_price=2)]))).status_code == 400
+    cfg["tiers"].append(dict(min_qty=10, unit_price=0))
+    assert client.put(path, json=dict(config=cfg)).status_code == 200
+    saved = client.get(URL).json["data"][6]["config"]
+    assert [t["max_qty"] for t in saved["tiers"]] == [9, 19, None]
+    assert quote(10).status_code == 400 and "标签暂未设置单价" in quote(19).json["msg"]
+    saved.update(unit="份", note="定制", tiers=[dict(min_qty=2, unit_price=3.25)])
+    assert client.put(path, json=dict(config=saved)).status_code == 200
+    assert quote(1).json["data"]["min_qty_warning"]
+    assert quote(20).json["data"]["total_price"] == 65
+    assert store.conn.execute("SELECT COUNT(*) FROM system_setting_log WHERE setting_key=?",
+                              (mp.PREFIX + mp.LABEL,)).fetchone()[0] == 2
+
+
 def test_projects(client, config, store):
     items = client.get(URL).get_json()["data"]
     assert items == model_proof.catalog(store, workspace=True)["makingProjects"]
@@ -342,6 +393,25 @@ def test_mixed_sales_transaction(client, config, store, monkeypatch):
                              (result.json["data"]["sales_id"],)).fetchone()
     assert "烫膜（3小盒）" in row["title_snapshot"] and row["note"] == "分装"
     assert row["amount"] == 20 and row["sku_id"] == 0 and row["price_source"] == "making"
+    db._change_inventory.assert_not_called()
+    uv = client.get(URL).json["data"][5]["config"]
+    face = uv["specs"][0]
+    uv_line = dict(making=dict(project_code=mp.BAG_UV, spec_code=face["code"], qty=3, unit="个"),
+                   buy_number=3, price=0, making_total=0, product_id=0)
+    payload["products"] = [uv_line]
+    assert client.post("/api/sales/add", json=payload).status_code == 400
+    face["unit_price"] = 2
+    assert client.put(URL+"/"+mp.BAG_UV, json=dict(config=uv)).status_code == 200
+    uv_line.update(price=2, making_total=6)
+    payload["products"].append(dict(making=dict(project_code=mp.LABEL, qty=25, unit="张", note="圆形"),
+                                    product_id=0, price=4, buy_number=25, making_total=100))
+    result = client.post("/api/sales/add", json=payload)
+    assert result.status_code == 200 and result.json["code"] == 0
+    rows = store.conn.execute("SELECT * FROM sales_order_item WHERE sales_order_id=? ORDER BY line_no",
+                              (result.json["data"]["sales_id"],)).fetchall()
+    assert "提袋UV（单面UV）" in rows[0]["title_snapshot"] and rows[0]["amount"] == 6
+    assert rows[1]["title_snapshot"] == "标签" and rows[1]["amount"] == 100 and rows[1]["note"] == "圆形"
+    assert all(r["price_source"] == "making" and r["sku_id"] == 0 for r in rows)
     db._change_inventory.assert_not_called()
     db._get_sku_for_update.assert_not_called()
     db.link_workflow_sales_order.assert_not_called()
