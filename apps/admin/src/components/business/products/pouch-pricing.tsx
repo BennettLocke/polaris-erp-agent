@@ -1,21 +1,22 @@
 import { useEffect, useState } from "react";
-import { Check, Factory, Plus, Printer, Trash2, ExternalLink } from "lucide-react";
+import { Check, Factory, Plus, Printer, Trash2, Leaf } from "lucide-react";
 import { request } from "@/api";
 import type { SalesFormLine } from "../sales-create/types";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Toolbar } from "@/components/layout/toolbar";
-import { range, type Color, type Tier } from "./pouch-print";
-import { Action, Choice, styles, money, type Style } from "./pouch-controls";
+import { type Color, type Tier } from "./pouch-print";
+import { Action, Choice, styles, type Style } from "./pouch-controls";
 import { MakingQuote } from "../sales-create/making-quote";
 import "./pouch-pricing.css";
 
-type Service = {sku_id?:number;sku_no:string;title?:string;color?:string;retail_price:number|null;error?:string};
-type PriceTier = Tier & {services:Service[]};
-type Options = {enabled:boolean;colors:Color[];safe_inset_mm?:number;allow_custom_color?:boolean};
-export type Project = {code:string; name:string; saved:boolean; bag_styles:Style[]; config:Options; tiers:PriceTier[];
+type PriceTier = Omit<Tier, "max_qty"> & {max_qty?:number|null};
+type Options = {enabled:boolean;tiers:PriceTier[]};
+type PouchOptions = Options & {colors:Color[];safe_inset_mm?:number;allow_custom_color?:boolean};
+export type PouchProject = {code:"pouch_hotstamp_small"|"pouch_hotstamp_factory"; name:string; saved:boolean; bag_styles:Style[]; config:PouchOptions;
   models:Partial<Record<Style,{asset_id:number}>>; skus:{id:number;sku_no:string;color:string;bag_style:Style}[]};
+export type TeaProject = {code:"tea";name:string;saved:boolean;config:Options & {unit:string;note:string}};
+export type Project = PouchProject | TeaProject;
 const defaultHex = () => getComputedStyle(document.documentElement).getPropertyValue("--sj-muted").trim();
 const url = "/api/making/projects";
 export function MakingPage(props:{selected:Project;onAdd:(line:SalesFormLine)=>void} | {selected?:never;onAdd?:never}) {
@@ -36,7 +37,7 @@ function Settings() {
       variant={i===index ? "default" : "outline"} aria-pressed={i===index}
       onClick={()=>{
         if (i!==index && (!dirty || window.confirm("放弃该项目未保存的修改？"))) {setIndex(i);setDirty(false);}
-      }}>{i===0 ? <Printer size={16}/> : <Factory size={16}/>}{project.name}</Action>)}</Toolbar>
+      }}>{project.code==="tea" ? <Leaf/> : i===0 ? <Printer/> : <Factory/>}{project.name}</Action>)}</Toolbar>
     {error || (projects[index] && <Editor key={projects[index].code} project={projects[index]}
       dirty={dirty} setDirty={setDirty} saving={saving} setSaving={setSaving} saved={setProjects}/>)}
   </div>;
@@ -47,17 +48,16 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
 }) {
   const small = project.code==="pouch_hotstamp_small";
   const [config,setConfig] = useState(project.config);
-  const [available,setAvailable] = useState(project.bag_styles);
+  const [available,setAvailable] = useState(project.code==="tea" ? [] : project.bag_styles);
   const [notice,setNotice] = useState("");
-  const colors = config.colors;
-  const draft = {bag_styles:available,config};
+  const draft = project.code==="tea" ? {config} : {bag_styles:available,config};
   useEffect(()=>{
     if (!dirty) return;
     const leave=(e:BeforeUnloadEvent)=>e.preventDefault();
     window.addEventListener("beforeunload",leave);
     return ()=>window.removeEventListener("beforeunload",leave);
   },[dirty]);
-  function edit(apply:(d:Options)=>void) {
+  function edit(apply:(d:typeof config)=>void) {
     const next=structuredClone(config);
     apply(next);setConfig(next);setDirty(true);setNotice("");
   }
@@ -73,30 +73,37 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
   }
 
   return <fieldset disabled={saving}>
+    <TierTable small={small} unit={"unit" in config ? config.unit : undefined} tiers={config.tiers}
+      change={apply=>edit(d=>apply(d.tiers))}/>
     <section>
-      <Toolbar title="阶梯售价" actions={<Action variant="outline" asChild>
-        <a href="/admin/products" target="_blank" rel="noopener noreferrer"><ExternalLink/>去商品库改价</a>
-      </Action>}>
-        <Badge variant="outline">只读</Badge>
-      </Toolbar>
-      <p>来自商品库实时售价 · {small ? "含空白泡袋" : "含泡袋及版费，满版含正背"} · 不另收版费</p>
-      <table><thead><tr><th>数量（个）</th><th>{small ? "单面" : "满版双面"}</th>{small && <th>正反双面</th>}</tr></thead>
-        <tbody>{project.tiers.map(t=><tr key={t.min_qty}>
-          <td>{range(t)}</td>
-          {t.services.map(s=><td key={s.sku_no} title={[s.title,s.color].filter(Boolean).join(" · ")}>
-            {s.error || s.retail_price == null ? <span role="alert">{s.error || s.sku_no+" 售价不可用"}</span> :
-              <div className="pp-row"><strong>{money(s.retail_price)}</strong><small>{s.sku_no}</small></div>}
-          </td>)}
-        </tr>)}</tbody>
-      </table>
-    </section>
-    <section>
-      <Toolbar title="制作配置" actions={<>
+      <Toolbar title="服务配置" actions={<>
         <small role="status">{notice || (dirty ? "未保存" : project.saved ? "已同步" : "默认配置")}</small>
         <Action variant="default" onClick={save}><Check/>保存配置</Action>
       </>}>
         <label><Checkbox checked={config.enabled} onCheckedChange={v=>edit(d=>d.enabled=v===true)}/>启用</label>
       </Toolbar>
+      {"unit" in config ? <>
+        <div className="pp-row">
+          <label>计价单位<Input aria-label="计价单位" value={config.unit} maxLength={12}
+            onChange={e=>edit(d=>{if ("unit" in d) d.unit=e.target.value;})}/></label>
+          <a href="/admin/orders?line=tea">查看包茶工单 →</a>
+        </div>
+        <div className="pp-row">
+          <Input aria-label="服务说明" placeholder="服务说明或备注（选填）" maxLength={500} value={config.note}
+            onChange={e=>edit(d=>{if ("note" in d) d.note=e.target.value;})}/>
+        </div>
+      </> : project.code!=="tea" && <PouchSettings project={project} config={config} small={small}
+        available={available} setAvailable={setAvailable} edit={apply=>edit(d=>{if ("colors" in d) apply(d);})}
+        setDirty={setDirty} setNotice={setNotice}/>}
+    </section>
+  </fieldset>;
+}
+
+function PouchSettings({project,config,small,available,setAvailable,edit,setDirty,setNotice}:{
+  project:PouchProject;config:PouchOptions;small:boolean;available:Style[];setAvailable:(v:Style[])=>void;
+  edit:(apply:(d:PouchOptions)=>void)=>void;setDirty:(v:boolean)=>void;setNotice:(s:string)=>void
+}) {
+  return <>
       <div className="pp-row">{(Object.keys(styles) as Style[]).map(s=>
         <label key={s}><Checkbox checked={available.includes(s)} onCheckedChange={v=>{
           const next=v ? [...available,s] : available.filter(x=>x!==s);
@@ -107,13 +114,12 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
           onChange={e=>edit(d=>d.safe_inset_mm=e.target.valueAsNumber)}/>mm</label> :
         <label><Checkbox checked={config.allow_custom_color} onCheckedChange={v=>edit(d=>d.allow_custom_color=v===true)}/>允许自定义专色</label>}
       </div>
-    </section>
     <section>
       <Toolbar title={small ? "空白袋颜色" : "厂家专色"} actions={
         <Action variant="outline" onClick={()=>edit(d=>d.colors.push({name:"新颜色",hex:defaultHex()}))}>
           <Plus/>添加颜色</Action>}/>
-      <p>{small ? "关联空白袋 SKU 后，按商品库库存设置扣减" : "外协制作，按服务 SKU 开单，不扣空白袋库存"}</p>
-      {colors.map((c,i)=><div className={small ? "pp-color pp-stock" : "pp-color"} key={i}>
+      <p>{small ? "关联空白袋 SKU 后，按商品库库存设置扣减" : "厂里加工，按阶梯售价开单，不扣空白袋库存"}</p>
+      {config.colors.map((c,i)=><div className={small ? "pp-color pp-stock" : "pp-color"} key={i}>
         <Input type="color" aria-label="取色" value={/^#[\da-f]{6}$/i.test(c.hex) ? c.hex : defaultHex()}
           onChange={e=>edit(d=>d.colors[i].hex=e.target.value.toUpperCase())}/>
         <Input aria-label="颜色名" value={c.name} onChange={e=>edit(d=>d.colors[i].name=e.target.value)}/>
@@ -127,5 +133,48 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
         <Action variant="destructive" aria-label="删除颜色" onClick={()=>edit(d=>d.colors.splice(i,1))}><Trash2/></Action>
       </div>)}
     </section>
-  </fieldset>;
+  </>;
+}
+
+function TierTable({small,unit,tiers,change}:{
+  small:boolean;unit?:string;tiers:PriceTier[];change:(apply:(rows:PriceTier[])=>void)=>void
+}) {
+  const tea = unit !== undefined;
+  const bounds = tiers.map(t=>t.min_qty).sort((a,b)=>a-b);
+  const fields = small ? ["single_side_price","double_side_price"] as const : ["unit_price"] as const;
+  const labels = {single_side_price:"单面",double_side_price:"正反双面",unit_price:tea ? "包茶" : "满版双面"};
+  const [focus,setFocus] = useState("");
+  function add() {
+    const min_qty = Math.max(...bounds.filter(Number.isFinite),0) + (tea ? 1 : small ? 500 : 1000);
+    change(rows=>rows.push({min_qty,...(small ? {single_side_price:0,double_side_price:0} : {unit_price:0})}));
+  }
+  function interval(start:number) {
+    if (!Number.isFinite(start) || start<(tea ? 0 : 1) || (!tea && !Number.isInteger(start))) return "请检查数量";
+    if (bounds.indexOf(start)!==bounds.lastIndexOf(start)) return "起订量重复";
+    const end = bounds.find(n=>n>start);
+    if (end===undefined) return start===0 ? "不限起订量" : start+" 及以上";
+    return tea ? start+" 至不足 "+end : start+" – "+(end-1);
+  }
+  return <section>
+    <Toolbar title="阶梯售价" actions={<Action variant="outline" onClick={add}><Plus/>添加档位</Action>}/>
+    <p>{tea ? "起订量填 0 表示不限起订量，数量最多支持三位小数" :
+      small ? "单价已含空白泡袋，不另收版费" : "满版双面含泡袋，不另收版费"}</p>
+    <table><thead><tr><th>起订数量（{unit || "个"}）</th><th>生效区间</th>
+      {fields.map(field=><th key={field}>{labels[field]}单价（元/{unit || "个"}）</th>)}<th aria-label="操作"/></tr></thead>
+      <tbody>{tiers.map((t,i)=><tr key={i}>
+        <td><Input type="number" aria-label="起订数量" min={tea ? 0 : 1} step={tea ? .001 : 1}
+          value={Number.isFinite(t.min_qty) ? t.min_qty : ""} onChange={e=>change(rows=>rows[i].min_qty=e.target.valueAsNumber)}/></td>
+        <td><small>{interval(t.min_qty)}</small></td>
+        {fields.map(field=>{
+          const key=i+field, price=t[field];
+          return <td key={field}><Input type="number" aria-label={labels[field]+"单价"} min={0} step=".01"
+            value={price==null || !Number.isFinite(price) ? "" : focus===key ? price : price.toFixed(2)}
+            onFocus={()=>setFocus(key)} onBlur={()=>setFocus("")}
+            onChange={e=>change(rows=>rows[i][field]=e.target.valueAsNumber)}/></td>;
+        })}
+        <td><Action variant="destructive" aria-label="删除档位" disabled={tiers.length===1}
+          onClick={()=>change(rows=>rows.splice(i,1))}><Trash2/></Action></td>
+      </tr>)}</tbody>
+    </table>
+  </section>;
 }

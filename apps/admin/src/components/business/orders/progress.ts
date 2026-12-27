@@ -24,3 +24,8 @@ export function bagProgress(status: "waiting" | "printing" | "done" | "canceled"
 export function teaRollback(status: string) {
   return status === "done" ? "reopen" : status === "waiting" ? "unqueue" : null;
 }
+
+export function initialOrderTab(search: string, permittedTabs: string[][]) {
+  const tea = new URLSearchParams(search).get("line") === "tea";
+  return tea && permittedTabs.some(([key]) => key === "tea") ? "tea" : permittedTabs[0]?.[0];
+}

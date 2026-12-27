@@ -1,4 +1,4 @@
-import { canAdvance, rollbackLabel } from "./progress";
+import { canAdvance, rollbackLabel, initialOrderTab } from "./progress";
 import { useEffect, useState, type ChangeEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, ImageIcon, Plus, RefreshCw, Search, LayoutGrid, List } from "lucide-react";
@@ -905,7 +905,7 @@ function OrdersPage({user}: {user: AuthUser}) {
   const scopes = user.workorder_scopes ?? (["admin","staff","designer"].includes(user.role) ? ["uv","tea","bag"] : []);
   const tabs = [["uv","礼盒制作（UV）"],["tea","包茶工单"],["bag","提袋印刷"]].filter(([key])=>scopes.includes(key));
   return (
-    <Tabs defaultValue={tabs[0]?.[0]} className="tea-workspace">
+    <Tabs defaultValue={initialOrderTab(window.location.search, tabs)} className="tea-workspace">
       <TabsList aria-label="工单类型">
         {tabs.map(([key,title])=><TabsTrigger key={key} value={key}>{title}</TabsTrigger>)}
       </TabsList>

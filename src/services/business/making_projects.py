@@ -1,37 +1,92 @@
-"""Standalone printing projects. Model links are read from existing pouch bindings."""
+"""Independent processing services. Model links are read from existing pouch bindings."""
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, ROUND_HALF_UP
 import json
 
-from pydantic import Field
+from typing import Annotated, Literal
+
+from pydantic import Field, model_validator
 
 from . import flat_design, pouch, pouch_config as pc
 
 PREFIX = "making_project_v1_"
 SMALL = "pouch_hotstamp_small"
 FACTORY = "pouch_hotstamp_factory"
+TEA = "tea"
+Price = Annotated[float, Field(ge=0, le=9999999999.99, multiple_of=.01)]
+Weight = Annotated[float, Field(ge=0, lt=1_000_000_000, multiple_of=.001)]
 
 
-class SmallOptions(pc.Record):
+class SmallTier(pc.Tier):
+    single_side_price: Price
+    double_side_price: Price
+
+
+class FactoryTier(pc.Tier):
+    unit_price: Price
+
+
+class TeaTier(pc.Record):
+    min_qty: Weight
+    unit_price: Price
+
+
+class Options(pc.Record):
     enabled: bool
+
+    @model_validator(mode="after")
+    def normalize(self):
+        self.tiers.sort(key=lambda t: t.min_qty)
+        if len({t.min_qty for t in self.tiers}) != len(self.tiers):
+            raise ValueError("起订数量不能重复")
+        if isinstance(self, FactoryOptions):
+            self.min_qty = self.tiers[0].min_qty
+        if not isinstance(self, TeaOptions):
+            for i, tier in enumerate(self.tiers):
+                tier.max_qty = self.tiers[i+1].min_qty - 1 if i+1 < len(self.tiers) else None
+        return self
+
+
+class SmallOptions(Options):
     safe_inset_mm: pc.Amount = 5
     colors: list[pc.Blank]
+    tiers: list[SmallTier] = Field(min_length=1)
 
 
-class FactoryOptions(pc.Record):
-    enabled: bool
+class FactoryOptions(Options):
     allow_custom_color: bool = True
     colors: list[pc.Ink]
+    min_qty: pc.Quantity | None = None
+    tiers: list[FactoryTier] = Field(min_length=1)
 
 
-PROJECTS = {SMALL: ("小机器烫金泡袋", SmallOptions), FACTORY: ("厂里烫金泡袋", FactoryOptions)}
-# Each lower bound maps to one all-inclusive service, or front / both sides.
-SERVICES = {
-    SMALL: (481, [(1, "SJ1512", "SJ1513"), (500, "SJ1514", "SJ1515")]),
-    FACTORY: (482, [(1000, "SJ1507"), (2000, "SJ1508"), (3000, "SJ1509"),
-                    (5000, "SJ1510"), (10000, "SJ1511")]),
+class TeaOptions(Options):
+    unit: str = Field(min_length=1, max_length=12)
+    note: str = Field(default="", max_length=500)
+    tiers: list[TeaTier] = Field(min_length=1)
+
+
+PROJECTS = {SMALL: ("小机器烫金泡袋", SmallOptions), FACTORY: ("厂里烫金泡袋", FactoryOptions),
+            TEA: ("包茶", TeaOptions)}
+DEFAULT_TIERS = {
+    SMALL: [dict(min_qty=1, single_side_price=.25, double_side_price=.30),
+            dict(min_qty=500, single_side_price=.20, double_side_price=.25)],
+    FACTORY: [dict(min_qty=n, unit_price=p) for n, p in
+              [(1000, .56), (2000, .38), (3000, .30), (5000, .25), (10000, .18)]],
+    TEA: [dict(min_qty=0, unit_price=3)],
 }
 STYLES = {"center_seal": "15CM 中封泡袋", "side_seal": "15CM 侧封泡袋"}
+
+
+class TeaSettings(pc.Record):
+    config: TeaOptions
+
+
+class TeaSelection(pc.Record):
+    project_code: Literal["tea"]
+    qty: Weight = Field(gt=0)
+    note: str = Field(default="", max_length=500)
+    unit: str | None = None
 
 
 class Settings(pc.Record):
@@ -44,12 +99,19 @@ class Selection(pc.Record):
     bag_style: str
     color_name: str = Field(default="", max_length=60)
     sides: int = Field(ge=1, le=2)
-    qty: pc.Quantity
+    qty: pc.Quantity = Field(le=999_999_999)
+
+
+def selection(raw):
+    model = TeaSelection if isinstance(raw, dict) and raw.get("project_code") == TEA else Selection
+    return model.model_validate(raw)
 
 
 def validate(code, raw, skus):
+    if code == TEA:
+        return TeaSettings.model_validate(raw).model_dump()
     if code not in PROJECTS:
-        raise ValueError("未知制作项目")
+        raise ValueError("未知加工服务")
     data = Settings.model_validate(raw)
     if not set(data.bag_styles) <= STYLES.keys() or len(set(data.bag_styles)) != len(data.bag_styles):
         raise ValueError("请选择有效且不重复的袋型")
@@ -62,34 +124,6 @@ def validate(code, raw, skus):
     if code == SMALL and any(c.sku_id and c.sku_id not in skus for c in cfg.colors):
         raise ValueError("请关联有效的空白袋 SKU")
     return dict(bag_styles=data.bag_styles, config=cfg.model_dump())
-
-
-def service_tiers(cur, code, lock):
-    spu_id, bindings = SERVICES[code]
-    numbers = [number for _, *codes in bindings for number in codes]
-    placeholders = ",".join(["%s"] * len(numbers))
-    cur.execute(f"""SELECT s.id AS sku_id,s.sku_no,sp.title,s.color,s.retail_price
-                    FROM product_sku s JOIN product_spu sp ON sp.id=s.spu_id
-                    WHERE s.spu_id=%s AND s.sku_no IN ({placeholders})
-                    AND s.deleted_at IS NULL AND sp.deleted_at IS NULL""" +
-                (" FOR UPDATE" if lock else ""), (spu_id, *numbers))
-    rows = {r["sku_no"]: r for r in cur.fetchall()}
-
-    def resolve(number):
-        row = rows.get(number)
-        if not row:
-            return dict(sku_no=number, retail_price=None, error=f"{number} 缺失或已删除，请检查商品库")
-        try:
-            price = Decimal(str(row["retail_price"]))
-            if price.is_finite() and 0 < price <= Decimal("9999999999.99") and price == price.quantize(Decimal(".01")):
-                return dict(row, retail_price=float(price))
-        except InvalidOperation:
-            pass
-        return dict(row, retail_price=None, error=f"{number} 售价无效，请在商品库维护正数售价")
-
-    return [dict(min_qty=start, max_qty=bindings[i+1][0]-1 if i+1 < len(bindings) else None,
-                 services=[resolve(number) for number in codes])
-            for i, (start, *codes) in enumerate(bindings)]
 
 
 def projects(cur, save=None, actor=None, lock=False):
@@ -146,38 +180,55 @@ def projects(cur, save=None, actor=None, lock=False):
                 (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
                         (key, old, value, actor, now))
             old = value
-        cfg = defaults.small_machine if code == SMALL else defaults.factory_print
-        data = proof.decode(old, dict(bag_styles=list(STYLES), config=cfg.model_dump()))
-        # Preserve legacy palette and bindings, discard editable prices and minimums.
-        data["config"] = {k: v for k, v in data["config"].items() if k not in ("tiers", "min_qty")}
-        result.append(dict(code=code, name=name, models=models, saved=bool(old),
-                           tiers=service_tiers(cur, code, lock),
-                           skus=list(skus.values()) if code == SMALL else [], **data))
+        if code == TEA:
+            data = proof.decode(old, dict(config=dict(enabled=True, unit="斤")))
+            extra = {}
+        else:
+            cfg = defaults.small_machine if code == SMALL else defaults.factory_print
+            data = proof.decode(old, dict(bag_styles=list(STYLES), config=cfg.model_dump(exclude={"tiers", "min_qty"})))
+            extra = dict(models=models, skus=list(skus.values()) if code == SMALL else [])
+        # Earlier settings may contain just the palette, or legacy factory plate fees.
+        config = data["config"]
+        config.setdefault("tiers", DEFAULT_TIERS[code])
+        if code == FACTORY:
+            config["tiers"] = [{k: v for k, v in t.items() if k != "plate_fee"} for t in config["tiers"]]
+        data["config"] = PROJECTS[code][1].model_validate(config).model_dump()
+        result.append(dict(code=code, name=name, saved=bool(old), tiers=data["config"]["tiers"], **extra, **data))
     return result
 
 
 def calculate(items, order, draft=None):
     project = next((p for p in items if p["code"] == order.project_code), None)
     if not project:
-        raise ValueError("未知制作项目")
-    data = validate(order.project_code, draft, {s["id"] for s in project["skus"]}) if draft is not None else project
-    if order.bag_style not in data["bag_styles"]:
-        raise ValueError("此项目未启用该袋型")
-    small = order.project_code == SMALL
-    cfg = PROJECTS[order.project_code][1].model_validate(data["config"])
-    color = next((c for c in cfg.colors if c.name == order.color_name), None)
-    if order.color_name and not color and (small or not cfg.allow_custom_color):
-        raise ValueError("请选择该制作项目的颜色")
+        raise ValueError("未知加工服务")
+    code = order.project_code
+    data = validate(code, draft, {s["id"] for s in project.get("skus", [])}) if draft is not None else project
+    cfg = PROJECTS[code][1].model_validate(data["config"])
     if not cfg.enabled:
-        raise ValueError("此工艺已停用")
-    tiers = project["tiers"]
+        raise ValueError("此加工服务已停用")
+    tiers = data["config"]["tiers"]
     tier = next((t for t in reversed(tiers) if order.qty >= t["min_qty"]), None)
+    unit = cfg.unit if code == TEA else "个"
     if not tier:
         return dict(matched_tier=None, unit_price=None, plate_fee=0, total_price=None, sku_id=None,
-                    min_qty_warning=f"厂里烫金 {tiers[0]['min_qty']} 个起订", tiers=tiers)
-    service = tier["services"][order.sides - 1 if small else 0]
-    if service.get("error"):
-        raise ValueError(service["error"])
+                    min_qty_warning=f"{project['name']} {tiers[0]['min_qty']} {unit}起订", tiers=tiers)
+    small = code == SMALL
+    field = ("single_side_price" if order.sides == 1 else "double_side_price") if small else "unit_price"
+    price = tier[field]
+    total = (Decimal(str(price)) * Decimal(str(order.qty))).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+    if total >= 10_000_000_000:
+        raise ValueError("加工服务金额超出范围")
+    result = dict(project_code=code, matched_tier=tier, tiers=tiers, unit_price=price,
+                  plate_fee=0, total_price=float(total))
+    if code == TEA:
+        if order.unit is not None and order.unit != unit:
+            raise ValueError("计价单位已变化，请重新加入订单")
+        return dict(result, title=f"包茶 · 按{unit}计价", unit=unit, note=order.note, sku_id=None, is_stock_item=0)
+    if order.bag_style not in data["bag_styles"]:
+        raise ValueError("此项目未启用该袋型")
+    color = next((c for c in cfg.colors if c.name == order.color_name), None)
+    if order.color_name and not color and (small or not cfg.allow_custom_color):
+        raise ValueError("请选择该加工服务的颜色")
     sku = color.sku_id if small and color else None
     blank = next((s for s in project["skus"] if s["id"] == sku), None)
     if sku and not blank:
@@ -186,22 +237,19 @@ def calculate(items, order, draft=None):
         raise ValueError("当前颜色关联了其他袋型的库存，请添加相应袋型的颜色")
     face = ("单面" if order.sides == 1 else "正反双面") if small else "满版含正背"
     title = f"{project['name']} · {STYLES[order.bag_style]} · {face}"
-    unit = service["retail_price"]
-    stock = blank["is_stock_item"] if blank else 0
-    return dict(title=title, project_code=order.project_code, is_stock_item=stock,
-                sku_id=sku if small else service["sku_id"], matched_tier=tier, tiers=tiers,
-                pricing_sku_id=service["sku_id"], pricing_sku_no=service["sku_no"], unit_price=unit,
-                plate_fee=0, total_price=float(Decimal(str(unit)) * order.qty))
+    return dict(result, title=title, color_name=order.color_name, sku_id=sku,
+                is_stock_item=blank["is_stock_item"] if blank else 0)
 
 
 def sales_line(items, item):
-    order = Selection.model_validate(item["making"])
+    order = selection(item["making"])
     result = calculate(items, order)
-    if not order.color_name or not result["matched_tier"] or not result["total_price"]:
-        raise ValueError("请检查制作颜色、数量和报价")
-    if not result["sku_id"]:
+    if not result["matched_tier"] or (order.project_code != TEA and not order.color_name):
+        raise ValueError("请检查加工服务的颜色、数量和报价")
+    if order.project_code == SMALL and not result["sku_id"]:
         raise ValueError("请先为当前颜色关联空白袋 SKU")
     if (order.qty != item.get("buy_number") or result["unit_price"] != item.get("price")
-            or result["total_price"] != item.get("making_total") or result["sku_id"] != item.get("product_id")):
-        raise ValueError("制作报价或库存关联已变化，请重新加入订单")
+            or result["total_price"] != item.get("making_total")
+            or (result["sku_id"] or 0) != (item.get("product_id") or 0)):
+        raise ValueError("加工服务报价或库存关联已变化，请重新加入订单")
     return result

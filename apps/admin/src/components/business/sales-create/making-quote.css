@@ -6,5 +6,5 @@
 .pp-result > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--sj-muted) }
 .pp-result :is(b,output) { color: var(--sj-foreground); font-weight: 500 }
 .pp-result output { font-size: 24px; font-weight: 600 }
-.pp-page.pp-manual { padding: 0 }
+.pp-page.pp-manual { padding: 0; width: 100% }
 .pp-manual .pp-preview { border: 0; padding: 0 }

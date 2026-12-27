@@ -10,6 +10,7 @@ class SalesSearchTests(unittest.TestCase):
     def setUp(self):
         conn = sqlite3.connect(":memory:")
         self.addCleanup(conn.close)
+        self.conn = conn
         conn.row_factory = sqlite3.Row
         conn.executescript("""
             CREATE TABLE auth_user(id, display_name, username);
@@ -38,6 +39,22 @@ class SalesSearchTests(unittest.TestCase):
         self.db = object.__new__(NativeDBClient)
         self.db._ensure_operator_columns = self.db._ensure_sales_delete_columns = lambda: None
         self.db.query = lambda sql, args: [dict(row) for row in conn.execute(sql.replace("%s","?"), args)]
+
+    def test_processing_history_without_catalog_rows(self):
+        self.conn.executescript("""
+            ALTER TABLE sales_order_item ADD COLUMN note;
+            ALTER TABLE sales_order_item ADD COLUMN price_source;
+            UPDATE sales_order_item SET title_snapshot='厂里烫金泡袋',sku_id=788,
+                sku_no_snapshot='SJ1510' WHERE sales_order_id=1 AND line_no=1;
+            UPDATE sales_order_item SET title_snapshot='包茶 · 按斤计价',sku_id=0,
+                sku_no_snapshot='',quantity=2.5,price_source='making',note='分装',color_snapshot=NULL
+                WHERE sales_order_id=1 AND line_no=2;
+        """)
+        cards, total = self.db.sales_cards("包茶")
+        assert total == 1
+        old, tea = cards[0]["products"]
+        assert old["title"] == "厂里烫金泡袋"
+        assert tea["spec"] == "分装" and tea["quantity"] == "2.5"
 
     def test_color_on_same_line(self):
         for q in ["喜悦3小盒黄", "黄色喜悦三小盒", "喜悦黄色3小盒", "喜悦 三小盒 黄色", "3小盒黄色", "【喜悦】（３小盒）黄"]:

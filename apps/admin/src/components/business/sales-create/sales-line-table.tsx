@@ -66,7 +66,7 @@ function SalesLineTable({ lines, warehouses, onUpdateLine, onRemoveLine }: LineT
       <Empty className="sales-create-empty-table">
         <EmptyHeader>
           <EmptyTitle>还没有销售明细</EmptyTitle>
-          <EmptyDescription>搜索商品或添加制作项目，明细会显示在这里。</EmptyDescription>
+          <EmptyDescription>搜索商品或添加加工服务，明细会显示在这里。</EmptyDescription>
         </EmptyHeader>
       </Empty>
     );
@@ -92,11 +92,11 @@ function SalesLineTable({ lines, warehouses, onUpdateLine, onRemoveLine }: LineT
             <TableCell><div className="sales-create-line-title">
               <strong>{line.title.split(" · ")[0]}</strong>
               <span>{line.title.split(" · ").slice(1).join(" · ")}</span>
-            </div></TableCell><TableCell><Swatch line={line}/></TableCell>
+            </div></TableCell><TableCell>{line.making.project_code === "tea" ? line.spec || "—" : <Swatch line={line}/>}</TableCell>
             <TableCell>{line.buy_number}</TableCell>
             <TableCell>{line.product_id ? warehouseName(warehouses.find(w=>Number(w.id)===line.warehouse_id)!) : <Badge variant="secondary">不扣库存</Badge>}</TableCell>
             <TableCell>{money(line.price)}</TableCell><TableCell><strong>{money(line.making_total ?? 0)}</strong></TableCell>
-            <TableCell><Button variant="ghost" size="icon-sm" aria-label="移除制作行" onClick={()=>onRemoveLine(index)}><Trash2 size={14}/></Button></TableCell>
+            <TableCell><Button variant="ghost" size="icon-sm" aria-label="移除加工服务行" onClick={()=>onRemoveLine(index)}><Trash2 size={14}/></Button></TableCell>
           </TableRow>;
           const stockItem = Number(line.is_stock_item ?? 1) === 1;
           const hint = priceHint(line);

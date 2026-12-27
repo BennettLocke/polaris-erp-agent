@@ -29,6 +29,7 @@ const MAKING_STYLE_LABELS: Record<string, string> = {
 };
 
 function makingProjectMeta(project: Project) {
+  if (project.code === "tea") return "按" + project.config.unit + "计价";
   const styles = (project.bag_styles || [])
     .map((style) => MAKING_STYLE_LABELS[style] || style)
     .filter(Boolean);
@@ -85,7 +86,7 @@ function SalesProductSearch({
       <div className="sales-create-product-search">
         <Input
           value={productKeyword}
-          placeholder="搜索礼盒、现货或制作项目"
+          placeholder="搜索礼盒、现货或加工服务"
           onChange={(event) => { close(); onKeywordChange(event.target.value); }}
           onKeyDown={(event) => {
             if (event.key === "Enter") onSearchProducts();
@@ -99,21 +100,21 @@ function SalesProductSearch({
         <Button variant="outline" type="button" onClick={onSearchProducts}>
           <Search /><span className="sj-sr-only">搜索商品</span>
         </Button>
-        <Button className="sale-add-project" type="button" variant="outline" aria-expanded={showAll || !!selected}
+        <Button className="sale-add-project whitespace-nowrap shrink-0" type="button" variant="outline" aria-expanded={showAll || !!selected}
           onClick={() => showAll || selected ? close() : setShowAll(true)}>
-          <Plus data-icon="inline-start" /> 添加制作项目
+          <Plus data-icon="inline-start" /> 添加加工服务
         </Button>
       </div>
 
       <Dialog open={showAll || !!selected} onOpenChange={open => { if (!open) close(); }}>
         <DialogContent className="sale-project-dialog" aria-describedby={undefined}>
-          <DialogTitle>添加制作项目</DialogTitle>
+          <DialogTitle>添加加工服务</DialogTitle>
           <div className="sales-making-results">
             {projects.map(project => (
               <Button type="button" className="whitespace-nowrap shrink-0" key={project.code} variant={selected?.code === project.code ? "default" : "outline"}
                 onClick={()=>setSelected(project)}>{project.name}</Button>
             ))}
-            {!projects.length && <span>{error || "暂无可用制作项目"}</span>}
+            {!projects.length && <span>{error || "暂无可用加工服务"}</span>}
           </div>
           {selected && <MakingPage key={selected.code} selected={selected} onAdd={line => {
             onAddMaking(line);
@@ -153,7 +154,7 @@ function SalesProductSearch({
                   <div className="sales-create-product-text">
                     <div className="sales-create-product-title-line">
                       <strong className="sales-create-product-title">{project.name}</strong>
-                      <Badge variant="secondary" className="sales-making-badge">制作</Badge>
+                      <Badge variant="secondary" className="sales-making-badge">加工服务</Badge>
                     </div>
                     <div className="sales-create-product-meta">
                       <span className="sales-create-product-category">{makingProjectMeta(project)}</span>

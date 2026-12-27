@@ -216,3 +216,12 @@ test("restores inclusive making prices with independent stock and pricing SKUs",
   session(storage).setField("lines", [line, small, factory]);
   assert.deepEqual(session(storage).getSnapshot().draft.lines,[line, small, factory]);
 });
+
+test("restores fractional tea quantities and notes without a product", () => {
+  const storage = memoryStorage();
+  const tea = {product_id:0, unit_id:1, unit_name:"斤", warehouse_id:2, title:"包茶", spec:"分装",
+    making:{project_code:"tea", unit:"斤", note:"分装", qty:0.5},
+    buy_number:0.5, price:3, making_total:1.5, is_stock_item:0};
+  session(storage).setField("lines", [tea]);
+  assert.deepEqual(session(storage).getSnapshot().draft.lines, [tea]);
+});
