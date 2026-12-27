@@ -124,19 +124,19 @@ export default {
   }
 };
 </script>
-<style scoped>
-.suite{flex:1;min-height:0;width:100%;height:100%;display:flex;flex-direction:column;background:#f4f4f5;color:#18181b;overflow:hidden}
+<style lang="scss" scoped>
+.suite{flex:1;min-height:0;width:100%;height:100%;display:flex;flex-direction:column;background:$sj-surface-subtle;color:$sj-foreground;overflow:hidden}
 .body{flex:1;height:0;min-height:0;width:100%}
 .body-inner{box-sizing:border-box;padding:1px 0 calc(134px + constant(safe-area-inset-bottom));padding:1px 0 calc(134px + env(safe-area-inset-bottom))}
 .body-inner.is-internal{padding-bottom:calc(82px + constant(safe-area-inset-bottom));padding-bottom:calc(82px + env(safe-area-inset-bottom))}
 .banner,.card,.selector{margin:9px 10px;border-radius:13px;box-sizing:border-box}
-.banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-radius:11px;background:#18181b;color:white;font-weight:600;font-size:15px}
+.banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-radius:11px;background:$sj-primary;color:$sj-surface;font-weight:600;font-size:15px}
 .banner-title{min-width:0;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
-.ver-btn{flex:none;white-space:nowrap;font-size:11px;font-weight:500;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.16);color:#f4f4f5;line-height:18px}
+.ver-btn{flex:none;white-space:nowrap;font-size:11px;font-weight:500;padding:2px 9px;border-radius:999px;background:$sj-primary-hover;color:$sj-surface-subtle;line-height:18px}
 .selector{width:calc(100% - 20px);background:white;white-space:nowrap}
 .segments,.row,.spread,.head{display:flex;align-items:center;gap:5px}
 .segments{padding:4px}
-.suite button{flex:1;min-width:0;margin:0;background:#f4f4f5;border-radius:9px;font-size:14px;padding:0 7px;white-space:nowrap;font-weight:600;color:#3f3f46;line-height:42px}
+.suite button{flex:1;min-width:0;margin:0;background:$sj-surface-subtle;border-radius:9px;font-size:14px;padding:0 7px;white-space:nowrap;font-weight:600;color:$sj-text-secondary;line-height:42px}
 .suite button:after{border:none}
 .segments button{flex-shrink:0;flex-basis:auto;font-size:12px;line-height:32px;background:white}
 .suite .on{background:#18181b;color:white}
@@ -150,7 +150,7 @@ export default {
 .column{white-space:nowrap;min-width:20%}
 .seam{display:flex;height:min(21vh,44vw);max-width:25vw;margin:0 auto 7px}
 .strip{flex:1;min-width:0;width:0;height:100%}
-.dock{position:fixed;left:0;right:0;bottom:0;z-index:20;box-sizing:border-box;background:#fff;border-top:1px solid #e4e4e7;padding:9px 10px calc(9px + constant(safe-area-inset-bottom));padding:9px 10px calc(9px + env(safe-area-inset-bottom))}
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:20;box-sizing:border-box;background:$sj-surface;border-top:1px solid $sj-border;padding:9px 10px calc(9px + constant(safe-area-inset-bottom));padding:9px 10px calc(9px + env(safe-area-inset-bottom))}
 .row+.row{margin-top:9px}
 .suite .tab{height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;line-height:14px;font-size:11px;padding:0;white-space:nowrap}
 .suite .tab text{white-space:nowrap}
