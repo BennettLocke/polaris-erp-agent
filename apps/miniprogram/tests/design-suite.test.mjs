@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { hideGuide, solid } from '../../admin/suite-art.js';
+import { createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteTabs } from '../../admin/suite-art.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { suiteStyle } from '../src/utils/design-suite.js';
+import { consumePendingSuiteTab, extractSuiteTabMessage, setPendingSuiteTab, suiteStyle } from '../src/utils/design-suite.js';
 
 function style(changes = {}) {
   const keys = ['front','bagFront','bagBack','pouchFront','pouchBackLeft','pouchBackRight','pouchLeft','pouchRight'];
@@ -67,14 +67,132 @@ test('admin preview enters V3 DesignSuite, hides customer confirm, and uses shor
   assert.match(preview, /@pick-version="pickVersion"/);
   assert.match(preview, /this\.client\.previewToken\(this\.params\.orderId,\s*this\.versionId\)/);
 
-  // DesignSuite hides customer confirm/contact row when internal preview is active.
+  // DesignSuite hides customer confirm/contact row when internal preview is active and strips manual prose.
   assert.match(suite, /v-if="!internal"\s+class="row"/);
-  assert.match(suite, /v-if="internal"\s+class="internal-tag"/);
   assert.match(suite, /v-if="internal && versions\.length > 1"/);
+  assert.doesNotMatch(suite, /内部预览|平面稿|点击图片放大核对|客户确认定稿仅通过分享链接生效/);
 
   // model.vue & suite.js support both share token and short-lived admin preview token.
   assert.match(model, /validPreviewToken\(p\)/);
   assert.match(model, /#p:/);
+  assert.match(model, /@message="onMessage"/);
   assert.match(viewer, /rawToken\.startsWith\('p:'\)/);
   assert.match(viewer, /previewToken:\s*token/);
+});
+
+test('DesignSuite pins bottom dock with safe-area padding and reserves scroll clearance', () => {
+  const suite = readFileSync(new URL('../src/components/DesignSuite.vue', import.meta.url), 'utf8');
+  assert.match(suite, /options:\s*\{\s*virtualHost:\s*true\s*\}/);
+  assert.match(suite, /\.dock\{[^}]*position:fixed;left:0;right:0;bottom:0;/);
+  assert.match(suite, /\.dock\{[^}]*constant\(safe-area-inset-bottom\)/);
+  assert.match(suite, /\.dock\{[^}]*env\(safe-area-inset-bottom\)/);
+  assert.match(suite, /\.body-inner\{[^}]*constant\(safe-area-inset-bottom\)/);
+  assert.match(suite, /\.body-inner\{[^}]*env\(safe-area-inset-bottom\)/);
+  assert.match(suite, /\.body-inner\.is-internal\{[^}]*env\(safe-area-inset-bottom\)/);
+});
+
+test('3D suite page removes redundant copy, adds open/close toggle and two-tier fixed dock', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const html = read('../../admin/suite.html');
+  const js = read('../../admin/suite.js');
+  assert.doesNotMatch(html + js, /360° 拖动旋转|双指缩放|效果仅供参考|（内部预览）/);
+  assert.match(html, /jweixin-1\.6\.0\.js/);
+  assert.match(html, /\.dock\{[^}]*position:fixed;left:0;right:0;bottom:0;/);
+  assert.match(html, /\.toggle-box\{[^}]*position:absolute;bottom:16px;left:50%;transform:translateX\(-50%\);[^}]*height:44px;padding:0 24px;[^}]*border:1\.5px solid #18181b;background:transparent;color:#18181b;box-shadow:none;/);
+  assert.match(html, /class="icon-open"/);
+  assert.match(html, /class="icon-close"/);
+  assert.match(html, /\.tabs\{[^}]*margin-top:8px;padding-top:8px;border-top:1px solid #ececef/);
+  assert.match(html, /constant\(safe-area-inset-bottom\)/);
+  assert.match(html, /env\(safe-area-inset-bottom\)/);
+  assert.match(js, /createSuiteBoxAnimation/);
+  assert.match(js, /'合盒'\s*:\s*'开盒'/);
+  assert.match(js, /navigateBackToFlatTab/);
+});
+
+test('3D box animation starts closed, toggles smoothly to open and back, and handles missing clips', () => {
+  const fakeThree = {
+    LoopOnce: 2200,
+    AnimationMixer: class {
+      constructor(root) { this.root = root; this.stopped = false; }
+      clipAction(clip) {
+        return {
+          enabled: false, paused: false, time: 0, clampWhenFinished: false,
+          setLoop() {}, play() {}, getClip() { return clip; },
+        };
+      }
+      update() {}
+      stopAllAction() { this.stopped = true; }
+      uncacheRoot() {}
+    },
+  };
+  assert.equal(createSuiteBoxAnimation({}, [], fakeThree), null);
+  assert.equal(createSuiteBoxAnimation({}, [{ duration: 0, tracks: [{}] }], fakeThree), null);
+
+  const anim = createSuiteBoxAnimation({}, [{ duration: 2, tracks: [{ times: [0, 2] }] }], fakeThree);
+  assert.equal(anim.getState().isOpen, false);
+  assert.equal(anim.getState().openness, 0);
+  anim.toggle();
+  assert.equal(anim.getState().isOpen, true);
+  assert.equal(anim.getState().moving, true);
+  anim.update(1);
+  assert.equal(anim.getState().openness, 0.5);
+  anim.update(1.5);
+  assert.equal(anim.getState().openness, 1);
+  assert.equal(anim.getState().moving, false);
+  anim.toggle();
+  assert.equal(anim.getState().isOpen, false);
+  anim.update(2);
+  assert.equal(anim.getState().openness, 0);
+  anim.dispose();
+});
+
+test('3D-to-flat tab switch keeps page stack bounded across 15 round trips and falls back cleanly', () => {
+  const stack = ['pages/design/index', 'pages/design/preview'];
+  let activeTab = 'all';
+  const posted = [];
+  const wx = {
+    miniProgram: {
+      postMessage({ data }) { posted.push(data); },
+      navigateBack({ delta = 1, fail }) {
+        if (stack.length <= delta) return fail?.();
+        const messages = posted.splice(0, posted.length);
+        stack.pop();
+        const extracted = extractSuiteTabMessage(messages);
+        if (extracted) {
+          setPendingSuiteTab(extracted);
+          const pending = consumePendingSuiteTab();
+          activeTab = pending.tab;
+        }
+      },
+      redirectTo({ url }) { stack[stack.length - 1] = url; },
+    },
+  };
+
+  for (let i = 0; i < 15; i++) {
+    stack.push('pages/design/model');
+    assert.equal(stack.length, 3);
+    const target = ['all', 'box', 'bag'][i % 3];
+    const mode = navigateBackToFlatTab({ tab: target, styleIndex: 0, wx, shareToken: 'A'.repeat(43) });
+    assert.equal(mode, 'navigateBack');
+    assert.equal(stack.length, 2);
+    assert.equal(activeTab, target);
+  }
+
+  // Fallback when model page is the only page on stack (no previous page)
+  stack.splice(0, stack.length, 'pages/design/model');
+  navigateBackToFlatTab({ tab: 'bag', styleIndex: 1, wx, shareToken: 'A'.repeat(43), internalPreview: false });
+  assert.equal(stack.length, 1);
+  assert.match(stack[0], /^\/pages\/design\/preview\?s=A+&tab=bag&style=1$/);
+
+  // suiteTabs matches design-suite tab set
+  const tabs = suiteTabs({
+    name: '茶礼',
+    items: [{
+      title: '茶礼',
+      faces: { front: 'f', bagFront: 'b' },
+      has_3d_model: true,
+      glb_url: '/m.glb',
+    }],
+  });
+  assert.deepEqual(tabs.map(t => t.id), ['all', 'box', 'bag', 'model']);
 });
