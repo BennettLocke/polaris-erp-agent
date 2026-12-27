@@ -286,6 +286,7 @@ async function show(item) {
     group.add(root);
     const aspect = (stage.clientWidth || 1) / (stage.clientHeight || 1);
     group.scale.setScalar(2 / Math.max(size.x / aspect, size.y, size.z / aspect));
+    group.position.y = anim ? 0.18 : 0.08;
     release(current);
     boxAnim = anim;
     current = group;
