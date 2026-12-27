@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Factory, Plus, Printer, Trash2, Leaf } from "lucide-react";
+import { Check, Factory, Plus, Printer, Trash2, Leaf, Package } from "lucide-react";
 import { request } from "@/api";
 import type { SalesFormLine } from "../sales-create/types";
 import { Input } from "@/components/ui/input";
@@ -16,7 +16,9 @@ type PouchOptions = Options & {colors:Color[];safe_inset_mm?:number;allow_custom
 export type PouchProject = {code:"pouch_hotstamp_small"|"pouch_hotstamp_factory"; name:string; saved:boolean; bag_styles:Style[]; config:PouchOptions;
   models:Partial<Record<Style,{asset_id:number}>>; skus:{id:number;sku_no:string;color:string;bag_style:Style}[]};
 export type TeaProject = {code:"tea_packing_machine"|"tea_packing_manual";name:string;saved:boolean;config:Options & {unit:string;note:string}};
-export type Project = PouchProject | TeaProject;
+export type WrapSpec = {code:string;name:string;unit_price:number};
+export type WrapProject = {code:"shrink_wrap";name:string;saved:boolean;config:{enabled:boolean;unit:string;note:string;specs:WrapSpec[]}};
+export type Project = PouchProject | TeaProject | WrapProject;
 const defaultHex = () => getComputedStyle(document.documentElement).getPropertyValue("--sj-muted").trim();
 const url = "/api/making/projects";
 export function MakingPage(props:{selected:Project;onAdd:(line:SalesFormLine)=>void} | {selected?:never;onAdd?:never}) {
@@ -37,7 +39,7 @@ function Settings() {
       variant={i===index ? "default" : "outline"} aria-pressed={i===index}
       onClick={()=>{
         if (i!==index && (!dirty || window.confirm("放弃该项目未保存的修改？"))) {setIndex(i);setDirty(false);}
-      }}>{!("bag_styles" in project) ? <Leaf/> : i===0 ? <Printer/> : <Factory/>}{project.name}</Action>)}</Toolbar>
+      }}>{project.code==="shrink_wrap" ? <Package/> : !("bag_styles" in project) ? <Leaf/> : i===0 ? <Printer/> : <Factory/>}{project.name}</Action>)}</Toolbar>
     {error || (projects[index] && <Editor key={projects[index].code} project={projects[index]}
       dirty={dirty} setDirty={setDirty} saving={saving} setSaving={setSaving} saved={setProjects}/>)}
   </div>;
@@ -73,8 +75,10 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
   }
 
   return <fieldset disabled={saving}>
+    {"specs" in config ? <SpecTable specs={config.specs} unit={config.unit}
+      change={apply=>edit(d=>{if ("specs" in d) apply(d.specs);})}/> :
     <TierTable small={small} unit={"unit" in config ? config.unit : undefined} tiers={config.tiers}
-      change={apply=>edit(d=>apply(d.tiers))}/>
+      change={apply=>edit(d=>{if ("tiers" in d) apply(d.tiers);})}/>}
     <section>
       <Toolbar title="服务配置" actions={<>
         <small role="status">{notice || (dirty ? "未保存" : project.saved ? "已同步" : "默认配置")}</small>
@@ -86,7 +90,7 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
         <div className="pp-row">
           <label>计价单位<Input aria-label="计价单位" value={config.unit} maxLength={12}
             onChange={e=>edit(d=>{if ("unit" in d) d.unit=e.target.value;})}/></label>
-          <a href="/admin/orders?line=tea">查看包茶工单 →</a>
+          {!("specs" in config) && <a href="/admin/orders?line=tea">查看包茶工单 →</a>}
         </div>
         <div className="pp-row">
           <Input aria-label="服务说明" placeholder="服务说明或备注（选填）" maxLength={500} value={config.note}
@@ -173,6 +177,33 @@ function TierTable({small,unit,tiers,change}:{
             onChange={e=>change(rows=>rows[i][field]=e.target.valueAsNumber)}/></td>;
         })}
         <td><Action variant="destructive" aria-label="删除档位" disabled={tiers.length===1}
+          onClick={()=>change(rows=>rows.splice(i,1))}><Trash2/></Action></td>
+      </tr>)}</tbody>
+    </table>
+  </section>;
+}
+
+function SpecTable({specs,unit,change}:{
+  specs:WrapSpec[];unit:string;change:(apply:(rows:WrapSpec[])=>void)=>void
+}) {
+  const [focus,setFocus] = useState("");
+  function add() {
+    const code = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+    change(rows=>rows.push({code,name:"",unit_price:0}));
+  }
+  return <section>
+    <Toolbar title="规格售价" actions={<Action variant="outline" onClick={add}><Plus/>添加规格</Action>}/>
+    <p>点击右上角「+ 添加规格」可随时新增盒型或品类；单价为 0 的规格暂不可开单。</p>
+    <table className="pp-specs">
+      <thead><tr><th>规格名称</th><th>单价（元/{unit || "个"}）</th><th aria-label="操作"/></tr></thead>
+      <tbody>{specs.map((spec,i)=><tr key={spec.code}>
+        <td><Input aria-label="规格名称" placeholder="输入规格名称" maxLength={60} value={spec.name}
+          onChange={e=>change(rows=>rows[i].name=e.target.value)}/></td>
+        <td><Input aria-label="规格单价" type="number" min={0} step=".01"
+          value={!Number.isFinite(spec.unit_price) ? "" : focus===spec.code ? spec.unit_price : spec.unit_price.toFixed(2)}
+          onFocus={()=>setFocus(spec.code)} onBlur={()=>setFocus("")}
+          onChange={e=>change(rows=>rows[i].unit_price=e.target.valueAsNumber)}/></td>
+        <td><Action variant="destructive" aria-label="删除规格" disabled={specs.length===1}
           onClick={()=>change(rows=>rows.splice(i,1))}><Trash2/></Action></td>
       </tr>)}</tbody>
     </table>

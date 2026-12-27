@@ -96,7 +96,7 @@ def test_old_tea_settings_only_apply_to_machine(client, store, legacy):
     cfg = dict(enabled=True, unit="公斤", note="旧配置", tiers=[dict(min_qty=0, unit_price=7)])
     store.conn.execute("INSERT INTO system_setting(setting_key,setting_value) VALUES(?,?)",
                        (mp.PREFIX + legacy, json.dumps(dict(config=cfg))))
-    machine, manual = client.get(URL).json["data"][2:]
+    machine, manual = client.get(URL).json["data"][2:4]
     assert machine["config"] == cfg
     assert manual["config"]["unit"] == "斤" and manual["tiers"][0]["unit_price"] == 0
     cfg["unit"] = "袋"
@@ -105,7 +105,7 @@ def test_old_tea_settings_only_apply_to_machine(client, store, legacy):
 
 
 def test_zero_tea_tiers_block_quotes(client):
-    machine, manual = client.get(URL).json["data"][2:]
+    machine, manual = client.get(URL).json["data"][2:4]
     assert [machine["name"], manual["name"]] == ["机器包茶", "手工包茶"]
     assert manual["config"] == dict(enabled=True, unit="斤", note="", tiers=[dict(min_qty=0, unit_price=0)])
     for project in (machine, manual):
@@ -115,6 +115,38 @@ def test_zero_tea_tiers_block_quotes(client):
         blocked = client.post(QUOTE, json=order)
         assert blocked.status_code == 400 and project["name"]+"暂未设置单价" in blocked.json["msg"]
         assert client.post(QUOTE, json=dict(order, qty=1.5)).json["data"]["total_price"] == 6
+
+
+def test_wrap_settings_and_quote(client, store):
+    path = URL + "/" + mp.WRAP
+    wrap = client.get(URL).json["data"][4]
+    assert wrap["name"] == "烫膜" and "tiers" not in wrap
+    cfg = wrap["config"]
+    specs = cfg["specs"]
+    assert cfg["enabled"] and cfg["unit"] == "个"
+    assert [s["name"] for s in specs] == ["3小盒", "6小盒", "半斤", "单独小盒子"]
+    assert all(s["unit_price"] == 0 for s in specs)
+    assert len({s["code"] for s in specs}) == 4
+    order = dict(project_code=mp.WRAP, spec_code=specs[0]["code"], qty=10)
+    blocked = client.post(QUOTE, json=order)
+    assert blocked.status_code == 400 and "该规格暂未设置单价" in blocked.json["msg"]
+    for invalid in ([], [dict(specs[0], name="  ")], [dict(specs[0], unit_price=-1)],
+                    [specs[0], dict(specs[1], name=" 3小盒 ")], [specs[0], dict(specs[1], code=specs[0]["code"])]):
+        assert client.put(path, json=dict(config=dict(cfg, specs=invalid))).status_code == 400
+    removed = specs.pop()
+    specs[0].update(name="三盒装", unit_price=.29)
+    specs.append(dict(code="gift", name="礼盒", unit_price=1.21))
+    cfg.update(unit="套", note="热缩膜")
+    assert client.put(path, json=dict(config=cfg)).status_code == 200
+    assert client.get(URL).json["data"][4]["config"] == cfg
+    assert store.conn.execute("SELECT setting_key FROM system_setting_log").fetchone()[0] == mp.PREFIX + mp.WRAP
+    assert client.post(QUOTE, json=order).json["data"]["total_price"] == 2.9
+    for change in [dict(qty=0), dict(qty=1.5), dict(qty=True), dict(spec_code=removed["code"]),
+                   dict(spec_name="3小盒"), dict(unit="个")]:
+        assert client.post(QUOTE, json=dict(order, **change)).status_code == 400
+    cfg["enabled"] = False
+    assert client.put(path, json=dict(config=cfg)).status_code == 200
+    assert client.post(QUOTE, json=order).status_code == 400
 
 
 def test_projects(client, config, store):
@@ -293,7 +325,26 @@ def test_mixed_sales_transaction(client, config, store, monkeypatch):
     assert row["title_snapshot"] == "手工包茶 · 按斤计价" and row["amount"] == 11.25
     assert row["price_source"] == "making" and row["sku_id"] == 0
     db._change_inventory.assert_not_called()
+    wrap = client.get(URL).json["data"][4]["config"]
+    spec = wrap["specs"][0]
+    selection = dict(project_code=mp.WRAP, spec_code=spec["code"], qty=10, unit="个", note="分装")
+    line = dict(making=selection, buy_number=10, product_id=0, price=0, making_total=0)
+    payload["products"] = [line]
     assert all(call.args[1] in (6, 99) for call in db._get_sku_for_update.call_args_list)
+    db._get_sku_for_update.reset_mock()
+    assert client.post("/api/sales/add", json=payload).status_code == 400
+    spec["unit_price"] = 2
+    assert client.put(URL+"/"+mp.WRAP, json=dict(config=wrap)).status_code == 200
+    line.update(price=2, making_total=20)
+    result = client.post("/api/sales/add", json=payload)
+    assert result.status_code == 200 and result.json["code"] == 0
+    row = store.conn.execute("SELECT * FROM sales_order_item WHERE sales_order_id=?",
+                             (result.json["data"]["sales_id"],)).fetchone()
+    assert "烫膜（3小盒）" in row["title_snapshot"] and row["note"] == "分装"
+    assert row["amount"] == 20 and row["sku_id"] == 0 and row["price_source"] == "making"
+    db._change_inventory.assert_not_called()
+    db._get_sku_for_update.assert_not_called()
+    db.link_workflow_sales_order.assert_not_called()
     assert not any("workorder" in call[0] or "tea_order" in call[0] for call in db.mock_calls)
     body["config"]["tiers"][0]["unit_price"] = .99
     assert client.put(URL+"/"+mp.FACTORY, json=body).status_code == 200

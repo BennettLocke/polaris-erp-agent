@@ -44,3 +44,5 @@
   .pp-color .sj-select-trigger { grid-column: span 2 }
   .pp-page td { padding-right: 6px }
 }
+.pp-settings .pp-specs td:first-child { width: 54% }
+.pp-settings .pp-specs td .sj-input { max-width: none }

@@ -12,6 +12,7 @@ from . import flat_design, pouch, pouch_config as pc
 PREFIX = "making_project_v1_"
 SMALL = "pouch_hotstamp_small"
 FACTORY = "pouch_hotstamp_factory"
+WRAP = "shrink_wrap"
 TEA_MACHINE = "tea_packing_machine"
 TEA_MANUAL = "tea_packing_manual"
 TEA_CODES = (TEA_MACHINE, TEA_MANUAL)
@@ -68,8 +69,45 @@ class TeaOptions(Options):
     tiers: list[TeaTier] = Field(min_length=1)
 
 
+class WrapSpec(pc.Record):
+    code: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=60)
+    unit_price: Price
+
+
+class WrapOptions(pc.Record):
+    enabled: bool
+    unit: str = Field(min_length=1, max_length=12)
+    note: str = Field(default="", max_length=500)
+    specs: list[WrapSpec] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def unique_specs(self):
+        if len({s.code for s in self.specs}) != len(self.specs):
+            raise ValueError("规格编号不能重复")
+        if len({s.name for s in self.specs}) != len(self.specs):
+            raise ValueError("规格名称不能重复")
+        return self
+
+
+class WrapSettings(pc.Record):
+    config: WrapOptions
+
+
+class WrapSelection(pc.Record):
+    project_code: Literal[WRAP]
+    spec_code: str = Field(min_length=1, max_length=64)
+    spec_name: str | None = None
+    qty: pc.Quantity = Field(le=999_999_999)
+    unit: str | None = None
+    note: str = Field(default="", max_length=500)
+
+
+DEFAULT_SPECS = [dict(code=code, name=name, unit_price=0) for code, name in
+                 [("three", "3小盒"), ("six", "6小盒"), ("half", "半斤"), ("single", "单独小盒子")]]
 PROJECTS = {SMALL: ("小机器烫金泡袋", SmallOptions), FACTORY: ("厂里烫金泡袋", FactoryOptions),
-            TEA_MACHINE: ("机器包茶", TeaOptions), TEA_MANUAL: ("手工包茶", TeaOptions)}
+            TEA_MACHINE: ("机器包茶", TeaOptions), TEA_MANUAL: ("手工包茶", TeaOptions),
+            WRAP: ("烫膜", WrapOptions)}
 DEFAULT_TIERS = {
     SMALL: [dict(min_qty=1, single_side_price=.25, double_side_price=.30),
             dict(min_qty=500, single_side_price=.20, double_side_price=.25)],
@@ -106,11 +144,15 @@ class Selection(pc.Record):
 
 
 def selection(raw):
+    if isinstance(raw, dict) and raw.get("project_code") == WRAP:
+        return WrapSelection.model_validate(raw)
     model = TeaSelection if isinstance(raw, dict) and raw.get("project_code") in TEA_CODES else Selection
     return model.model_validate(raw)
 
 
 def validate(code, raw, skus):
+    if code == WRAP:
+        return WrapSettings.model_validate(raw).model_dump()
     if code in TEA_CODES:
         return TeaSettings.model_validate(raw).model_dump()
     if code not in PROJECTS:
@@ -183,6 +225,10 @@ def projects(cur, save=None, actor=None, lock=False):
                 (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
                         (key, old, value, actor, now))
             old = value
+        if code == WRAP:
+            data = proof.decode(old, dict(config=dict(enabled=True, unit="个", specs=DEFAULT_SPECS)))
+            result.append(dict(code=code, name=name, saved=bool(old), **validate(code, data, skus)))
+            continue
         # Carry forward a single-service configuration only until the first machine save.
         if code == TEA_MACHINE and not old:
             for legacy in ("tea", "tea_packing"):
@@ -207,6 +253,13 @@ def projects(cur, save=None, actor=None, lock=False):
     return result
 
 
+def amount(price, qty):
+    total = (Decimal(str(price)) * Decimal(str(qty))).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+    if total >= 10_000_000_000:
+        raise ValueError("加工服务金额超出范围")
+    return total
+
+
 def calculate(items, order, draft=None):
     project = next((p for p in items if p["code"] == order.project_code), None)
     if not project:
@@ -216,6 +269,18 @@ def calculate(items, order, draft=None):
     cfg = PROJECTS[code][1].model_validate(data["config"])
     if not cfg.enabled:
         raise ValueError("此加工服务已停用")
+    if code == WRAP:
+        spec = next((s for s in cfg.specs if s.code == order.spec_code), None)
+        if not spec or (order.spec_name is not None and order.spec_name != spec.name):
+            raise ValueError("烫膜规格已变更，请重新选择")
+        if order.unit is not None and order.unit != cfg.unit:
+            raise ValueError("计价单位已变化，请重新加入订单")
+        if spec.unit_price <= 0:
+            raise ValueError("该规格暂未设置单价，请先在加工服务页设置价格")
+        return dict(project_code=code, title=f"烫膜（{spec.name}） · 按{cfg.unit}计价",
+                    matched_spec=spec.model_dump(), unit=cfg.unit, unit_price=spec.unit_price,
+                    total_price=float(amount(spec.unit_price, order.qty)), note=order.note,
+                    sku_id=None, is_stock_item=0)
     tiers = data["config"]["tiers"]
     tier = next((t for t in reversed(tiers) if order.qty >= t["min_qty"]), None)
     unit = cfg.unit if code in TEA_CODES else "个"
@@ -225,9 +290,7 @@ def calculate(items, order, draft=None):
     small = code == SMALL
     field = ("single_side_price" if order.sides == 1 else "double_side_price") if small else "unit_price"
     price = tier[field]
-    total = (Decimal(str(price)) * Decimal(str(order.qty))).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
-    if total >= 10_000_000_000:
-        raise ValueError("加工服务金额超出范围")
+    total = amount(price, order.qty)
     result = dict(project_code=code, matched_tier=tier, tiers=tiers, unit_price=price,
                   plate_fee=0, total_price=float(total))
     if code in TEA_CODES:
@@ -258,7 +321,7 @@ def calculate(items, order, draft=None):
 def sales_line(items, item):
     order = selection(item["making"])
     result = calculate(items, order)
-    if not result["matched_tier"] or (order.project_code not in TEA_CODES and not order.color_name):
+    if result["total_price"] is None or (isinstance(order, Selection) and not order.color_name):
         raise ValueError("请检查加工服务的颜色、数量和报价")
     if order.project_code == SMALL and not result["sku_id"]:
         raise ValueError("请先为当前颜色关联空白袋 SKU")
