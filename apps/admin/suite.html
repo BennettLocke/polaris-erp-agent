@@ -5,7 +5,7 @@
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#f4f4f5;color:#18181b;font:14px system-ui,-apple-system,sans-serif}
-body{height:100dvh;display:flex;flex-direction:column;padding:9px 10px calc(114px + constant(safe-area-inset-bottom));padding:9px 10px calc(114px + env(safe-area-inset-bottom));gap:8px}
+body{height:100dvh;display:flex;flex-direction:column;padding:9px 10px calc(124px + constant(safe-area-inset-bottom));padding:9px 10px calc(124px + env(safe-area-inset-bottom));gap:8px}
 .topbar{flex:none;display:flex;align-items:center;gap:6px;background:#18181b;color:#fff;border-radius:11px;padding:9px 12px;min-height:40px;overflow-x:auto}
 .topbar::-webkit-scrollbar{display:none}
 .topbar-title{font-size:15px;font-weight:600;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
@@ -14,19 +14,21 @@ body{height:100dvh;display:flex;flex-direction:column;padding:9px 10px calc(114p
 main{position:relative;flex:1;min-height:0;background:radial-gradient(#fff,#e4e4e7);border-radius:14px;overflow:hidden}
 canvas{display:block;width:100%;height:100%}
 output{position:absolute;inset:45% 5% auto;text-align:center;color:#52525b;font-size:13px;pointer-events:none}
+.toggle-box{position:absolute;top:12px;right:12px;z-index:5;height:34px;padding:0 14px;border-radius:999px;border:1px solid rgba(24,24,27,.12);background:rgba(255,255,255,.94);color:#18181b;box-shadow:0 2px 8px rgba(0,0,0,.08);font:600 12px system-ui,-apple-system,sans-serif;white-space:nowrap;cursor:pointer;backdrop-filter:blur(8px)}
+.toggle-box.selected{background:#18181b;color:#fff;border-color:#18181b}
+.toggle-box[hidden]{display:none}
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:20;background:#fff;border-top:1px solid #e4e4e7;padding:8px 10px calc(8px + constant(safe-area-inset-bottom));padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
 .controls,.tabs{display:flex;align-items:center;gap:5px;flex-wrap:nowrap}
 .controls button{flex:1;min-width:0;flex-shrink:0;height:34px;padding:0 6px;border:0;border-radius:8px;background:#f4f4f5;color:#3f3f46;font:600 12px system-ui,-apple-system,sans-serif;white-space:nowrap;cursor:pointer}
 .controls button.selected{background:#18181b;color:#fff}
-.controls button.toggle-box[hidden]{display:none}
-.tabs{margin-top:8px}
+.tabs{margin-top:8px;padding-top:8px;border-top:1px solid #ececef}
 .tabs .tab{flex:1;min-width:0;flex-shrink:0;height:48px;padding:0;border:0;border-radius:9px;background:#f4f4f5;color:#3f3f46;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font:600 11px/14px system-ui,-apple-system,sans-serif;white-space:nowrap;cursor:pointer}
 .tabs .tab.on{background:#18181b;color:#fff}
 .tabs .tab svg{width:22px;height:22px;flex:none}
 .tabs .tab span{white-space:nowrap}
 </style></head><body>
 <header class="topbar"><span class="topbar-title">3D立体预览</span></header>
-<main><output>正在准备模型…</output></main>
+<main><output>正在准备模型…</output><button type="button" class="toggle-box" hidden disabled>开盒</button></main>
 <section class="dock">
   <div class="controls"></div>
   <nav class="tabs" aria-label="视图切换"></nav>

@@ -11,10 +11,9 @@ const internalPreview = rawToken.startsWith('p:');
 const token = internalPreview ? rawToken.slice(2) : rawToken;
 history.replaceState(null, '', location.pathname);
 
-const stage = $('main'), status = $('output'), topbar = $('.topbar'), controlsBar = $('.controls'), tabsBar = $('.tabs');
+const stage = $('main'), status = $('output'), topbar = $('.topbar'), controlsBar = $('.controls'), tabsBar = $('.tabs'), toggleBtn = $('.toggle-box');
 const scene = new T.Scene(), camera = new T.PerspectiveCamera(34, 1, 0.01, 100);
 let renderer, controls, current, boxAnim = null, animFrame = 0, lastFrameTime = 0, generation = 0;
-let toggleBtn = null;
 
 const TAB_ICONS = {
   all: '<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>',
@@ -118,22 +117,20 @@ function buildControls() {
     };
     controlsBar.append(button);
   });
-  toggleBtn = document.createElement('button');
-  toggleBtn.type = 'button';
-  toggleBtn.className = 'toggle-box';
-  toggleBtn.hidden = true;
-  toggleBtn.disabled = true;
-  toggleBtn.textContent = '开盒';
-  toggleBtn.onclick = () => {
-    if (!boxAnim) return;
-    boxAnim.toggle();
-    syncToggleButton();
-    if (!animFrame) {
-      lastFrameTime = 0;
-      animFrame = requestAnimationFrame(tickAnimation);
-    }
-  };
-  controlsBar.append(toggleBtn);
+  if (toggleBtn) {
+    toggleBtn.hidden = true;
+    toggleBtn.disabled = true;
+    toggleBtn.textContent = '开盒';
+    toggleBtn.onclick = () => {
+      if (!boxAnim) return;
+      boxAnim.toggle();
+      syncToggleButton();
+      if (!animFrame) {
+        lastFrameTime = 0;
+        animFrame = requestAnimationFrame(tickAnimation);
+      }
+    };
+  }
 }
 
 function buildTabs(style) {
