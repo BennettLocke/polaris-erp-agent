@@ -11,7 +11,7 @@ const internalPreview = rawToken.startsWith('p:');
 const token = internalPreview ? rawToken.slice(2) : rawToken;
 history.replaceState(null, '', location.pathname);
 
-const stage = $('main'), status = $('output'), topbar = $('.topbar'), controlsBar = $('.controls'), tabsBar = $('.tabs'), toggleBtn = $('.toggle-box');
+const stage = $('main'), status = $('output'), topbar = $('.topbar'), controlsBar = $('.controls'), tabsBar = $('.tabs'), toggleBtn = $('.toggle-box'), toggleLabel = $('.toggle-label');
 const scene = new T.Scene(), camera = new T.PerspectiveCamera(34, 1, 0.01, 100);
 let renderer, controls, current, boxAnim = null, animFrame = 0, lastFrameTime = 0, generation = 0;
 
@@ -38,15 +38,15 @@ function syncToggleButton() {
   if (!boxAnim) {
     toggleBtn.hidden = true;
     toggleBtn.disabled = true;
-    toggleBtn.classList.remove('selected');
-    toggleBtn.textContent = '开盒';
+    toggleBtn.classList.remove('is-open');
+    if (toggleLabel) toggleLabel.textContent = '开盒';
     return;
   }
   const state = boxAnim.getState();
   toggleBtn.hidden = false;
   toggleBtn.disabled = false;
-  toggleBtn.textContent = state.isOpen ? '合盒' : '开盒';
-  toggleBtn.classList.toggle('selected', state.isOpen);
+  if (toggleLabel) toggleLabel.textContent = state.isOpen ? '合盒' : '开盒';
+  toggleBtn.classList.toggle('is-open', state.isOpen);
 }
 
 function tickAnimation(now) {
@@ -120,7 +120,8 @@ function buildControls() {
   if (toggleBtn) {
     toggleBtn.hidden = true;
     toggleBtn.disabled = true;
-    toggleBtn.textContent = '开盒';
+    toggleBtn.classList.remove('is-open');
+    if (toggleLabel) toggleLabel.textContent = '开盒';
     toggleBtn.onclick = () => {
       if (!boxAnim) return;
       boxAnim.toggle();

@@ -98,7 +98,9 @@ test('3D suite page removes redundant copy, adds open/close toggle and two-tier 
   assert.doesNotMatch(html + js, /360° 拖动旋转|双指缩放|效果仅供参考|（内部预览）/);
   assert.match(html, /jweixin-1\.6\.0\.js/);
   assert.match(html, /\.dock\{[^}]*position:fixed;left:0;right:0;bottom:0;/);
-  assert.match(html, /\.toggle-box\{[^}]*position:absolute;top:12px;right:12px;/);
+  assert.match(html, /\.toggle-box\{[^}]*position:absolute;top:12px;right:12px;[^}]*height:40px;padding:0 16px;/);
+  assert.match(html, /class="icon-open"/);
+  assert.match(html, /class="icon-close"/);
   assert.match(html, /\.tabs\{[^}]*margin-top:8px;padding-top:8px;border-top:1px solid #ececef/);
   assert.match(html, /constant\(safe-area-inset-bottom\)/);
   assert.match(html, /env\(safe-area-inset-bottom\)/);
