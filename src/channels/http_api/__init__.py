@@ -569,6 +569,11 @@ app.register_blueprint(designs)
 app.register_blueprint(public_preview)
 
 
+_UV_REMINDER_PATH = "/api/workflow/orders/uv-reminder-summary"
+_BAG_REMINDER_PATH = "/api/workflow/orders/bag-silkscreen-reminder-summary"
+_AGENT_REMINDER_PATHS = {_UV_REMINDER_PATH, _BAG_REMINDER_PATH}
+
+
 @app.before_request
 def _admin_auth_guard():
     if request.endpoint == "studio.desktop":
@@ -596,7 +601,7 @@ def _admin_auth_guard():
         or path.startswith("/api/mini/")
         or path.startswith("/api/print-agent/")
         or path == "/api/channel/inbound"
-        or path == "/api/workflow/orders/uv-reminder-summary"
+        or path in _AGENT_REMINDER_PATHS
     ):
         return None
     if path.startswith("/api/"):
@@ -638,7 +643,7 @@ def _api_permission_guard():
         ):
             return _permission_denied("岗位访问")
     if path.startswith(("/api/workflow/", "/api/tea-orders", "/api/bag-print-orders",
-                        "/api/mini/workflow-order/", "/api/mini/orderflow/", "/api/orders/recent")) and path != "/api/workflow/orders/uv-reminder-summary":
+                        "/api/mini/workflow-order/", "/api/mini/orderflow/", "/api/orders/recent")) and path not in _AGENT_REMINDER_PATHS:
         scopes = workorder_scopes(user)
         line = "tea" if path.startswith("/api/tea-orders") else "bag" if path.startswith("/api/bag-print-orders") else "uv"
         customer_read = (user or {}).get("role") == "customer" and path in {
@@ -4280,9 +4285,17 @@ def inventory_stocktaking_api():
         return jsonify({"code": 500, "msg": str(e)}), 500
 
 
-@app.route("/api/workflow/orders/uv-reminder-summary", methods=["GET"])
+@app.get(_BAG_REMINDER_PATH)
+def workflow_orders_bag_reminder_summary():
+    return _workflow_reminder_summary(bag=True)
+
+
+@app.get(_UV_REMINDER_PATH)
 def workflow_orders_uv_reminder_summary():
-    """Read-only UV production reminder summary for desktop agent polling."""
+    return _workflow_reminder_summary(bag=False)
+
+
+def _workflow_reminder_summary(*, bag):
     if not _agent_read_authorized():
         return _agent_read_unauthorized_response()
 
@@ -4300,7 +4313,7 @@ def workflow_orders_uv_reminder_summary():
         date_str = _shanghai_today_str()
 
     cycle = {}
-    if any(key in request.args for key in ("slot", "morning_time", "as_of")):
+    if bag or any(key in request.args for key in ("slot", "morning_time", "as_of")):
         from datetime import datetime, timedelta, timezone
 
         slot = request.args.get("slot")
@@ -4326,6 +4339,19 @@ def workflow_orders_uv_reminder_summary():
         if slot == "morning" or start > as_of:
             start -= timedelta(days=1)
         cycle = dict(slot=slot, cycle_start=start.isoformat(" "), as_of=as_of.isoformat(" "))
+
+    if bag:
+        from src.services.business.bag_print import reminder_summary
+
+        if (request.args.get("scope") or "").strip() not in {"", "bag_only"}:
+            return jsonify({"ok": False, "error": "invalid_scope"}), 400
+        try:
+            reminder = reminder_summary(_native_db(), **cycle)
+            return jsonify(ok=True, date=date_str, generated_at=int(time.time()),
+                           scope="bag_only", reminder=reminder)
+        except Exception:
+            logger.exception("提袋丝印工单提醒汇总查询失败")
+            return jsonify({"ok": False, "error": "summary_failed"}), 500
 
     default_scope = "uv_only" if cycle else "all"
     scope = str(request.args.get("scope") or default_scope).strip() or default_scope

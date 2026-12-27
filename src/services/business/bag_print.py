@@ -284,3 +284,60 @@ def summary(db, scopes, args):
                 total=total,
                 items=[{**items[r["line"], r["id"]], **r} for r in rows[:20] if (r["line"], r["id"]) in items],
                 more=len(rows)>20)
+
+
+def _reminder_state(row, as_of):
+    """Replay production actions in append order, including same-second withdrawals."""
+    state, completed_at = "waiting", None
+    later_change = False
+    for event in json.loads(row["events_json"]):
+        action = event["action"]
+        if action == "source_sync":
+            # A sync only reopens canceled jobs. Editing a done job keeps it done.
+            if state != "canceled":
+                continue
+            action = "withdraw"
+        if action == "source_cancel":
+            action = "cancel"
+        target = STEPS[state].get(action)
+        if not target:
+            continue
+        if event["at"] > as_of:
+            later_change = True
+            break
+        state = target
+        completed_at = event["at"] if state == "done" else None
+    if not later_change:
+        state = row["status"]
+    return state, completed_at
+
+
+def reminder_summary(db, *, slot, cycle_start, as_of):
+    # _persist updates updated_at on every event. Older closed orders cannot
+    # contribute, but recently changed ones may still be pending at as_of.
+    rows = db.query("""
+        SELECT b.id, b.customer_name, b.bag_spec, b.qty, b.color_name,
+               b.status, b.events_json, w.color_snapshot
+        FROM bag_print_workorders b
+        LEFT JOIN workflow_order w ON w.id = b.source_workflow_order_id
+        WHERE b.created_at <= %s
+          AND (b.status IN ('waiting', 'printing') OR b.updated_at > %s)
+        ORDER BY b.created_at, b.id
+    """, (as_of, cycle_start))
+    items = []
+    unmade_total = cycle_made = 0
+    for row in rows:
+        state, completed_at = _reminder_state(row, as_of)
+        if state == "done" and completed_at and cycle_start < completed_at <= as_of:
+            cycle_made += 1
+        if state not in ("waiting", "printing"):
+            continue
+        unmade_total += 1
+        if len(items) < 15:
+            items.append(dict(
+                id=int(row["id"]), customer_name=row["customer_name"],
+                goods_name=row["bag_spec"], quantity=str(row["qty"]),
+                color=(row["color_name"] or "").strip() or (row["color_snapshot"] or "").strip(),
+            ))
+    return dict(slot=slot, cycle_start=cycle_start, as_of=as_of,
+                unmade_total=unmade_total, cycle_made=cycle_made, unmade_items=items)
