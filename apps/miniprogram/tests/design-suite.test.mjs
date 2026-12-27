@@ -78,3 +78,14 @@ test('admin preview enters V3 DesignSuite, hides customer confirm, and uses shor
   assert.match(viewer, /rawToken\.startsWith\('p:'\)/);
   assert.match(viewer, /previewToken:\s*token/);
 });
+
+test('DesignSuite pins bottom dock with safe-area padding and reserves scroll clearance', () => {
+  const suite = readFileSync(new URL('../src/components/DesignSuite.vue', import.meta.url), 'utf8');
+  assert.match(suite, /options:\s*\{\s*virtualHost:\s*true\s*\}/);
+  assert.match(suite, /\.dock\{[^}]*position:fixed;left:0;right:0;bottom:0;/);
+  assert.match(suite, /\.dock\{[^}]*constant\(safe-area-inset-bottom\)/);
+  assert.match(suite, /\.dock\{[^}]*env\(safe-area-inset-bottom\)/);
+  assert.match(suite, /\.body-inner\{[^}]*constant\(safe-area-inset-bottom\)/);
+  assert.match(suite, /\.body-inner\{[^}]*env\(safe-area-inset-bottom\)/);
+  assert.match(suite, /\.body-inner\.is-internal\{[^}]*env\(safe-area-inset-bottom\)/);
+});
