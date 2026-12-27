@@ -22,9 +22,10 @@
     </view>
     <DesignSuite v-else-if="styles.length" :styles="styles" :title="proof.title" :confirmed="confirmed"
       :busy="confirming" :error="paperError" :loaded="suiteReady" :internal="mode !== 'share'"
-      :subtitle="mode !== 'share' ? subtitle : ''" :versions="mode === 'admin' && history.length > 1 ? versionLabels : []"
-      :version-index="versionIndex" @select="loadStyle" @model="openModel" @render="openRender"
-      @confirm="confirmVersion" @retry="resolveRemote" @pick-version="pickVersion" />
+      :versions="mode === 'admin' && history.length > 1 ? versionLabels : []" :version-index="versionIndex"
+      :active-tab="suiteTab" :active-style="suiteStyleIndex" @select="loadStyle" @model="openModel"
+      @render="openRender" @confirm="confirmVersion" @retry="resolveRemote" @pick-version="pickVersion"
+      @tab-change="suiteTab = $event" />
     <template v-else>
       <view class="heading">
         <view>
@@ -109,7 +110,7 @@
 
 <script>
 import DesignSuite from '../../components/DesignSuite.vue';
-import { suiteStyle } from '../../utils/design-suite.js';
+import { consumePendingSuiteTab, normalizeSuiteTab, suiteStyle } from '../../utils/design-suite.js';
 import SjModelLoading from '../../components/SjModelLoading.vue';
 import { followsDesignManager, previewEntry, previewMode } from '../../utils/design-preview-entry.js';
 import { staffBuild, staffSession, staffMessage, failure } from '../../api/design-staff.js';
@@ -130,7 +131,7 @@ function gesture(points) {
 export default {
   components: { SjModelLoading, DesignSuite },
   data() {
-    return { styles: [], suiteReady: false, confirmed: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
+    return { styles: [], suiteReady: false, suiteTab: 'all', suiteStyleIndex: 0, confirmed: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
       managed: false, isolating: false, navTop: 0, navHeight: 0,
       mode: 'share', remoteError: '', gone: '', paperError: '', history: [], versionId: '',
       command: {}, open: false, ready: false, error: '', generation: 0, postprocessing: true, compatibility: false,
@@ -150,6 +151,10 @@ export default {
   },
   onLoad(params) {
     this.params = params;
+    const initialTab = normalizeSuiteTab(params?.tab);
+    if (initialTab) this.suiteTab = initialTab;
+    if (/^\d+$/.test(params?.style || '')) this.suiteStyleIndex = Number(params.style);
+    if (typeof uni.$on === 'function') uni.$on('design-suite:tab', this.applySuiteTab);
     this.measureNav();
     const entry = previewEntry(params, getCurrentPages());
     this.managed = !!entry.managed;
@@ -172,6 +177,8 @@ export default {
     if (typeof wx !== 'undefined' && typeof wx.hideHomeButton === 'function') wx.hideHomeButton({ fail() {} });
     if (this.isolating) return;
     this.visible = true;
+    const pendingTab = consumePendingSuiteTab();
+    if (pendingTab) this.applySuiteTab(pendingTab);
     const stale = this.mode === 'staff' ? !staffSession()
       : this.mode === 'share' && this.expiresAt > 0 && !this.clockAhead && this.expiresAt * 1000 <= Date.now();
     if (!this.gone && (!this.proof || stale)) this.resolveRemote();
@@ -179,6 +186,7 @@ export default {
   },
   onHide() { this.visible = false; this.cancel(); clearTimeout(this.expiryTimer); },
   onUnload() {
+    if (typeof uni.$off === 'function') uni.$off('design-suite:tab', this.applySuiteTab);
     this.stop();
     this.snapshot?.dispose();
     this.snapshot = null;
@@ -187,6 +195,12 @@ export default {
   },
   onResize() { this.measureNav(); this.resetPaper(); this.measure(); },
   methods: {
+    applySuiteTab(payload) {
+      const tab = normalizeSuiteTab(payload?.tab);
+      if (!tab) return;
+      this.suiteTab = tab;
+      if (Number.isInteger(payload?.style) && payload.style >= 0) this.suiteStyleIndex = payload.style;
+    },
     message(e) { return this.mode === 'staff' ? staffMessage(e) : designMessage(e); },
     async source() {
       if (this.mode === 'staff') {

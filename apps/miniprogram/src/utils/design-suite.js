@@ -56,3 +56,37 @@ export function suiteStyle(style) {
   return { name: style.name, tiles, pouches, models, renders,
     tabs: Object.keys(tabs).filter(id => types.has(id)).map(id => ({ id, name: tabs[id] })) };
 }
+
+const FLAT_TABS = new Set(['all', 'box', 'bag', 'pouch']);
+let pendingSuiteTab = null;
+
+export function normalizeSuiteTab(tab) {
+  return FLAT_TABS.has(tab) ? tab : '';
+}
+
+export function extractSuiteTabMessage(messages) {
+  if (!Array.isArray(messages)) return null;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const item = messages[i];
+    if (item && item.type === 'suite-tab' && FLAT_TABS.has(item.tab)) {
+      const style = Number.isInteger(item.style) && item.style >= 0 ? item.style : 0;
+      return { tab: item.tab, style };
+    }
+  }
+  return null;
+}
+
+export function setPendingSuiteTab(payload) {
+  if (!payload || !FLAT_TABS.has(payload.tab)) return null;
+  pendingSuiteTab = {
+    tab: payload.tab,
+    style: Number.isInteger(payload.style) && payload.style >= 0 ? payload.style : 0,
+  };
+  return pendingSuiteTab;
+}
+
+export function consumePendingSuiteTab() {
+  const value = pendingSuiteTab;
+  pendingSuiteTab = null;
+  return value;
+}
