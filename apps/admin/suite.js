@@ -2,10 +2,10 @@ import * as T from 'three';
 import { animationEnvelope, createModelResources } from './src/components/business/products/product-model-preview.helpers.ts';
 import { bagDimensions, measureClosedBox } from './src/components/business/products/carry-bag/paper-bag.js';
 import { contactShadow, createSuiteBag, fitSuiteCamera } from './suite-scene.js';
-import { bagArtwork, DEFAULT_VIEW, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteTabs } from './suite-art.js';
+import { bagArtwork, DEFAULT_VIEW, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteMaterial, suiteTabs } from './suite-art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { suiteLighting } from './suite-lighting.js';
 
 const $ = selector => document.querySelector(selector);
 const [rawToken = '', indexRaw = '0'] = location.hash.slice(1).split('/');
@@ -17,7 +17,7 @@ history.replaceState(null, '', location.pathname);
 const comboBtn = $('.toggle-bag');
 const stage = $('.viewport'), status = $('output'), topbar = $('.topbar'), controlsBar = $('.controls'), tabsBar = $('.tabs'), toggleBtn = $('.toggle-box'), toggleLabel = $('.toggle-label');
 const scene = new T.Scene(), camera = new T.PerspectiveCamera(34, 1, 0.01, 100);
-let renderer, controls, current, boxAnim = null, animFrame = 0, lastFrameTime = 0, generation = 0;
+let renderer, lighting, controls, current, boxAnim = null, animFrame = 0, lastFrameTime = 0, generation = 0;
 
 const TAB_ICONS = {
   all: '<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>',
@@ -95,20 +95,11 @@ function tickAnimation(now) {
 function setup() {
   renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.toneMapping = T.ACESFilmicToneMapping;
   stage.append(renderer.domElement);
-  const pmrem = new T.PMREMGenerator(renderer);
-  const room = new RoomEnvironment();
-  scene.environment = pmrem.fromScene(room, .04).texture;
-  scene.environmentIntensity = .72;
-  room.dispose();
-  pmrem.dispose();
-  const key = new T.DirectionalLight(0xfff9ee, 2);
-  key.position.set(3, 5, 4);
-  scene.add(key);
+  lighting = suiteLighting(scene, renderer);
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enablePan = false;
-  controls.addEventListener('change', draw);
+  controls.addEventListener('change', () => { lighting.orient(controls); draw(); });
   controls.addEventListener('start', () => controlsBar.querySelector('.view-btn.selected')?.classList.remove('selected'));
   new ResizeObserver(() => {
     if (!stage.clientWidth || !stage.clientHeight) return;
@@ -270,6 +261,7 @@ async function show(item) {
       textures(item, resources),
     ]);
     if (id !== generation) return resources.dispose();
+    lighting.apply(item.lighting);
     if (parser.json.asset.extras?.frontAxis === '-Z') root.rotateY(Math.PI);
     anim = createSuiteBoxAnimation(root, animations, T);
     // Capture the unprinted lid material before binding customer artwork.
@@ -292,12 +284,10 @@ async function show(item) {
         return;
       }
       const paint = original => {
-        const material = solid(original);
-        if (guides && !/内衬|内里|五金|烫金|磁铁/.test(mesh.name + material.name)) {
-          const film = material.clone();
-          film.color.set(item.base_color_hex);
-          return film;
+        if (item.material_indices?.length || guides) {
+          return suiteMaterial(original, mesh.name, parser, item, guides);
         }
+        const material = solid(original);
         const name = [mesh.name, material.name, mesh.parent?.name].map(s =>
           (s || '').toLowerCase().replace(/[-_ ]/g, '').replace(/^pouch/, '').replace('gusset', 'side'));
         const face = name.find(k => maps[k]);
@@ -360,6 +350,7 @@ async function start() {
     if (delay > 0) return setTimeout(checkExpiry, Math.min(86400000, delay));
     generation++;
     release();
+    lighting.dispose();
     topbar.replaceChildren();
     draw();
     status.textContent = data.internalPreview ? '预览已过期，请返回重新打开' : '分享已过期';

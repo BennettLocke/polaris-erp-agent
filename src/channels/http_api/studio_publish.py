@@ -155,6 +155,13 @@ def product_preview(db, body):
     product = dict(title=row["title"], dimensions=measurements(row), hasModel=bool(row["model_id"]))
     if row["model_id"] and (row.get("glb_url") or "").startswith("https://"):
         product["glb_url"] = row["glb_url"]
+    if row["model_id"]:
+        from design_orders.sharing import frozen_lighting, material_indices, public_bag
+        proof = model_proof.state(dict(row, id=row["model_id"], spu_id=int(match[1])))
+        if lighting := frozen_lighting(proof):
+            product["proof"] = dict(lighting=lighting)
+        if indices := material_indices(decode(row.get("model_config"), {})):
+            product["material_indices"] = indices
     key = str(row.get("sku_id"))
     colors = palette(decode(row["draft"], {}), decode(row.get("model_config"), {}) if row["model_id"] else {}, [key])
     product.update(color=row.get("color") or "", colorHex=colors.get(key, ""))
@@ -164,9 +171,6 @@ def product_preview(db, body):
     faces = body.get("faces")
     if isinstance(faces, dict):
         if row["model_id"] and ("bagFront" in faces or "bagBack" in faces):
-            from design_orders.sharing import public_bag
-            # Use the same asset/SPU/hash binding as GET /product/models/<id>/proof.
-            proof = model_proof.state(dict(row, id=row["model_id"], spu_id=int(match[1])))
             if bag := public_bag(proof.get("bag")):
                 product["bag"] = bag
         draft = resolve(row, decode(row["draft"], {}), product["hasModel"])

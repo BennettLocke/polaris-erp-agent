@@ -181,3 +181,27 @@ def test_resolve_bag_is_whitelisted_and_legacy_sizes_follow_closed_box(env):
     assert legacy["strap"]["type"] == "inside" and legacy["finish"]["mode"] == "cover"
     assert "bag" not in resolve("none", ["front"], bag=unsafe, dimensions=[280, 205, 46])
     assert "bag" not in resolve("measure-glb", ["front", "bagFront"], dimensions=None)
+
+
+def test_resolve_uses_frozen_then_current_lighting(env):
+    from copy import deepcopy
+    from src.services.business import model_render
+    profile = deepcopy(model_render.DEFAULT)
+    profile["settings"]["exposure"] = 1.2
+    mini_designs.get_settings_service().db.row = dict(setting_value=dict(revision=1, current=profile))
+    link = env.client.post(env.path+"/shares", headers=ADMIN, json={}).json["data"]
+
+    def item():
+        data = env.client.post(RESOLVE, json=dict(token=link["token"])).json["data"]
+        return data["styles"][0]["items"][0]
+
+    assert item()["lighting"] == model_render.normalize(profile)
+    receipt = env.store.publish_studio("a", "private", dict(
+        requestId="frozen", proof=dict(lighting=model_render.DEFAULT), productCode="tea", templateId="spu:9", designRevision="r",
+        faces=dict(front=env.store.stage("a", env.png, "image/png")["uploadId"]),
+        source=env.store.stage("a", b"vectorcraft", "application/octet-stream")["uploadId"]),
+        dict(customerId=10, name="private"),
+        product_preview=dict(material_indices=[2, 3]))
+    link = env.client.post(f"{BASE}/{receipt['orderId']}/shares", headers=ADMIN, json={}).json["data"]
+    assert item()["lighting"] == model_render.normalize(model_render.DEFAULT)
+    assert item()["material_indices"] == [2, 3]

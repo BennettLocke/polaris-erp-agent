@@ -14,6 +14,21 @@ export function solid(material) {
   return copy;
 }
 
+const protectedParts = /内衬|内里|内托|隔板|底衬|金卡|托盘|EVA|海绵|吸塑|植绒|五金|烫金|磁铁/i;
+
+export function suiteMaterial(original, name, parser, item, guides) {
+  // Associations belong to the loader's material, never a solid/painted clone.
+  const indices = item.material_indices;
+  const paint = indices?.length
+    ? indices.includes(parser.associations.get(original)?.materials)
+    : guides && !protectedParts.test(name + original.name);
+  if (!paint) return solid(original);
+  const film = original.clone();
+  film.wireframe = false;
+  film.color.set(item.base_color_hex);
+  return film;
+}
+
 const TAB_LABELS = { all: '全部', box: '礼盒', bag: '提袋', pouch: '泡袋', model: '3D立体' };
 const cleanKey = key => String(key || '').replace(/[-_]/g, '').toLowerCase();
 
