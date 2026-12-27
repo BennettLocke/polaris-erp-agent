@@ -309,15 +309,18 @@ test("rebuilding a bag releases the weave but not the lid texture borrowed from 
   const released = [];
   const lid = new THREE.Texture({ close: () => released.push("lid") });
   const weave = new THREE.Texture({ close: () => released.push("weave") });
+  const sampler = lid.clone();
+  sampler.addEventListener("dispose", () => released.push("sampler"));
   const resources = createModelResources(new Set([lid]));
+  resources.track(sampler);
   resources.track([new THREE.MeshStandardMaterial({ map: lid }),
     new THREE.MeshStandardMaterial({ map: weave, bumpMap: weave })]);
   resources.dispose();
-  assert.deepEqual(released, ["weave"]);
+  assert.deepEqual(released, ["sampler", "weave"]);
   const owner = createModelResources();
   owner.track(lid);
   owner.dispose();
-  assert.deepEqual(released, ["weave", "lid"]);
+  assert.deepEqual(released, ["sampler", "weave", "lid"]);
 });
 
 test("partial parser geometry and nested shader textures are released without a completed scene", () => {

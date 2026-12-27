@@ -233,6 +233,41 @@ def boards(mapping, allowed):
     return result
 
 
+def public_bag(bag):
+    """Only expose physical rendering fields, never the proof layout or studio metadata."""
+    if not isinstance(bag, dict):
+        return None
+    result = {}
+    for key, fields in (("dimensions", "width height depth"), ("extra", "width height depth"),
+                        ("strap", "type width length color metal"), ("finish", "mode roughness metalness")):
+        if not isinstance(bag.get(key), dict):
+            return None
+        result[key] = pick(bag[key], fields)
+    if "body" in bag:
+        result["body"] = bag["body"]
+    # Revalidate even pinned data. Partial or malformed legacy settings use the size fallback.
+    from src.services.business.model_proof import validate_bag
+    try:
+        validate_bag(dict(result, margins=[0]*4, version=1))
+    except ValueError:
+        return None
+    return result
+
+
+def suite_bag(product):
+    saved = public_bag(product.get("bag"))
+    if saved:
+        return saved
+    size = product.get("dimensions")
+    if isinstance(size, list) and len(size) == 3 and all(type(n) in (int, float) and 0 < n <= 1000 for n in size):
+        # Stand the closed tea box upright. Allow 15 mm across its length,
+        # 30 mm above its width and 10 mm around its thickness, as in Studio.
+        from src.services.business.studio_design import default_bag
+        return public_bag(default_bag(size))
+    # Older snapshots may only have a GLB. The viewer measures its closed pose.
+    return None
+
+
 def build_styles(snapshots, sign_item):
     """Build V3 suite styles from studio-v1 snapshots; skip legacy or plate-only versions."""
     styles = {}
@@ -256,6 +291,9 @@ def build_styles(snapshots, sign_item):
             base_color_hex=raw.get("base_color_hex") or product.get("colorHex") or "#ffffff",
             face_urls={k: item["resources"][v]["url"] for k, v in item["faces"].items()},
         )
+        if item["face_urls"].get("bagFront") or item["face_urls"].get("bagBack"):
+            if bag := suite_bag(product):
+                item["bag"] = bag
         style = styles.setdefault(group or i, dict(name=group or item["title"], items=[]))
         style["items"].append(item)
     return list(styles.values())

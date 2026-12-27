@@ -199,9 +199,14 @@ export function createModelResources(borrowed?: ReadonlySet<Texture>) {
       own(image, () => image.close());
     }
   }
+  // Sampler clones used by the bag share the GLB's ImageBitmap.
+  const sharedSources = new Set(Array.from(borrowed ?? [], texture => texture.source));
   function trackTexture(texture: Texture) {
     if (borrowed?.has(texture)) return;
-    own(texture, () => { closeImages(texture.source?.data); texture.dispose(); });
+    own(texture, () => {
+      if (!sharedSources.has(texture.source)) closeImages(texture.source?.data);
+      texture.dispose();
+    });
   }
   function findTextures(value: unknown, visited = new WeakSet<object>()) {
     if (!value || typeof value !== "object" || visited.has(value)) return;
