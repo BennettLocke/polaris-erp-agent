@@ -1,6 +1,6 @@
 """Standalone printing projects. Model links are read from existing pouch bindings."""
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import json
 
 from pydantic import Field
@@ -10,7 +10,27 @@ from . import flat_design, pouch, pouch_config as pc
 PREFIX = "making_project_v1_"
 SMALL = "pouch_hotstamp_small"
 FACTORY = "pouch_hotstamp_factory"
-PROJECTS = {SMALL: ("小机器烫金泡袋", pc.Machine), FACTORY: ("厂家烫金泡袋", pc.Factory)}
+
+
+class SmallOptions(pc.Record):
+    enabled: bool
+    safe_inset_mm: pc.Amount = 5
+    colors: list[pc.Blank]
+
+
+class FactoryOptions(pc.Record):
+    enabled: bool
+    allow_custom_color: bool = True
+    colors: list[pc.Ink]
+
+
+PROJECTS = {SMALL: ("小机器烫金泡袋", SmallOptions), FACTORY: ("厂里烫金泡袋", FactoryOptions)}
+# Each lower bound maps to one all-inclusive service, or front / both sides.
+SERVICES = {
+    SMALL: (481, [(1, "SJ1512", "SJ1513"), (500, "SJ1514", "SJ1515")]),
+    FACTORY: (482, [(1000, "SJ1507"), (2000, "SJ1508"), (3000, "SJ1509"),
+                    (5000, "SJ1510"), (10000, "SJ1511")]),
+}
 STYLES = {"center_seal": "15CM 中封泡袋", "side_seal": "15CM 侧封泡袋"}
 
 
@@ -41,14 +61,39 @@ def validate(code, raw, skus):
         raise ValueError("请添加可用颜色")
     if code == SMALL and any(c.sku_id and c.sku_id not in skus for c in cfg.colors):
         raise ValueError("请关联有效的空白袋 SKU")
-    for tier in cfg.tiers:
-        for key, value in tier.model_dump().items():
-            if key.endswith(("price", "fee")) and Decimal(str(value)).as_tuple().exponent < -2:
-                raise ValueError("订单单价和版费最多保留两位小数")
     return dict(bag_styles=data.bag_styles, config=cfg.model_dump())
 
 
+def service_tiers(cur, code, lock):
+    spu_id, bindings = SERVICES[code]
+    numbers = [number for _, *codes in bindings for number in codes]
+    placeholders = ",".join(["%s"] * len(numbers))
+    cur.execute(f"""SELECT s.id AS sku_id,s.sku_no,sp.title,s.color,s.retail_price
+                    FROM product_sku s JOIN product_spu sp ON sp.id=s.spu_id
+                    WHERE s.spu_id=%s AND s.sku_no IN ({placeholders})
+                    AND s.deleted_at IS NULL AND sp.deleted_at IS NULL""" +
+                (" FOR UPDATE" if lock else ""), (spu_id, *numbers))
+    rows = {r["sku_no"]: r for r in cur.fetchall()}
+
+    def resolve(number):
+        row = rows.get(number)
+        if not row:
+            return dict(sku_no=number, retail_price=None, error=f"{number} 缺失或已删除，请检查商品库")
+        try:
+            price = Decimal(str(row["retail_price"]))
+            if price.is_finite() and 0 < price <= Decimal("9999999999.99") and price == price.quantize(Decimal(".01")):
+                return dict(row, retail_price=float(price))
+        except InvalidOperation:
+            pass
+        return dict(row, retail_price=None, error=f"{number} 售价无效，请在商品库维护正数售价")
+
+    return [dict(min_qty=start, max_qty=bindings[i+1][0]-1 if i+1 < len(bindings) else None,
+                 services=[resolve(number) for number in codes])
+            for i, (start, *codes) in enumerate(bindings)]
+
+
 def projects(cur, save=None, actor=None, lock=False):
+    from src.engine.native_db import NativeDBClient
     from . import model_proof as proof
 
     cur.execute(proof.BOUND + proof.ACTIVE + "AND sp.status='active' ORDER BY a.id DESC", ())
@@ -60,15 +105,18 @@ def projects(cur, save=None, actor=None, lock=False):
         cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s",
                     (pc.PREFIX + str(row["spu_id"]),))
         row["pouch_value"] = (cur.fetchone() or {}).get("setting_value")
-        cur.execute("""SELECT id,sku_no,color FROM product_sku WHERE spu_id=%s AND deleted_at IS NULL
-                       AND status='active' AND is_listed=1 ORDER BY id""", (row["spu_id"],))
+        cur.execute("""SELECT s.id,s.sku_no,s.color,s.inventory_policy,s.is_stock_item,sp.product_type,sp.title
+                       FROM product_sku s JOIN product_spu sp ON sp.id=s.spu_id
+                       WHERE s.spu_id=%s AND s.deleted_at IS NULL
+                       AND s.status='active' AND s.is_listed=1 ORDER BY s.id""", (row["spu_id"],))
         variants = list(cur.fetchall())
         palette = flat_design.palette(None, proof.decode(row["model_config"], {}), [s["id"] for s in variants])
         config = pc.resolve(row, variants, palette, seal_style=family.get("sealStyle"))
         bag_style = family["sealStyle"] if family.get("sealStyle") == "side_seal" else config.seal_style
         models.setdefault(bag_style, dict(asset_id=row["id"], spu_id=row["spu_id"], url=row["url"]))
         for sku in variants:
-            skus[sku["id"]] = dict(sku, bag_style=bag_style)
+            skus[sku["id"]] = dict(id=sku["id"], sku_no=sku["sku_no"], color=sku["color"], bag_style=bag_style,
+                                   is_stock_item=int(NativeDBClient._sku_tracks_inventory(sku)))
         if defaults is None or bag_style == "center_seal":
             defaults = config
     if defaults is None:
@@ -100,7 +148,10 @@ def projects(cur, save=None, actor=None, lock=False):
             old = value
         cfg = defaults.small_machine if code == SMALL else defaults.factory_print
         data = proof.decode(old, dict(bag_styles=list(STYLES), config=cfg.model_dump()))
+        # Preserve legacy palette and bindings, discard editable prices and minimums.
+        data["config"] = {k: v for k, v in data["config"].items() if k not in ("tiers", "min_qty")}
         result.append(dict(code=code, name=name, models=models, saved=bool(old),
+                           tiers=service_tiers(cur, code, lock),
                            skus=list(skus.values()) if code == SMALL else [], **data))
     return result
 
@@ -117,17 +168,30 @@ def calculate(items, order, draft=None):
     color = next((c for c in cfg.colors if c.name == order.color_name), None)
     if order.color_name and not color and (small or not cfg.allow_custom_color):
         raise ValueError("请选择该制作项目的颜色")
-    result = pc.channel_quote(cfg, order)
+    if not cfg.enabled:
+        raise ValueError("此工艺已停用")
+    tiers = project["tiers"]
+    tier = next((t for t in reversed(tiers) if order.qty >= t["min_qty"]), None)
+    if not tier:
+        return dict(matched_tier=None, unit_price=None, plate_fee=0, total_price=None, sku_id=None,
+                    min_qty_warning=f"厂里烫金 {tiers[0]['min_qty']} 个起订", tiers=tiers)
+    service = tier["services"][order.sides - 1 if small else 0]
+    if service.get("error"):
+        raise ValueError(service["error"])
     sku = color.sku_id if small and color else None
-    if sku and not any(s["id"] == sku for s in project["skus"]):
+    blank = next((s for s in project["skus"] if s["id"] == sku), None)
+    if sku and not blank:
         raise ValueError("该空白袋 SKU 已失效，请重新配置")
-    if sku and not any(s["id"] == sku and s["bag_style"] == order.bag_style for s in project["skus"]):
-        raise ValueError("当前颜色关联了其他袋型的库存，请选择未关联色或添加相应袋型的颜色")
+    if blank and blank["bag_style"] != order.bag_style:
+        raise ValueError("当前颜色关联了其他袋型的库存，请添加相应袋型的颜色")
     face = ("单面" if order.sides == 1 else "正反双面") if small else "满版含正背"
     title = f"{project['name']} · {STYLES[order.bag_style]} · {face}"
-    if result["plate_fee"]:
-        title += f" · 含版费 ¥{result['plate_fee']:g}"
-    return dict(result, title=title, sku_id=sku)
+    unit = service["retail_price"]
+    stock = blank["is_stock_item"] if blank else 0
+    return dict(title=title, project_code=order.project_code, is_stock_item=stock,
+                sku_id=sku if small else service["sku_id"], matched_tier=tier, tiers=tiers,
+                pricing_sku_id=service["sku_id"], pricing_sku_no=service["sku_no"], unit_price=unit,
+                plate_fee=0, total_price=float(Decimal(str(unit)) * order.qty))
 
 
 def sales_line(items, item):
@@ -135,7 +199,9 @@ def sales_line(items, item):
     result = calculate(items, order)
     if not order.color_name or not result["matched_tier"] or not result["total_price"]:
         raise ValueError("请检查制作颜色、数量和报价")
+    if not result["sku_id"]:
+        raise ValueError("请先为当前颜色关联空白袋 SKU")
     if (order.qty != item.get("buy_number") or result["unit_price"] != item.get("price")
-            or result["total_price"] != item.get("making_total") or (result["sku_id"] or 0) != item.get("product_id")):
+            or result["total_price"] != item.get("making_total") or result["sku_id"] != item.get("product_id")):
         raise ValueError("制作报价或库存关联已变化，请重新加入订单")
     return result
