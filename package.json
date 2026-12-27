@@ -1,0 +1,10 @@
+{
+  "name": "polaris-erp-agent",
+  "private": true,
+  "scripts": {
+    "sync:tokens": "node scripts/ops/sync_tokens.mjs",
+    "check:tokens": "node scripts/ops/sync_tokens.mjs --check",
+    "check:ui-colors": "node scripts/ops/check_ui_colors.mjs",
+    "test:ui-ops": "node --test scripts/ops/tests/*.test.mjs"
+  }
+}

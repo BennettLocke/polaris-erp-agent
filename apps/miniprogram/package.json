@@ -12,7 +12,9 @@
     "build:h5": "uni build",
     "test:unit": "node --test tests/**/*.test.mjs",
     "build:design-test": "node scripts/build-design-test.mjs",
-    "build:mp-weixin": "uni build -p mp-weixin"
+    "build:mp-weixin": "uni build -p mp-weixin",
+    "check:tokens": "node ../../scripts/ops/sync_tokens.mjs --check",
+    "check:ui-colors": "node ../../scripts/ops/check_ui_colors.mjs"
   },
   "dependencies": {
     "@dcloudio/uni-app": "3.0.0-alpha-1000920260519001",
