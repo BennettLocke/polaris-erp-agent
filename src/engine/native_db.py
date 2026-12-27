@@ -8419,7 +8419,7 @@ class NativeDBClient:
             params.append(name)
         if not where:
             return None
-        rows = self.query(f"SELECT id FROM party WHERE kind='customer' AND ({' OR '.join(where)}) LIMIT 1", params)
+        rows = self.query(f"SELECT id FROM party WHERE kind='customer' AND deleted_at IS NULL AND ({' OR '.join(where)}) LIMIT 1", params)
         return int(rows[0]["id"]) if rows else None
 
     def customer_create(self, name: str, contacts_name: str = "", contacts_tel: str = "") -> dict:
