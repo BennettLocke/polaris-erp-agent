@@ -8,10 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AdminVisualTokensContractTest(unittest.TestCase):
     def test_react_admin_uses_local_component_visual_tokens(self):
+        tokens_source = (ROOT / "apps" / "admin" / "src" / "styles" / "tokens.generated.css").read_text(encoding="utf-8")
         css_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         for required in [
             '--sj-font-sans: "PingFang SC", "PingFang TC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;',
+            "--sj-page: #ffffff;",
             "--sj-foreground: #18181b;",
             "--sj-muted: #71717a;",
             "--sj-border: #e4e4e7;",
@@ -24,7 +26,7 @@ class AdminVisualTokensContractTest(unittest.TestCase):
             "--sj-card-radius: 14px;",
             "--sj-card-shadow: 0 0 0 1px rgba(24, 24, 27, 0.1);",
         ]:
-            self.assertIn(required, css_source)
+            self.assertIn(required, tokens_source)
 
         self.assertRegex(
             css_source,
