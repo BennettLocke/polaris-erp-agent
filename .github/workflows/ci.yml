@@ -31,6 +31,12 @@ jobs:
           cache: npm
           cache-dependency-path: apps/admin/package-lock.json
 
+      - name: Verify managed UI tokens and color gate
+        run: |
+          npm run check:tokens
+          npm run check:ui-colors
+          npm run test:ui-ops
+
       - name: Install admin dependencies
         working-directory: apps/admin
         run: npm ci

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "repo": "BennettLocke/bennett-locke-ui",
+  "tag": "v1.0.0",
+  "commit": "906c3c6265605ff354b7b2691ca8640898fb60db",
+  "artifacts": [
+    {
+      "id": "admin",
+      "sourcePath": "dist/admin.tokens.css",
+      "targetPath": "apps/admin/src/styles/tokens.generated.css",
+      "header": "/* GENERATED FROM BennettLocke/bennett-locke-ui@v1.0.0 (906c3c6265605ff354b7b2691ca8640898fb60db) - DO NOT EDIT */",
+      "sourceSha256": "c02c92ac9068aec794b0863954a2827eb6643e59c240aa7e51c241279163ad04",
+      "generatedSha256": "5b10dfcb5a86954356a9277d90b89fcbcea39f79238b540a5af0d2cc841b5a32"
+    },
+    {
+      "id": "miniprogram",
+      "sourcePath": "dist/miniprogram.tokens.scss",
+      "targetPath": "apps/miniprogram/src/styles/tokens.generated.scss",
+      "header": "// GENERATED FROM BennettLocke/bennett-locke-ui@v1.0.0 (906c3c6265605ff354b7b2691ca8640898fb60db) - DO NOT EDIT",
+      "sourceSha256": "19653f4d41a8ecafabcfe0ed8f95f3422260484347584b9eab01a24af112ce21",
+      "generatedSha256": "5cfbdbf20ab3517a5facd34889c9a825b7bb6bb94e753d85b9f72d1da5934ab1",
+      "varsOnlyTargetPath": "apps/miniprogram/src/styles/tokens.vars.generated.scss",
+      "varsOnlyHeader": "// GENERATED (SCSS VARIABLES ONLY) FROM BennettLocke/bennett-locke-ui@v1.0.0 (906c3c6265605ff354b7b2691ca8640898fb60db) - DO NOT EDIT"
+    }
+  ]
+}
