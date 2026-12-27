@@ -1,5 +1,8 @@
 import * as T from 'three';
-import { createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteTabs } from './suite-art.js';
+import { animationEnvelope, createModelResources } from './src/components/business/products/product-model-preview.helpers.ts';
+import { bagDimensions, measureClosedBox } from './src/components/business/products/carry-bag/paper-bag.js';
+import { contactShadow, createSuiteBag, fitSuiteCamera } from './suite-scene.js';
+import { bagArtwork, DEFAULT_VIEW, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteTabs } from './suite-art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -11,7 +14,8 @@ const internalPreview = rawToken.startsWith('p:');
 const token = internalPreview ? rawToken.slice(2) : rawToken;
 history.replaceState(null, '', location.pathname);
 
-const stage = $('main'), status = $('output'), topbar = $('.topbar'), controlsBar = $('.controls'), tabsBar = $('.tabs'), toggleBtn = $('.toggle-box'), toggleLabel = $('.toggle-label');
+const comboBtn = $('.toggle-bag');
+const stage = $('.viewport'), status = $('output'), topbar = $('.topbar'), controlsBar = $('.controls'), tabsBar = $('.tabs'), toggleBtn = $('.toggle-box'), toggleLabel = $('.toggle-label');
 const scene = new T.Scene(), camera = new T.PerspectiveCamera(34, 1, 0.01, 100);
 let renderer, controls, current, boxAnim = null, animFrame = 0, lastFrameTime = 0, generation = 0;
 
@@ -25,6 +29,25 @@ const TAB_ICONS = {
 
 function draw() { renderer?.render(scene, camera); }
 
+function frame(direction = camera.position.clone().sub(controls.target).toArray()) {
+  if (!current) return;
+  const box = new T.Box3(), local = new T.Box3();
+  current.root.updateWorldMatrix(true, true);
+  current.root.traverseVisible(node => {
+    if (!node.isMesh) return;
+    const source = node.boundingBox !== undefined ? node : node.geometry;
+    if (!source.boundingBox || node.isSkinnedMesh) source.computeBoundingBox();
+    box.union(local.copy(source.boundingBox).applyMatrix4(node.matrixWorld));
+  });
+  if (box.isEmpty()) return;
+  const distance = fitSuiteCamera(camera, controls.target, direction, box,
+    current.bag?.visible ? current.bagBounds : null);
+  controls.minDistance = distance * .15;
+  controls.maxDistance = distance * 8;
+  controls.update();
+  draw();
+}
+
 function stopAnimationLoop() {
   if (animFrame) {
     cancelAnimationFrame(animFrame);
@@ -34,7 +57,10 @@ function stopAnimationLoop() {
 }
 
 function syncToggleButton() {
-  if (!toggleBtn) return;
+  const bag = current?.bag;
+  comboBtn.hidden = comboBtn.disabled = !bag;
+  comboBtn.setAttribute('aria-pressed', String(!!bag?.visible));
+  comboBtn.querySelector('span').textContent = bag?.visible ? '单看礼盒' : '盒袋组合';
   if (!boxAnim) {
     toggleBtn.hidden = true;
     toggleBtn.disabled = true;
@@ -57,7 +83,7 @@ function tickAnimation(now) {
   const delta = lastFrameTime ? Math.min(0.05, (now - lastFrameTime) / 1000) : 1 / 60;
   lastFrameTime = now;
   const changed = boxAnim.update(delta);
-  if (changed) draw();
+  if (changed) frame();
   if (boxAnim.getState().moving) {
     animFrame = requestAnimationFrame(tickAnimation);
   } else {
@@ -82,8 +108,6 @@ function setup() {
   scene.add(key);
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enablePan = false;
-  controls.minDistance = .8;
-  controls.maxDistance = 12;
   controls.addEventListener('change', draw);
   controls.addEventListener('start', () => controlsBar.querySelector('.view-btn.selected')?.classList.remove('selected'));
   new ResizeObserver(() => {
@@ -91,14 +115,15 @@ function setup() {
     camera.aspect = stage.clientWidth / stage.clientHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(stage.clientWidth, stage.clientHeight);
-    draw();
+    if (current) frame();
+    else draw();
   }).observe(stage);
 }
 
 function buildControls() {
   controlsBar.replaceChildren();
   const presets = [
-    ['正斜', [.58, .3, 1]],
+    ['正斜', DEFAULT_VIEW],
     ['正面', [0, 0, 1]],
     ['侧面', [1, 0, 0]],
     ['背面', [0, 0, -1]],
@@ -111,12 +136,16 @@ function buildControls() {
     button.onclick = () => {
       controlsBar.querySelector('.view-btn.selected')?.classList.remove('selected');
       button.classList.add('selected');
-      camera.position.set(...pos).setLength(4.65);
-      controls.update();
-      draw();
+      frame(pos);
     };
     controlsBar.append(button);
   });
+  comboBtn.onclick = () => {
+    if (!current?.bag) return;
+    current.bag.visible = !current.bag.visible;
+    syncToggleButton();
+    frame();
+  };
   if (toggleBtn) {
     toggleBtn.hidden = true;
     toggleBtn.disabled = true;
@@ -185,58 +214,66 @@ function buildTopbar(style, models) {
   topbar.firstChild.click();
 }
 
-async function textures(item) {
+async function textures(item, resources) {
   const maps = {};
   const loader = new T.TextureLoader();
-  await Promise.all(Object.entries(item.face_urls || {}).map(async ([name, url]) => {
-    let key = name.toLowerCase().replace(/[-_]/g, '').replace(/^pouch/, '').replace('gusset', 'side');
-    key = key.replace(/^(left|right)(side|back)$/, '$2$1');
-    if (key === 'sideright' && item.pouch_shared_side) return;
+  const load = async url => {
     const map = await loader.loadAsync(url);
+    resources.track(map);
     map.flipY = false;
     map.colorSpace = T.SRGBColorSpace;
     map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    maps[key] = map;
-  }));
+    return map;
+  };
+  const urls = bagArtwork(item);
+  const front = urls && load(urls[0]);
+  const back = urls && (urls[0] === urls[1] ? front : load(urls[1]));
+  const faces = Object.entries(item.face_urls || {}).map(async ([name, url]) => {
+    if (!url || name === 'bagFront' || name === 'bagBack') return;
+    let key = name.toLowerCase().replace(/[-_]/g, '').replace(/^pouch/, '').replace('gusset', 'side');
+    key = key.replace(/^(left|right)(side|back)$/, '$2$1');
+    if (key === 'sideright' && item.pouch_shared_side) return;
+    maps[key] = await load(url);
+  });
+  const [artwork] = await Promise.all([urls && Promise.all([front, back]), ...faces]);
   maps.left ||= maps.sideleft || maps.side || maps.sharedside;
   maps.right = item.pouch_shared_side && /pouch|泡袋/i.test((item.product_kind || '') + (item.title || ''))
     ? maps.left : maps.sideright || maps.right || maps.left;
   maps.sideleft = maps.left;
   maps.sideright = item.pouch_shared_side ? maps.left : maps.right;
-  if (!item.bag_diff_sides) maps.bagback = maps.bagfront || maps.bag;
-  return maps;
+  return { maps, artwork };
 }
 
-function release(root) {
+function release() {
   stopAnimationLoop();
   boxAnim?.dispose();
   boxAnim = null;
+  current?.group.removeFromParent();
+  current?.resources.dispose();
+  current = null;
   syncToggleButton();
-  root?.traverse(mesh => {
-    if (!mesh.isMesh) return;
-    mesh.geometry.dispose();
-    for (const m of [].concat(mesh.material)) {
-      for (const tex of Object.values(m)) if (tex?.isTexture) tex.dispose();
-      m.dispose();
-    }
-  });
-  root?.traverse(node => Object.values(node.userData.maps || {}).forEach(map => map?.dispose()));
-  root?.removeFromParent();
 }
 
 async function show(item) {
   const id = ++generation;
-  release(current);
-  current = null;
+  release();
   draw();
   status.textContent = '正在加载立体预览…';
+  const resources = createModelResources();
+  let anim;
   try {
-    const [{ scene: root, animations, parser }, maps] = await Promise.all([
-      new GLTFLoader().loadAsync(item.glb_url), textures(item)
+    const [{ scene: root, animations, parser }, { maps, artwork }] = await Promise.all([
+      new GLTFLoader().loadAsync(item.glb_url).then(gltf => {
+        resources.track(gltf.scene);
+        return gltf;
+      }),
+      textures(item, resources),
     ]);
-    root.userData.maps = maps;
-    if (id !== generation) return release(root);
-    const anim = createSuiteBoxAnimation(root, animations, T);
+    if (id !== generation) return resources.dispose();
+    if (parser.json.asset.extras?.frontAxis === '-Z') root.rotateY(Math.PI);
+    anim = createSuiteBoxAnimation(root, animations, T);
+    // Capture the unprinted lid material before binding customer artwork.
+    const closed = artwork && measureClosedBox(root);
     const guides = root.getObjectsByProperty('isMesh', true).some(m => m.userData.guideOnly);
     if (maps.backleft || maps.backright) {
       if (item.pouch_shared_side) maps.right = maps.left;
@@ -273,29 +310,31 @@ async function show(item) {
       };
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(paint) : paint(mesh.material);
     });
-    if (parser.json.asset.extras?.frontAxis === '-Z') root.rotateY(Math.PI);
-    const bounds = new T.Box3().setFromObject(root);
-    if (anim) {
-      anim.sample(0);
-      bounds.union(new T.Box3().setFromObject(root));
-      anim.sample(anim.duration);
-    }
-    const size = bounds.getSize(new T.Vector3());
     const group = new T.Group();
-    root.position.sub(bounds.getCenter(new T.Vector3()));
     group.add(root);
-    const aspect = (stage.clientWidth || 1) / (stage.clientHeight || 1);
-    group.scale.setScalar(2 / Math.max(size.x / aspect, size.y, size.z / aspect));
-    group.position.y = anim ? 0.18 : 0.08;
-    release(current);
+    const bag = closed && createSuiteBag(item, closed, animationEnvelope(root, animations, anim), artwork);
+    const bagBounds = bag && new T.Box3().setFromObject(bag, true);
+    if (bag) {
+      const span = closed.bounds.getSize(new T.Vector3());
+      const shadow = contactShadow(span.x, span.z);
+      const center = closed.bounds.getCenter(new T.Vector3());
+      shadow.position.add(center.setY(closed.bounds.min.y));
+      const { width, depth } = item.bag?.dimensions ?? bagDimensions(closed.size);
+      bag.add(contactShadow(width, depth));
+      group.add(bag, shadow);
+    }
+    resources.track(group);
     boxAnim = anim;
-    current = group;
+    current = { root, group, resources, bag, bagBounds };
     scene.add(group);
     syncToggleButton();
     controlsBar.querySelector('.view-btn')?.click();
     status.textContent = '';
     draw();
   } catch {
+    anim?.dispose();
+    resources.dispose();
+    if (id === generation && current?.resources === resources) release();
     if (id === generation) status.textContent = '模型加载失败，请返回平面稿重新打开';
   }
 }
@@ -320,8 +359,7 @@ async function start() {
     const delay = data.expiresAt * 1000 - Date.now();
     if (delay > 0) return setTimeout(checkExpiry, Math.min(86400000, delay));
     generation++;
-    release(current);
-    current = null;
+    release();
     topbar.replaceChildren();
     draw();
     status.textContent = data.internalPreview ? '预览已过期，请返回重新打开' : '分享已过期';

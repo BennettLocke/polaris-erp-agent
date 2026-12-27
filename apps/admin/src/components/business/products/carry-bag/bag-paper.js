@@ -1,7 +1,9 @@
 import {
   DataTexture, DoubleSide, Float32BufferAttribute, FrontSide, MeshStandardMaterial,
-  RedFormat, RepeatWrapping, Vector2, Vector3,
+  LinearFilter, LinearMipmapLinearFilter, RedFormat, RepeatWrapping, UVMapping, Vector2, Vector3,
 } from 'three';
+
+export const TILE_MM = 42;
 
 // Sample the broad, upward-facing lid triangle while the box is closed.
 // Express its UV basis in mm rather than stretching a whole image across each new panel.
@@ -57,6 +59,8 @@ function paperGrain() {
   }
   const map = new DataTexture(data, 128, 128, RedFormat);
   map.wrapS = map.wrapT = RepeatWrapping;
+  map.magFilter = LinearFilter;
+  map.minFilter = LinearMipmapLinearFilter;
   map.needsUpdate = map.generateMipmaps = true;
   return map;
 }
@@ -70,30 +74,42 @@ export function bagPaper(source, finish) {
   // GLB vertex tints belong to the lid mesh, not the generated paper panels.
   paper.vertexColors = false;
   paper.side = FrontSide;
+  // Keep the lid's texel area, but remove directional stretch and atlas offsets.
+  // Clones own their samplers, while the GLB still owns the image data.
+  const borrowed = new Set();
+  const copies = new Map();
+  if (inherit) for (const [key, texture] of Object.entries(paper)) {
+    if (!texture?.isTexture) continue;
+    borrowed.add(texture);
+    if (texture.mapping !== UVMapping) continue;
+    if (!copies.has(texture)) {
+      const tile = texture.clone();
+      const basis = source.basis?.[texture.channel ? 'uv' + texture.channel : 'uv'];
+      const { width = 1, height = 1 } = texture.image ?? {};
+      if (tile.matrixAutoUpdate) tile.updateMatrix();
+      const area = basis ? Math.abs(basis.right.cross(basis.up) * tile.matrix.determinant()) : 1 / TILE_MM ** 2;
+      const pixels = TILE_MM * Math.sqrt(area * width * height);
+      tile.channel = 0;
+      tile.wrapS = tile.wrapT = RepeatWrapping;
+      tile.matrixAutoUpdate = true;
+      tile.offset.set(0, 0);
+      tile.repeat.set(pixels / width, pixels / height);
+      tile.updateMatrix();
+      tile.needsUpdate = true;
+      copies.set(texture, tile);
+    }
+    paper[key] = copies.get(texture);
+  }
   const fold = paper.clone();
   fold.side = DoubleSide;
   fold.flatShading = true;
-  // Only the GLB owns the texture images. Geometry carries the per-panel UV transforms.
-  const borrowed = new Set(inherit ? Object.values(paper).filter(t => t?.isTexture) : []);
-  const channels = new Set(['uv']);
-  for (const texture of borrowed) channels.add(texture.channel ? 'uv' + texture.channel : 'uv');
-  function wrap(geometry, plane = 'xy') {
+  function wrap(geometry) {
     const position = geometry.attributes.position;
-    for (const key of channels) {
-      const axes = inherit && (source.basis?.[key] ?? source.basis?.uv);
-      const values = [];
-      for (let i = 0; i < position.count; i++) {
-        const x = plane === 'zy' ? position.getZ(i) : position.getX(i);
-        const y = position.getY(i);
-        if (axes) {
-          const { center, right, up } = axes;
-          values.push(center.x + x * right.x + y * up.x, center.y + x * right.y + y * up.y);
-        } else {
-          values.push(x / 42, y / 42);
-        }
-      }
-      geometry.setAttribute(key, new Float32BufferAttribute(values, 2));
+    const values = [];
+    for (let i = 0; i < position.count; i++) {
+      values.push(position.getX(i) / TILE_MM, position.getY(i) / TILE_MM);
     }
+    geometry.setAttribute('uv', new Float32BufferAttribute(values, 2));
     return geometry;
   }
   return { paper, fold, borrowed, wrap };

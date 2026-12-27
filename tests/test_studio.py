@@ -164,7 +164,7 @@ def publishing(client, tmp_path, monkeypatch):
     monkeypatch.setenv("SJAGENT_STUDIO_ARCHIVE", str(tmp_path))
     db.conn.executescript("""
         CREATE TABLE product_model_binding(spu_id,model_asset_id,model_config);
-        CREATE TABLE product_model_asset(id,deleted_at,url);
+        CREATE TABLE product_model_asset(id,deleted_at,url,sha256);
         CREATE TABLE system_setting(setting_key,setting_value);
         ALTER TABLE product_spu ADD COLUMN title DEFAULT '礼盒';
         ALTER TABLE product_spu ADD COLUMN size_label TEXT;
@@ -316,3 +316,21 @@ def test_studio_publish(publishing, tmp_path):
     with sqlite3.connect(tmp_path/"archive.sqlite3") as c:
         c.execute("UPDATE studio_upload SET expires=0")
     assert publish(requestId="four", baseVersionId=flat["versionId"]).status_code == 410
+
+
+def test_product_preview_pins_only_the_bound_proof_bag(client, publishing):
+    import json
+    from src.channels.http_api.studio_publish import product_preview
+    from src.services.business.studio_design import default_bag
+    db, _ = client
+    db.conn.execute("INSERT INTO product_model_binding VALUES(9, 3, NULL)")
+    db.conn.execute("INSERT INTO product_model_asset VALUES(3, NULL, 'https://example.org/a.glb', 'abc')")
+    bag = default_bag([301, 210, 62])
+    saved = dict(assetId=3, spuId=9, sha256="abc", bag=bag, _studio=dict(secret="private"))
+    db.conn.execute("INSERT INTO system_setting VALUES('proof_model_v1_3', ?)", (json.dumps(saved),))
+    body = dict(templateId="spu:9", faces=dict(bagFront="upload"))
+    product = product_preview(db, body)
+    assert product["bag"]["dimensions"] == bag["dimensions"]
+    assert "private" not in str(product) and "margins" not in product["bag"]
+    db.conn.execute("UPDATE product_model_asset SET sha256='changed'")
+    assert "bag" not in product_preview(db, body)

@@ -123,3 +123,12 @@ export function navigateBackToFlatTab({ tab, styleIndex = 0, wx, shareToken = ''
   fallback();
   return 'redirectTo';
 }
+
+export const DEFAULT_VIEW = [.58, 1.5, 1];
+
+export function bagArtwork(item) {
+  const front = item.face_urls?.bagFront?.trim();
+  const back = item.face_urls?.bagBack?.trim();
+  if (!front && !back) return null;
+  return [front || back, (item.bag_diff_sides && back) || front || back];
+}

@@ -12,15 +12,17 @@ body{height:100dvh;display:flex;flex-direction:column;padding:9px 10px calc(124p
 .topbar-pill{flex:none;height:30px;padding:0 12px;border:0;border-radius:8px;background:rgba(255,255,255,.14);color:#e4e4e7;font:600 12px system-ui,-apple-system,sans-serif;white-space:nowrap}
 .topbar-pill.selected{background:#fff;color:#18181b}
 main{position:relative;flex:1;min-height:0;background:radial-gradient(#fff,#e4e4e7);border-radius:14px;overflow:hidden}
+.viewport{position:absolute;inset:0 0 76px}
 canvas{display:block;width:100%;height:100%}
 output{position:absolute;inset:45% 5% auto;text-align:center;color:#52525b;font-size:13px;pointer-events:none}
-.toggle-box{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:5;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 24px;border-radius:999px;border:1.5px solid #18181b;background:transparent;color:#18181b;box-shadow:none;font:600 15px/1 system-ui,-apple-system,sans-serif;white-space:nowrap;cursor:pointer}
-.toggle-box svg{width:20px;height:20px;flex:none;display:block}
+.actions{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:12px}
+.toggle-box,.toggle-bag{flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 24px;border-radius:999px;border:1.5px solid #18181b;background:transparent;color:#18181b;box-shadow:none;font:600 15px/1 system-ui,-apple-system,sans-serif;white-space:nowrap;cursor:pointer}
+.toggle-box svg,.toggle-bag svg{width:20px;height:20px;flex:none;display:block}
 .toggle-box .icon-close{display:none}
 .toggle-box.is-open{background:rgba(24,24,27,.1);color:#18181b;border-color:#18181b;box-shadow:none}
 .toggle-box.is-open .icon-open{display:none}
 .toggle-box.is-open .icon-close{display:block}
-.toggle-box[hidden]{display:none}
+.toggle-box[hidden],.toggle-bag[hidden]{display:none}
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:20;background:#fff;border-top:1px solid #e4e4e7;padding:8px 10px calc(8px + constant(safe-area-inset-bottom));padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
 .controls,.tabs{display:flex;align-items:center;gap:5px;flex-wrap:nowrap}
 .controls button{flex:1;min-width:0;flex-shrink:0;height:34px;padding:0 6px;border:0;border-radius:8px;background:#f4f4f5;color:#3f3f46;font:600 12px system-ui,-apple-system,sans-serif;white-space:nowrap;cursor:pointer}
@@ -32,7 +34,16 @@ output{position:absolute;inset:45% 5% auto;text-align:center;color:#52525b;font-
 .tabs .tab span{white-space:nowrap}
 </style></head><body>
 <header class="topbar"><span class="topbar-title">3D立体预览</span></header>
-<main><output>正在准备模型…</output><button type="button" class="toggle-box" hidden disabled><svg class="icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-9"/><path d="M15.17 2.21a1.67 1.67 0 0 1 1.63 0L21 4.57a1.93 1.93 0 0 1 0 3.36L8.82 14.79a1.655 1.655 0 0 1-1.64 0L3 12.43a1.93 1.93 0 0 1 0-3.36z"/><path d="M20 13v3.87a2.06 2.06 0 0 1-1.11 1.83l-6 3.08a1.93 1.93 0 0 1-1.78 0l-6-3.08A2.06 2.06 0 0 1 4 16.87V13"/><path d="M21 12.43a1.93 1.93 0 0 0 0-3.36L8.83 2.2a1.64 1.64 0 0 0-1.63 0L3 4.57a1.93 1.93 0 0 0 0 3.36l12.18 6.86a1.636 1.636 0 0 0 1.63 0z"/></svg><svg class="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/></svg><span class="toggle-label">开盒</span></button></main>
+<main><div class="viewport"></div><output>正在准备模型…</output>
+<div class="actions">
+<button type="button" class="toggle-box" hidden disabled><svg class="icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-9"/><path d="M15.17 2.21a1.67 1.67 0 0 1 1.63 0L21 4.57a1.93 1.93 0 0 1 0 3.36L8.82 14.79a1.655 1.655 0 0 1-1.64 0L3 12.43a1.93 1.93 0 0 1 0-3.36z"/><path d="M20 13v3.87a2.06 2.06 0 0 1-1.11 1.83l-6 3.08a1.93 1.93 0 0 1-1.78 0l-6-3.08A2.06 2.06 0 0 1 4 16.87V13"/><path d="M21 12.43a1.93 1.93 0 0 0 0-3.36L8.83 2.2a1.64 1.64 0 0 0-1.63 0L3 4.57a1.93 1.93 0 0 0 0 3.36l12.18 6.86a1.636 1.636 0 0 0 1.63 0z"/></svg><svg class="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/></svg><span class="toggle-label">开盒</span></button>
+<button type="button" class="toggle-bag" hidden disabled aria-pressed="false">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4.5 7.5h15l1.5 12a1.8 1.8 0 0 1-1.8 2H4.8a1.8 1.8 0 0 1-1.8-2z"/>
+    <path d="M8 10V6a4 4 0 0 1 8 0v4"/>
+  </svg><span>盒袋组合</span>
+</button>
+</div></main>
 <section class="dock">
   <div class="controls"></div>
   <nav class="tabs" aria-label="视图切换"></nav>

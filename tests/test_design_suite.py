@@ -152,3 +152,32 @@ def test_admin_3d_preview_token_auth_scoping_and_expiry(env):
         expired_token = mini_designs.issue_preview_token(rec["orderId"], rec["versionId"], 1)
     expired = client.post(RESOLVE, json=dict(previewToken=expired_token))
     assert expired.status_code == 410 and expired.json["error"] == "RESOURCE_EXPIRED"
+
+
+def test_resolve_bag_is_whitelisted_and_legacy_sizes_follow_closed_box(env):
+    image = env.store.stage("a", env.png, "image/png")["uploadId"]
+    source = env.store.stage("a", b"vectorcraft", "application/octet-stream")["uploadId"]
+    bag = dict(dimensions=dict(width=322, height=251, depth=68),
+               extra=dict(width=22, height=31, depth=8),
+               strap=dict(type="cord", width=23, length=500, color="#112233", metal="#778899"),
+               finish=dict(mode="custom", roughness=.48, metalness=.15), body="#654321")
+
+    def resolve(key, faces, **product):
+        receipt = env.store.publish_studio("a", "private", dict(
+            requestId=key, productCode="tea", title="茶礼", templateId="spu:9", designRevision="r",
+            faces=dict.fromkeys(faces, image), source=source), dict(customerId=10, name="private"),
+            product_preview=dict(hasModel=True, glb_url="https://example.org/box.glb", **product))
+        path = f"{BASE}/{receipt['orderId']}/shares"
+        token = env.client.post(path, headers=ADMIN, json={}).json["data"]["token"]
+        data = env.client.post(RESOLVE, json=dict(token=token)).json["data"]
+        assert "private" not in str(data)
+        return data["styles"][0]["items"][0]
+
+    unsafe = dict(bag, internal="private", strap=dict(bag["strap"], note="private"),
+                  dimensions=dict(bag["dimensions"], note="private"))
+    assert resolve("saved", ["front", "bagFront"], bag=unsafe)["bag"] == bag
+    legacy = resolve("legacy", ["front", "bagBack"], dimensions=[280, 205, 46])["bag"]
+    assert legacy["dimensions"] == dict(width=295, height=235, depth=56)
+    assert legacy["strap"]["type"] == "inside" and legacy["finish"]["mode"] == "cover"
+    assert "bag" not in resolve("none", ["front"], bag=unsafe, dimensions=[280, 205, 46])
+    assert "bag" not in resolve("measure-glb", ["front", "bagFront"], dimensions=None)
