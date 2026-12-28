@@ -196,12 +196,16 @@ def test_resolve_uses_frozen_then_current_lighting(env):
         return data["styles"][0]["items"][0]
 
     assert item()["lighting"] == model_render.normalize(profile)
+    assert item()["lighting"]["settings"]["shadows"]["enabled"]
+    legacy = deepcopy(model_render.DEFAULT)
+    del legacy["settings"]["shadows"]
     receipt = env.store.publish_studio("a", "private", dict(
-        requestId="frozen", proof=dict(lighting=model_render.DEFAULT), productCode="tea", templateId="spu:9", designRevision="r",
+        requestId="frozen", proof=dict(lighting=legacy), productCode="tea", templateId="spu:9", designRevision="r",
         faces=dict(front=env.store.stage("a", env.png, "image/png")["uploadId"]),
         source=env.store.stage("a", b"vectorcraft", "application/octet-stream")["uploadId"]),
         dict(customerId=10, name="private"),
         product_preview=dict(material_indices=[2, 3]))
     link = env.client.post(f"{BASE}/{receipt['orderId']}/shares", headers=ADMIN, json={}).json["data"]
-    assert item()["lighting"] == model_render.normalize(model_render.DEFAULT)
+    assert item()["lighting"] == model_render.normalize(legacy)
+    assert not item()["lighting"]["settings"]["shadows"]["enabled"]
     assert item()["material_indices"] == [2, 3]

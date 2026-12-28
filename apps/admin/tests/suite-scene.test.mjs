@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import defaults from '../../../src/services/business/model_render_default.json' with { type: 'json' };
+import adminDefaults from '../src/components/business/products/model-render-default.json' with { type: 'json' };
 import { suiteLighting } from '../suite-lighting.js';
 import { bagArtwork, DEFAULT_VIEW, suiteMaterial } from '../suite-art.js';
 import { createSuiteBag, fitSuiteCamera } from '../suite-scene.js';
@@ -79,21 +80,52 @@ test('suite recolors only original glTF indices, even for shared or wireframe ma
 });
 
 test('suite shares studio exposure, soft environment, fill and three lamps', () => {
-  const scene = new T.Scene(), renderer = {};
+  assert.deepEqual(adminDefaults, defaults);
+  const scene = new T.Scene(), renderer = {shadowMap:{}};
+  const model = new T.Mesh(), box = new T.Box3().setFromObject(model);
   const lighting = suiteLighting(scene, renderer, {fromScene(room, sigma) {
     assert.ok(room.children[0].material.isShaderMaterial);
     assert.equal(sigma, .04);
     return {texture:new T.Texture(), dispose() {}};
   }});
-  lighting.apply();
+  lighting.apply(undefined, model, box);
   assert.equal(renderer.toneMapping, T.ACESFilmicToneMapping);
-  assert.equal(renderer.toneMappingExposure, .7);
-  assert.equal(scene.children.filter(x => x.isDirectionalLight).length, 3);
-  assert.equal(scene.children.find(x => x.isHemisphereLight).intensity, .32);
-  assert.equal(scene.environmentIntensity, .8);
+  assert.equal(renderer.toneMappingExposure, .75);
+  assert.equal(scene.children.filter(x => x.isSpotLight || x.isPointLight).length, 3);
+  assert.equal(scene.children.find(x => x.isHemisphereLight).intensity, .38);
+  assert.equal(scene.environmentIntensity, .51);
   const settings = { ...defaults.settings, exposure: 1.2, fill: { enabled: false } };
-  lighting.apply({ settings });
+  lighting.apply({ settings }, model, box);
   assert.equal(renderer.toneMappingExposure, 1.2);
   assert.equal(scene.children.find(x => x.isHemisphereLight).intensity, 0);
-  assert.equal(scene.children.length, 4);
+  assert.equal(scene.children.filter(x => x.isLight).length, 4);
+});
+
+test('PCF uses only the key, fits the full envelope and excludes contact shading', async () => {
+  const { setupLights, createShadowFloor } = await import('../src/components/business/products/global-lights.js');
+  const scene = new T.Scene(), renderer = {shadowMap:{}}, s = defaults.settings;
+  const contact = new T.Mesh(), mesh = new T.Mesh(), model = new T.Group();
+  model.add(contact, mesh);
+  const floor = createShadowFloor(scene, renderer);
+  const bounds = new T.Box3(new T.Vector3(-4,-2,-2),new T.Vector3(4,2,2));
+  for (const type of ['spot','directional']) {
+    const lights = setupLights(scene, {...s, lights:[{...s.lights[0],type},...s.lights.slice(1)]});
+    floor.apply(lights.key,s.shadows,model,[contact]);
+    floor.fit(bounds);
+    assert.ok(lights.key.castShadow && mesh.castShadow && mesh.receiveShadow && !contact.visible);
+    assert.equal(scene.children.filter(x=>x.isLight && x.castShadow).length,1);
+    assert.equal(renderer.shadowMap.type,T.PCFShadowMap);
+    assert.equal(lights.key.shadow.mapSize.x,2048);
+    assert.ok(scene.children.some(x=>x.visible && x.receiveShadow && x.material?.isShadowMaterial));
+    lights.key.updateMatrixWorld();
+    lights.key.shadow.updateMatrices(lights.key);
+    for(const x of [-4,4]) for(const y of [-2,2]) for(const z of [-2,2]){
+      const p = new T.Vector3(x,y,z).project(lights.key.shadow.camera);
+      assert.ok(p.toArray().every(v=>Math.abs(v)<=1));
+    }
+    floor.apply(lights.key,undefined,model,[contact]);
+    assert.ok(!renderer.shadowMap.enabled && !lights.key.castShadow && contact.visible);
+    lights.dispose();
+  }
+  floor.dispose();
 });

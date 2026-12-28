@@ -120,8 +120,13 @@ export async function mount(stage,m,active){
     renderer.setPixelRatio(Math.min(devicePixelRatio,2));
     renderer.toneMapping=T.ACESFilmicToneMapping;renderer.outputColorSpace=T.SRGBColorSpace;
     scene.background=new T.Color();
-    const ground=new T.Mesh();geometries.add(ground.geometry);materials.add(ground.material);
+    const ground=new T.Mesh(new T.PlaneGeometry(),new T.ShadowMaterial({depthWrite:false}));
+    ground.rotation.x=-Math.PI/2;
+    ground.receiveShadow=true;
+    scene.add(ground);
+    geometries.add(ground.geometry);materials.add(ground.material);
     rig=createRig(scene,renderer,ground,{get:()=>env});rig.apply(settings);
+    model.traverse(n=>{if(n.isMesh)n.castShadow=n.receiveShadow=ground.visible;});
     stage.replaceChildren(renderer.domElement);
     controls=new OrbitControls(camera,renderer.domElement);
     controls.enablePan=true;controls.minDistance=.4;controls.maxDistance=65;
@@ -158,6 +163,8 @@ export async function mount(stage,m,active){
         if(group.visible)box.union(extent(group));
       }
       box.getCenter(pivot.position).negate();
+      model.updateWorldMatrix(true,true);
+      rig.fit(box.clone().applyMatrix4(pivot.matrixWorld));
       controls.target.set(0,0,0);
       const pitch=T.MathUtils.degToRad(restoreInsert?78:mode==='bag'?10:mode==='both'?22:settings.view.pitch);
       const yaw=T.MathUtils.degToRad(restoreInsert?180:mode==='bag'?(back?-15:165):mode==='both'?161:settings.view.front+settings.view.yaw);

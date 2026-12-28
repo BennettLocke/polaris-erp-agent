@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
+export { createShadowFloor } from "./global-lights.js";
+
 export function createStudioEnvironment(type: string) {
   if (type === 'RoomEnvironment') return new RoomEnvironment();
   if (type !== 'SoftStudio') throw new Error('Unknown studio environment');

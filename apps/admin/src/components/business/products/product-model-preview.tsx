@@ -220,6 +220,8 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       controls.minPolarAngle = 0.03;
       controls.maxPolarAngle = Math.PI * 0.97;
 
+      const floor = studio.createShadowFloor(scene, renderer);
+      disposers.push(() => floor.dispose());
       const fill = new THREE.HemisphereLight();
       scene.add(fill);
       const fitBounds = bounds.clone();
@@ -235,12 +237,19 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       const updateDepth = studio.createDepthUpdater();
       const work = result ? sceneTools(gltf, result, camera, controls, animation, syncAnimation, () => toolsRef.current) : undefined;
       disposers.push(() => work?.dispose());
+      let shadowBounds: import("three").Box3 | undefined;
       function draw() {
         const settings = toolsRef.current?.bag;
         if (!settings && bag?.active) bag.leave(pitch);
         const view = work?.view() ?? camera;
         if (settings) bag?.show(settings);
-        if (view === camera) updateDepth(camera, bag?.active ? bag.envelope : fitBounds);
+        const envelope = bag?.active ? bag.envelope : fitBounds;
+        if (lights && shadowBounds !== envelope) {
+          floor.apply(lights.key, pending.current.settings.shadows, scene);
+          floor.fit(envelope);
+          shadowBounds = envelope;
+        }
+        if (view === camera) updateDepth(camera, envelope);
         renderer.render(scene, view);
       }
       function orient() {
@@ -270,6 +279,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         }
         lights?.dispose();
         lights = setupLights(scene, s);
+        shadowBounds = undefined;
         fill.color.set(s.fillSky);
         fill.groundColor.set(s.fillGround);
         fill.intensity = s.fill.enabled ? s.fill.intensity : 0;

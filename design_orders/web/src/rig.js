@@ -1,3 +1,4 @@
+import { fitShadowCamera } from './shadow-camera.js';
 import * as THREE from 'three';
 import { kelvinColor, reflectionYaw, wrap } from './studio-profile.js';
 
@@ -41,7 +42,7 @@ export function createRig(scene, renderer, ground, environments) {
     light.dispose();
   }
   function apply(profile, solo = -1) {
-    const { lights, reflection, shadows } = profile;
+    const { lights, reflection, shadows = { enabled: false } } = profile;
     specs = lights;
     activeReflection = reflection;
     if (environments) scene.environment = environments.get(reflection.mode);
@@ -51,21 +52,14 @@ export function createRig(scene, renderer, ground, environments) {
     }
     let shadow = false;
     lights.forEach((spec, i) => {
-      const Type = types[spec.type];
+      const Type = types[spec.type ?? "directional"];
       if (lamps[i]?.constructor !== Type) {
         if (lamps[i]) remove(lamps[i]);
         lamps[i] = new Type();
         scene.add(lamps[i]);
-        const s = lamps[i].shadow;
-        s.mapSize.set(2048, 2048);
-        if (lamps[i].isDirectionalLight) {
-          Object.assign(s.camera, { left: -7, right: 7, top: 7, bottom: -7, near: .5, far: 30 });
-          s.camera.updateProjectionMatrix();
-        }
-        Object.assign(s, { bias: shadows.bias, normalBias: shadows.normalBias, radius: shadows.radius });
       }
       const light = lamps[i];
-      light.visible = solo < 0 ? spec.enabled : solo === i;
+      light.visible = solo < 0 ? spec.enabled !== false : solo === i;
       angles[i] ??= { azimuth: 0, elevation: 0 };
       light.color.set(spec.kelvin ? kelvinColor(spec.kelvin) : spec.color);
       // Normalize local light intensity to the seven-unit studio reference distance.
@@ -74,8 +68,13 @@ export function createRig(scene, renderer, ground, environments) {
         light.angle = THREE.MathUtils.degToRad(spec.cone);
         light.penumbra = .55;
       }
-      light.castShadow = shadows.enabled && !shadow && light.visible && !light.isPointLight && spec.intensity > 0;
-      shadow ||= light.castShadow;
+      light.castShadow = shadows.enabled && i === 0 && light.visible && !light.isPointLight;
+      if (light.castShadow) {
+        shadow = true;
+        const {mapSize, bias, normalBias, radius} = shadows;
+        light.shadow.mapSize.set(mapSize, mapSize);
+        Object.assign(light.shadow, {bias, normalBias, radius});
+      }
     });
     orient(profile.view.front + profile.view.yaw, profile.view.pitch, true);
     fill.intensity = profile.fill.enabled && solo < 0 ? profile.fill.intensity : 0;
@@ -85,7 +84,15 @@ export function createRig(scene, renderer, ground, environments) {
     scene.background.set(profile.background);
     renderer.toneMappingExposure = profile.exposure;
     renderer.shadowMap.enabled = ground.visible = shadow;
-    ground.material.opacity = shadows.opacity;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    if (shadow) ground.material.opacity = shadows.opacity;
   }
-  return { apply, orient, angles, dispose() { lamps.splice(0).forEach(remove); remove(fill); } };
+  function fit(bounds) {
+    if (!ground.visible || bounds.isEmpty()) return;
+    fitShadowCamera(lamps[0], bounds);
+    const span = bounds.min.distanceTo(bounds.max);
+    ground.position.y = bounds.min.y - span * .001;
+    ground.scale.setScalar(span * 40);
+  }
+  return { apply, fit, orient, angles, dispose() { lamps.splice(0).forEach(remove); remove(fill); } };
 }

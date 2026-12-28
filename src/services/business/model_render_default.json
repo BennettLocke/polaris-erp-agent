@@ -10,14 +10,14 @@
       "type": "SoftStudio",
       "sigma": 0.04
     },
-    "fillSky": "#ffffff",
-    "fillGround": "#d4dce0",
-    "exposure": 0.7,
+    "fillSky": "#fffdf9",
+    "fillGround": "#dcd5cf",
+    "exposure": 0.75,
     "toneMapping": "ACESFilmic",
     "outputColorSpace": "srgb",
     "background": "#edf0f2",
     "shadows": {
-      "enabled": false,
+      "enabled": true,
       "opacity": 0.11,
       "type": "PCF",
       "mapSize": 2048,
@@ -32,35 +32,55 @@
     },
     "lights": [
       {
-        "azimuth": 154.5005,
-        "elevation": 38,
-        "intensity": 1.35,
-        "color": "#ffffff",
-        "distance": 7
+        "type": "spot",
+        "azimuth": -145,
+        "elevation": 46,
+        "intensity": 2.5,
+        "color": "#fff3e5",
+        "kelvin": 0,
+        "distance": 6.9,
+        "cone": 28,
+        "follow": "fixed",
+        "anchorYaw": -155,
+        "anchorPitch": 32
       },
       {
-        "azimuth": -118,
-        "elevation": -40,
-        "intensity": 0.65,
-        "color": "#e6efff",
-        "distance": 7
+        "type": "point",
+        "azimuth": -153,
+        "elevation": -27,
+        "intensity": 0.46,
+        "color": "#fffaf5",
+        "kelvin": 0,
+        "distance": 6.3,
+        "cone": 30,
+        "follow": "fixed",
+        "anchorYaw": -155,
+        "anchorPitch": 32
       },
       {
-        "azimuth": -30,
-        "elevation": 42,
-        "intensity": 1.15,
-        "color": "#fff0dc",
-        "distance": 7
+        "type": "point",
+        "azimuth": -40,
+        "elevation": 22,
+        "intensity": 0.43,
+        "color": "#fff4e6",
+        "kelvin": 0,
+        "distance": 5.5,
+        "cone": 30,
+        "follow": "horizontal",
+        "anchorYaw": 154.61540000000002,
+        "anchorPitch": 25.8462
       }
     ],
     "reflection": {
       "enabled": true,
-      "intensity": 0.8,
-      "yaw": 180
+      "intensity": 0.51,
+      "yaw": 174,
+      "mode": "soft",
+      "anchorYaw": 0
     },
     "fill": {
       "enabled": true,
-      "intensity": 0.32
+      "intensity": 0.38
     }
   }
 }

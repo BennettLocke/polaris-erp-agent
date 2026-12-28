@@ -4,7 +4,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import type { ProductModelAsset, ProductModelConfig, ModelSamples, ModelSample, LidPose } from "@/types";
 import { request } from "@/api";
-import { setupLights } from "./global-lights";
+import { createShadowFloor, setupLights } from "./global-lights";
 import { createDepthUpdater, createStudioEnvironment, frameBounds } from "./studio-render";
 import { createBoxAnimation, animationEnvelope, createModelResources, embeddedResourceUrl,
   modelFetchRequest, validateEmbeddedGlb } from "./product-model-preview.helpers";
@@ -127,6 +127,10 @@ async function setup(model:ProductModelAsset, file:File|undefined, indices:numbe
   scene.add(root,new T.HemisphereLight(s.fillSky,s.fillGround,s.fill.enabled?s.fill.intensity:0));
   const lights=setupLights(scene,s);
   cleanup.push(()=>lights.dispose());
+  const floor=createShadowFloor(scene,renderer);
+  cleanup.push(()=>floor.dispose());
+  floor.apply(lights.key,s.shadows,root);
+  floor.fit(bounds);
   const pitch=T.MathUtils.degToRad(s.view.pitch),yaw=T.MathUtils.degToRad(s.view.front+s.view.yaw);
   const view=frameBounds(bounds,1,pitch);
   const camera=new T.PerspectiveCamera(40,1,view.near,view.far);

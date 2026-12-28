@@ -26,6 +26,19 @@ def color(value):
     return value.lower()
 
 
+def shadow_settings(settings):
+    defaults = DEFAULT["settings"]["shadows"]
+    if "shadows" not in settings:
+        return dict(defaults, enabled=False)
+    value = settings["shadows"]
+    if (not isinstance(value, dict) or set(value) != set(defaults) or value["type"] != "PCF"
+            or type(value["mapSize"]) is not int or value["mapSize"] not in (512, 1024, 2048, 4096)):
+        raise ValueError("阴影参数或贴图尺寸无效")
+    return dict(enabled=toggle(value["enabled"]), type="PCF", mapSize=value["mapSize"],
+                opacity=number(value["opacity"], 0, 1), radius=number(value["radius"], 0, 16),
+                bias=number(value["bias"], -.01, .01), normalBias=number(value["normalBias"], 0, .2))
+
+
 def normalize(raw):
     if not isinstance(raw, dict) or raw.get("version") != 2 or raw.get("engine") != DEFAULT["engine"]:
         raise ValueError("请选择模型工作室 2.0 导出的 Three.js 0.186.1 方案")
@@ -68,7 +81,7 @@ def normalize(raw):
                            anchorPitch=number(lamp.get("anchorPitch", view["pitch"]), -75, 90)))
     if not (any(l["intensity"] for l in lights) or any(x["enabled"] and x["intensity"] for x in (reflection, fill))):
         raise ValueError("无法发布完全无光的方案")
-    settings = {**DEFAULT["settings"], "lights": lights, "view": view, "fill": fill, "reflection": reflection,
+    settings = {**DEFAULT["settings"], "shadows": shadow_settings(s), "lights": lights, "view": view, "fill": fill, "reflection": reflection,
                 "environment": {"type": "SoftStudio" if mode == "soft" else "RoomEnvironment", "sigma": .04},
                 "fillSky": color(s.get("fillSky")), "fillGround": color(s.get("fillGround")),
                 "exposure": number(s.get("exposure"), .1, 3)}

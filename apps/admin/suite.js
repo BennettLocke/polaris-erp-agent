@@ -261,7 +261,6 @@ async function show(item) {
       textures(item, resources),
     ]);
     if (id !== generation) return resources.dispose();
-    lighting.apply(item.lighting);
     if (parser.json.asset.extras?.frontAxis === '-Z') root.rotateY(Math.PI);
     anim = createSuiteBoxAnimation(root, animations, T);
     // Capture the unprinted lid material before binding customer artwork.
@@ -302,23 +301,30 @@ async function show(item) {
     });
     const group = new T.Group();
     group.add(root);
-    const bag = closed && createSuiteBag(item, closed, animationEnvelope(root, animations, anim), artwork);
+    const sweep = animationEnvelope(root, animations, anim);
+    const base = closed?.bounds ?? new T.Box3().setFromObject(root, true);
+    const span = base.getSize(new T.Vector3());
+    const shadow = contactShadow(span.x, span.z);
+    shadow.position.add(base.getCenter(new T.Vector3()).setY(base.min.y));
+    group.add(shadow);
+    const contacts = [shadow];
+    const bag = closed && createSuiteBag(item, closed, sweep, artwork);
     const bagBounds = bag && new T.Box3().setFromObject(bag, true);
     if (bag) {
-      const span = closed.bounds.getSize(new T.Vector3());
-      const shadow = contactShadow(span.x, span.z);
-      const center = closed.bounds.getCenter(new T.Vector3());
-      shadow.position.add(center.setY(closed.bounds.min.y));
       const { width, depth } = item.bag?.dimensions ?? bagDimensions(closed.size);
-      bag.add(contactShadow(width, depth));
-      group.add(bag, shadow);
+      const bagShadow = contactShadow(width, depth);
+      contacts.push(bagShadow);
+      bag.add(bagShadow);
+      group.add(bag);
     }
+    lighting.apply(item.lighting, group, bagBounds ? sweep.union(bagBounds) : sweep, contacts);
     resources.track(group);
     boxAnim = anim;
     current = { root, group, resources, bag, bagBounds };
     scene.add(group);
     syncToggleButton();
     controlsBar.querySelector('.view-btn')?.click();
+    lighting.orient(controls);
     status.textContent = '';
     draw();
   } catch {
