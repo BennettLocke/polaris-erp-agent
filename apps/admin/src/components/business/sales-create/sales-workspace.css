@@ -325,8 +325,6 @@
 .sale-project-dialog.sj-dialog-content {width:min(840px,calc(100vw - 28px));max-width:none;max-height:90dvh;overflow:auto}
 .sale-project-dialog .pp-manual .pp-layout aside {margin:0;border:0;padding:0}
 .sale-project-dialog .pp-layout {min-width:0}
-.sale-project-dialog .sales-making-results {display:flex;gap:8px;flex-wrap:wrap}
-.sale-project-dialog .sales-making-results button {flex:1 0 auto;height:var(--sj-button-height-md);padding:4px 10px;font-size:13px}
 @media(max-width:1360px){
   .sales-create-page .sales-create-product-row {
     grid-template-columns: minmax(175px, 215px) minmax(56px, auto) minmax(0, 1fr);
