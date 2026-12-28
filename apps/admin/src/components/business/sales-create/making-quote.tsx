@@ -23,24 +23,25 @@ export function MakingQuote({project,onAdd}:{project:Project;onAdd:(line:SalesFo
 
 function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormLine)=>void}) {
   const {config,bag_styles:available} = project;
-  const small = project.code==="pouch_hotstamp_small";
+  const {uses_store_blank_bag:small,supports_sides_pricing:sided} = project;
   const [revision,refresh] = useState(0);
   const [style,setStyle] = useState(project.bag_styles[0]);
-  const [selection, select] = useState(0);
+  const [selection, select] = useState<number|"none"|"custom">(small ? 0 : "none");
   const [customName,setCustom] = useState("");
   const [sides, setSides] = useState(1);
   const [qty, setQty] = useState(Math.max(small ? 500 : 1,config.tiers[0].min_qty));
   const colors = config.colors;
-  const custom = !small && config.allow_custom_color && (selection===-1 || !colors.length);
-  const chosen = colors[selection] ?? colors[0];
+  const custom = !small && config.allow_custom_color && selection==="custom";
+  const chosen = typeof selection==="number" ? colors[selection] : undefined;
   const color = custom ? customName.trim() : chosen?.name ?? "";
-  const making = {project_code:project.code,bag_style:style,color_name:color,sides:small?sides:2,qty};
+  const making = {project_code:project.code,bag_style:style,color_name:color,sides:sided?sides:2,qty};
   const {quote,warning} = useQuote(JSON.stringify(making),qty,revision);
-  const ready = quote?.matched_tier && (!small || quote.sku_id) && color;
+  const ready = quote?.matched_tier && quote.unit_price>0 && quote.total_price>0
+    && (!small || quote.sku_id) && (selection==="none" || !!color);
   function add() {
     if (!ready || !quote) return;
     onAdd({making,making_total:quote.total_price,product_id:quote.sku_id ?? 0,
-      title:quote.title,spec:color,swatch:custom ? undefined : chosen?.hex,unit_id:1,warehouse_id:2,buy_number:qty,price:quote.unit_price,
+      title:quote.title,spec:styles[style],swatch:custom ? undefined : chosen?.hex,unit_id:1,warehouse_id:2,buy_number:qty,price:quote.unit_price,
       price_source:"making",price_policy:"off",is_stock_item:quote.is_stock_item});
   }
 
@@ -55,27 +56,30 @@ function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormL
         }}/>
       </div>
       <div><small>{small ? "空白袋颜色" : "厂家专色"}　{custom ? "" : chosen?.stock_hint || chosen?.note}</small>
-        <div className="pp-row">{colors.map((c,i)=><Action key={i}
+        <div className="pp-row">
+          {!small && <Action variant={selection==="none" ? "default":"outline"} aria-pressed={selection==="none"}
+            onClick={()=>select("none")}>无专色</Action>}
+          {colors.map((c,i)=><Action key={i}
           disabled={!!c.sku_id && !project.skus.some(s=>s.id===c.sku_id && s.bag_style===style)}
           variant={!custom && chosen===c ? "default":"outline"} aria-pressed={!custom && chosen===c}
           onClick={()=>select(i)}><i style={{background:c.hex}}/>{c.name}</Action>)}
           {!small && config.allow_custom_color && <Action variant={custom ? "default":"outline"} aria-pressed={custom}
-            onClick={()=>select(-1)}>自定义专色</Action>}
+            onClick={()=>select("custom")}>自定义专色</Action>}
         </div>
         {custom && <Input placeholder="输入专色名称" value={customName} onChange={e=>setCustom(e.target.value)}/>}
       </div>
-      <div><small>印刷面</small>{small ? <div className="pp-row">{[1,2].map(n=>
+      <div><small>印刷面</small>{sided ? <div className="pp-row">{[1,2].map(n=>
         <Action key={n} variant={sides===n ? "default":"outline"} aria-pressed={sides===n}
-          onClick={()=>setSides(n)}>{n===1 ? "仅正面" : "正反双面"}</Action>)}</div> : <b>满版含正背</b>}</div>
+          onClick={()=>setSides(n)}>{n===1 ? "单面" : "正反双面"}</Action>)}</div> : <b>不分单双面</b>}</div>
       <div><small>数量（个）{!small && " · "+config.tiers[0].min_qty+" 个起订"}</small>
         <Input type="number" min={1} step={1} aria-label="下单数量" value={Number.isNaN(qty) ? "" : qty}
           onChange={e=>setQty(e.target.valueAsNumber)}/></div>
-      <div className="pp-result" aria-live="polite">{quote?.matched_tier ? <>
+      <div className="pp-result" aria-live="polite">{quote?.matched_tier && quote.unit_price>0 ? <>
         <div>命中档位<b>{range(quote.matched_tier)} 个</b></div>
         <div>加工服务单价<b>{money(quote.unit_price)} / 个</b></div>
         <div>版费<b>{money(quote.plate_fee)}</b></div>
         <div>预估总价<output>{money(quote.total_price)}</output></div>
-      </> : warning || quote?.min_qty_warning || "试算中…"}</div>
+      </> : warning || quote?.min_qty_warning || (quote?.matched_tier ? "该工艺暂未设置单价，请先在加工服务页设置价格" : "试算中…")}</div>
       {small && quote?.matched_tier && !quote.sku_id && <span role="alert">请先为当前颜色关联空白袋 SKU</span>}
       <Action variant="default" disabled={!ready} onClick={add}><Plus/>加入本单明细</Action>
     </Card>

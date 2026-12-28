@@ -19,12 +19,12 @@ FACTORY = dict(project_code=mp.FACTORY, bag_style="side_seal", color_name="松�
     (SMALL, 1, 1, .25), (SMALL, 499, 2, .30), (SMALL, 500, 1, .20), (SMALL, 10000, 2, .25),
     (FACTORY, 1000, 2, .56), (FACTORY, 1999, 2, .56), (FACTORY, 2000, 2, .38),
     (FACTORY, 2999, 2, .38), (FACTORY, 3000, 2, .30), (FACTORY, 4999, 2, .30),
-    (FACTORY, 5000, 2, .25), (FACTORY, 9999, 2, .25), (FACTORY, 10000, 2, .18),
+    (FACTORY, 5000, 2, .23), (FACTORY, 9999, 2, .23), (FACTORY, 10000, 2, .18),
     (FACTORY, 12500, 2, .18),
 ])
 def test_default_quote_without_service_products(client, config, order, qty, sides, price):
     data = client.post(QUOTE, json=dict(order, qty=qty, sides=sides)).json["data"]
-    assert data["sku_id"] == (6 if order is SMALL else None)
+    assert data["sku_id"] == (6 if order is SMALL else 0)
     assert data["is_stock_item"] == int(order is SMALL)
     assert "pricing_sku_id" not in data and data["unit_price"] == price
     assert data["total_price"] == round(price * qty, 2) and data["plate_fee"] == 0
@@ -62,7 +62,7 @@ def test_factory_tiers(client, config):
     assert saved["tiers"] == [dict(tiers[1], max_qty=3499), dict(tiers[0], max_qty=None)]
     assert client.post(QUOTE, json=dict(FACTORY, qty=1249)).json["data"]["min_qty_warning"]
     assert client.post(QUOTE, json=dict(FACTORY, qty=3499)).json["data"]["unit_price"] == .41
-    assert client.post(QUOTE, json=FACTORY).json["data"]["total_price"] == 0
+    assert client.post(QUOTE, json=FACTORY).status_code == 400
 
 
 def test_tea(client):
@@ -213,7 +213,9 @@ def test_projects(client, config, store):
     path = URL + "/" + mp.SMALL
     assert client.put(path, json=body).status_code == 200
     saved, other, *third = client.get(URL).get_json()["data"]
-    assert saved["config"]["tiers"][1]["max_qty"] == 499 and other == factory and third == tea
+    assert saved["config"]["tiers"][1]["max_qty"] == 499
+    assert other == dict(factory, bag_styles=["center_seal"])
+    assert third == [dict(t, bag_styles=["center_seal"]) if "bag_styles" in t else t for t in tea]
     assert client.get("/api/pouch/config/9").get_json()["data"] == config
     order = dict(SMALL, color_name="火红", sides=1, qty=450)
     assert client.post(QUOTE, json=order).get_json()["data"]["total_price"] == 319.5
@@ -239,7 +241,7 @@ def test_no_stock_policy_and_unbound_color(client, config, store):
 def test_factory(client, config):
     order = dict(FACTORY, color_name="自定蓝")
     data = client.post(QUOTE, json=order).get_json()["data"]
-    assert data["total_price"] == 1250 and data["sku_id"] is None
+    assert data["total_price"] == 1150 and data["sku_id"] == 0
     assert client.post(QUOTE, json=dict(order,qty=999)).get_json()["data"]["min_qty_warning"]
     factory = client.get(URL).get_json()["data"][1]
     factory["config"]["allow_custom_color"] = False
@@ -416,7 +418,96 @@ def test_mixed_sales_transaction(client, config, store, monkeypatch):
     db._get_sku_for_update.assert_not_called()
     db.link_workflow_sales_order.assert_not_called()
     assert not any("workorder" in call[0] or "tea_order" in call[0] for call in db.mock_calls)
+    outsourced = []
+    for code in (mp.UV, mp.BATCH):
+        cfg = next(p["config"] for p in client.get(URL).json["data"] if p["code"] == code)
+        cfg["tiers"] = [dict(min_qty=1, **({"unit_price": .4} if code == mp.UV else
+                                            {"single_side_price": .3, "double_side_price": .4}))]
+        assert client.put(URL+"/"+code, json=dict(config=cfg, bag_styles=list(mp.STYLES))).status_code == 200
+        outsourced.append(dict(making=dict(FACTORY, project_code=code, qty=10, color_name=""),
+                               product_id=0, price=.4, buy_number=10, making_total=4))
+    result = client.post("/api/sales/add", json=dict(payload, products=outsourced))
+    rows = store.conn.execute("SELECT * FROM sales_order_item WHERE sales_order_id=? ORDER BY line_no",
+                              (result.json["data"]["sales_id"],)).fetchall()
+    assert [r["title_snapshot"] for r in rows] == ["定制泡袋（UV泡袋）", "定制泡袋（小批量烫金·双面）"]
+    assert all(r["sku_id"] == 0 and r["color_snapshot"] == "15CM 侧封泡袋" for r in rows)
+    db._change_inventory.assert_not_called()
+    db._get_sku_for_update.assert_not_called()
     body["config"]["tiers"][0]["unit_price"] = .99
     assert client.put(URL+"/"+mp.FACTORY, json=body).status_code == 200
     with pytest.raises(ValueError, match="重新加入订单"):
         submit()
+
+
+@pytest.mark.parametrize("code", [mp.UV, mp.BATCH])
+def test_outsourced_pouch_pricing(client, config, code):
+    project = next(p for p in client.get(URL).json["data"] if p["code"] == code)
+    order = dict(FACTORY, project_code=code, qty=20)
+    blocked = client.post(QUOTE, json=order)
+    assert blocked.status_code == 400 and "暂未设置单价" in blocked.json["msg"]
+    cfg = project["config"]
+    cfg["tiers"].append(dict(min_qty=20, **({"unit_price": .6} if code == mp.UV else
+                                           {"single_side_price": .4, "double_side_price": .6})))
+    assert client.put(URL+"/"+code, json=dict(config=cfg, bag_styles=list(mp.STYLES))).status_code == 200
+    assert client.post(QUOTE, json=dict(order, qty=19)).status_code == 400
+    for sides in (1, 2):
+        quote = client.post(QUOTE, json=dict(order, sides=sides)).json["data"]
+        assert quote["total_price"] == (8 if code == mp.BATCH and sides == 1 else 12)
+        assert quote["sku_id"] == quote["is_stock_item"] == quote["plate_fee"] == 0
+        face = "单面" if sides == 1 else "双面"
+        assert quote["title"] == ("定制泡袋（UV泡袋·松针绿）" if code == mp.UV else f"定制泡袋（小批量烫金·{face}·松针绿）")
+
+
+def test_pouch_common_legacy_and_workspace(client, config, store):
+    import json
+
+    old = dict(bag_styles=["side_seal"], config=dict(enabled=True, colors=[dict(name="蓝", hex="#1111FF", note="旧色")],
+               allow_custom_color=False, tiers=[dict(min_qty=5000, unit_price=.25, plate_fee=200)]))
+    store.conn.execute("INSERT INTO system_setting(setting_key,setting_value) VALUES(?,?)",
+                       (mp.PREFIX + mp.FACTORY, json.dumps(old)))
+    items = {p["code"]: p for p in client.get(URL).json["data"]}
+    assert client.post(QUOTE, json=dict(FACTORY, color_name="")).json["data"]["title"] == "定制泡袋（大批量烫金）"
+    for code in (mp.UV, mp.BATCH, mp.FACTORY):
+        assert items[code]["config"]["colors"] == old["config"]["colors"]
+        assert not items[code]["config"]["allow_custom_color"]
+    cfg = dict(items[mp.UV]["config"], safe_inset_mm=8, allow_custom_color=True,
+               colors=[dict(name="金", hex="#AABB00", note="新色")])
+    assert client.put(URL+"/"+mp.UV, json=dict(config=cfg, bag_styles=["center_seal"])).status_code == 200
+    projects = client.get(URL).json["data"]
+    assert projects == model_proof.catalog(store, workspace=True)["makingProjects"]
+    for p in projects:
+        code = p["code"]
+        if code not in mp.POUCH_FINISH:
+            continue
+        assert p["bag_styles"] == ["center_seal"] and p["config"]["safe_inset_mm"] == 8
+        assert p["category"] == "pouch" and p["allows_side"] == (code != mp.SMALL)
+        assert p["uses_store_blank_bag"] == (code == mp.SMALL)
+        assert p["supports_sides_pricing"] == (code in (mp.SMALL, mp.BATCH))
+        assert p["craft_finish"] == {mp.SMALL:"flat", mp.UV:"uv_color"}.get(code, "hotstamp_foil")
+        if code != mp.SMALL:
+            assert p["config"]["colors"] == cfg["colors"] and p["config"]["allow_custom_color"]
+    assert projects[1]["tiers"] == [dict(min_qty=5000, max_qty=None, unit_price=.25)]
+    assert client.post(QUOTE, json=SMALL).json["data"]["title"] == "定制泡袋（店里烫金·双面·朱红）"
+    zero = dict(projects[0]["config"], tiers=[dict(min_qty=1, single_side_price=.2, double_side_price=0)])
+    assert client.put(URL+"/"+mp.SMALL, json=dict(config=zero, bag_styles=["center_seal"])).status_code == 200
+    assert client.post(QUOTE, json=SMALL).status_code == 400
+    assert client.post(QUOTE, json=dict(SMALL, sides=1)).json["data"]["total_price"] == 100
+
+
+def test_legacy_pouch_styles_union_and_factory_without_inset(client, store, config):
+    import json
+
+    small, factory, *_ = client.get(URL).json["data"]
+    small["config"]["safe_inset_mm"] = 9
+    factory["config"].pop("safe_inset_mm")
+    for item, style in ((small, "center_seal"), (factory, "side_seal")):
+        raw = dict(config=item["config"], bag_styles=[style])
+        store.conn.execute("INSERT INTO system_setting(setting_key,setting_value) VALUES(?,?)",
+                           (mp.PREFIX + item["code"], json.dumps(raw)))
+    projects = client.get(URL).json["data"]
+    assert all(p["bag_styles"] == list(mp.STYLES) for p in projects if "bag_styles" in p)
+    assert client.put(URL+"/"+mp.FACTORY, json=raw).status_code == 200
+    projects = client.get(URL).json["data"]
+    for p in projects:
+        if "bag_styles" in p:
+            assert p["config"]["safe_inset_mm"] == 9 and p["bag_styles"] == ["side_seal"]

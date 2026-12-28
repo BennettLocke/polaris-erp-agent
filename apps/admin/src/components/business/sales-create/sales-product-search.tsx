@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { request } from "@/api";
-import { MakingPage, type Project } from "../products/pouch-pricing";
+import { MakingTabs, MakingPage, type Project } from "../products/pouch-pricing";
+import { groupProjects } from "../products/making-groups";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ChevronRight, Factory, Package, Plus, Printer, Search } from "lucide-react";
 
@@ -67,9 +68,13 @@ function SalesProductSearch({
       .catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [visible, showAll]);
+  const current = selected ?? (showAll ? groupProjects(projects).flatMap(g=>g.projects)[0] : undefined);
   const matches = keyword && !showAll && !selected
-    ? projects.filter(p => p.name.includes(keyword) || (p.code === "pouch_hotstamp_factory"
-      && ["厂家烫金泡袋", "大机器烫金泡袋"].some(alias => alias.includes(keyword))))
+    ? projects.filter(p => p.name.includes(keyword)
+      || ("bag_styles" in p && "泡袋".includes(keyword))
+      || (p.code === "pouch_hotstamp_small" && "小机器烫金泡袋".includes(keyword))
+      || (p.code === "pouch_hotstamp_factory"
+        && ["厂里烫金泡袋", "厂家烫金泡袋", "大机器烫金泡袋"].some(alias => alias.includes(keyword))))
     : [];
   const hasAnyThumb = productResults.some((product) => {
     const url = productThumbnailUrl(product);
@@ -109,17 +114,12 @@ function SalesProductSearch({
       <Dialog open={showAll || !!selected} onOpenChange={open => { if (!open) close(); }}>
         <DialogContent className="sale-project-dialog" aria-describedby={undefined}>
           <DialogTitle>添加加工服务</DialogTitle>
-          <div className="sales-making-results">
-            {projects.map(project => (
-              <Button type="button" className="whitespace-nowrap shrink-0" key={project.code} variant={selected?.code === project.code ? "default" : "outline"}
-                onClick={()=>setSelected(project)}>{project.name}</Button>
-            ))}
-            {!projects.length && <span>{error || "暂无可用加工服务"}</span>}
-          </div>
-          {selected && <MakingPage key={selected.code} selected={selected} onAdd={line => {
+          <MakingTabs projects={projects} selected={current} change={setSelected}/>
+          {!projects.length && <span>{error || "暂无可用加工服务"}</span>}
+          {current && <MakingPage key={current.code} selected={current} onAdd={line => {
             onAddMaking(line);
             close();
-            if (keyword && selected.name.includes(keyword)) onKeywordChange("");
+            if (keyword) onKeywordChange("");
           }} />}
         </DialogContent>
       </Dialog>
