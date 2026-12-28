@@ -24,7 +24,8 @@ output{position:absolute;inset:45% 5% auto;text-align:center;color:#52525b;font-
 .toggle-box.is-open .icon-close{display:block}
 .toggle-box[hidden],.toggle-bag[hidden]{display:none}
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:20;background:#fff;border-top:1px solid #e4e4e7;padding:8px 10px calc(8px + constant(safe-area-inset-bottom));padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
-.controls,.tabs{display:flex;align-items:center;gap:5px;flex-wrap:nowrap}
+.controls{display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:5px}
+.tabs{display:flex;align-items:center;gap:5px;flex-wrap:nowrap}
 .controls button{flex:1;min-width:0;flex-shrink:0;height:34px;padding:0 6px;border:0;border-radius:8px;background:#f4f4f5;color:#3f3f46;font:600 12px system-ui,-apple-system,sans-serif;white-space:nowrap;cursor:pointer}
 .controls button.selected{background:#18181b;color:#fff}
 .tabs{margin-top:8px;padding-top:8px;border-top:1px solid #ececef}

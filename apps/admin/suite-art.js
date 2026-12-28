@@ -102,6 +102,10 @@ export function createSuiteBoxAnimation(root, clips = [], Three) {
     },
     open() { if (!disposed) target = 0; },
     close() { if (!disposed) target = duration; },
+    resetClosed() {
+      time = target = duration;
+      sample(time);
+    },
     update(delta) {
       if (disposed || time === target || !Number.isFinite(delta) || delta <= 0) return false;
       time = target > time ? Math.min(target, time + delta) : Math.max(target, time - delta);
@@ -141,7 +145,7 @@ export function navigateBackToFlatTab({ tab, styleIndex = 0, wx, shareToken = ''
   return 'redirectTo';
 }
 
-export const DEFAULT_VIEW = [.58, 1.5, 1];
+export const DEFAULT_VIEW = [-.58, .86, 1];
 
 export function bagArtwork(item) {
   const front = item.face_urls?.bagFront?.trim();
