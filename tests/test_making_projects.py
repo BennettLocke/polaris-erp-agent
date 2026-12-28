@@ -59,7 +59,10 @@ def test_factory_tiers(client, config):
     assert client.put(URL+"/"+mp.FACTORY, json=body).status_code == 200
     saved = client.get(URL).json["data"][1]["config"]
     assert saved["min_qty"] == 1250
-    assert saved["tiers"] == [dict(tiers[1], max_qty=3499), dict(tiers[0], max_qty=None)]
+    assert saved["tiers"] == [
+        dict(t, max_qty=end, double_color_price=0, triple_color_price=0)
+        for t, end in [(tiers[1], 3499), (tiers[0], None)]
+    ]
     assert client.post(QUOTE, json=dict(FACTORY, qty=1249)).json["data"]["min_qty_warning"]
     assert client.post(QUOTE, json=dict(FACTORY, qty=3499)).json["data"]["unit_price"] == .41
     assert client.post(QUOTE, json=FACTORY).status_code == 400
@@ -319,14 +322,14 @@ def test_mixed_sales_transaction(client, config, store, monkeypatch):
     small, factory, *_ = client.get(URL).json["data"]
     for project, tiers in [
         (small, [dict(min_qty=1, single_side_price=.55, double_side_price=.75)]),
-        (factory, [dict(min_qty=3000, unit_price=.36)]),
+        (factory, [dict(min_qty=3000, unit_price=.32, triple_color_price=.36)]),
     ]:
         body = dict(config=dict(project["config"], tiers=tiers), bag_styles=project["bag_styles"])
         assert client.put(URL+"/"+project["code"], json=body).status_code == 200
     tea = dict(project_code=mp.TEA_MACHINE, qty=2.5, unit="斤", note="分两袋")
     lines = [
         dict(making=SMALL,buy_number=500,price=.75,product_id=6,making_total=375),
-        dict(making=FACTORY,buy_number=5000,price=.36,product_id=0,making_total=1800),
+        dict(making=dict(FACTORY, color_count=3),buy_number=5000,price=.36,product_id=0,making_total=1800),
         dict(product_id=99,buy_number=1,price=50,price_policy="off"),
         dict(making=tea, buy_number=2.5, price=3, product_id=0, making_total=7.5),
     ]
@@ -335,6 +338,8 @@ def test_mixed_sales_transaction(client, config, store, monkeypatch):
     assert submit()["code"] == 0
     rows = store.conn.execute("SELECT * FROM sales_order_item ORDER BY line_no").fetchall()
     assert [r["sku_id"] for r in rows] == [6,0,99,0]
+    assert rows[1]["title_snapshot"] == "定制泡袋（大批量烫金·三色·松针绿）"
+    assert rows[1]["price_source"] == "making"
     assert rows[1]["sku_no_snapshot"] == "" and rows[1]["amount"] == 1800
     assert store.conn.execute("SELECT goods_amount FROM sales_order").fetchone()[0] == 2232.5
     assert db._change_inventory.call_count == 1 and db._change_inventory.call_args.args[4] == -500
@@ -433,7 +438,7 @@ def test_mixed_sales_transaction(client, config, store, monkeypatch):
     assert all(r["sku_id"] == 0 and r["color_snapshot"] == "15CM 侧封泡袋" for r in rows)
     db._change_inventory.assert_not_called()
     db._get_sku_for_update.assert_not_called()
-    body["config"]["tiers"][0]["unit_price"] = .99
+    body["config"]["tiers"][0]["triple_color_price"] = .99
     assert client.put(URL+"/"+mp.FACTORY, json=body).status_code == 200
     with pytest.raises(ValueError, match="重新加入订单"):
         submit()
@@ -466,7 +471,7 @@ def test_pouch_common_legacy_and_workspace(client, config, store):
     store.conn.execute("INSERT INTO system_setting(setting_key,setting_value) VALUES(?,?)",
                        (mp.PREFIX + mp.FACTORY, json.dumps(old)))
     items = {p["code"]: p for p in client.get(URL).json["data"]}
-    assert client.post(QUOTE, json=dict(FACTORY, color_name="")).json["data"]["title"] == "定制泡袋（大批量烫金）"
+    assert client.post(QUOTE, json=dict(FACTORY, color_name="")).json["data"]["title"] == "定制泡袋（大批量烫金·单色）"
     for code in (mp.UV, mp.BATCH, mp.FACTORY):
         assert items[code]["config"]["colors"] == old["config"]["colors"]
         assert not items[code]["config"]["allow_custom_color"]
@@ -486,7 +491,7 @@ def test_pouch_common_legacy_and_workspace(client, config, store):
         assert p["craft_finish"] == {mp.SMALL:"flat", mp.UV:"uv_color"}.get(code, "hotstamp_foil")
         if code != mp.SMALL:
             assert p["config"]["colors"] == cfg["colors"] and p["config"]["allow_custom_color"]
-    assert projects[1]["tiers"] == [dict(min_qty=5000, max_qty=None, unit_price=.25)]
+    assert projects[1]["tiers"] == [dict(min_qty=5000, max_qty=None, unit_price=.25, double_color_price=0, triple_color_price=0)]
     assert client.post(QUOTE, json=SMALL).json["data"]["title"] == "定制泡袋（店里烫金·双面·朱红）"
     zero = dict(projects[0]["config"], tiers=[dict(min_qty=1, single_side_price=.2, double_side_price=0)])
     assert client.put(URL+"/"+mp.SMALL, json=dict(config=zero, bag_styles=["center_seal"])).status_code == 200
@@ -511,3 +516,33 @@ def test_legacy_pouch_styles_union_and_factory_without_inset(client, store, conf
     for p in projects:
         if "bag_styles" in p:
             assert p["config"]["safe_inset_mm"] == 9 and p["bag_styles"] == ["side_seal"]
+
+
+@pytest.mark.parametrize("count", [0, 4, True, 1.5, "2", None])
+def test_invalid_factory_color_count(client, config, count):
+    assert client.post(QUOTE, json=dict(FACTORY, color_count=count)).status_code == 400
+
+
+def test_factory_color_prices(client, config):
+    items = client.get(URL).json["data"]
+    factory = items[1]
+    for tier in factory["config"]["tiers"]:
+        order = dict(FACTORY, qty=tier["min_qty"])
+        single = client.post(QUOTE, json=order).json["data"]
+        assert single == client.post(QUOTE, json=dict(order, color_count=1)).json["data"]
+        assert single["title"] == "定制泡袋（大批量烫金·单色·松针绿）"
+        assert single["unit_price"] == tier["unit_price"]
+        for count, label in [(2, "双色"), (3, "三色")]:
+            multi = dict(order, color_count=count)
+            response = client.post(QUOTE, json=multi)
+            assert response.status_code == 400 and label in response.json["msg"]
+            with pytest.raises(ValueError, match=label):
+                mp.sales_line(items, dict(making=multi, price=single["unit_price"]))
+    factory["config"]["tiers"][3].update(double_color_price=.42, triple_color_price=.61)
+    body = dict(config=factory["config"], bag_styles=factory["bag_styles"])
+    assert client.put(URL+"/"+mp.FACTORY, json=body).status_code == 200
+    for count, label, price in [(1, "单色", .23), (2, "双色", .42), (3, "三色", .61)]:
+        quote = client.post(QUOTE, json=dict(FACTORY, color_count=count, color_name="")).json["data"]
+        assert quote["title"] == f"定制泡袋（大批量烫金·{label}）"
+        assert quote["total_price"] == price * 5000
+        assert quote["sku_id"] == quote["is_stock_item"] == 0

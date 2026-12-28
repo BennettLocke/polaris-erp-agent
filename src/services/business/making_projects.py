@@ -36,6 +36,12 @@ class UnitTier(pc.Tier):
     unit_price: Price
 
 
+class FactoryTier(UnitTier):
+    # unit_price remains the single-color price for legacy settings and clients.
+    double_color_price: Price = 0
+    triple_color_price: Price = 0
+
+
 class TeaTier(pc.Record):
     min_qty: Weight
     unit_price: Price
@@ -69,6 +75,10 @@ class FactoryOptions(Options):
     colors: list[pc.Ink]
     min_qty: pc.Quantity | None = None
     tiers: list[UnitTier] = Field(min_length=1)
+
+
+class HotstampOptions(FactoryOptions):
+    tiers: list[FactoryTier] = Field(min_length=1)
 
 
 class BatchOptions(FactoryOptions):
@@ -125,7 +135,7 @@ DEFAULT_SPECS = {
     WRAP: [("three", "3小盒"), ("six", "6小盒"), ("half", "半斤"), ("single", "单独小盒子")],
     BAG_UV: [("single", "单面UV"), ("double", "双面UV")],
 }
-PROJECTS = {SMALL: ("店里烫金", SmallOptions), FACTORY: ("大批量烫金", FactoryOptions),
+PROJECTS = {SMALL: ("店里烫金", SmallOptions), FACTORY: ("大批量烫金", HotstampOptions),
             TEA_MACHINE: ("机器包茶", TeaOptions), TEA_MANUAL: ("手工包茶", TeaOptions),
             WRAP: ("烫膜", SpecOptions), BAG_UV: ("提袋UV", SpecOptions), LABEL: ("标签", LabelOptions),
             UV: ("UV泡袋", FactoryOptions), BATCH: ("小批量烫金", BatchOptions)}
@@ -178,12 +188,25 @@ class Selection(pc.Record):
     qty: pc.Quantity = Field(le=999_999_999)
 
 
+class FactorySelection(Selection):
+    color_count: int = Field(default=1, strict=True, ge=1, le=3)
+
+
+FACTORY_COLORS = {
+    1: ("单色", "unit_price"),
+    2: ("双色", "double_color_price"),
+    3: ("三色", "triple_color_price"),
+}
+
+
 def selection(raw):
     code = raw.get("project_code") if isinstance(raw, dict) else None
     if code in (WRAP, BAG_UV):
         return SpecSelection.model_validate(raw)
     if code == LABEL:
         return LabelSelection.model_validate(raw)
+    if code == FACTORY:
+        return FactorySelection.model_validate(raw)
     model = TeaSelection if code in TEA_CODES else Selection
     return model.model_validate(raw)
 
@@ -374,9 +397,13 @@ def calculate(items, order, draft=None):
                     min_qty_warning=f"{project['name']} {tiers[0]['min_qty']} {unit}起订", tiers=tiers)
     small = code == SMALL
     field = ("single_side_price" if order.sides == 1 else "double_side_price") if code in SIDES_PRICING else "unit_price"
+    service = project["name"]
+    if code == FACTORY:
+        color_label, field = FACTORY_COLORS[order.color_count]
+        service += f"（{color_label}）"
     price = tier[field]
     if price <= 0:
-        raise ValueError(f"{project['name']}暂未设置单价，请先在加工服务页设置价格")
+        raise ValueError(f"{service}暂未设置单价，请先在加工服务页设置价格")
     total = amount(price, order.qty)
     result = dict(project_code=code, matched_tier=tier, tiers=tiers, unit_price=price,
                   plate_fee=0, total_price=float(total))
@@ -401,6 +428,8 @@ def calculate(items, order, draft=None):
     parts = [project["name"]]
     if code in SIDES_PRICING:
         parts.append("单面" if order.sides == 1 else "双面")
+    if code == FACTORY:
+        parts.append(color_label)
     if order.color_name:
         parts.append(order.color_name)
     title = f"定制泡袋（{'·'.join(parts)}）"

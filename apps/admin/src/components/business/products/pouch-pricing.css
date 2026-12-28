@@ -53,3 +53,8 @@
 .pp-tabs .pp-crafts [aria-pressed=true] { background: var(--sj-page); border-color: transparent; color: var(--sj-foreground); font-weight: 600; box-shadow: inset 0 -2px currentColor; border-radius: 0 }
 .pp-settings fieldset > .sj-toolbar { margin-bottom: 14px }
 .content:has(> .pp-settings) { background: var(--sj-page) }
+
+.pp-settings .pp-price-scroll { overflow-x: auto }
+.pp-settings .pp-factory { min-width: 640px; table-layout: fixed; white-space: nowrap }
+.pp-settings .pp-factory th:last-child { width: 44px; text-align: center }
+.pp-settings .pp-factory td:first-child { width: auto }

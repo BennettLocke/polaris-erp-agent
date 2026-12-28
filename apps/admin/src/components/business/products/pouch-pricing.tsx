@@ -5,7 +5,7 @@ import type { SalesFormLine } from "../sales-create/types";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Toolbar } from "@/components/layout/toolbar";
-import { type Color, type Tier } from "./pouch-print";
+import { factoryColors, type Color, type Tier } from "./pouch-print";
 import { Action, Choice, styles, type Style } from "./pouch-controls";
 import { MakingQuote } from "../sales-create/making-quote";
 import { groupProjects } from "./making-groups";
@@ -116,7 +116,7 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
     </section>}
     {"specs" in config ? <SpecTable specs={config.specs} unit={config.unit}
       change={apply=>edit(d=>{if ("specs" in d) apply(d.specs);})}/> :
-    <TierTable sided={"bag_styles" in project && project.supports_sides_pricing} label={project.code==="label_print"} unit={"unit" in config ? config.unit : undefined} tiers={config.tiers}
+    <TierTable factory={project.code==="pouch_hotstamp_factory"} sided={"bag_styles" in project && project.supports_sides_pricing} label={project.code==="label_print"} unit={"unit" in config ? config.unit : undefined} tiers={config.tiers}
       change={apply=>edit(d=>{if ("tiers" in d) apply(d.tiers);})}/>}
     <section>
       {"unit" in config ? <>
@@ -162,17 +162,18 @@ function PouchSettings({project,config,small,edit}:{
   </>;
 }
 
-function TierTable({sided,label,unit,tiers,change}:{
-  sided:boolean;label:boolean;unit?:string;tiers:PriceTier[];change:(apply:(rows:PriceTier[])=>void)=>void
+function TierTable({factory,sided,label,unit,tiers,change}:{
+  factory:boolean;sided:boolean;label:boolean;unit?:string;tiers:PriceTier[];change:(apply:(rows:PriceTier[])=>void)=>void
 }) {
   const tea = unit !== undefined && !label;
   const bounds = tiers.map(t=>t.min_qty).sort((a,b)=>a-b);
-  const fields = sided ? ["single_side_price","double_side_price"] as const : ["unit_price"] as const;
-  const labels = {single_side_price:"单面",double_side_price:"正反双面",unit_price:label ? "标签" : tea ? "包茶" : ""};
+  const columns = factory ? factoryColors : sided
+    ? [{field:"single_side_price",label:"单面"},{field:"double_side_price",label:"正反双面"}] as const
+    : [{field:"unit_price",label:label ? "标签" : tea ? "包茶" : ""}] as const;
   const [focus,setFocus] = useState("");
   function add() {
     const min_qty = Math.max(...bounds.filter(Number.isFinite),0) + (tea || label ? 1 : sided ? 500 : 1000);
-    change(rows=>rows.push({min_qty,...(sided ? {single_side_price:0,double_side_price:0} : {unit_price:0})}));
+    change(rows=>rows.push({min_qty,...Object.fromEntries(columns.map(({field})=>[field,0]))}));
   }
   function interval(start:number) {
     if (!Number.isFinite(start) || start<(tea ? 0 : 1) || (!tea && !Number.isInteger(start))) return "请检查数量";
@@ -183,17 +184,18 @@ function TierTable({sided,label,unit,tiers,change}:{
   }
   return <section>
     <Toolbar title="阶梯售价" actions={<Action variant="outline" onClick={add}><Plus/>添加档位</Action>}/>
-    <p>{label ? "按数量匹配阶梯单价，起订量为正整数。单价为 0 的档位暂不可开单。" : tea ? "起订量填 0 表示不限起订量，数量最多支持三位小数。单价为 0 的档位暂不可开单。" :
+    <p>{factory ? "按单色、双色、三色分别计价，含袋不另收版费。单价为 0 的色数档位暂不可开单。" : label ? "按数量匹配阶梯单价，起订量为正整数。单价为 0 的档位暂不可开单。" : tea ? "起订量填 0 表示不限起订量，数量最多支持三位小数。单价为 0 的档位暂不可开单。" :
       sided ? "按单面、双面分别计价，含袋不另收版费。单价为 0 的档位暂不可开单。" : "不分单双面，含袋不另收版费。单价为 0 的档位暂不可开单。"}</p>
-    <table><thead><tr><th>起订数量（{unit || "个"}）</th><th>生效区间</th>
-      {fields.map(field=><th key={field}>{labels[field]}单价（元/{unit || "个"}）</th>)}<th aria-label="操作"/></tr></thead>
+    <div className={factory ? "pp-price-scroll" : undefined}>
+    <table className={factory ? "pp-factory" : undefined}><thead><tr><th>起订数量（{unit || "个"}）</th><th>生效区间</th>
+      {columns.map(({field,label})=><th key={field}>{label}{!factory && "单价"}（元/{unit || "个"}）</th>)}<th aria-label="操作">{factory && "删除"}</th></tr></thead>
       <tbody>{tiers.map((t,i)=><tr key={i}>
         <td><Input type="number" aria-label="起订数量" min={tea ? 0 : 1} step={tea ? .001 : 1}
           value={Number.isFinite(t.min_qty) ? t.min_qty : ""} onChange={e=>change(rows=>rows[i].min_qty=e.target.valueAsNumber)}/></td>
         <td><small>{interval(t.min_qty)}</small></td>
-        {fields.map(field=>{
+        {columns.map(({field,label})=>{
           const key=i+field, price=t[field];
-          return <td key={field}><Input type="number" aria-label={labels[field]+"单价"} min={0} step=".01"
+          return <td key={field}><Input type="number" aria-label={label+"单价"} min={0} step=".01"
             value={price==null || !Number.isFinite(price) ? "" : focus===key ? price : price.toFixed(2)}
             onFocus={()=>setFocus(key)} onBlur={()=>setFocus("")}
             onChange={e=>change(rows=>rows[i][field]=e.target.valueAsNumber)}/></td>;
@@ -202,6 +204,7 @@ function TierTable({sided,label,unit,tiers,change}:{
           onClick={()=>change(rows=>rows.splice(i,1))}><Trash2/></Action></td>
       </tr>)}</tbody>
     </table>
+    </div>
   </section>;
 }
 

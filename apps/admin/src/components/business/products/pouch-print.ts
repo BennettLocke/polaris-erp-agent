@@ -1,7 +1,7 @@
 export type Channel = "small_machine" | "factory_print";
 export type Color = { name:string; hex:string; sku_id?:number|null; stock_hint?:string; note?:string };
 export type Tier = { min_qty:number; max_qty:number|null; single_side_price?:number; double_side_price?:number;
-  unit_price?:number; plate_fee?:number };
+  unit_price?:number; double_color_price?:number; triple_color_price?:number; plate_fee?:number };
 type Print = { enabled:boolean; colors:Color[]; tiers:Tier[] };
 export type Config = {
   seal_style:"center_seal"|"side_seal";
@@ -24,4 +24,13 @@ export function addTier(config:Config, channel:Channel) {
 
 export function range(t:Tier) {
   return t.max_qty == null ? t.min_qty + " 及以上" : t.min_qty + " – " + t.max_qty;
+}
+export const factoryColors = [
+  {count:1, label:"单色", field:"unit_price"},
+  {count:2, label:"双色", field:"double_color_price"},
+  {count:3, label:"三色", field:"triple_color_price"},
+] as const;
+
+export function factoryPriceWarning(tier:Tier, color:typeof factoryColors[number]) {
+  return (tier[color.field] ?? 0) > 0 ? "" : `大批量烫金（${color.label}）暂未设置单价，请先在加工服务页设置价格`;
 }
