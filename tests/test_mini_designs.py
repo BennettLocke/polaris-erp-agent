@@ -97,6 +97,24 @@ def test_new_studio_requires_finished_faces(env):
     assert set(m["resources"]) == {"face_front", "face_back", "face_bagFront", "render3d"}
 
 
+def test_resolve_preserves_face_order_on_the_wire(env):
+    image = env.store.stage("a", env.png, "image/png")["uploadId"]
+    faces = dict.fromkeys(["back", "bagSide", "bagBack", "top", "bagFront", "front"], image)
+    data = dict(requestId="ordered", productCode="P", templateId="box", designRevision="rev",
+                faces=faces, source=env.store.stage("a", b"source", "application/octet-stream")["uploadId"])
+    receipt = env.store.publish_studio("a", "designer", data, dict(customerId=10, name="Customer"))
+    link = env.client.post(BASE+"/"+receipt["orderId"]+"/shares", headers=ADMIN,
+                           json={"versionId": receipt["versionId"]}).json["data"]
+    response = env.client.post(RESOLVE, json={"token": link["token"]})
+    raw = response.get_data(as_text=True)
+    assert raw.index('"front"') < raw.index('"back"')
+    urls = raw.split('"face_urls"', 1)[1].split("}", 1)[0]
+    assert urls.index('"front"') < urls.index('"back"')
+    item = response.json["data"]["styles"][0]["items"][0]
+    expected = ["front", "back", "top", "bagFront", "bagBack", "bagSide"]
+    assert list(item["faces"]) == list(item["face_urls"]) == expected
+
+
 def test_live_auth_and_filters(env):
     c = env.client
     for path in [BASE, env.path, env.path+"/shares"]:

@@ -5,7 +5,7 @@ import defaults from '../../../src/services/business/model_render_default.json' 
 import adminDefaults from '../src/components/business/products/model-render-default.json' with { type: 'json' };
 import { suiteLighting } from '../suite-lighting.js';
 import { bagArtwork, DEFAULT_VIEW, suiteMaterial } from '../suite-art.js';
-import { createSuiteBag, fitSuiteCamera } from '../suite-scene.js';
+import { createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from '../suite-scene.js';
 
 test('the first view looks down at the closed lid, keeping the original azimuth', () => {
   const [x, y, z] = DEFAULT_VIEW;
@@ -107,4 +107,30 @@ test('contact shading is a translucent floor with no cast or received shadow', a
   assert.ok(plane.material.transparent && !plane.material.depthWrite);
   assert.ok(!plane.castShadow && !plane.receiveShadow && plane.position.y < 0);
   assert.equal(plane.rotation.x, -Math.PI / 2);
+});
+
+test('design ink replaces only paper colour and follows the lid grain at physical scale', () => {
+  const cover = new T.MeshPhysicalMaterial({
+    color: 0xb7090e, roughness: .762, metalness: .04, envMapIntensity: .72,
+    clearcoat: .037, clearcoatRoughness: .47, normalMap: new T.Texture(), roughnessMap: new T.Texture(),
+  });
+  cover.normalScale.set(1.2, -1.2);
+  const basis = { uv: { center: new T.Vector2(.5, .5), right: new T.Vector2(.01, 0), up: new T.Vector2(0, .01) } };
+  const mesh = new T.Mesh(new T.PlaneGeometry(.2, .1).rotateX(-Math.PI / 2));
+  const bounds = new T.Box3().setFromObject(mesh);
+  const ink = new T.Texture();
+  const paper = suiteArtworkMaterial(mesh, ink, { cover, basis, bounds });
+  assert.notEqual(paper, cover);
+  for (const key of ['roughness','roughnessMap','normalMap','metalness','envMapIntensity','clearcoat','clearcoatRoughness'])
+    assert.equal(paper[key], cover[key]);
+  assert.deepEqual(paper.normalScale, cover.normalScale);
+  assert.equal(paper.color.getHex(), 0xffffff);
+  assert.equal(cover.color.getHex(), 0xb7090e);
+  assert.equal(paper.transparent, true);
+  assert.equal(paper.map.source, ink.source);
+  assert.equal(paper.map.channel, 1);
+  assert.equal(ink.channel, 0);
+  assert.deepEqual([...mesh.geometry.attributes.uv1.array], [0,1,1,1,0,0,1,0]);
+  assert.equal(mesh.geometry.attributes.uv.getX(0), -.5);
+  assert.equal(mesh.geometry.attributes.uv.getY(0), 1);
 });

@@ -172,6 +172,14 @@ def bag_preview(bag, allowed):
     return carry
 
 
+def _face_order(key):
+    name = key.lower().replace("_", "").replace("-", "")
+    if name.startswith(("bag", "carrybag", "handbag")):
+        side = re.sub(r"^(carrybag|handbag|bag)", "", name)
+        return {"front": 3, "back": 4}.get(side, 5)
+    return {"front": 0, "back": 1}.get(name, 2)
+
+
 def preview(m):
     """Project both metadata and allowed downloads from the same immutable snapshot."""
     out = pick(m, "title versionId versionNo publishedAt")
@@ -183,7 +191,8 @@ def preview(m):
         resource(m.get("render3d") in (None, "render3d") and all(
             re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", k) and v == "face_"+k
             for k, v in m["faces"].items()))
-        allowed = dict.fromkeys(m["faces"].values(), "image/png")
+        out["faces"] = {key: m["faces"][key] for key in sorted(m["faces"], key=_face_order)}
+        allowed = dict.fromkeys(out["faces"].values(), "image/png")
         if m.get("render3d"):
             allowed["render3d"] = "image/png"
         if m.get("productPreview"):

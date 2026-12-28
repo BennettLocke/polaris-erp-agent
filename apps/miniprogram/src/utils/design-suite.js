@@ -29,7 +29,7 @@ export function suiteStyle(style) {
     const front = bag.front || bag.back || bag.side;
     if (front) {
       const diff = item.bag_diff_sides === true && bag.back && bag.back.hash !== front.hash;
-      tiles.push({ ...front, type: 'bag', name: diff ? '提袋正面' : '提袋 · 双面相同' });
+      tiles.push({ ...front, type: 'bag', name: diff ? '提袋正面' : '提袋' });
       if (diff) tiles.push({ ...bag.back, type: 'bag', name: '提袋背面' });
     }
     const columns = [];
@@ -50,6 +50,8 @@ export function suiteStyle(style) {
     if (columns.length) pouches.push({ columns, title: item.productPreview?.title || '泡袋' });
     if (item.has_3d_model && item.glb_url) models.push(item.versionId);
   }
+  const rank = face => face.type === 'bag' ? 3 : ({ front: 0, back: 1 })[clean(face.key)] ?? 2;
+  tiles.sort((a, b) => rank(a) - rank(b));
   const types = new Set(['all', ...tiles.map(t => t.type)]);
   if (pouches.length) types.add('pouch');
   if (models.length) types.add('model');
