@@ -237,7 +237,7 @@ function buildTopbar(style, models) {
 
 async function textures(item, resources) {
   const maps = {};
-  const loader = new T.TextureLoader();
+  const loader = new T.TextureLoader().setCrossOrigin('anonymous');
   const load = async url => {
     const map = await loader.loadAsync(url);
     resources.track(map);

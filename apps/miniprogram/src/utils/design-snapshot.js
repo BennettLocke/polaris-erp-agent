@@ -1,4 +1,4 @@
-import { designError as failure, validId } from '../api/design-api.js';
+import { designError as failure, isDesignPng, validId } from '../api/design-api.js';
 
 const size = a => Array.isArray(a) && a.length === 2 && a.every(n => Number.isFinite(n) && n > 0);
 const sameSize = (a,b) => size(a) && size(b) && a.every((n,i) => n === b[i]);
@@ -13,7 +13,7 @@ export function checkPng(buffer, r, max) {
       view.getUint32(16) !== r.width || view.getUint32(20) !== r.height) throw failure();
 }
 
-// Each list or preview owns its own files. URLs and auth never enter page data.
+// Signed API URLs stay private. Public archive URLs can be used by native images.
 let next = 0;
 export function temporaryFiles(api = typeof wx !== 'undefined' ? wx : null) {
   if (typeof api?.getFileSystemManager !== 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
@@ -117,7 +117,12 @@ function studioSnapshot(client, manifest, api) {
   return {
     proof,
     dispose: files.dispose,
-    flat: i => save(boards[i].resource),
+    flat: async i => {
+      if (!client.active) throw failure('LOGIN_REQUIRED');
+      const id = boards[i].resource;
+      const r = resources[id];
+      return isDesignPng(r.url) && r.url.endsWith('/' + r.sha256 + '.png') ? r.url : save(id);
+    },
     render: () => save('render3d'),
     scene: () => Promise.reject(failure()),
   };

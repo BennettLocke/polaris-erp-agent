@@ -11,7 +11,7 @@
 | 方法与路径 | 入参和 data |
 | --- | --- |
 | GET /api/mini/designs | 可组合 customer_id、customer（快照姓名精确匹配，适用于旧单）、status（all/published/disabled）、keyword。items 含 orderId、customerId、customer、title、versionId、versionNo、status 等。 |
-| GET /api/mini/designs/{orderId} | 可选 version_id，缺省取当前版。返回 order（当前摘要）、history（版本倒序）、manifest（所选版本，含签名预览，无源文件）、styles（studio-v1 完整面稿返回标准 V3 套装数组，旧单为空数组）。 |
+| GET /api/mini/designs/{orderId} | 可选 version_id，缺省取当前版。返回 order（当前摘要）、history（版本倒序）、manifest（所选版本，含预览地址，无源文件）、styles（studio-v1 完整面稿返回标准 V3 套装数组，旧单为空数组）。 |
 | POST /api/mini/designs/{orderId}/preview-token | 可选 JSON `{"versionId":"…"}`，为合法管理员签发 600 秒有效的 3D 内部预览短期签名令牌（仅限只读预览，不可用于客户定稿确认）。 |
 | GET /api/mini/designs/file/{versionId}/{resourceId} | 使用 resources 返回的完整相对 URL 和管理员鉴权头，返回二进制。 |
 | POST /api/mini/designs/{orderId}/shares | JSON 如 `{"versionId":"…","ttlSeconds":604800}`，传 {} 默认当前版及 7 天，有效期 1 至 2592000 秒。返回 shareId、versionId、token、createdAt、expiresAt、status。每次新建，只有此时可取得明文。 |
@@ -24,8 +24,8 @@
 
 - POST /api/mini/design-share/resolve，JSON `{"token":"<创建时的 token>"}`。返回 data.expiresAt 和 data.manifest，无需用户会话，不接受客户端切换版本。
 - POST /api/mini/design-share/confirm 需提交 token 和 versionId。持有效链接者可确认该链接绑定的版本，重复确认返回首次 confirmedAt，管理员在分享列表查看。此记录不能验证持有人的身份。
-- GET /api/mini/design-share/file/{shareId}/{versionId}/{resourceId}。将主站域名与 manifest.resources[id].url 拼接并保留 until、sig，直接读取二进制。每次下载复核分享及白名单。URL 最长 600 秒且不超过分享有效期，禁止缓存。撤销不能收回已经下载的副本。
-- 公开清单包括 title、versionId、versionNo、publishedAt、resources。资源字段为 mime、bytes、sha256、url、expiresAt，PNG 另有 width、height。
+- GET /api/mini/design-share/file/{shareId}/{versionId}/{resourceId}。仅对历史相对地址，将主站域名与 manifest.resources[id].url 拼接并保留 until、sig，直接读取二进制。每次下载复核分享及白名单。URL 最长 600 秒且不超过分享有效期，禁止缓存。撤销不能收回已经下载的副本。
+- 公开清单包括 title、versionId、versionNo、publishedAt、resources。资源字段为 mime、bytes、sha256、url，签名地址另带 expiresAt，PNG 另有 width、height。
 - schema=studio-v1 时，有 render3d 且 productPreview.hasModel 不为 false 时使用 resources[render3d] 显示效果图，纯平面稿展示 productPreview 的商品主图和尺寸。使用 resources[faces[面名]] 读取各面 PNG，另有 templateId 和 designRevision。PR #6 未归档独立 GLB 或贴图定位几何，缺少匹配模板时展示效果图，不推断模型。
 - schemaVersion=1 时，使用 cover、boards 的 flat 展示平面图，按 model.glb、render.profile、render.environment、layout、faceToBoard、color、finish 和画板 art/mask/multiply 重建场景，携带提袋的版本另有 carryBag。提袋 source 仅包含材质与 UV 几何。
 
@@ -42,8 +42,12 @@
 
 管理员在设计单管理中选择主版本，可勾选当前列表内同一客户的其他已发布设计单。创建分享时可附加 `versionIds` 数组，最多 19 个其他 Studio 版本。服务端在同一事务中校验客户 ID、状态、重复版本和完整预览面。后续发布不会改变套装。撤销或任意成员停用会使整个链接和资源签名失效。整套确认仍提交主版本 ID，记录在主单的分享列表。
 
-resolve 保留原始 manifest，并为 Studio 完整面稿返回 styles 数组。每项有 name 和 items，同名 style_group_name 归为一款，空分组独立成款。仅显式勾选的版本获得授权。items 包含签名 face_urls、原始资源摘要、bag_diff_sides、pouch_shared_side、base_color_hex、has_3d_model 和 glb_url。旧单没有模型地址时沿用已归档的效果图。
+resolve 保留原始 manifest，并为 Studio 完整面稿返回 styles 数组。每项有 name 和 items，同名 style_group_name 归为一款，空分组独立成款。仅显式勾选的版本获得授权。items 包含原图 face_urls、原始资源摘要、bag_diff_sides、pouch_shared_side、base_color_hex、has_3d_model 和 glb_url。旧单没有模型地址时沿用已归档的效果图。
 
 Studio 发布支持 style_group_name、product_kind（box、bag、pouch）、bag_diff_sides（默认 false）、pouch_shared_side（默认 true）、base_color_hex（#RRGGBB），也接受对应 camelCase 字段。建议礼盒使用 front、back、inner1、bagFront、bagBack，泡袋使用 front、backLeft、backRight、left、right。模型 URL 仅取自发布时关联商品的有效 HTTPS 绑定。
 
 微信业务域名须包含小程序 API 同源主站。模型按钮打开 /api/mini/design-share/3d，令牌以片段传入并立即清除，解析使用 POST。后台 Vite 同时构建 suite.html 和独立渲染入口，模型和贴图仅按需下载。模型需要具备 regionKey 定位面或同名网格、材质和 UV，外部模型存储须允许主站跨域读取。修改意见使用微信客服会话。
+
+## OSS 预览
+
+管理员、分享和 3D 解析返回的设计图绝对地址限于 `https://img.513sjbz.com/design_archive/<uuid4>/<sha256>.png`。直接匿名读取，网格追加 `?x-oss-process=image/resize,w_800/format,webp`，全屏和 3D 加载原图。撤销分享会阻止再次解析，但已发出的公开 OSS URL 不随分享过期或撤销。不可将地址写入公开日志。

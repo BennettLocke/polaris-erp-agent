@@ -225,7 +225,7 @@ def preview(m):
         if spec is None and rid in ("profile", "environment"):
             continue
         resource(spec and spec["mime"] == mime and re.fullmatch("[0-9a-f]{64}", spec["sha256"])
-                 and spec["sha256"] != m.get("source", {}).get("sha256"))
+                 and spec["sha256"] != (m.get("source") or {}).get("sha256"))
         resources[rid] = pick(spec, "mime sha256 bytes width height")
     return out
 

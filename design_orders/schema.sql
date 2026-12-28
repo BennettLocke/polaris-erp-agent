@@ -2,6 +2,11 @@
 PRAGMA foreign_keys=ON;
 PRAGMA journal_mode=WAL;
 BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS object_storage (
+  sha256 TEXT PRIMARY KEY, object_key TEXT NOT NULL UNIQUE, url TEXT NOT NULL,
+  size INTEGER NOT NULL CHECK(size>0), mime TEXT NOT NULL CHECK(mime='image/png'),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS design_order (
   id TEXT PRIMARY KEY,
   number TEXT NOT NULL UNIQUE,

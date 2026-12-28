@@ -1,9 +1,11 @@
 """Private Studio orders. Only preview images belong in the viewer resource map."""
+import hashlib
 import json
 import re
 import time
 
-from .archive import Archive, conflict, encode, opaque, png, require, resource, sha, text
+from . import storage
+from .archive import Rejected, Archive, conflict, encode, opaque, png, require, resource, sha, text
 
 
 PLATE = re.compile(r"[-_](?:art|artwork|grain|uv|gold|mask|multiply|foil|roughness|normal)$", re.I)
@@ -36,6 +38,15 @@ class StudioArchive(Archive):
             data.pop(key)
         return dict(data, customerId=row["customer_id"])
 
+    def discard_source(self, actor, stream):
+        digest, size = hashlib.sha256(), 0
+        while chunk := stream.read(256 * 1024):
+            digest.update(chunk)
+            size += len(chunk)
+        require(size > 0)
+        return self.receipt(actor, dict(bytes=size, sha256=digest.hexdigest(),
+                                        mime="application/octet-stream", discarded=True))
+
     def stage(self, actor, data, mime):
         spec = dict(bytes=len(data), sha256=sha(data), mime=mime)
         if mime == "image/png":
@@ -44,12 +55,28 @@ class StudioArchive(Archive):
             resource(0 < width <= 16384 and 0 < height <= 16384 and width * height <= 24_000_000)
             spec.update(width=width, height=height)
             png(data, spec)
-        self.put(data, mime)
+            try:
+                url = self.object_url(spec) or storage.upload(data)
+            except (OSError, ValueError, ImportError, KeyError) as exc:
+                raise Rejected("设计图上传失败", "UNAVAILABLE", 503) from exc
+        else:
+            resource(mime == "application/octet-stream")
+            spec["discarded"] = True
+        return self.receipt(actor, spec, url if mime == storage.PNG else None)
+
+    def receipt(self, actor, spec, url=None):
         uid, now = opaque(), int(time.time())
         with self.connection(True) as c:
+            if url:
+                if not storage.location(c, spec):
+                    storage.register(c, spec, url)
+                url = storage.location(c, spec)
             c.execute("DELETE FROM studio_upload WHERE expires<=?", (now,))
             c.execute("INSERT INTO studio_upload VALUES(?,?,?,?)", (uid, actor, now+3600, encode(spec)))
-        return dict(uploadId=uid, expiresAt=now+3600, **spec)
+        receipt = dict(uploadId=uid, expiresAt=now+3600, **spec)
+        if url:
+            receipt["url"] = url
+        return receipt
 
     def resolve(self, c, actor, uid, mime):
         row = c.execute("SELECT spec,expires FROM studio_upload WHERE id=? AND actor=?",
@@ -113,7 +140,8 @@ class StudioArchive(Archive):
                          and current["current_version"] == body.get("baseVersionId"))
             else:
                 require("baseVersionId" not in body)
-            manifest["source"] = self.resolve(c, actor, body.get("source"), "application/octet-stream")
+            if body.get("source") is not None:
+                self.resolve(c, actor, body["source"], "application/octet-stream")
             resources = manifest["resources"]
             if product_preview:
                 manifest["productPreview"] = product_preview
@@ -122,7 +150,7 @@ class StudioArchive(Archive):
                 resources["render3d"] = self.resolve(c, actor, body["render3d"], "image/png")
             for face, uid in faces.items():
                 resources["face_"+face] = self.resolve(c, actor, uid, "image/png")
-            unique = {spec["sha256"]: spec for spec in [manifest["source"], *resources.values()]}
+            unique = {spec["sha256"]: spec for spec in resources.values()}
             require(sum(spec["bytes"] for spec in unique.values()) <= 256*1024*1024,
                     "版本资源超过 256 MiB", "TOO_LARGE", 413)
             resource(all(self.valid(spec) for spec in unique.values()))

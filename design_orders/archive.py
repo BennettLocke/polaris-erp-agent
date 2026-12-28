@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 
+from . import storage
 from PIL import Image, UnidentifiedImageError
 
 
@@ -210,7 +211,7 @@ class Archive:
     def put(self, data, mime):
         digest = sha(data)
         path = self.files/digest
-        if not self.valid(dict(sha256=digest, bytes=len(data))):
+        if not self.valid(dict(sha256=digest, bytes=len(data), mime=mime)):
             with tempfile.NamedTemporaryFile(dir=self.files, delete=False) as tmp:
                 tmp.write(data)
                 tmp.flush()
@@ -218,7 +219,25 @@ class Archive:
             os.replace(tmp.name, path)
         return dict(bytes=len(data), sha256=digest, mime=mime)
 
+    def object_url(self, spec):
+        if spec.get("mime") == storage.PNG:
+            with self.connection() as c:
+                return storage.location(c, spec)
+
+    def download_target(self, spec):
+        # In-flight signed URLs and the isolated viewer reject redirects.
+        if url := self.object_url(spec):
+            try:
+                return BytesIO(storage.verified_bytes(url, spec))
+            except (OSError, ValueError) as exc:
+                raise Rejected("设计图读取失败", "UNAVAILABLE", 503) from exc
+        resource(self.local_valid(spec))
+        return self.files/spec["sha256"]
+
     def valid(self, spec):
+        return bool(self.object_url(spec)) or self.local_valid(spec)
+
+    def local_valid(self, spec):
         path = self.files/spec["sha256"]
         return path.is_file() and path.stat().st_size == spec["bytes"] and sha(path.read_bytes()) == spec["sha256"]
 
@@ -299,7 +318,8 @@ class Archive:
             for rid,spec in manifest["resources"].items():
                 resource(self.valid(spec))
                 if spec["mime"] == "image/png":
-                    image = (self.files/spec["sha256"]).read_bytes()
+                    url = self.object_url(spec)
+                    image = storage.verified_bytes(url, spec) if url else (self.files/spec["sha256"]).read_bytes()
                     png(image, spec)
                     if rid.endswith(("Mask","Art")):
                         resource(image[25] == 6 and image[24] == 8)

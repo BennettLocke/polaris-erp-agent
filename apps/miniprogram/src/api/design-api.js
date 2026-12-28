@@ -62,13 +62,22 @@ export function failureFrom(statusCode, data) {
 }
 
 // One JSON or binary call. Credentials are passed per call and never stored in page data.
+export function isDesignPng(url) {
+  return typeof url === 'string' && /^https:\/\/img\.513sjbz\.com\/design_archive\/[a-f0-9-]{32,36}\/[a-f0-9]{64}\.png$/.test(url);
+}
+
+export function designThumbnail(url) {
+  return isDesignPng(url) ? url + '?x-oss-process=image/resize,w_800/format,webp' : url;
+}
+
 export function call(api, { path, method = 'GET', data, header = {}, binary = false, tasks }) {
+  const direct = binary && isDesignPng(path);
   let task;
   return new Promise((resolve, reject) => {
     task = api.request({
-      url: buildApiUrl(path), method, ...(data !== undefined ? { data } : {}), timeout: 30000, redirect: 'manual', enableCache: false,
+      url: direct ? path : buildApiUrl(path), method, ...(data !== undefined ? { data } : {}), timeout: 30000, redirect: 'manual', enableCache: false,
       responseType: binary ? 'arraybuffer' : 'text', dataType: binary ? 'other' : 'json',
-      header: { 'X-SJ-Client': 'miniapp', ...(binary ? {} : { 'content-type': 'application/json' }), ...header },
+      header: direct ? {} : { 'X-SJ-Client': 'miniapp', ...(binary ? {} : { 'content-type': 'application/json' }), ...header },
       success({ statusCode, data: body }) {
         if (statusCode === 200 && (binary ? isBuffer(body) : body?.code === 0)) {
           resolve(binary ? body : body.data);
@@ -108,8 +117,9 @@ export function signedDownloader({ get, refresh, pattern, manifest }) {
         if (current?.versionId !== versionId || entry?.sha256 !== resource.sha256 || entry.bytes !== resource.bytes)
           throw designError('VERSION_UNAVAILABLE');
       }
-      if (typeof entry.url !== 'string' || !pattern.test(entry.url)) throw designError('ASSET_INCOMPLETE');
-      if (!attempt && expiring(entry.expiresAt)) continue;
+      const direct = isDesignPng(entry.url) && entry.url.endsWith('/' + resource.sha256 + '.png');
+      if (!direct && (typeof entry.url !== 'string' || !pattern.test(entry.url))) throw designError('ASSET_INCOMPLETE');
+      if (!direct && !attempt && expiring(entry.expiresAt)) continue;
       try {
         const bytes = await get(entry.url);
         verifyBytes(bytes, resource);

@@ -78,8 +78,8 @@ def register(app, archive, staff, prefix=""):
                 hmac.compare_digest(request.args.get("sig","").encode(),signature(vid,rid,until).encode()),
                 "请刷新同版资源", "RESOURCE_EXPIRED", 410)
         spec = archive.assets(vid).get(rid)
-        resource(spec and archive.valid(spec))
-        return send_file(archive.files/spec["sha256"], mimetype=spec["mime"], conditional=False, etag=False)
+        resource(spec)
+        return send_file(archive.download_target(spec), mimetype=spec["mime"], conditional=False, etag=False)
 
 
 def verify_admin(ticket):

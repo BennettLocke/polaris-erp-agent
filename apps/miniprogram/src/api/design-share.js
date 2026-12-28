@@ -1,4 +1,4 @@
-import { call, designError, signedDownloader } from './design-api.js';
+import { call, designError, isDesignPng, signedDownloader } from './design-api.js';
 import { buildShareOptions } from '../utils/share.js';
 
 // Anonymous preview and explicit confirmation access to one pinned version. Never sends the viewer's own session.
@@ -47,7 +47,9 @@ export function createShareViewer(token, { api = defaultApi() } = {}) {
         get active() { return !closed; },
         download: signedDownloader({
           manifest: data.manifest, pattern: SHARE_FILE,
-          get: path => request({ path, binary: true }),
+          get: path => !closed && isDesignPng(path)
+            ? call(api, { path, binary: true, tasks })
+            : request({ path, binary: true }),
           // A revoked or expired share surfaces here as SHARE_* and ends the preview.
           refresh: async () => {
             const next = await resolve();
