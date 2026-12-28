@@ -95,7 +95,7 @@ def issue(auth, user, device, computer, remember, old=None):
 @studio.post("/activity")
 @studio.post("/products")
 @studio.post("/version")
-@studio.get("/customers")
+@studio.route("/customers", methods=["GET", "POST"])
 @studio.get("/customers/<customer_id>")
 @studio.post("/designs/upload")
 @studio.post("/designs/publish")
@@ -151,6 +151,8 @@ def desktop(**params):
     if session["last_seen"] + ACCESS_LIFE <= now:
         return reply(401, "请续期登录")
     if extended:
+        if route == "customers" and request.method == "POST" and not auth.has_permission("开单", user):
+            return reply(403, "没有开单权限")
         from .studio_publish import dispatch
         return dispatch(auth.db, operator(user), route, params, reply)
     if route == "auth/me":

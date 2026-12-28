@@ -1,5 +1,6 @@
 """Test with a private SQLite store and the real ERP credential/role checks."""
 from contextlib import contextmanager
+import json
 import re
 import sqlite3
 import threading
@@ -11,9 +12,16 @@ from werkzeug.security import generate_password_hash
 from src.channels import http_api as erp
 from src.channels.http_api import studio
 from src.services.business.auth import AuthService
+from src.engine.native_db import NativeDBClient
 
 
 class Store:
+    customer_create = NativeDBClient.customer_create
+    _find_party_id = NativeDBClient._find_party_id
+
+    def _ensure_party_columns(self):
+        pass
+
     def __init__(self, password):
         self.conn = sqlite3.connect(":memory:", check_same_thread=False)
         self.conn.create_function("NOW", 0, lambda: "2026-12-22")
@@ -23,7 +31,7 @@ class Store:
         ddl = re.sub(r",\s*INDEX [^,\n(]+\([^)]*\)", "", ddl)
         ddl = re.sub(r" ENGINE=[^;]+;", ";", ddl)
         self.conn.executescript(ddl + """
-          CREATE TABLE party(id INTEGER, name TEXT);
+          CREATE TABLE party(id INTEGER PRIMARY KEY, name TEXT);
           CREATE TABLE product_sku(id INTEGER, spu_id INTEGER, primary_category_id INTEGER, main_image_url TEXT);
           CREATE TABLE product_media(id INTEGER, spu_id INTEGER, sku_id INTEGER, media_type TEXT,
                                      is_active INTEGER, sort_order INTEGER, url TEXT);
@@ -46,7 +54,8 @@ class Store:
 
     def execute(self, sql, args=()):
         with self.lock:
-            self.rowcount = self.conn.execute(sql.replace("%s","?"), args).rowcount
+            cursor = self.conn.execute(sql.replace("%s","?"), args)
+            self.rowcount, self.lastrowid = cursor.rowcount, cursor.lastrowid
             return self.rowcount
 
     def query(self, sql, args=()):
@@ -204,6 +213,35 @@ def publishing(client, tmp_path, monkeypatch):
     return call
 
 
+def test_create_customer(publishing, client):
+    call, (db, post) = publishing, client
+    db.conn.executescript("""
+        ALTER TABLE party ADD COLUMN is_monthly_customer;
+        ALTER TABLE party ADD COLUMN source;
+        ALTER TABLE party ADD COLUMN status;
+        ALTER TABLE party ADD COLUMN created_at;
+        ALTER TABLE party ADD COLUMN updated_at;
+    """)
+    assert post("customers", name="新客").status_code == 401
+    for body in ({}, {"name": "  "}):
+        error = call("customers", json=body)
+        assert error.status_code == 400 and "名称" in error.json["msg"]
+    body = dict(name="  星  海 ", contactName=" 李 ", phone=" 139-1234-5678 ")
+    created = call("customers", json=body)
+    expected = dict(customerId=5, khCode="KH000005", name="星 海", contactName="李", phoneMasked="****5678")
+    assert created.status_code == 200
+    assert created.json == dict(code=0, msg="ok", data=dict(expected, existed=False))
+    assert call("customers/5").json["data"] == expected
+    for match in (dict(name="星 海"), dict(name="另一名", phone="13912345678")):
+        assert call("customers", json=match).json["data"] == dict(expected, existed=True)
+    db.execute("UPDATE party SET deleted_at='2026' WHERE id=5")
+    replacement = call("customers", json=body).json["data"]
+    assert replacement == dict(expected, customerId=6, khCode="KH000006", existed=False)
+    db.execute("UPDATE auth_user SET role='uv_staff'")
+    error = call("customers", json=body)
+    assert error.status_code == 403 and "开单" in error.json["msg"]
+
+
 def test_customer_lookup(publishing):
     call = publishing
     assert call("customers", headers={}).status_code == 400
@@ -281,12 +319,21 @@ def test_studio_publish(publishing, tmp_path):
     assert publish().status_code == 403
     with sqlite3.connect(tmp_path/"archive.sqlite3") as c:
         c.execute("UPDATE studio_upload SET actor='studio:42'")
+    for value in (0, -5, 1.5, "abc", "1", True, 10_000_001):
+        error = publish(planned_quantity=value)
+        assert error.status_code == 400 and "planned_quantity" in error.json["msg"]
+    error = publish(planned_unit="箱")
+    assert error.status_code == 400 and "planned_unit" in error.json["msg"]
+    body.update(planned_quantity=120, planned_unit="套")
     first = publish().json["data"]
     assert first["versionNo"] == 1 and publish().json["data"] == first
     assert publish(note="changed").status_code == 409
     body.update(requestId="two", orderId=first["orderId"], baseVersionId=first["versionId"], productCode="Y")
     assert publish(customerId=2).status_code == 409
-    assert publish().json["data"]["versionNo"] == 2
+    body.update(planned_quantity=None, planned_unit=None)
+    second = publish().json["data"]
+    assert second["versionNo"] == 2
+    del body["planned_quantity"], body["planned_unit"]
     assert publish(requestId="three").status_code == 409
     assert call("designs/history?customer_id=2").json["data"]["total"] == 0
     assert call("designs/history?page_size=1").json["data"]["total"] == 2
@@ -308,6 +355,22 @@ def test_studio_publish(publishing, tmp_path):
     flat = publish(requestId="flat", baseVersionId=rows[0]["currentVersionId"], render3d=None,
                    faces={key: png["uploadId"] for key in ("front", "back", "bagFront", "bagBack", "bagSide")}).json["data"]
     manifest = call("designs/versions/"+flat["versionId"]).json["data"]["manifest"]
+
+    def check_plan(vid, quantity, unit):
+        history = call("designs/history").json["data"]["items"]
+        row = next(item for item in history if item["versionId"] == vid)
+        detail = call("designs/versions/"+vid).json["data"]
+        for record in (row, detail, detail["manifest"]):
+            assert (record["planned_quantity"], record["planned_unit"]) == (quantity, unit)
+
+    check_plan(first["versionId"], 120, "套")
+    check_plan(second["versionId"], None, None)
+    # Omitted fields produce the same manifest shape as pre-planning archives.
+    with sqlite3.connect(tmp_path/"archive.sqlite3") as c:
+        raw = c.execute("SELECT manifest FROM design_version WHERE id=?", (flat["versionId"],)).fetchone()
+    assert {"planned_quantity", "planned_unit"}.isdisjoint(json.loads(raw[0]))
+    check_plan(flat["versionId"], None, None)
+
     # A legacy upload may include a side, but defaults must not label it as a design face.
     assert "render3d" not in manifest
     assert set(manifest["resources"]) == {"face_front", "face_back", "face_bagFront", "face_bagBack", "face_bagSide"}

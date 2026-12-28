@@ -53,6 +53,21 @@ def customer(db, cid):
     return display(rows[0])
 
 
+def create_customer(db):
+    from src.core.customer_name import normalize_customer_name
+
+    body = request.get_json(silent=True)
+    require(isinstance(body, dict), "请求格式错误")
+    require(all(isinstance(body.get(k, ""), str) for k in ("name", "contactName", "phone")),
+            "客户名称、联系人和电话须为字符串")
+    name = normalize_customer_name(body.get("name"))
+    require(name, "客户名称不能为空")
+    result = db.customer_create(name, body.get("contactName", "").strip(), body.get("phone", "").strip())
+    require(result["code"] == 0, result.get("msg") or "客户创建失败")
+    data = result["data"]
+    return dict(customer(db, data["id"]), existed=bool(data.get("existed")))
+
+
 def customers(db):
     page, size = pagination()
     keyword = request.args.get("keyword", "").strip()
@@ -182,6 +197,8 @@ def product_preview(db, body):
 def dispatch(db, user, route, params, reply):
     try:
         if route == "customers":
+            if request.method == "POST":
+                return reply(msg="ok", **create_customer(db))
             return reply(**customers(db))
         if "customer_id" in params:
             return reply(**customer(db, number(params["customer_id"])))

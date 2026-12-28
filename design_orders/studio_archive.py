@@ -69,6 +69,11 @@ class StudioArchive(Archive):
         require(isinstance(faces, dict) and 1 <= len(faces) <= 64 and
                 all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", k) for k in faces))
         require(all(isinstance(body.get(k, {}), dict) for k in ("sku", "process")))
+        quantity = body.get("planned_quantity")
+        require(quantity is None or (type(quantity) is int and 1 <= quantity <= 10_000_000),
+                "planned_quantity 必须为 1 到 10000000 的整数")
+        unit = body.get("planned_unit")
+        require(unit in (None, "", "个", "套"), "planned_unit 只能为个或套")
         note = body.get("note", "")
         require(isinstance(note, str) and len(note) <= 2000)
         manifest = dict(schema="studio-v1", customerId=customer["customerId"], productCode=product,
@@ -80,6 +85,10 @@ class StudioArchive(Archive):
             from .sharing import frozen_lighting
             if lighting := frozen_lighting(body["proof"]):
                 manifest["proof"] = dict(lighting=lighting)
+        if "planned_quantity" in body:
+            manifest["planned_quantity"] = quantity
+        if "planned_unit" in body:
+            manifest["planned_unit"] = unit or None
         for field, alias, default in (("bag_diff_sides", "bagDiffSides", False),
                                       ("pouch_shared_side", "pouchSharedSide", True)):
             manifest[field] = body.get(field, body.get(alias, default))
@@ -125,7 +134,9 @@ class StudioArchive(Archive):
     query = """ FROM design_version v JOIN design_order o ON o.id=v.order_id """
     fields = """SELECT o.id AS orderId,o.number AS orderNo,o.customer_id AS customerId,
               o.customer AS customerName,v.id AS versionId,v.seq AS versionNo,v.product_code AS productCode,
-              v.title,v.designer,v.published_at AS publishedAt,o.current_version AS currentVersionId"""
+              v.title,v.designer,v.published_at AS publishedAt,o.current_version AS currentVersionId,
+              json_extract(v.manifest, '$.planned_quantity') AS planned_quantity,
+              json_extract(v.manifest, '$.planned_unit') AS planned_unit"""
 
     def history(self, customer, product, page, size):
         filters, args = [], []
@@ -149,4 +160,6 @@ class StudioArchive(Archive):
         require(row, "版本不存在", "VERSION_UNAVAILABLE", 404)
         data = dict(row)
         data["manifest"] = json.loads(data["manifest"])
+        for key in ("planned_quantity", "planned_unit"):
+            data["manifest"].setdefault(key, None)
         return data
