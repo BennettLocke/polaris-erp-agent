@@ -226,11 +226,12 @@ def test_projection_rejects_source_aliases_and_drops_unlisted_fields(env):
         preview(m)
 
 
-def test_flat_share_and_version_confirmation(env):
+@pytest.mark.parametrize("terms", [None, "v1"])
+def test_flat_share_and_version_confirmation(env, terms):
     store, c = env.store, env.client
     image = store.stage("actor", env.png, "image/png")["uploadId"]
     source = store.stage("actor", b"source", "application/octet-stream")["uploadId"]
-    data = dict(requestId="flat", productCode="A", templateId="spu:9", designRevision="v1",
+    data = dict(requestId="flat", planned_quantity=200, planned_unit="套", product_kind="box", productCode="A", templateId="spu:9", designRevision="v1",
                 faces={"front":image}, source=source)
     product = dict(title="礼盒", dimensions=[280,205,46], image="https://img.513sjbz.com/box.jpg", secret="private")
     receipt = store.publish_studio("actor", "designer", data, dict(customerId=1, name="A"), product_preview=product)
@@ -243,7 +244,28 @@ def test_flat_share_and_version_confirmation(env):
     assert c.get(manifest["resources"]["face_front"]["url"]).data == env.png
     confirm = RESOLVE.replace("resolve", "confirm")
     assert c.post(confirm, json=dict(body, versionId="wrong")).status_code == 409
+    item = c.post(RESOLVE, json=body).json["data"]["styles"][0]["items"][0]
+    for snapshot in (manifest, item):
+        assert snapshot["planned_quantity"] == 200 and snapshot["planned_unit"] == "套"
+        assert snapshot["dimensions"] == [280,205,46] and snapshot["product_kind"] == "box"
+    assert c.post(confirm, json=dict(body, termsVersion="invalid")).status_code == 400
+    if terms:
+        body["termsVersion"] = terms
     result = c.post(confirm, json=body).json["data"]
+    assert result["termsVersion"] == terms
+    assert c.post(confirm, json=dict(body, termsVersion=None if terms else "v1")).json["data"] == result
+    assert c.post(RESOLVE, json=body).json["data"]["manifest"]["termsVersion"] == terms
+    with store.connection() as db:
+        row = db.execute("SELECT terms_version, terms_accepted FROM design_share_confirmation").fetchone()
+        assert tuple(row) == (terms, int(bool(terms)))
+        if not terms:
+            db.execute("ALTER TABLE design_share_confirmation DROP COLUMN terms_accepted")
+            db.execute("ALTER TABLE design_share_confirmation DROP COLUMN terms_version")
+    if not terms:
+        for _ in range(2):
+            with StudioArchive(store.root).connection() as db:
+                row = db.execute("SELECT confirmed_at, terms_version, terms_accepted FROM design_share_confirmation").fetchone()
+                assert tuple(row) == (result["confirmedAt"], None, 0)
     assert c.post(confirm, json=body).json["data"] == result
     assert c.get(path, headers=ADMIN).json["data"]["items"][0]["confirmedAt"] == result["confirmedAt"]
     assert c.post(RESOLVE, json=body).json["data"]["manifest"]["confirmedAt"] == result["confirmedAt"]

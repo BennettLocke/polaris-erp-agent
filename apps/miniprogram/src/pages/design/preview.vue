@@ -6,6 +6,7 @@
       </button>
       <text>礼盒设计预览</text>
     </view>
+    <view v-if="proof && !gone && confirmed" class="receipt">✓ 已确认定稿 · {{ confirmedTime }}{{ termsLabel }}</view>
     <view v-if="isolating" class="proof-stage"></view>
     <view v-else-if="gone" class="proof-stage">
       <view class="notice gone">
@@ -20,7 +21,7 @@
         <button v-if="remoteError" class="action" @tap="resolveRemote">重新读取</button>
       </view>
     </view>
-    <DesignSuite v-else-if="styles.length" :styles="styles" :title="proof.title" :confirmed="confirmed"
+    <DesignSuite v-else-if="styles.length" :styles="styles" :title="proof.title" :confirmed="confirmed" :has-pouch="hasPouch"
       :busy="confirming" :error="paperError" :loaded="suiteReady" :internal="mode !== 'share'"
       :versions="mode === 'admin' && history.length > 1 ? versionLabels : []" :version-index="versionIndex"
       :active-tab="suiteTab" :active-style="suiteStyleIndex" @select="loadStyle" @model="openModel"
@@ -40,6 +41,7 @@
           <button class="mode" :class="{ chosen: !flat }" @tap="switchView(false)">{{ proof.studio ? '效果图' : '3D 预览' }}</button>
         </view>
       </view>
+      <view v-if="spec" class="legacy-spec">{{ spec }}</view>
       <view class="proof-stage">
         <sj-three-scene v-if="proof.model && scenePath && size.width" :key="generation" :data-generation="generation"
           class="surface" :src="scenePath" :config="proof.model.config" :sku-key="proof.skuKey"
@@ -102,15 +104,23 @@
           @error="proof.product.image = ''" @tap="showPhoto" />
         <view><view>{{ proof.product.title }}</view><text class="muted">{{ proof.product.dimensions || '高清 2D 平面设计稿' }}</text></view>
       </view>
+      <scroll-view v-if="!proof.missingFlat" class="legacy-tips" scroll-y>
+        <DesignTerms :has-pouch="hasPouch" />
+      </scroll-view>
       <button v-if="mode === 'share' && !proof.missingFlat" class="action main finalize" :disabled="!!confirmed || confirming || !!paperError || !board.src"
         @tap="confirmVersion">{{ confirmed ? '已确认定稿' : '确认定稿' }}</button>
     </template>
+    <DesignConfirm v-if="dialog && proof && !gone && mode === 'share'" :busy="confirming" :version="proof.version"
+      :summary="summary" :has-pouch="hasPouch" @cancel="dialog = false" @submit="submitConfirmation" />
   </view>
 </template>
 
 <script>
+import DesignConfirm from '../../components/DesignConfirm.vue';
+import DesignTerms from '../../components/DesignTerms.vue';
+import { specTags, TERMS_VERSION } from '../../utils/design-terms.js';
 import DesignSuite from '../../components/DesignSuite.vue';
-import { consumePendingSuiteTab, normalizeSuiteTab, suiteStyle } from '../../utils/design-suite.js';
+import { consumePendingSuiteTab, normalizeSuiteTab, suiteStyle, isPouch } from '../../utils/design-suite.js';
 import SjModelLoading from '../../components/SjModelLoading.vue';
 import { followsDesignManager, previewEntry, previewMode } from '../../utils/design-preview-entry.js';
 import { staffBuild, staffSession, staffMessage, failure } from '../../api/design-staff.js';
@@ -130,9 +140,10 @@ function gesture(points) {
 }
 
 export default {
-  components: { SjModelLoading, DesignSuite },
+  components: { SjModelLoading, DesignSuite, DesignConfirm, DesignTerms },
   data() {
-    return { styles: [], suiteReady: false, suiteTab: 'all', suiteStyleIndex: 0, confirmed: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
+    return { styles: [], suiteReady: false, suiteTab: 'all', suiteStyleIndex: 0, dialog: false,
+      confirmedTime: '', termsLabel: '', spec: '', hasPouch: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
       managed: false, isolating: false, navTop: 0, navHeight: 0,
       mode: 'share', remoteError: '', gone: '', paperError: '', history: [], versionId: '',
       command: {}, open: false, ready: false, error: '', generation: 0, postprocessing: true, compatibility: false,
@@ -141,6 +152,11 @@ export default {
         .map(([id, name]) => ({ id, name, icon: '/static/icons/lucide/' + (id === 'inside' ? 'model-box-open' : 'proof-' + id) + '.svg' })) };
   },
   computed: {
+    confirmed() { return !!this.confirmedTime; },
+    summary() {
+      if (!this.styles.length) return [this.proof.title, this.spec].filter(Boolean).join(' · ');
+      return this.styles.map(s => [s.name, ...s.specs].join(' · ')).join('；');
+    },
     board() { return this.proof?.studio && !this.flat ? this.proof.render : this.proof?.boards[this.index]; },
     paperStyle() { return { transform: 'translate(' + this.x + 'px,' + this.y + 'px) scale(' + this.scale + ')' }; },
     subtitle() {
@@ -287,6 +303,7 @@ export default {
       const id = this.generation;
       this.snapshot?.dispose();
       this.snapshot = null;
+      this.dialog = false;
       this.styles = [];
       this.suiteReady = false;
       this.proof = null;
@@ -295,6 +312,9 @@ export default {
       try {
         const { manifest, viewer, viewerFor, styles, history = [] } = await this.source();
         if (this.generation !== id) return;
+        this.setReceipt(manifest);
+        this.spec = specTags([manifest]).join('');
+        this.hasPouch = isPouch(manifest);
         if (styles?.length) {
           this.suiteFiles = new Map();
           this.reviewed = new Set();
@@ -304,7 +324,7 @@ export default {
           }
           this.styles = styles.map(suiteStyle);
           this.proof = (this.suiteFiles.get(manifest.versionId) || [...this.suiteFiles.values()][0]).proof;
-          this.confirmed = !!manifest.confirmedAt;
+          this.hasPouch = this.styles.some(s => s.hasPouch);
           this.versionId = manifest.versionId;
           this.history = history;
           this.loadStyle(0);
@@ -315,7 +335,6 @@ export default {
         const proof = this.snapshot.proof;
         if (proof.boards.length) proof.boards[0].src = await this.snapshot.flat(0);
         if (this.generation !== id) return;
-        this.confirmed = !!manifest.confirmedAt;
         this.versionId = manifest.versionId;
         this.history = history;
         this.proof = proof;
@@ -363,21 +382,27 @@ export default {
       this.navHeight = this.navTop + 44;
     },
     showPhoto() { uni.previewImage({ urls: [this.proof.product.image] }); },
+    setReceipt(data) {
+      this.confirmedTime = formatTime(data.confirmedAt);
+      this.termsLabel = data.termsVersion ? ' · 条款 ' + data.termsVersion.toUpperCase() + ' 已留痕' : '';
+    },
     confirmVersion() {
+      if (this.confirming || this.confirmed || this.mode !== 'share' || this.paperError) return;
+      if (this.styles.length ? !this.suiteReady : !this.board?.src) return;
+      this.dialog = true;
+    },
+    async submitConfirmation(version) {
+      if (!this.dialog || version !== TERMS_VERSION || this.confirming || this.confirmed || this.mode !== 'share') return;
       const id = this.versionId;
-      if (this.confirming || this.confirmed || this.mode !== 'share') return;
       this.confirming = true;
-      uni.showModal({ title: '确认定稿', content: this.styles.length ? '已核对本链接内所有款式及面位，确认整套定稿？' : '已核对所有面位，确认采用 V' + this.proof.version + ' 版设计稿？',
-        success: async result => {
-          try {
-            if (!result.confirm || !this.proof || this.versionId !== id) return;
-            await this.client.confirm(id);
-            this.confirmed = true;
-          } catch (e) {
-            if (isShareGone(e)) this.gone = designMessage(e);
-            else uni.showToast({ title: this.message(e), icon: 'none' });
-          } finally { this.confirming = false; }
-        }, fail: () => { this.confirming = false; } });
+      try {
+        const receipt = await this.client.confirm(id, version);
+        if (this.versionId === id) this.setReceipt(receipt);
+        this.dialog = false;
+      } catch (e) {
+        if (isShareGone(e)) this.gone = designMessage(e);
+        else uni.showToast({ title: this.message(e), icon: 'none' });
+      } finally { this.confirming = false; }
     },
     switchView(flat) {
       if (!flat && this.proof?.studio && !this.proof.render) return;
@@ -548,7 +573,10 @@ export default {
 };
 </script>
 
-<style scoped>
+<style lang="scss" scoped>
+.receipt{flex:none;text-align:center;background:$sj-success-soft;color:$sj-success-foreground;padding:9px 5px;font-size:12px;line-height:18px;font-weight:600}
+.legacy-spec{padding:0 16px 8px;color:$sj-text-secondary;font-size:12px}
+.legacy-tips{height:20vh;flex:none}
 .proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:#fff;color:#18181b;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
 .proof-nav{position:relative;flex:none;box-sizing:border-box;text-align:center;font-size:16px;font-weight:600;line-height:44px}
 .proof-back{position:absolute;bottom:0;left:6px;display:flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;margin:0;background:transparent}

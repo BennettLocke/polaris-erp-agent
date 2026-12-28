@@ -187,6 +187,12 @@ class Archive:
                              DEFAULT 'published' CHECK(status IN ('published','disabled'))""")
             if not any(row["name"] == "customer_id" for row in c.execute("PRAGMA table_info(design_order)")):
                 c.execute("ALTER TABLE design_order ADD COLUMN customer_id INTEGER CHECK(customer_id > 0)")
+            columns = {row["name"] for row in c.execute("PRAGMA table_info(design_share_confirmation)")}
+            if "terms_version" not in columns:
+                c.execute("ALTER TABLE design_share_confirmation ADD COLUMN terms_version TEXT")
+            if "terms_accepted" not in columns:
+                c.execute("""ALTER TABLE design_share_confirmation ADD COLUMN terms_accepted
+                             INTEGER NOT NULL DEFAULT 0 CHECK(terms_accepted IN (0,1))""")
             c.execute("CREATE INDEX IF NOT EXISTS design_customer ON design_order(customer_id,id)")
             c.execute("CREATE INDEX IF NOT EXISTS design_product ON design_version(product_code,order_id,seq)")
             if c.execute("PRAGMA user_version").fetchone()[0] < 4:

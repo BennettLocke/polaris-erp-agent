@@ -101,5 +101,7 @@ COMMIT;
 
 CREATE TABLE IF NOT EXISTS design_share_confirmation (
   share_id TEXT PRIMARY KEY REFERENCES design_share(id),
-  confirmed_at INTEGER NOT NULL
+  confirmed_at INTEGER NOT NULL,
+  terms_version TEXT,
+  terms_accepted INTEGER NOT NULL DEFAULT 0 CHECK(terms_accepted IN (0,1))
 );

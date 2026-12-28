@@ -167,7 +167,7 @@ def viewer():
 @public_preview.post("/confirm")
 def confirm():
     body = payload()
-    return reply(sharing.confirm(store(), body.get("token"), body.get("versionId")))
+    return reply(sharing.confirm(store(), body.get("token"), body.get("versionId"), body.get("termsVersion")))
 
 
 def _resolve_reply(**data):

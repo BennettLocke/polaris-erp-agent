@@ -1,5 +1,20 @@
+import { specTags } from './design-terms.js';
+
 const tabs = { all: '全部', box: '礼盒', bag: '提袋', pouch: '泡袋', model: '3D立体' };
 const clean = key => key.replace(/[-_]/g, '').toLowerCase();
+
+function pouchProduct(item) {
+  const keys = Object.keys(item.faces || {});
+  if (/pouch|泡袋/i.test(item.product_kind)) return true;
+  if (/^(box|bag|gift_box|礼盒|提袋)$/i.test(item.product_kind)) return false;
+  return /pouch|泡袋/i.test((item.templateId || '') + (item.productPreview?.title || ''))
+    || (!keys.some(k => /bag|box/i.test(k)) && /泡袋/.test(item.title))
+    || keys.some(k => /^(backleft|backright|gusset)/.test(clean(k)));
+}
+
+export function isPouch(item) {
+  return pouchProduct(item) || Object.keys(item.faces || {}).some(k => clean(k).startsWith('pouch'));
+}
 
 export function suiteStyle(style) {
   const tiles = [], pouches = [], models = [], renders = [];
@@ -7,9 +22,7 @@ export function suiteStyle(style) {
     if (item.render3d && item.productPreview?.hasModel !== false)
       renders.push({ version: item.versionId, title: item.productPreview?.title || item.title });
     const kind = item.product_kind || '';
-    const pouch = /pouch|泡袋/i.test(kind + item.templateId + (item.productPreview?.title || ''))
-      || (!Object.keys(item.faces).some(k => /bag|box/i.test(k)) && /泡袋/.test(item.title))
-      || Object.keys(item.faces).some(k => /^(backleft|backright|gusset)/.test(clean(k)));
+    const pouch = pouchProduct(item);
     const bag = {}, parts = {};
     for (const [key, id] of Object.entries(item.faces)) {
       const k = clean(key);
@@ -55,7 +68,7 @@ export function suiteStyle(style) {
   const types = new Set(['all', ...tiles.map(t => t.type)]);
   if (pouches.length) types.add('pouch');
   if (models.length) types.add('model');
-  return { name: style.name, tiles, pouches, models, renders,
+  return { name: style.name, specs: specTags(style.items), hasPouch: style.items.some(isPouch), tiles, pouches, models, renders,
     tabs: Object.keys(tabs).filter(id => types.has(id)).map(id => ({ id, name: tabs[id] })) };
 }
 
