@@ -5,7 +5,7 @@ import type { SalesFormLine } from "./types";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Toolbar } from "@/components/layout/toolbar";
-import { range, type Tier } from "../products/pouch-print";
+import { factoryColors, factoryPriceWarning, range, type Tier } from "../products/pouch-print";
 import { Action, Choice, styles, money, type Style } from "../products/pouch-controls";
 import type { Project, UnitTierProject, PouchProject, SpecProject, ServiceSpec } from "../products/pouch-pricing";
 import "./making-quote.css";
@@ -28,15 +28,18 @@ function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormL
   const [style,setStyle] = useState(project.bag_styles[0]);
   const [selection, select] = useState<number|"none"|"custom">(small ? 0 : "none");
   const [customName,setCustom] = useState("");
+  const factory = project.code==="pouch_hotstamp_factory";
+  const [ink,setInk] = useState<typeof factoryColors[number]>(factoryColors[0]);
   const [sides, setSides] = useState(1);
   const [qty, setQty] = useState(Math.max(small ? 500 : 1,config.tiers[0].min_qty));
   const colors = config.colors;
   const custom = !small && config.allow_custom_color && selection==="custom";
   const chosen = typeof selection==="number" ? colors[selection] : undefined;
   const color = custom ? customName.trim() : chosen?.name ?? "";
-  const making = {project_code:project.code,bag_style:style,color_name:color,sides:sided?sides:2,qty};
+  const making = {project_code:project.code,bag_style:style,color_name:color,sides:sided?sides:2,qty,...(factory && {color_count:ink.count})};
   const {quote,warning} = useQuote(JSON.stringify(making),qty,revision);
-  const ready = quote?.matched_tier && quote.unit_price>0 && quote.total_price>0
+  const priceWarning = factory && quote?.matched_tier && factoryPriceWarning(quote.matched_tier,ink);
+  const ready = !priceWarning && quote?.matched_tier && quote.unit_price>0 && quote.total_price>0
     && (!small || quote.sku_id) && (selection==="none" || !!color);
   function add() {
     if (!ready || !quote) return;
@@ -68,18 +71,22 @@ function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormL
         </div>
         {custom && <Input placeholder="输入专色名称" value={customName} onChange={e=>setCustom(e.target.value)}/>}
       </div>
-      <div><small>印刷面</small>{sided ? <div className="pp-row">{[1,2].map(n=>
+      {factory ? <div><small>烫色数</small>
+        <div className="pp-row pp-ink-count" role="group" aria-label="烫色数">{factoryColors.map(option=>
+          <Action key={option.count} variant={ink===option ? "default":"outline"} aria-pressed={ink===option}
+            onClick={()=>setInk(option)}>{option.label}</Action>)}</div>
+      </div> : <div><small>印刷面</small>{sided ? <div className="pp-row">{[1,2].map(n=>
         <Action key={n} variant={sides===n ? "default":"outline"} aria-pressed={sides===n}
-          onClick={()=>setSides(n)}>{n===1 ? "单面" : "正反双面"}</Action>)}</div> : <b>不分单双面</b>}</div>
+          onClick={()=>setSides(n)}>{n===1 ? "单面" : "正反双面"}</Action>)}</div> : <b>不分单双面</b>}</div>}
       <div><small>数量（个）{!small && " · "+config.tiers[0].min_qty+" 个起订"}</small>
         <Input type="number" min={1} step={1} aria-label="下单数量" value={Number.isNaN(qty) ? "" : qty}
           onChange={e=>setQty(e.target.valueAsNumber)}/></div>
-      <div className="pp-result" aria-live="polite">{quote?.matched_tier && quote.unit_price>0 ? <>
+      <div className="pp-result" aria-live="polite">{priceWarning || (quote?.matched_tier && quote.unit_price>0 ? <>
         <div>命中档位<b>{range(quote.matched_tier)} 个</b></div>
         <div>加工服务单价<b>{money(quote.unit_price)} / 个</b></div>
         <div>版费<b>{money(quote.plate_fee)}</b></div>
         <div>预估总价<output>{money(quote.total_price)}</output></div>
-      </> : warning || quote?.min_qty_warning || (quote?.matched_tier ? "该工艺暂未设置单价，请先在加工服务页设置价格" : "试算中…")}</div>
+      </> : warning || quote?.min_qty_warning || (quote?.matched_tier ? "该工艺暂未设置单价，请先在加工服务页设置价格" : "试算中…"))}</div>
       {small && quote?.matched_tier && !quote.sku_id && <span role="alert">请先为当前颜色关联空白袋 SKU</span>}
       <Action variant="default" disabled={!ready} onClick={add}><Plus/>加入本单明细</Action>
     </Card>

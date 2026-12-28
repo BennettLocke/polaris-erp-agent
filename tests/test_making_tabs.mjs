@@ -22,3 +22,18 @@ test("both service pickers group legacy API order into five fixed categories", (
   assert.deepEqual(groups[1].projects, projects.slice(2,4));
   assert.equal(groupProjects(projects.slice(2,4))[0].projects.length, 0);
 });
+
+import {factoryColors, factoryPriceWarning} from "../apps/admin/src/components/business/products/pouch-print.ts";
+
+test("factory quotes require a positive price for the selected ink count", () => {
+  const legacy = {min_qty:1000, unit_price:.56};
+  const [single, double, triple] = factoryColors;
+  assert.equal(factoryPriceWarning(legacy, single), "");
+  for (const option of [double, triple]) {
+    for (const price of [undefined, 0, -1]) {
+      assert.ok(factoryPriceWarning({...legacy, [option.field]:price}, option).includes(option.label));
+    }
+  }
+  assert.equal(factoryPriceWarning({...legacy, triple_color_price:.72}, triple), "");
+  assert.match(factoryPriceWarning({...legacy, triple_color_price:.72}, double), /双色/);
+});
