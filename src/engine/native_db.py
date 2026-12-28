@@ -6141,7 +6141,7 @@ class NativeDBClient:
                     **({"search_hit": True} if item.get("search_hit") else {}),
                     "product_id": item.get("sku_id"),
                     "title": item.get("title_snapshot") or "商品",
-                    "spec": item.get("color_snapshot") or "",
+                    "spec": item.get("color_snapshot") or (item.get("note") if item.get("price_source") == "making" else "") or "",
                     "quantity": _qty_text(item.get("quantity")),
                     "price": _money(item.get("unit_price")),
                     "total_price": _money(item.get("amount")),
@@ -6233,7 +6233,7 @@ class NativeDBClient:
                 "spu_id": item.get("spu_id"),
                 "unit_id": item.get("unit_id"),
                 "title": item.get("title_snapshot") or "商品",
-                "spec": item.get("color_snapshot") or "",
+                "spec": item.get("color_snapshot") or (item.get("note") if item.get("price_source") == "making" else "") or "",
                 "buy_number": _qty_text(item.get("quantity")),
                 "quantity": _qty_text(item.get("quantity")),
                 "price": _money(item.get("unit_price")),
@@ -8839,8 +8839,8 @@ class NativeDBClient:
                     if making_items is None:
                         making_items = making_projects.projects(cursor, lock=True)
                     quote = making_projects.sales_line(making_items, item)
-                    sku_id = quote["sku_id"]
-                    sku = self._get_sku_for_update(cursor, sku_id, require_sellable=True)
+                    sku_id = quote["sku_id"] or 0
+                    sku = self._get_sku_for_update(cursor, sku_id, require_sellable=True) if sku_id else {}
                     qty = Decimal(str(item["making"]["qty"]))
                     amount = Decimal(str(quote["total_price"]))
                     wh = int(item.get("warehouse_id") or warehouse_id or default_out_warehouse_id)
@@ -8848,10 +8848,10 @@ class NativeDBClient:
                     cursor.execute("""
                         INSERT INTO sales_order_item
                         (sales_order_id,line_no,sku_id,sku_no_snapshot,title_snapshot,color_snapshot,
-                         warehouse_id,unit_id,quantity,unit_price,amount,price_source,remember_price,created_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'making',0,%s)
-                    """, (sales_id, index, sku_id, sku["sku_no"], quote["title"],
-                          item["making"]["color_name"], wh, unit, qty, quote["unit_price"], amount, now))
+                         warehouse_id,unit_id,quantity,unit_price,amount,price_source,remember_price,note,created_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'making',0,%s,%s)
+                    """, (sales_id, index, sku_id, sku.get("sku_no", ""), quote["title"],
+                          quote.get("color_name"), wh, unit, qty, quote["unit_price"], amount, quote.get("note"), now))
                     if (quote["project_code"] == making_projects.SMALL
                             and self._sku_tracks_inventory(sku)):
                         self._change_inventory(cursor, sku, wh, unit, -qty, "sales_out", sales_id,
@@ -9073,7 +9073,7 @@ class NativeDBClient:
             for item_id, unit_price in requested_prices.items():
                 row = item_by_id[item_id]
                 if row.get("price_source") == "making":
-                    return {"code": 400, "msg": "制作行按阶梯计费，不能直接调价"}
+                    return {"code": 400, "msg": "加工服务按阶梯计费，不能直接调价"}
                 key = (int(row.get("spu_id") or 0), int(row.get("unit_id") or 0))
                 if not key[0] or not key[1]:
                     return {"code": 400, "msg": "商品或销售单位信息不完整"}

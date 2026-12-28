@@ -39,10 +39,10 @@ def register_product_model_routes(app):
         if not admin and (project_code or not http_api._has_permission("开单")):
             return http_api._permission_denied("设置" if project_code else "开单")
         if (request.content_length or 0) > 262144:
-            return jsonify(code=413, msg="制作配置过大"), 413
+            return jsonify(code=413, msg="加工服务配置过大"), 413
         body = request.get_json(silent=True)
         if project_code and project_code not in making.PROJECTS:
-            return jsonify(code=404, msg="未知制作项目"), 404
+            return jsonify(code=404, msg="未知加工服务"), 404
         try:
             with get_product_service().db.transaction() as cur:
                 items = making.projects(cur, (project_code, body) if project_code else None,
@@ -52,11 +52,11 @@ def register_product_model_routes(app):
                     draft = body.pop("draft", None) if isinstance(body, dict) else None
                     if draft is not None and not admin:
                         return http_api._permission_denied("设置")
-                    data = making.calculate(items, making.Selection.model_validate(body), draft)
+                    data = making.calculate(items, making.selection(body), draft)
             return jsonify(code=0, data=data), 200, {"Cache-Control": "no-store"}
         except ValidationError as exc:
             issue = exc.errors()[0]
-            return jsonify(code=400, msg="请检查制作配置 " + ".".join(map(str, issue["loc"])) + " " + issue["msg"]), 400
+            return jsonify(code=400, msg="请检查加工服务配置 " + ".".join(map(str, issue["loc"])) + " " + issue["msg"]), 400
         except ValueError as exc:
             return jsonify(code=400, msg=str(exc)), 400
 

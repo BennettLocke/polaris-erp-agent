@@ -7,12 +7,21 @@ import { Input } from "@/components/ui/input";
 import { Toolbar } from "@/components/layout/toolbar";
 import { range, type Tier } from "../products/pouch-print";
 import { Action, Choice, styles, money, type Style } from "../products/pouch-controls";
-import type { Project } from "../products/pouch-pricing";
+import type { Project, UnitTierProject, PouchProject, SpecProject, ServiceSpec } from "../products/pouch-pricing";
 import "./making-quote.css";
 
-type Quote = {is_stock_item:number; pricing_sku_no:string; title:string; sku_id:number|null; matched_tier:Tier|null; unit_price:number; plate_fee:number; total_price:number; min_qty_warning?:string};
+type Quote = {matched_spec?:ServiceSpec;is_stock_item:number; title:string; sku_id:number|null; matched_tier:Tier|null; unit_price:number; plate_fee:number; total_price:number; min_qty_warning?:string};
+
+function isSpecProject(project:Project): project is SpecProject {
+  return "specs" in project.config;
+}
 
 export function MakingQuote({project,onAdd}:{project:Project;onAdd:(line:SalesFormLine)=>void}) {
+  if (isSpecProject(project)) return <SpecQuote project={project} onAdd={onAdd}/>;
+  return !("bag_styles" in project) ? <UnitTierQuote project={project} onAdd={onAdd}/> : <PouchQuote project={project} onAdd={onAdd}/>;
+}
+
+function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormLine)=>void}) {
   const {config,bag_styles:available} = project;
   const small = project.code==="pouch_hotstamp_small";
   const [revision,refresh] = useState(0);
@@ -20,33 +29,17 @@ export function MakingQuote({project,onAdd}:{project:Project;onAdd:(line:SalesFo
   const [selection, select] = useState(0);
   const [customName,setCustom] = useState("");
   const [sides, setSides] = useState(1);
-  const [qty, setQty] = useState(small ? 500 : project.tiers[0].min_qty);
-  const [quote,setQuote] = useState<Quote>();
-  const [warning,warn] = useState("");
+  const [qty, setQty] = useState(Math.max(small ? 500 : 1,config.tiers[0].min_qty));
   const colors = config.colors;
   const custom = !small && config.allow_custom_color && (selection===-1 || !colors.length);
   const chosen = colors[selection] ?? colors[0];
   const color = custom ? customName.trim() : chosen?.name ?? "";
   const making = {project_code:project.code,bag_style:style,color_name:color,sides:small?sides:2,qty};
-  const body = JSON.stringify(making);
-  useEffect(()=>{
-    setQuote(undefined);warn("");
-    if (!Number.isSafeInteger(qty) || qty<1) {warn("请填写正整数数量");return;}
-    const controller=new AbortController();
-    const timer=window.setTimeout(()=>{
-      request<Quote>("/api/making/quote",{method:"POST",body,signal:controller.signal})
-        .then(r=>{
-          if (controller.signal.aborted) return;
-          setQuote(r);
-        })
-        .catch(e=>{if (!controller.signal.aborted) warn(e.message);});
-    },150);
-    return ()=>{window.clearTimeout(timer);controller.abort();};
-  },[body,qty,revision]);
-
+  const {quote,warning} = useQuote(JSON.stringify(making),qty,revision);
+  const ready = quote?.matched_tier && (!small || quote.sku_id) && color;
   function add() {
-    if (!quote?.total_price || !quote.sku_id || !color) return;
-    onAdd({making,making_total:quote.total_price,product_id:quote.sku_id,
+    if (!ready || !quote) return;
+    onAdd({making,making_total:quote.total_price,product_id:quote.sku_id ?? 0,
       title:quote.title,spec:color,swatch:custom ? undefined : chosen?.hex,unit_id:1,warehouse_id:2,buy_number:qty,price:quote.unit_price,
       price_source:"making",price_policy:"off",is_stock_item:quote.is_stock_item});
   }
@@ -74,18 +67,116 @@ export function MakingQuote({project,onAdd}:{project:Project;onAdd:(line:SalesFo
       <div><small>印刷面</small>{small ? <div className="pp-row">{[1,2].map(n=>
         <Action key={n} variant={sides===n ? "default":"outline"} aria-pressed={sides===n}
           onClick={()=>setSides(n)}>{n===1 ? "仅正面" : "正反双面"}</Action>)}</div> : <b>满版含正背</b>}</div>
-      <div><small>数量（个）{!small && " · "+project.tiers[0].min_qty+" 个起订"}</small>
+      <div><small>数量（个）{!small && " · "+config.tiers[0].min_qty+" 个起订"}</small>
         <Input type="number" min={1} step={1} aria-label="下单数量" value={Number.isNaN(qty) ? "" : qty}
           onChange={e=>setQty(e.target.valueAsNumber)}/></div>
       <div className="pp-result" aria-live="polite">{quote?.matched_tier ? <>
         <div>命中档位<b>{range(quote.matched_tier)} 个</b></div>
-        <div>计价 SKU<b>{quote.pricing_sku_no}</b></div>
-        <div>商品库售价<b>{money(quote.unit_price)} / 个</b></div>
+        <div>加工服务单价<b>{money(quote.unit_price)} / 个</b></div>
         <div>版费<b>{money(quote.plate_fee)}</b></div>
         <div>预估总价<output>{money(quote.total_price)}</output></div>
       </> : warning || quote?.min_qty_warning || "试算中…"}</div>
       {small && quote?.matched_tier && !quote.sku_id && <span role="alert">请先为当前颜色关联空白袋 SKU</span>}
-      <Action variant="default" disabled={!quote?.total_price || !quote.sku_id || !color} onClick={add}><Plus/>加入本单明细</Action>
+      <Action variant="default" disabled={!ready} onClick={add}><Plus/>加入本单明细</Action>
+    </Card>
+  </div>;
+}
+
+
+function useQuote(body:string,qty:number,revision:number,tea=false) {
+  const [quote,setQuote] = useState<Quote>();
+  const [warning,warn] = useState("");
+  useEffect(()=>{
+    setQuote(undefined);warn("");
+    if (!Number.isFinite(qty) || qty<=0 || (!tea && !Number.isSafeInteger(qty))) {
+      warn(tea ? "请填写大于 0 的数量" : "请填写正整数数量");return;
+    }
+    const controller=new AbortController();
+    const timer=window.setTimeout(()=>{
+      request<Quote>("/api/making/quote",{method:"POST",body,signal:controller.signal})
+        .then(r=>{
+          if (controller.signal.aborted) return;
+          setQuote(r);
+        })
+        .catch(e=>{if (!controller.signal.aborted) warn(e.message);});
+    },150);
+    return ()=>{window.clearTimeout(timer);controller.abort();};
+  },[body,qty,revision,tea]);
+
+  return {quote,warning};
+}
+
+function UnitTierQuote({project,onAdd}:{project:UnitTierProject;onAdd:(line:SalesFormLine)=>void}) {
+  const tea = project.code!=="label_print";
+  const service = tea ? "包茶" : project.name;
+  const {unit,tiers,note:description} = project.config;
+  const [qty,setQty] = useState(tiers[0].min_qty || 1);
+  const [note,setNote] = useState("");
+  const making = {project_code:project.code,qty,unit};
+  const {quote,warning} = useQuote(JSON.stringify(making),qty,0,tea);
+  const ready = quote?.matched_tier && quote.unit_price > 0 && quote.total_price > 0;
+  function add() {
+    if (!ready || !quote) return;
+    onAdd({making:{...making,note},making_total:quote.total_price,product_id:0,title:quote.title,
+      spec:note,unit_id:1,unit_name:unit,warehouse_id:2,buy_number:qty,price:quote.unit_price,
+      price_source:"making",price_policy:"off",is_stock_item:0});
+  }
+  return <div className="pp-page pp-manual">
+    <Card className="pp-preview">
+      {description && <p>{description}</p>}
+      <div><small>数量（{unit}）</small>
+        <Input aria-label={service+"数量"} type="number" min={tea ? .001 : 1} step={tea ? .001 : 1} value={Number.isFinite(qty) ? qty : ""}
+          onChange={e=>setQty(e.target.valueAsNumber)}/></div>
+      <div><small>备注（选填）</small>
+        <Input aria-label={service+"备注"} placeholder={"填写"+service+"要求"} value={note} maxLength={500} onChange={e=>setNote(e.target.value)}/></div>
+      <div className="pp-result" aria-live="polite">{ready && quote?.matched_tier ? <>
+        <div>命中档位<b>{quote.matched_tier.max_qty == null
+          ? quote.matched_tier.min_qty+" "+unit+(tea ? "起" : "及以上")
+          : range(quote.matched_tier)+" "+unit}</b></div>
+        <div>{service}单价<b>{money(quote.unit_price)} / {unit}</b></div>
+        <div>预估总价<output>{money(quote.total_price)}</output></div>
+      </> : warning || quote?.min_qty_warning || (quote?.matched_tier ? project.name+"暂未设置单价，请先在加工服务页设置价格" : "试算中…")}</div>
+      <small>仅加入销售单，不扣库存，不会自动创建{tea ? "包茶" : ""}工单。</small>
+      <Action variant="default" disabled={!ready} onClick={add}><Plus/>加入本单明细</Action>
+    </Card>
+  </div>;
+}
+
+function SpecQuote({project,onAdd}:{project:SpecProject;onAdd:(line:SalesFormLine)=>void}) {
+  const {unit,specs,note:description} = project.config;
+  const [spec,setSpec] = useState(specs[0]);
+  const [qty,setQty] = useState(1);
+  const [note,setNote] = useState("");
+  const making = {project_code:project.code,spec_code:spec.code,spec_name:spec.name,qty,unit};
+  const {quote,warning} = useQuote(JSON.stringify(making),qty,0);
+  const ready = spec.unit_price>0 && quote?.matched_spec?.code===spec.code && quote.unit_price>0 && quote.total_price>0;
+  function add() {
+    if (!ready || !quote) return;
+    onAdd({making:{...making,note},making_total:quote.total_price,product_id:0,title:quote.title,
+      spec:note,unit_id:1,unit_name:unit,warehouse_id:2,buy_number:qty,price:quote.unit_price,
+      price_source:"making",price_policy:"off",is_stock_item:0});
+  }
+  return <div className="pp-page pp-manual">
+    <Card className="pp-preview">
+      {description && <p>{description}</p>}
+      <div><small>{project.name}规格</small>
+        <div className="pp-row">{specs.map(s=><Action key={s.code} variant={s===spec ? "default" : "outline"}
+          aria-pressed={s===spec} onClick={()=>setSpec(s)}>{s.name} · {s.unit_price>0 ? money(s.unit_price) : "待设价"}</Action>)}</div>
+      </div>
+      <div><small>数量（{unit}）</small>
+        <Input aria-label={project.name+"数量"} type="number" min={1} step={1} value={Number.isFinite(qty) ? qty : ""}
+          onChange={e=>setQty(e.target.valueAsNumber)}/></div>
+      <div><small>备注（选填）</small>
+        <Input aria-label={project.name+"备注"} placeholder={"填写"+project.name+"要求"} value={note} maxLength={500} onChange={e=>setNote(e.target.value)}/></div>
+      <div className="pp-result" aria-live="polite">
+        <div>选中规格<b>{spec.name}</b></div>
+        {ready && quote ? <>
+          <div>{project.name}单价<b>{money(quote.unit_price)} / {unit}</b></div>
+          <div>预估总价<output>{money(quote.total_price)}</output></div>
+        </> : spec.unit_price<=0 ? <span role="alert">该规格暂未设置单价，请先在加工服务页设置价格</span> : warning || "试算中…"}
+      </div>
+      <small>仅加入销售单，不扣库存，不会自动创建工单。</small>
+      <Action variant="default" disabled={!ready} onClick={add}><Plus/>加入本单明细</Action>
     </Card>
   </div>;
 }

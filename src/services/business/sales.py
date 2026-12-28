@@ -195,7 +195,7 @@ class SalesService(BusinessService):
             if not isinstance(item, dict):
                 continue
             if "making" in item:
-                normalized.append(item)
+                normalized.append(dict(item, price_source="making", price_policy="off", remember_price=0))
                 continue
             product_id = item.get("product_id") or item.get("id")
             if not product_id:

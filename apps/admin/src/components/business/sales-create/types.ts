@@ -1,3 +1,4 @@
+import type { UnitTierProject, SpecProject } from "../products/pouch-pricing";
 import type {
   CustomerItem,
   SalesOrderPayload,
@@ -7,7 +8,8 @@ import type {
 
 export type SalesFormLine = {
   swatch?: string;
-  making?: {project_code:string; bag_style:string; color_name:string; sides:number; qty:number};
+  making?: {project_code:SpecProject["code"]; spec_code:string; spec_name:string; qty:number; unit:string; note:string}
+    | {project_code:UnitTierProject["code"]; qty:number; note:string; unit:string} | {project_code:string; bag_style:string; color_name:string; sides:number; qty:number};
   making_total?: number;
   product_id: number;
   spu_id?: number;
