@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import { createContactShadow } from '../../../../../../design_orders/web/src/contact-shadow.js';
+
+export function contactShadow(width, depth) {
+  return createContactShadow(THREE, width, depth);
+}
 
 const wrap = a => ((a + 180) % 360 + 360) % 360 - 180;
 const { degToRad, clamp } = THREE.MathUtils;

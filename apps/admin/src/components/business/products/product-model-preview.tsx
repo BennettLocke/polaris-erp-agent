@@ -102,7 +102,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
 
     async function start() {
       // Keep Three and its loaders out of the unopened product editor's bundle path.
-      const [THREE, { GLTFLoader }, { OrbitControls }, studio, { setupLights }, { MeshoptDecoder }, helpers, colorHelpers] = await Promise.all([
+      const [THREE, { GLTFLoader }, { OrbitControls }, studio, { setupLights, contactShadow }, { MeshoptDecoder }, helpers, colorHelpers] = await Promise.all([
         import("three"),
         import("three/addons/loaders/GLTFLoader.js"),
         import("three/addons/controls/OrbitControls.js"),
@@ -172,12 +172,21 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       if (bounds.isEmpty() || ![...bounds.min.toArray(), ...bounds.max.toArray(), largest].every(Number.isFinite) || largest <= 0) {
         throw new Error("模型没有可显示的几何体。");
       }
+      // Use the closed footprint, keeping the opening lid out of the contact plane.
+      const pose = animation?.getState();
+      if (pose) animation?.sample(pose.duration);
+      const base = new THREE.Box3().setFromObject(gltf.scene, true);
+      if (pose) animation?.sample(pose.time);
+      const span = base.getSize(new THREE.Vector3());
+      const contact = contactShadow(span.x, span.z);
+      contact.position.add(base.getCenter(new THREE.Vector3()).setY(base.min.y));
+      resources.track(contact);
       const center = bounds.getCenter(new THREE.Vector3());
       const scale = 4 / largest;
       const radius = bounds.getBoundingSphere(new THREE.Sphere()).radius * scale;
       const pivot = new THREE.Group();
       pivot.position.copy(center).negate();
-      pivot.add(gltf.scene);
+      pivot.add(gltf.scene, contact);
       const normalized = new THREE.Group();
       normalized.scale.setScalar(scale);
       normalized.add(pivot);

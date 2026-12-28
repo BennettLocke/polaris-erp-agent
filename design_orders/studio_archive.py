@@ -81,6 +81,10 @@ class StudioArchive(Archive):
                         title=title, boxLabel=product, color={"label": ""}, sku=body.get("sku", {}),
                         process=body.get("process", {}), note=note,
                         faces={k: "face_"+k for k in faces}, resources={})
+        if body.get("proof"):
+            from .sharing import frozen_lighting
+            if lighting := frozen_lighting(body["proof"]):
+                manifest["proof"] = dict(lighting=lighting)
         if "planned_quantity" in body:
             manifest["planned_quantity"] = quantity
         if "planned_unit" in body:

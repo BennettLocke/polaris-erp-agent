@@ -8,6 +8,7 @@ import time
 
 from flask import Blueprint, current_app, jsonify, request, send_file, url_for
 
+from src.services.business import get_settings_service
 from design_orders import sharing
 from design_orders.studio_archive import viewer_manifest
 from design_orders.archive import Rejected, require, resource
@@ -115,7 +116,7 @@ def detail(oid):
     raw = data["manifest"]
     until = int(time.time()) + 600
     principal = actor()
-    styles = sharing.build_styles([raw], lambda item: sign(item, principal, until))
+    styles = sharing.build_styles([raw], lambda item: sign(item, principal, until), get_settings_service().db)
     # Do not issue Studio source credentials to a miniapp session.
     manifest = data["manifest"] = viewer_manifest(raw)
     manifest.pop("source", None)
@@ -174,13 +175,13 @@ def resolve():
         raw = data["manifest"]
         manifest = sharing.preview(raw)
         sign_preview(manifest, until)
-        styles = sharing.build_styles([raw], lambda item: sign_preview(item, until))
+        styles = sharing.build_styles([raw], lambda item: sign_preview(item, until), get_settings_service().db)
         return reply(dict(manifest=manifest, expiresAt=until, styles=styles, internalPreview=True))
     snapshots = []
     sid, expiry, manifest = sharing.resolve(store(), token=body.get("token"), bundle=snapshots)
     until = min(expiry, int(time.time())+600)
     sign(manifest, sid, until, public=True)
-    styles = sharing.build_styles(snapshots, lambda item: sign(item, sid, until, public=True))
+    styles = sharing.build_styles(snapshots, lambda item: sign(item, sid, until, public=True), get_settings_service().db)
     return reply(dict(manifest=manifest, expiresAt=expiry, styles=styles))
 
 

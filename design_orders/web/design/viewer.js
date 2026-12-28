@@ -5,6 +5,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {proofFaces,proofGeometry,makePlate,isolateInsert} from '../src/proof-material.js';
 import {proofColors} from '../src/proof-colors.js';
 import {createBoxAnimation} from '../src/box-animation.js';
+import {createContactShadow} from '../src/contact-shadow.js';
 import {createRig} from '../src/rig.js';
 import {bagTemplate} from '../src/proof-bag-template.js';
 import {bagFace,bindBagPlate} from '../src/proof-bag.js';
@@ -120,8 +121,18 @@ export async function mount(stage,m,active){
     renderer.setPixelRatio(Math.min(devicePixelRatio,2));
     renderer.toneMapping=T.ACESFilmicToneMapping;renderer.outputColorSpace=T.SRGBColorSpace;
     scene.background=new T.Color();
-    const ground=new T.Mesh();geometries.add(ground.geometry);materials.add(ground.material);
-    rig=createRig(scene,renderer,ground,{get:()=>env});rig.apply(settings);
+    rig=createRig(scene,renderer,{get:()=>env});rig.apply(settings);
+    function contact(width,depth) {
+      const plane=createContactShadow(T,width,depth);
+      collect(plane);
+      pivot.add(plane);
+      return plane;
+    }
+    const footprint=new T.Box3().setFromObject(gltf.scene,true);
+    const span=footprint.getSize(new T.Vector3());
+    const boxContact=contact(span.x,span.z);
+    boxContact.position.add(footprint.getCenter(new T.Vector3()).setY(footprint.min.y));
+    const bagContact=bag&&contact(spec.dimensions.width/1000,spec.dimensions.depth/1000);
     stage.replaceChildren(renderer.domElement);
     controls=new OrbitControls(camera,renderer.domElement);
     controls.enablePan=true;controls.minDistance=.4;controls.maxDistance=65;
@@ -144,6 +155,7 @@ export async function mount(stage,m,active){
       renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
       // Always measure in the unscaled model frame, even after a resize or flip.
       gltf.scene.visible=mode!=='bag';
+      boxContact.visible=gltf.scene.visible&&!restoreInsert&&!back;
       const box=extent(gltf.scene);
       if(bag){
         const group=bag.group;
@@ -155,6 +167,9 @@ export async function mount(stage,m,active){
           const span=width*Math.cos(group.rotation.y)+depth*Math.sin(group.rotation.y);
           group.position.set(box.max.x+(span/2+closed.size.length*.16)/1000,box.min.y,box.max.z*.78);
         }
+        bagContact.visible=group.visible;
+        bagContact.position.copy(group.position);
+        bagContact.rotation.y=group.rotation.y;
         if(group.visible)box.union(extent(group));
       }
       box.getCenter(pivot.position).negate();

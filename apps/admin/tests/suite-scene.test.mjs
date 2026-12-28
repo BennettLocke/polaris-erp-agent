@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import { bagArtwork, DEFAULT_VIEW } from '../suite-art.js';
+import defaults from '../../../src/services/business/model_render_default.json' with { type: 'json' };
+import adminDefaults from '../src/components/business/products/model-render-default.json' with { type: 'json' };
+import { suiteLighting } from '../suite-lighting.js';
+import { bagArtwork, DEFAULT_VIEW, suiteMaterial } from '../suite-art.js';
 import { createSuiteBag, fitSuiteCamera } from '../suite-scene.js';
 
 test('the first view looks down at the closed lid, keeping the original azimuth', () => {
@@ -56,4 +59,52 @@ test('switching combo fits the handles on mobile, clears the lid sweep and resto
   bag.visible = false;
   fit(DEFAULT_VIEW);
   assert.ok(solo.distanceTo(camera.position) < 1e-6);
+});
+
+test('suite recolors only original glTF indices, even for shared or wireframe materials', () => {
+  const liner = new T.MeshStandardMaterial({name:'plain'});
+  const lid = new T.MeshStandardMaterial({name:'内托', wireframe:true});
+  const parser = {associations:new Map([[liner,{materials:9}], [lid,{materials:0}]])};
+  const paint = m => suiteMaterial(m, 'box', parser, {material_indices:[0,1,2,4],base_color_hex:'#714F41'}, false);
+  assert.equal(paint(liner), liner);
+  for (const m of [lid, lid]) {
+    assert.equal(paint(m).color.getHexString(), '714f41');
+    assert.equal(paint(m).wireframe, false);
+  }
+  assert.equal(lid.color.getHexString(), 'ffffff');
+  assert.equal(paint(new T.MeshStandardMaterial()).color.getHexString(), 'ffffff');
+  for (const name of '内衬 内里 内托 隔板 底衬 金卡 托盘 EVA 海绵 吸塑 植绒 五金 烫金 磁铁'.split(' ')) {
+    assert.equal(suiteMaterial(liner, name, parser, {}, true), liner);
+  }
+  assert.equal(suiteMaterial(liner, '盖', parser, {base_color_hex:'#B7090E'}, true).color.getHexString(), 'b7090e');
+});
+
+test('suite shares studio exposure, soft environment, fill and three lamps', () => {
+  assert.deepEqual(adminDefaults, defaults);
+  assert.equal(defaults.settings.shadows.enabled, false);
+  const scene = new T.Scene(), renderer = {};
+  const lighting = suiteLighting(scene, renderer, {fromScene(room, sigma) {
+    assert.ok(room.children[0].material.isShaderMaterial);
+    assert.equal(sigma, .04);
+    return {texture:new T.Texture(), dispose() {}};
+  }});
+  lighting.apply();
+  assert.equal(renderer.toneMapping, T.ACESFilmicToneMapping);
+  assert.equal(renderer.toneMappingExposure, .75);
+  assert.equal(scene.children.filter(x => x.isSpotLight || x.isPointLight).length, 3);
+  assert.equal(scene.children.find(x => x.isHemisphereLight).intensity, .38);
+  assert.equal(scene.environmentIntensity, .51);
+  const settings = { ...defaults.settings, exposure: 1.2, fill: { enabled: false } };
+  lighting.apply({ settings });
+  assert.equal(renderer.toneMappingExposure, 1.2);
+  assert.equal(scene.children.find(x => x.isHemisphereLight).intensity, 0);
+  assert.equal(scene.children.filter(x => x.isLight).length, 4);
+});
+
+test('contact shading is a translucent floor with no cast or received shadow', async () => {
+  const { contactShadow } = await import('../suite-scene.js');
+  const plane = contactShadow(.3, .19);
+  assert.ok(plane.material.transparent && !plane.material.depthWrite);
+  assert.ok(!plane.castShadow && !plane.receiveShadow && plane.position.y < 0);
+  assert.equal(plane.rotation.x, -Math.PI / 2);
 });

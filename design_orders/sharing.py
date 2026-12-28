@@ -268,8 +268,54 @@ def suite_bag(product):
     return None
 
 
-def build_styles(snapshots, sign_item):
+def material_indices(config):
+    indices = config.get("material_indices", [config.get("material_index")])
+    return [n for n in indices if type(n) is int and n >= 0] if isinstance(indices, list) else []
+
+
+def suite_model(db, raw, product):
+    """Keep the asset, its material indices and SKU calibration together."""
+    from src.services.business.model_proof import decode
+    archived = (product.get("glb_url", "") if product.get("hasModel") else "",
+                raw.get("base_color_hex") or product.get("colorHex") or "#ffffff",
+                material_indices(product) or material_indices(raw))
+    match = re.fullmatch(r"spu:([1-9][0-9]{0,17})", raw.get("templateId", ""))
+    if not match or db is None:
+        return archived
+    sku = raw.get("sku") or {}
+    key = str(sku.get("id") or sku.get("skuId") or "")
+    by_id = re.fullmatch(r"[1-9][0-9]{0,17}", key)
+    rows = db.query(f"""SELECT a.url, b.model_config, s.id AS sku_id
+        FROM product_model_binding b JOIN product_model_asset a ON a.id=b.model_asset_id
+        JOIN product_spu sp ON sp.id=b.spu_id JOIN product_sku s ON s.spu_id=sp.id
+        WHERE b.spu_id=%s AND a.deleted_at IS NULL AND sp.deleted_at IS NULL AND sp.status='active'
+        AND s.deleted_at IS NULL AND s.status='active' AND s.is_listed=1
+        AND {"s.id" if by_id else "s.sku_no"}=%s LIMIT 1""",
+        (int(match[1]), int(key) if by_id else raw.get("productCode", "")))
+    if not rows or not (rows[0]["url"] or "").startswith("https://"):
+        return archived
+    row = rows[0]
+    config = decode(row["model_config"], {})
+    colors = config.get("sku_colors") if isinstance(config, dict) else None
+    color = colors.get(str(row["sku_id"])) if isinstance(colors, dict) else None
+    if not isinstance(color, str) or not re.fullmatch("#[a-fA-F0-9]{6}", color):
+        return archived
+    return row["url"], color.upper(), material_indices(config)
+
+
+def frozen_lighting(proof):
+    from src.services.business import model_render
+    if isinstance(proof, dict) and proof.get("lighting"):
+        try:
+            return model_render.normalize(proof["lighting"])
+        except ValueError:
+            return None
+
+
+def build_styles(snapshots, sign_item, db=None):
     """Build V3 suite styles from studio-v1 snapshots; skip legacy or plate-only versions."""
+    from src.services.business import model_render
+    current = None
     styles = {}
     for i, raw in enumerate(snapshots):
         if raw.get("schema") != "studio-v1" or not raw.get("faces"):
@@ -279,7 +325,10 @@ def build_styles(snapshots, sign_item):
             continue
         sign_item(item)
         product = raw.get("productPreview") or {}
-        url = product.get("glb_url", "") if product.get("hasModel") else ""
+        url, color, indices = suite_model(db, raw, product)
+        lighting = frozen_lighting(raw.get("proof")) or frozen_lighting(product.get("proof"))
+        if not lighting and current is None:
+            current = model_render.read(db)["current"] if db is not None else model_render.normalize(model_render.DEFAULT)
         group = raw.get("style_group_name") or ""
         item.update(
             style_group_name=group,
@@ -288,7 +337,9 @@ def build_styles(snapshots, sign_item):
             pouch_shared_side=raw.get("pouch_shared_side") is not False,
             glb_url=url,
             has_3d_model=bool(url),
-            base_color_hex=raw.get("base_color_hex") or product.get("colorHex") or "#ffffff",
+            base_color_hex=color,
+            material_indices=indices,
+            lighting=lighting or current,
             face_urls={k: item["resources"][v]["url"] for k, v in item["faces"].items()},
         )
         if item["face_urls"].get("bagFront") or item["face_urls"].get("bagBack"):

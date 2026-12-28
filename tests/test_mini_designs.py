@@ -23,6 +23,10 @@ def env(monkeypatch, tmp_path):
                 for i, role in enumerate(("admin", "staff", "customer", "guest"), 1)}
     sessions[auth.token_hash("official")] = dict(sessions[auth.token_hash("admin")], id=5)
     db = SimpleNamespace(query=lambda sql, args: [sessions[args[0]]] if args[0] in sessions else [])
+    from tests.test_global_render import DB
+    render_db = DB()
+    render_db.query = lambda sql, args: []
+    monkeypatch.setattr(api.mini_designs, "get_settings_service", lambda: SimpleNamespace(db=render_db))
     service = auth.AuthService(db=db)
     monkeypatch.setattr(auth, "_TOKEN_CACHE", {})
     monkeypatch.setattr(service, "ensure_session_table", lambda: None)

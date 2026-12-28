@@ -389,11 +389,33 @@ def test_product_preview_pins_only_the_bound_proof_bag(client, publishing):
     db.conn.execute("INSERT INTO product_model_binding VALUES(9, 3, NULL)")
     db.conn.execute("INSERT INTO product_model_asset VALUES(3, NULL, 'https://example.org/a.glb', 'abc')")
     bag = default_bag([301, 210, 62])
-    saved = dict(assetId=3, spuId=9, sha256="abc", bag=bag, _studio=dict(secret="private"))
+    from src.services.business import model_render
+    saved = dict(assetId=3, spuId=9, sha256="abc", bag=bag, _studio=dict(secret="private"),
+                 lighting=model_render.DEFAULT)
     db.conn.execute("INSERT INTO system_setting VALUES('proof_model_v1_3', ?)", (json.dumps(saved),))
     body = dict(templateId="spu:9", faces=dict(bagFront="upload"))
     product = product_preview(db, body)
+    assert product["proof"]["lighting"] == model_render.normalize(model_render.DEFAULT)
     assert product["bag"]["dimensions"] == bag["dimensions"]
     assert "private" not in str(product) and "margins" not in product["bag"]
     db.conn.execute("UPDATE product_model_asset SET sha256='changed'")
     assert "bag" not in product_preview(db, body)
+
+
+def test_suite_refreshes_only_matching_sku_and_asset(client, publishing):
+    import json
+    from design_orders.sharing import suite_model
+    db, _ = client
+    raw = dict(templateId="spu:9", productCode="X", base_color_hex="#CA2229")
+    product = dict(hasModel=True, glb_url="https://example.org/old.glb", material_indices=[7])
+    archived = (product["glb_url"], "#CA2229", [7])
+    assert suite_model(db, raw, product) == archived
+    config = dict(sku_colors={"8": "#B7090E"}, material_indices=[2, 3])
+    db.conn.execute("INSERT INTO product_model_binding VALUES(9, 3, ?)", (json.dumps(config),))
+    db.conn.execute("INSERT INTO product_model_asset VALUES(3, NULL, 'https://example.org/new.glb', 'abc')")
+    assert suite_model(db, raw, product) == ("https://example.org/new.glb", "#B7090E", [2, 3])
+    assert suite_model(db, dict(raw, productCode="unknown"), product) == archived
+    renamed = dict(raw, sku=dict(id=8), productCode="previous")
+    assert suite_model(db, renamed, product) == ("https://example.org/new.glb", "#B7090E", [2, 3])
+    db.conn.execute("UPDATE product_model_binding SET model_config='{}'")
+    assert suite_model(db, raw, product) == archived
