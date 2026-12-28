@@ -13,7 +13,7 @@ type Room = {
   format: string;
   priority: number;
 };
-type Part = { qianniu?:object; id: string; room: number; vendor: number; text: string; center31?:{group:string}; supplier?:{group:string}; work_reminder?:{group:string;slot:string;date:string;formal:boolean;is_test:boolean}; channel_reply?:{group:string;formal:boolean;denied:boolean}; ref: string; kind: string };
+type Part = { qianniu?:object; id: string; room: number; vendor: number; text: string; center31?:{group:string}; supplier?:{group:string}; work_reminder?:{bag_silkscreen?:true;group:string;slot:string;date:string;formal:boolean;is_test:boolean}; channel_reply?:{group:string;formal:boolean;denied:boolean}; ref: string; kind: string };
 type Problem = { title:string; reason:string; action:string; code:string };
 type Job = {
   resubmitted?:number;
@@ -55,7 +55,7 @@ type ReminderConfig = {
   pending: string;
   room: number;
   room_revision: number;
-  scope: "all" | "exclude_screen_print" | "uv_only";
+  scope: "all" | "exclude_screen_print" | "uv_only" | "bag_only";
   max_items: number;
   day_mode: "daily" | "workdays";
   skip: string[];
@@ -124,6 +124,7 @@ export type Data = {
   duty:Shift;
   discovery:Directory25;
   workReminder?:WorkReminderState;
+  bagReminder?:WorkReminderState;
   channel38?:Channel38State;
   center: Center;
   parallel: Pilot;
@@ -133,7 +134,7 @@ export type Data = {
   paused: boolean;
   now: number;
   device: { client_version?:string; latest_release_version?:string; last_seen_at?:number; polling?:boolean;
-    incidents?:{at:number;room:number;problem:Problem}[]; online_status?:string; desk?:string; active_rules?:{section:string;name:string;value:string;state:string}[]; at?: number; version?: string; reminderCycle?: boolean; channel38?: boolean; health33?:{v?:string;age?:number;pending?:number;restarts?:number;uptime?:number} };
+    incidents?:{at:number;room:number;problem:Problem}[]; online_status?:string; desk?:string; active_rules?:{section:string;name:string;value:string;state:string}[]; at?: number; version?: string; reminderCycle?: boolean; bagSilkscreenReminder?: boolean; channel38?: boolean; health33?:{v?:string;age?:number;pending?:number;restarts?:number;uptime?:number} };
   jobs: Job[];
   today:{total:number;sent:number;waiting:number;review:number;failed:number};
 };
@@ -178,6 +179,8 @@ const deskStates:Record<string,string>={
   wecom_restore_failed:"企微窗口恢复失败，正在重试",composer_not_visible:"未检测到输入框，正在恢复",editor_clear_failed:"输入框清空失败，正在重试",
 };
 const editorFaults:Record<string,string>={
+  draft_ocr_mismatch:"草稿核验未通过",
+  send_failed:"发送前检查未通过",
   editor_busy:"输入框占用",
   wecom_restore_failed:"企微窗口恢复失败",
   composer_not_visible:"未检测到输入框",
@@ -273,7 +276,7 @@ export function PurchaseContent({visible,tab,view,setBusy,management}:ContentPro
       {tab===2&&<Internal {...props}/>}
       {tab===3&&<Duty {...props}/>}
       {tab===4&&<Cases {...props} go={go}/>}
-      {tab===5&&<WorkReminder {...props} refresh={refresh}/>}
+      {(tab===5||tab===9)&&<WorkReminder key={tab} bag={tab===9} {...props} refresh={refresh}/>}
     </div>}
     {tab===6&&management(data?.device)}
   </section>
@@ -287,6 +290,11 @@ function useResend({data,busy,save}:PanelProps,warn:(message:string)=>void,done?
       const key={id:x.id,revision:x.revision,history:x.history};
       type Card=Part&{receipt:{vendor:string;title:string;color:string;warehouse:string};items:[string,number,string][]};
       const {parts:[job],token}=await request<{parts:Card[];token:string}>({op:"casePreview",...key});
+      if(job.work_reminder){
+        const question=["确认重新发送工作提醒？","目标群："+job.work_reminder.group,"",job.text].join("\n");
+        if(await save({op:"caseRetry",...key,token},"已重新入队，请在通知记录查看发送结果",question))done?.();
+        return;
+      }
       const receipt=job.receipt,[,qty,unit]=job.items[0];
       const question=[
         job.supplier?"确认重新发送给厂家？":"确认重新发送到测试群？",
@@ -337,7 +345,7 @@ function Records({data,busy,save,go}:PanelProps&{go:(tab:number)=>void}){
   const ids=rows.filter(j=>status(j)==="异常").map(j=>j.id);
   const chosen=ids.filter(id=>selected.includes(id));
   const other=data.center.cases.filter(x=>x.state==="待处理"&&!data.jobs.some(j=>j.id===x.jobId));
-  const faultText=(j:Job)=>(j.editorKind&&editorFaults[j.editorKind])||j.reason||"输入框占用";
+  const faultText=(j:Job)=>(j.editorKind&&editorFaults[j.editorKind])||j.reason||"等待复查";
   async function complete(job_ids:string[]){
     if(await save({op:"batchComplete",job_ids},"已结单",`确认将 ${job_ids.length} 条异常标为完成？请先核对群内记录。此操作只结单，不发送消息，也不计入送达。`)) select([]);
   }
@@ -361,7 +369,7 @@ function Records({data,busy,save,go}:PanelProps&{go:(tab:number)=>void}){
       return <article className="n-job" key={j.id}>
       <div className="n-line"><div className="o-actions">
         {failed&&<label className="o-check"><input type="checkbox" aria-label={"选择异常 "+j.data.ref} checked={chosen.includes(j.id)} disabled={busy} onChange={e=>select(e.target.checked?[...chosen,j.id]:chosen.filter(id=>id!==j.id))}/></label>}
-        <b>{target(data,j)}</b><span className="o-tag">{j.data.work_reminder?"UV 工单":j.data.qianniu?"千牛":j.data.kind}</span><small>{short(j.created)}</small></div>
+        <b>{target(data,j)}</b><span className="o-tag">{j.data.work_reminder?.bag_silkscreen?"提袋丝印工单":j.data.work_reminder?"UV 工单":j.data.qianniu?"千牛":j.data.kind}</span><small>{short(j.created)}</small></div>
         <span className={"o-tag "+(failed?"danger":state==="已完成"?"on":state==="待发送"?"warn":"")}>{j.resubmitted?"已重新提交":state==="待发送"&&j.state!=="queued"?label(j.state):state}</span></div>
       <p className="n-copy">{j.data.text.replace(/\n/g,"　")}</p>
       {failed&&<div className="n-problem"><TriangleAlert size={16}/><div><b>{issue?.title||faultText(j)}</b><div>{issue?.reason||"无法确认发送结果。"} {issue?.action||"请先核对原群记录。"}</div></div><small>{issue?.code||j.editorKind||j.reason}<br/>{short(j.updated)}</small></div>}
@@ -634,7 +642,10 @@ function Cases({data,busy,save,go}:PanelProps&{go:(t:number,id?:number)=>void}){
       {x.problem&&<p>{x.problem.reason} {x.problem.action}</p>}<p>{[data.vendors[x.vendor],x.title,x.color,x.qty,x.warehouse].filter(Boolean).join("　")}</p>
       <small>{short(x.created)}　{x.state}　{x.delivery?"内部提醒 · "+label(x.delivery):""}</small></div>
       {x.history&&<button disabled={busy||previewing} onClick={()=>resend(x)}>重新发送</button>}
-      {x.state==="待处理"&&<div className="o-actions">{x.jobState==="review"?<button onClick={()=>go(0)}>核对原通知</button>:<>
+      {x.state==="待处理"&&<div className="o-actions">{x.jobState==="review"?<>
+       <button onClick={()=>go(0)}>核对原通知</button>
+       {x.retry&&<button className="primary" disabled={busy||previewing} onClick={()=>resend(x)}>重新发送</button>}
+      </>:<>
        {x.retry&&<button className="primary" disabled={busy||previewing} onClick={()=>resend(x)}>重新发送</button>}
        {x.vendor>0&&!!data.vendors[x.vendor]&&<button onClick={()=>go(1,x.vendor)}>查看绑定</button>}
        {["已处理","已忽略"].map(s=><button key={s} disabled={busy} onClick={async()=>{if(await save({op:"caseAction",id:x.id,revision:x.revision,state:s},"异常已更新","标记为"+s+"？不会重新发送消息。"))set(undefined)}}>{s==="已处理"?"标记已处理":"忽略本次"}</button>)}</>}</div>}
@@ -756,9 +767,11 @@ const REMINDER_STATUS: Record<string, string> = {
 };
 const REMINDER_TEST_ROOMS = ["北极星测试群", "北极星测试群2", "北极星测试群3"];
 
-function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () => Promise<void> }) {
+function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boolean; refresh: () => Promise<void> }) {
   const [editing,edit]=useState(false);
-  const wr = data.workReminder;
+  const wr = bag ? data.bagReminder : data.workReminder;
+  const capability = bag ? "bagSilkscreenReminder" : "reminderCycle";
+  const scopes = bag ? [{value:"bag_only",label:"仅含提袋丝印工单"}] : REMINDER_SCOPES;
   const saved = wr?.config;
   const [form, setForm] = useState<ReminderConfig | undefined>(saved);
   const [skipText, setSkipText] = useState((saved?.skip || []).join("，"));
@@ -789,7 +802,7 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
     .filter((g) => g.room > 4 && g.mode !== "内部群" && g.mode !== "进货群")
     .map((g) => g.name);
   const binding=wr.binding||(!saved.formal?"test":saved.proved&&!saved.pending?"verified":"pending");
-  const bindStatus={verified:"正式群 · 已核实",test:"测试群",pending:"等待工位核实",invalid:"群绑定需复核"}[binding];
+  const bindStatus=!saved.target_group?"未绑定":{verified:"正式群 · 已核实",test:"测试群",pending:"等待工位核实",invalid:"群绑定需复核"}[binding];
   function resetEdit(){
     setForm(saved);setMode(saved?.formal?"formal":"test");setSkipText((saved?.skip||[]).join("，"));
     edit(!editing);
@@ -807,13 +820,13 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
     const targetName = form.target_group.trim();
     const switchingFormal = targetName !== saved?.target_group;
     const question = switchingFormal
-      ? `确认将工作提醒由「${saved?.target_group}」改到「${targetName}」？正式群需经工位核实后才能发送。`
+      ? `确认将工作提醒由「${saved?.target_group || "未绑定"}」改到「${targetName || "未绑定"}」？正式群需经工位核实后才能发送。`
       : form.enabled && !saved?.enabled && !REMINDER_TEST_ROOMS.includes(targetName)
         ? `确认开启向正式群「${targetName}」的定时工单提醒？`
         : undefined;
     const ok = await save(
       {
-        op: "reminderSave",
+        op: bag ? "bagReminderSave" : "reminderSave",
         revision: form.revision,
         enabled: form.enabled,
         target_group: targetName,
@@ -840,7 +853,7 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
         wouldSkipZero: boolean;
         text: string;
       }>({
-        op: "reminderPreview",
+        op: bag ? "bagReminderPreview" : "reminderPreview",
         slot: testSlot,
       });
       setPreviewRes(res);
@@ -857,7 +870,7 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
     const slotName = slotLabel(testSlot);
     const ok = await save(
       {
-        op: "reminderTest",
+        op: bag ? "bagReminderTest" : "reminderTest",
         revision: saved.revision,
         slot: testSlot,
         confirmFormal,
@@ -870,6 +883,7 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
   }
 
   function slotLabel(k:ReminderSlotKey, time=saved?.slots[k].time){
+    if(bag) return {evening:"傍晚汇总",night:"晚间清单",morning:"晨间排产"}[k];
     const hour=Number(time?.slice(0,2));
     return (hour<5?"凌晨":hour<11?"晨间":hour<14?"午间":hour<18?"下午":"晚间")+"提醒";
   }
@@ -878,8 +892,8 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
     <div className="o-stack">
       <article>
         <div className="o-bar">
-          <div><small>{saved.formal?"当前已绑定 UV 制作群":"当前 UV 测试群"}</small>
-          <div className="o-actions"><h2>{saved.target_group}</h2>
+          <div><small>{bag?"提袋丝印定时提醒":saved.formal?"当前已绑定 UV 制作群":"当前 UV 测试群"}</small>
+          <div className="o-actions"><h2>{saved.target_group || "尚未选择目标群"}</h2>
             <span className={"o-tag "+(binding==="verified"?"on":"warn")}>{bindStatus}</span>
             <span className={"o-tag "+(saved.enabled?"on":"")}>{saved.enabled?"提醒已开启":"提醒已关闭"}</span></div></div>
           <button className="primary" disabled={busy} onClick={resetEdit}>{editing?"取消修改":"修改群与时段"}</button>
@@ -889,16 +903,16 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
           return <div key={key}><div className="n-line"><b>{slotLabel(key)}</b><span className={"o-tag "+(slot.enabled&&saved.enabled?"on":"")}>{!slot.enabled?"关闭":saved.enabled?"开启":"总开关已关"}</span></div>
             <strong>{slot.time}</strong><small>{desc}</small></div>
         })}</div>
-        <p>北京时间　·　{saved.day_mode==="daily"?"每天":"工作日"}　·　{REMINDER_SCOPES.find(x=>x.value===saved.scope)?.label}{saved.skip.length?"　·　跳过 "+saved.skip.join("、"):""}</p>
+        <p>北京时间　·　{saved.day_mode==="daily"?"每天":"工作日"}　·　{scopes.find(x=>x.value===saved.scope)?.label}{saved.skip.length?"　·　跳过 "+saved.skip.join("、"):""}</p>
       </article>
       {!wr.env.ready && (
         <div className="o-alert" role="status">
           ERP 只读接口环境变量尚未就绪（接口地址：{wr.env.urlConfigured ? "已配置" : "未配置"}，鉴权 Token：{wr.env.tokenConfigured ? "已配置" : "未配置"}）。配置完成后可预览并试发。
         </div>
       )}
-      {!data.device.reminderCycle && (
+      {!data.device[capability] && (
         <div className="o-alert" role="status">
-          当前 B 端尚未上报 <code>reminderCycle</code> 能力位，工作提醒任务将保持等待，不会下发给旧版 B 端。
+          当前 B 端尚未上报 <code>{capability}</code> 能力位，工作提醒任务将保持等待，不会下发给旧版 B 端。
         </div>
       )}
       {editing&&<article>
@@ -945,9 +959,10 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
                 <label>
                   选择测试群
                   <select
-                    value={REMINDER_TEST_ROOMS.includes(form.target_group) ? form.target_group : REMINDER_TEST_ROOMS[0]}
+                    value={form.target_group}
                     onChange={(e) => setForm({ ...form, target_group: e.target.value })}
                   >
+                    {bag && <option value="">未绑定</option>}
                     {REMINDER_TEST_ROOMS.map((name) => (
                       <option key={name} value={name}>{name}</option>
                     ))}
@@ -956,7 +971,7 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
               ) : (
                 <>
                   <label>
-                    正式群全名（如：UV制作群）
+                    正式群全名（如：{bag?"提袋丝印制作群":"UV制作群"}）
                     <input
                       maxLength={24}
                       placeholder="填写企业微信群全名"
@@ -988,10 +1003,10 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
             <label>
               工单筛选口径
               <select
-                value={form.scope}
+                disabled={bag} value={form.scope}
                 onChange={(e) => setForm({ ...form, scope: e.target.value as ReminderConfig["scope"] })}
               >
-                {REMINDER_SCOPES.map((s) => (
+                {scopes.map((s) => (
                   <option key={s.value} value={s.value}>{s.label}</option>
                 ))}
               </select>
@@ -1057,7 +1072,7 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
                 </div>
               );
             })}
-            <button className="primary" disabled={busy || !form.target_group.trim()} onClick={onSave}>
+            <button className="primary" disabled={busy || ((!bag || form.enabled || mode==="formal") && !form.target_group.trim())} onClick={onSave}>
               保存工作提醒设置
             </button>
           </div>
@@ -1088,7 +1103,7 @@ function WorkReminder({ data, busy, save, refresh }: PanelProps & { refresh: () 
             </button>
             <button
               className="primary"
-              disabled={busy || (saved.formal && (!saved.proved || !!saved.pending))}
+              disabled={busy || !saved.target_group || (saved.formal && (!saved.proved || !!saved.pending))}
               onClick={() => {
                 if (saved.formal) setFormalConfirmOpen(true);
                 else void runTestSend(false);
