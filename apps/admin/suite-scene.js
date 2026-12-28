@@ -1,6 +1,40 @@
 import * as T from 'three';
 import { bagDimensions, createPaperBag, defaultStrap } from './src/components/business/products/carry-bag/paper-bag.js';
 
+// The closed lid and guide share world X/Z, but their UVs have different scales.
+// Keep ink on its own channel and sample paper at the same points as the rim.
+export function suiteArtworkMaterial(mesh, map, closed) {
+  const paper = closed?.cover?.isMeshStandardMaterial ? closed.cover.clone() : new T.MeshStandardMaterial();
+  const basis = closed?.basis?.uv;
+  if (basis && mesh.geometry.attributes.uv) {
+    const geometry = mesh.geometry.clone();
+    const center = closed.bounds.getCenter(new T.Vector3());
+    const point = new T.Vector3();
+    const uv = new T.Vector2();
+    const grain = [];
+    for (let i = 0; i < geometry.attributes.position.count; i++) {
+      mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld).sub(center);
+      uv.copy(basis.center).addScaledVector(basis.right, point.x * 1000).addScaledVector(basis.up, -point.z * 1000);
+      grain.push(uv.x, uv.y);
+    }
+    geometry.setAttribute('uv1', geometry.attributes.uv);
+    geometry.setAttribute('uv', new T.Float32BufferAttribute(grain, 2));
+    geometry.deleteAttribute('tangent');
+    if (geometry.index && geometry.attributes.normal) geometry.computeTangents();
+    mesh.geometry = geometry;
+    map = map.clone();
+    map.channel = 1;
+  }
+  paper.color.set(0xffffff);
+  paper.map = map;
+  paper.vertexColors = paper.wireframe = false;
+  paper.transparent = true;
+  paper.side = T.DoubleSide;
+  paper.polygonOffset = true;
+  paper.polygonOffsetFactor = paper.polygonOffsetUnits = -2;
+  return paper;
+}
+
 export function createSuiteBag(item, closed, sweep, artwork) {
   const spec = item.bag ?? {};
   const dimensions = spec.dimensions ?? bagDimensions(closed.size);

@@ -15,17 +15,24 @@ test('one bag and a joined back, with no model by default', () => {
   const s = style();
   assert.deepEqual(s.tabs.map(t => t.name), ['全部','礼盒','提袋','泡袋']);
   assert.equal(s.tiles.length, 2);
-  assert.match(s.tiles[1].name, /双面相同/);
+  assert.equal(s.tiles[1].name, '提袋');
   assert.deepEqual(s.pouches[0].columns.map(c => c.images.length), [1,2,1]);
+});
+
+test('legacy unordered faces show the box front and back before other panels and bags', () => {
+  const s = style({ faces: { back:'bagBack', bagFront:'bagFront', front:'front' } });
+  assert.deepEqual(s.tiles.map(t => t.name), ['主盒正面','主盒背面','提袋']);
+  const more = style({ faces: { left:'front', back:'bagBack', top:'front', bagFront:'bagFront', front:'front' } });
+  assert.deepEqual(more.tiles.map(t => t.key), ['front','back','left','top','bagFront']);
 });
 
 test('distinct designs require explicit flags and a separate back image', () => {
   const s = style({ bag_diff_sides:true, pouch_shared_side:false, has_3d_model:true, glb_url:'/m.glb' });
-  assert.equal(s.tiles.length, 3);
+  assert.deepEqual(s.tiles.map(t => t.name), ['主盒正面','提袋正面','提袋背面']);
   assert.equal(s.pouches[0].columns.length, 4);
   assert.equal(s.tabs.at(-1).name, '3D立体');
   const same = style({ bag_diff_sides:true, faces:{ bagFront:'bagFront', bagBack:'bagFront' } });
-  assert.equal(same.tiles.length, 1);
+  assert.deepEqual(same.tiles.map(t => t.name), ['提袋']);
 });
 
 test('customer artwork has no frame, safety marks or centre rule', () => {

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { animationEnvelope, createModelResources } from './src/components/business/products/product-model-preview.helpers.ts';
 import { bagDimensions, measureClosedBox } from './src/components/business/products/carry-bag/paper-bag.js';
-import { contactShadow, createSuiteBag, fitSuiteCamera } from './suite-scene.js';
+import { contactShadow, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
 import { bagArtwork, DEFAULT_VIEW, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteMaterial, suiteTabs } from './suite-art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -264,8 +264,8 @@ async function show(item) {
     if (parser.json.asset.extras?.frontAxis === '-Z') root.rotateY(Math.PI);
     anim = createSuiteBoxAnimation(root, animations, T);
     // Capture the unprinted lid material before binding customer artwork.
-    const closed = artwork && measureClosedBox(root);
     const guides = root.getObjectsByProperty('isMesh', true).some(m => m.userData.guideOnly);
+    const closed = (artwork || guides || maps.front || maps.back) && measureClosedBox(root);
     if (maps.backleft || maps.backright) {
       if (item.pouch_shared_side) maps.right = maps.left;
     }
@@ -277,8 +277,7 @@ async function show(item) {
       if (mesh.userData.guideOnly || region) {
         mesh.visible = !!maps[region];
         if (mesh.visible) {
-          mesh.material = new T.MeshStandardMaterial({ map: maps[region], transparent: true,
-            side: T.DoubleSide, roughness: .46, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+          mesh.material = suiteArtworkMaterial(mesh, maps[region], closed);
         }
         return;
       }
@@ -294,7 +293,6 @@ async function show(item) {
         const m = material.clone();
         m.map = maps[face];
         m.color.set(0xffffff);
-        m.roughness = .48;
         return m;
       };
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(paint) : paint(mesh.material);
@@ -306,7 +304,7 @@ async function show(item) {
     const shadow = contactShadow(span.x, span.z);
     shadow.position.add(base.getCenter(new T.Vector3()).setY(base.min.y));
     group.add(shadow);
-    const bag = closed && createSuiteBag(item, closed, animationEnvelope(root, animations, anim), artwork);
+    const bag = artwork && closed && createSuiteBag(item, closed, animationEnvelope(root, animations, anim), artwork);
     const bagBounds = bag && new T.Box3().setFromObject(bag, true);
     if (bag) {
       const { width, depth } = item.bag?.dimensions ?? bagDimensions(closed.size);
