@@ -675,7 +675,8 @@ export type ProductSavePayload = {
 
 export type LidPose = "closed" | "open";
 export type ModelSample = {
-  image: string;
+  source?: "photo" | "flat";
+  image?: string;
   center: [number, number];
   radius: number;
   target: string;
@@ -685,7 +686,7 @@ export type ModelSample = {
   lighting: string;
   state?: "matched" | "review" | "limit" | "confirmed" | "manual";
 };
-export type ModelSamples = Record<string, Partial<Record<LidPose, ModelSample>>>;
+export type ModelSamples = Record<string, Record<string, ModelSample>>;
 
 export type ProductModelConfig = {
   samples?: ModelSamples;

@@ -27,5 +27,9 @@ export function withProductModelMaterials(config: ProductModelConfig, indices: n
     next.material_colors = Object.fromEntries(Object.entries(next.material_colors).map(([key, map]) =>
       [key, Object.fromEntries(Object.entries(map).filter(([id]) => selected.has(id))) ]));
   }
+  if(next.samples)next.samples=Object.fromEntries(Object.entries(next.samples).map(([key,pair])=>
+    [key,Object.fromEntries(Object.entries(pair).filter(([slot,record])=>
+      slot.startsWith("lining:") ? next.lining?.indices.includes(record.material) && next.lining.color===record.value :
+        next.material_indices.includes(record.material)))]));
   return next;
 }

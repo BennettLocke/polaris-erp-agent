@@ -1,233 +1,246 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Columns2, ChevronDown, WandSparkles, Undo2, RotateCcw, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import type { ProductModelConfig, ProductModelAsset, ModelSamples, LidPose } from "@/types";
+import type { ProductModelConfig, ProductModelAsset, ModelSample, LidPose } from "@/types";
 import type { Profile } from "./global-render-controls";
-import { delta, innerOverride, sampleImage, sampleSelected, type Row, type Sample } from "./product-model-lids";
+import { delta, readLids, sampleImage, sampleSelected, type Row, type Sample } from "./product-model-lids";
+import { lightingId, sampleSource, staleSamples } from "./product-model-sample-id";
+import { calibratePoint, currentSample, liveReading, withSample, type Probe } from "./product-model-calibration";
+import { analyzer } from "./model-analysis";
 import { galleryPhotos } from "./product-model-gallery";
 import { SampleView } from "./product-model-sample-view";
-import { productModelMaterialIndices } from "./product-model-material-selection";
+import { productModelMaterialIndices, withProductModelMaterials } from "./product-model-material-selection";
 import "./product-model-compare.css";
 
-type Values = Record<string,string>;
 export type Comparison = {
   onLighting?:(id:string)=>void; staleCount?:number;
   onOriginalColors?: (source: {asset:string;colors:Record<number,string>}) => void;
-  colors: Row[]; selectedKey?: string; initial: Values; disabled: boolean;
-  visible?:boolean; focus?:number; liningFocus?:number; channel:string; initialSamples?:ModelSamples;
-  model:ProductModelAsset; mainImages:string[]; galleryUrls:string[]; detailImages:string[]; initialMaps?:Record<string,Values>;
-  applySamples: (v:Values, previousDefault?:string|null, maps?:Record<string,Values>, samples?:ModelSamples) => void;
-  setMatching: (v:boolean) => void;
+  colors: Row[]; selectedKey?: string; disabled: boolean;
+  visible?:boolean; focus?:number; liningFocus?:number; channel:string;
+  liningTargets:number[]; original?:Record<number,string>; initialConfig?:ProductModelConfig|null;
+  model:ProductModelAsset; mainImages:string[]; galleryUrls:string[]; detailImages:string[];
+  applyConfig:(config:ProductModelConfig)=>void;
+  setMatching:(v:boolean)=>void;
 };
 type Props = {
   published?:string; previewing?:boolean;
   comparison?: Comparison; config?: ProductModelConfig | null; ready:boolean; profile:Profile;
-  pose:LidPose; changePose?:(pose:LidPose)=>void; file?:File; children:ReactNode;
+  pose:LidPose; changePose?:(pose:LidPose)=>void; children:ReactNode;
+  probe:RefObject<Probe|null>;viewRevision:number;moving?:boolean;openness?:number;
 };
 
-export function PhotoCompare({comparison,config,ready,profile,pose,changePose,file,children,published,previewing}:Props) {
-  const [compare,setCompare] = useState(true);
-  const [message,setMessage] = useState("");
-  const [processing,setProcessing] = useState(false);
+function reference(key:string,record:ModelSample):Sample {
+  return {...record,source:sampleSource(key,record),quality:record.state==="review"?0:1};
+}
+
+export function PhotoCompare({comparison,config,ready,profile,pose,changePose,children,published,previewing,
+  probe,viewRevision,moving,openness}:Props) {
+  const [compare,setCompare]=useState(true);
+  const [message,setMessage]=useState("");
+  const [processing,setProcessing]=useState(false);
   const [all,setAll]=useState(false);
   const [choice,setChoice]=useState<string>();
+  const [adjusting,setAdjusting]=useState(false);
   const [revision,refresh]=useState(0);
-  const [undo,setUndo] = useState<{values:Values;maps:Record<string,Values>;samples:ModelSamples;defaultKey?:string|null}>();
+  const [undo,setUndo]=useState<ProductModelConfig>();
   const abort=useRef<AbortController|null>(null);
-  const selecting=useRef<false | "photo" | "point">(false);
+  const inspected=useRef(comparison?.liningFocus);
+  const rows=comparison?.colors??[];
+  const current=rows.find(row=>row.key===comparison?.selectedKey);
+  const key=current?.key??"";
+  const channel=comparison?.channel??"base";
+  const indices=productModelMaterialIndices(config);
+  const locked=!ready || !!moving || !!comparison?.disabled || !!previewing || processing;
+  const displayed=compare && !!comparison?.galleryUrls.length;
+  const setMatching=comparison?.setMatching;
+  const record=config?currentSample(config,key,pose,channel):undefined;
+  const source=record && sampleSource(key,record);
+  const lighting=published??lightingId(profile.settings);
+  const stale=record && (record.lighting!==lighting || previewing);
+  const [reading,setReading]=useState<{record:ModelSample;view:string;seen?:string}>();
+  const view=JSON.stringify([key,channel,viewRevision,openness,lighting,revision,config?.sku_colors[key],
+    config?.material_colors?.[key],indices,config?.lining]);
+  const live=reading?.record===record && reading?.view===view && !stale && !moving?reading:undefined;
   useEffect(()=>{
-    if(comparison?.visible&&ready){
+    if(comparison?.visible && ready){
       setCompare(true);
       if(comparison.focus)changePose?.("closed");
     }
   },[comparison?.focus,comparison?.visible,ready]);
-  useEffect(()=>setAll(false),[comparison?.selectedKey,comparison?.visible]);
-  const inspected = useRef(comparison?.liningFocus);
+  useEffect(()=>setAll(false),[key,comparison?.visible]);
   useEffect(()=>{
-    if (!ready || !comparison?.visible || inspected.current === comparison.liningFocus) return;
-    inspected.current = comparison.liningFocus;
+    if(!ready || !comparison?.visible || inspected.current===comparison.liningFocus)return;
+    inspected.current=comparison.liningFocus;
     changePose?.("open");
-    if (!config?.samples?.[comparison.selectedKey ?? ""]?.open) setCompare(false);
   },[comparison?.liningFocus,comparison?.visible,ready]);
-  const [confirm,setConfirm] = useState(false);
-  const epoch = useRef(0);
-  const rows = comparison?.colors ?? [];
-  const current = rows.find(row=>row.key===comparison?.selectedKey);
-  const indices = productModelMaterialIndices(config).join(",");
-  const unavailable = !ready || !indices || !!comparison?.disabled || !!previewing;
-  const locked = unavailable || processing;
-  const canBrowse = !unavailable && (!processing || selecting.current==="photo");
-  const displayed = compare && !!comparison?.galleryUrls.length;
-  const values = config?.sku_colors ?? {};
-  const setMatching = comparison?.setMatching;
-
   useEffect(()=>{
-    setConfirm(false);setMessage("");setChoice(undefined);
-    if(selecting.current){
-      selecting.current=false;epoch.current++;abort.current?.abort();
-      setProcessing(false);setMatching?.(false);
-    }
-  },[current?.key,pose,comparison?.channel,comparison?.visible,displayed,setMatching]);
+    setProcessing(false);setMatching?.(false);setAdjusting(false);
+    return ()=>{abort.current?.abort();abort.current=null;};
+  },[key,pose,channel,comparison?.visible,ready,lighting,previewing,config,setMatching]);
+  useEffect(()=>{setMessage("");setChoice(undefined);},[key,comparison?.visible,ready]);
+  useEffect(()=>{setMessage("");},[channel,pose,lighting]);
   useEffect(()=>{
-    setProcessing(false); setMatching?.(false); setMessage(""); setConfirm(false); setUndo(undefined);
-    return ()=>{selecting.current=false;epoch.current++; abort.current?.abort();};
-  },[indices,profile,ready,setMatching]);
+    setReading(undefined);
+    if(!comparison?.visible || !record || !config || stale || moving || !ready || processing)return;
+    const timer=setTimeout(()=>{
+      if(!probe.current)return;
+      try {setReading({record,view,seen:liveReading(probe.current,config,key,pose,record)});}
+      catch {setReading({record,view});}
+    },200);
+    return ()=>clearTimeout(timer);
+  },[view,record,comparison?.visible,ready,stale,moving,processing]);
 
-  if (!comparison || !current || !comparison.galleryUrls.length) return children;
-  const selected = current;
-  const tools = comparison;
-  const key=selected.key;
-  const pair=config?.samples?.[key];
-  const record=pose==="closed"?pair?.closed:innerOverride(pair?.open,pair?.closed?.material??-1,config?.material_colors?.[key]??{});
-  const stale=record && (record.lighting!==published || previewing ||
-    record.value!==(config?.material_colors?.[key]?.[record.material]??values[key])?.toUpperCase());
-  function commit(next:Values,maps:Record<string,Values>,samples:ModelSamples) {
-    const keys=Object.keys(next);
-    if (!keys.length) return;
-    setUndo({values:Object.fromEntries(keys.map(k=>[k,values[k] ?? ""])),defaultKey:config?.default_sku_key,
-      samples:Object.fromEntries(keys.map(k=>[k,config?.samples?.[k]??{}])),
-      maps:Object.fromEntries(keys.map(k=>[k,config?.material_colors?.[k]??{}]))});
-    tools.applySamples(next,undefined,maps,samples);
+  if(!comparison || !current || !config)return children;
+  const selected=current, tools=comparison, original=config;
+  const stored=source==="photo"?sampleImage(tools.galleryUrls,record?.image):undefined;
+  const url=choice??stored??(!record?selected.image:undefined);
+  const label=channel==="lining"?"共享内衬":channel!=="base"?"材质 #"+channel:pose==="open"?"独立内盖":"外盖基础色";
+  function commit(next:ProductModelConfig) {
+    setUndo(original);
+    tools.applyConfig(next);
     setChoice(undefined);
     refresh(v=>v+1);
   }
-  function stop() {
-    selecting.current=false;abort.current?.abort();epoch.current++; setProcessing(false); tools.setMatching(false); setMessage("已取消");
+  function stop(){
+    abort.current?.abort();abort.current=null;setProcessing(false);tools.setMatching(false);setMessage("已取消");
   }
-  async function run(scope:"current"|"empty"|"all"|"stale", picked:Sample|string|undefined=scope==="current"?choice:undefined) {
-    if ((typeof picked==="string" ? !canBrowse : locked) || !config || (scope==="stale" && !published)) return;
-    const list = scope==="current" ? [selected] : rows.filter(r=>scope!=="empty" || !values[r.key]);
-    setConfirm(false);
-    if (!list.length) {setMessage("所有颜色已设置"); return;}
-    if (processing) abort.current?.abort();
-    const token = ++epoch.current;
-    selecting.current=typeof picked==="string" ? "photo" : picked ? "point" : false;
-    if(typeof picked==="string")setMessage("正在定位所选图片的盒盖…");
-    setProcessing(true); tools.setMatching(true);
+  async function run(scope:"current"|"target"|"empty"|"all"|"stale",picked?:Sample) {
+    if(locked || !probe.current)return;
+    const batch=scope==="all" || scope==="empty";
+    if(batch && !window.confirm(scope==="all"?"重新识别图库并替换全部外盖基础色？独立色和内衬保持不变。":"从图库识别并补齐空白基础色？"))return;
+    if(scope==="stale" && !window.confirm("按原目标重新求解所有灯光已变更的材质？"))return;
+    setProcessing(true);tools.setMatching(true);
     const controller=new AbortController();
     abort.current=controller;
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(150000)]);
-    try {
-      const {calibrate,calibratePoint,recalibrateSamples}=await import("./product-model-calibration");
-      if(scope==="stale"){
-        const result=await recalibrateSamples(tools.model,config,rows,tools.galleryUrls,published!,signal,
-          s=>{if(token===epoch.current)setMessage(s);},file);
-        if(token!==epoch.current)return;
-        signal.throwIfAborted();
-        commit(result.base,result.maps,result.samples);
-        setMessage("已重新校色 "+Object.keys(result.base).length+" 款"+
-          (result.missing.length?" · 请手动取色："+result.missing.join("、"):""));
-        return;
-      }
-      if(picked){
-        const channel=tools.channel==="base"?undefined:Number(tools.channel);
-        if((channel!==undefined || pose==="open") && !values[key]){setMessage("请先设置外盖基础色");return;}
-        const ref=typeof picked==="string" ? await sampleSelected(picked,selected,pose,rows,signal,
-          Object.values(config.samples??{}).flatMap(({closed})=>{
-            const url=sampleImage(tools.galleryUrls,closed?.image);
-            return url && closed ? [{url,sample:closed}] : [];
-          })) : picked;
-        if(token!==epoch.current)return;
-        signal.throwIfAborted();
-        setMessage("正在校色…");
-        const sample=await calibratePoint(tools.model,config,pose,ref,signal,file,channel);
-        if(token!==epoch.current)return;
-        signal.throwIfAborted();
-        const map={...config.material_colors?.[key]};
-        if(pose==="open" && pair?.closed?.material===sample.material){
-          setMessage("内外盖共用材质，请在外盖调整基础色");return;
-        }
-        const separate=channel!==undefined || pose==="open";
-        if(separate)map[sample.material]=sample.value;
-        else delete map[sample.material];
-        commit({[key]:separate?values[key]:sample.value},{[key]:map},{[key]:{...config.samples?.[key],[pose]:sample}});
-        setMessage("已调整材质 #"+sample.material);
-        return;
-      }
-      if(pose!=="closed")changePose?.("closed");
-      const eligible=list.filter(row=>!rows.some(r=>r.key!==row.key && r.name===row.name));
-      const result=await calibrate(tools.model,config,eligible,tools.detailImages,signal,
-        s=>{if(token===epoch.current)setMessage(s);},file,rows);
-      if(token!==epoch.current)return;
+    let draft=original.version===1?withProductModelMaterials(original,indices):original;
+    const notices:string[]=[], skipped:string[]=[];
+    let count=0;
+    function solve(row:Row,p:LidPose,c:string,ref:Sample,material?:number){
       signal.throwIfAborted();
-      commit(result.base,result.maps,result.samples);
-      setMessage("已校色 "+Object.keys(result.base).length+" 项"+(result.missing.length?" · 请手选闭盒图："+result.missing.join("、"):""));
-    } catch(e) {
-      if(token===epoch.current)setMessage(signal.aborted?"校色超时":e instanceof Error?e.message:"识别失败");
+      if(!probe.current)throw Error("预览已关闭");
+      if(c==="lining" && !draft.lining){
+        const targets=tools.liningTargets.filter(i=>!indices.includes(i));
+        const color=tools.original?.[targets[0]];
+        if(!color)throw Error("请先选择内衬材质");
+        draft={...draft,lining:{indices:targets,color}};
+      }
+      const result=calibratePoint(probe.current,draft,row.key,p,c,ref,lighting,material);
+      const {sample,error,originalError}=result;
+      const unchanged=originalError!==undefined && error>=originalError;
+      if(sample.state!=="matched" || unchanged || c==="lining"){
+        const reason=sample.state==="limit"?"材质或贴图受限":sample.state==="review"&&!result.warning?"采样需复核":"";
+        notices.push([row.name+" #"+sample.material,reason,result.warning,unchanged?"未优于原值，保留原输入":"",
+          c==="lining"?"全部规格共用内衬":"",
+          "最佳 ΔE00 "+error.toFixed(2),"输入 "+sample.value].filter(Boolean).join(" · "));
+      }
+      draft=withSample(draft,row.key,p,c,sample);
+      count++;
+    }
+    try {
+      const progress=(s:string)=>{if(!signal.aborted)setMessage(s);};
+      progress("正在校色…");
+      if(batch || scope==="stale"){
+        const list=rows.filter(row=>scope!=="empty" || !original.sku_colors[row.key]);
+        if(!list.length){setMessage("所有颜色已设置");return;}
+        const jobs=scope==="stale"?staleSamples(original,lighting):[];
+        const shots=batch?await readLids(list,[...tools.detailImages,...tools.galleryUrls],signal,progress,rows,analyzer):undefined;
+        for(const row of list){
+          const items=shots?[{pose:"closed" as const,channel:"base",record:undefined}]:jobs.filter(j=>j.key===row.key);
+          for(const item of items){
+            const ref=item.record?reference(row.key,item.record):shots?.get(row.key);
+            if(!ref){skipped.push(row.name);continue;}
+            progress("校色 · "+row.name);
+            await new Promise(resolve=>setTimeout(resolve,0));
+            signal.throwIfAborted();
+            try{solve(row,item.pose,item.channel,ref,item.record?.material);}
+            catch(err){skipped.push(row.name+" "+(err as Error).message);}
+          }
+        }
+      } else {
+        let ref=picked;
+        if(scope==="target"){
+          if(record)ref=reference(key,record);
+          else if(selected.target && channel==="base" && pose==="closed")
+            ref={source:"flat",target:selected.target.toUpperCase(),quality:1,center:[500,500],radius:1};
+        } else if(!ref && url){
+          progress("正在定位当前参考图…");
+          ref=await sampleSelected(url,selected,pose,rows,signal,Object.values(original.samples??{}).flatMap(({closed})=>{
+            const src=sampleImage(tools.galleryUrls,closed?.image);
+            return src && closed?[{url:src,sample:closed}]:[];
+          }));
+        }
+        if(!ref)throw Error("请选择参考图或已有目标色");
+        solve(selected,pose,channel,ref,scope==="target"?record?.material:undefined);
+      }
+      signal.throwIfAborted();
+      if(notices.length && !window.confirm(notices.join("\n")+"\n采用本次校色结果？")){setMessage("已保留原配色");return;}
+      if(count)commit(draft);
+      setMessage((count && (batch||scope==="stale")?"已校色 "+count+" 项":"")+(skipped.length?" 未调整："+skipped.join("、"):""));
+    } catch(err) {
+      if(!controller.signal.aborted)setMessage(signal.aborted?"校色超时":(err as Error).message);
     } finally {
-      if(token===epoch.current) {selecting.current=false;setProcessing(false);tools.setMatching(false);}
+      if(abort.current===controller){abort.current=null;setProcessing(false);tools.setMatching(false);}
     }
   }
-  const initial=tools.initial[key]??"";
-  const changed=(values[key]??"")!==initial ||
-    JSON.stringify(config?.material_colors?.[key])!==JSON.stringify(tools.initialMaps?.[key]) ||
-    JSON.stringify(config?.samples?.[key])!==JSON.stringify(tools.initialSamples?.[key]);
+  const error=live?.seen && record?delta(record.target,live.seen):undefined;
+  const hasTarget=record || (channel==="base" && pose==="closed" && selected.target);
   return <div className="mc-workspace">
     <div className="mc-bar">
       <Button type="button" variant={displayed?"secondary":"outline"} aria-pressed={displayed}
-        onClick={()=>setCompare(!compare)}><Columns2/>实拍对照</Button>
-      {displayed && changePose && <div className="mc-poses">
+        disabled={!tools.galleryUrls.length} onClick={()=>{setAdjusting(false);setCompare(!compare);}}><Columns2/>实拍对照</Button>
+      {changePose && <div className="mc-poses">
         {(["closed","open"] as const).map(p=><Button variant="ghost" key={p} aria-pressed={pose===p}
           disabled={processing} onClick={()=>changePose(p)}>{p==="closed"?"外盖":"内盖"}</Button>)}
       </div>}
+      <span>{label}</span>
       <div className="mc-history">
         <Button type="button" size="icon" variant="ghost" title="撤销上次取色" aria-label="撤销上次取色"
-          disabled={!undo || locked} onClick={()=>{if(undo) tools.applySamples(undo.values,undo.defaultKey,undo.maps,undo.samples);
-            setChoice(undefined);setUndo(undefined);setMessage("已撤销");refresh(v=>v+1);}}><Undo2/></Button>
-        <Button type="button" size="icon" variant="ghost" title="恢复当前原色" aria-label="恢复当前原色"
-          disabled={locked || !changed} onClick={()=>{commit({[key]:initial},{[key]:tools.initialMaps?.[key]??{}},
-            {[key]:tools.initialSamples?.[key]??{}});setMessage("已恢复原色");}}><RotateCcw/></Button>
+          disabled={!undo || locked} onClick={()=>{if(undo && window.confirm("恢复到上次取色前的配色草稿？")){
+            tools.applyConfig(undo);setUndo(undefined);refresh(v=>v+1);
+          }}}><Undo2/></Button>
       </div>
-      {!!tools.staleCount && published && !processing &&
-        <Button type="button" variant="outline" disabled={locked}
-          onClick={()=>void run("stale")}><RotateCcw/>按原采样重新校色 · {tools.staleCount}</Button>}
+      {hasTarget && <Button type="button" variant="outline" disabled={locked}
+        onClick={()=>void run("target")}><RotateCcw/>{record?"按原目标重校":"按 2D 色校色"}</Button>}
       {processing ? <Button type="button" variant="outline" onClick={stop}><Loader2 className="product-model-preview-spin"/>停止</Button> :
       <DropdownMenu><DropdownMenuTrigger asChild>
         <Button type="button" disabled={locked}><WandSparkles/>自动取色<ChevronDown/></Button>
       </DropdownMenuTrigger><DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={()=>void run("empty")}>补齐未识别颜色</DropdownMenuItem>
-        <DropdownMenuItem disabled={!selected.image&&!tools.detailImages.length} onSelect={()=>void run("current")}>重新识别当前颜色</DropdownMenuItem>
-        <DropdownMenuItem onSelect={()=>{
-          const keys=rows.map(r=>r.key);
-          commit(Object.fromEntries(keys.map(k=>[k,tools.initial[k]??""])),
-            Object.fromEntries(keys.map(k=>[k,tools.initialMaps?.[k]??{}])),
-            Object.fromEntries(keys.map(k=>[k,tools.initialSamples?.[k]??{}])));
-          setMessage("已恢复原配色");
+        <DropdownMenuItem disabled={!url} onSelect={()=>void run("current")}>识别当前参考图 · {label}</DropdownMenuItem>
+        {!!tools.staleCount && <DropdownMenuItem onSelect={()=>void run("stale")}>按原目标批量重校 · {tools.staleCount}</DropdownMenuItem>}
+        <DropdownMenuItem onSelect={()=>void run("empty")}>补齐未识别基础色</DropdownMenuItem>
+        <DropdownMenuItem onSelect={()=>void run("all")}>重新识别图库 · 全部基础色</DropdownMenuItem>
+        <DropdownMenuItem disabled={!tools.initialConfig} onSelect={()=>{
+          if(tools.initialConfig && window.confirm("恢复全部原配色及材质选择？"))commit(tools.initialConfig);
         }}>恢复原配色</DropdownMenuItem>
-        <DropdownMenuItem onSelect={()=>setConfirm(true)}>重新识别全部颜色</DropdownMenuItem>
       </DropdownMenuContent></DropdownMenu>}
     </div>
     <div className="mc-stage" data-compare={displayed}>
-      {displayed && <SampleView key={[key,pose,tools.channel,revision,record?.image].join(":")} name={selected.name}
-        pose={pose} record={record} photos={tools.galleryUrls} locked={locked}
-        picker={{active:!!tools.visible,disabled:!canBrowse,all,setAll,
-          gallery:galleryPhotos(tools.mainImages,tools.detailImages,rows,selected,sampleImage(tools.galleryUrls,record?.image))}}
-        choice={choice} onChoose={src=>{
-          setChoice(src);
-          if(src)void run("current",src);else setMessage("");
-        }}
+      {displayed && <SampleView key={[key,pose,channel,revision,record?.image].join(":")} name={selected.name}
+        pose={pose} record={record?{...record,source}:undefined} photos={tools.galleryUrls} locked={locked}
+        picker={{active:!!tools.visible,disabled:locked,all,setAll,
+          gallery:galleryPhotos(tools.mainImages,tools.detailImages,rows,selected,stored)}}
+        choice={choice} fallback={selected.image} onAdjust={()=>setAdjusting(true)}
+        onChoose={src=>{setAdjusting(false);setChoice(src);setMessage("");}}
         onMeasure={point=>void run("current",point)}/>}
       {children}
     </div>
     <div className="mc-swatches">
-      {confirm ? <><span>覆盖已设置的颜色？</span>
-        <Button type="button" variant="outline" onClick={()=>setConfirm(false)}>取消</Button>
-        <Button type="button" disabled={locked} onClick={()=>void run("all")}>确认重取</Button></> :
-      <>
-        {displayed && pose==="closed" && !record && !processing &&
-          <button type="button" disabled={locked} onClick={()=>void run("current")}>识别当前颜色</button>}
-        {displayed && record && !choice && <>
-          <span><i style={{background:record.target}}/>实拍 {record.target}</span>
-          {!stale && <>
-            <span><i style={{background:record.seen}}/>渲染 {record.seen}</span>
-            <span title={"材质 #"+record.material}><i style={{background:record.value}}/>输入 {record.value}</span>
-            <span>ΔE00 {delta(record.target,record.seen).toFixed(2)}</span>
-          </>}
+      {displayed && url && !processing && (!record || choice) &&
+        <button type="button" disabled={locked} onClick={()=>void run("current")}>识别当前参考图</button>}
+      {record && !choice && !adjusting && <>
+        <span><i style={{background:record.target}}/>{source==="flat"?"2D 同步":"实拍"} {record.target}</span>
+        <span><i style={{background:record.value}}/>输入 #{record.material}　{record.value}</span>
+        {live?.seen && error!==undefined && <>
+          <span><i style={{background:live.seen}}/>渲染 {live.seen}</span>
+          <span className={error>4?"mc-review":undefined}>{error<=4?"已收敛":record.state==="limit" && live.seen===record.seen?"材质 / 贴图受限 · 最佳可达":"当前视角偏差较大"} · 实时 ΔE00 {error.toFixed(2)}</span>
         </>}
-        <span role="status">{!indices?"请先勾选换色材质":previewing?"灯光预览中，请先发布或取消":message||(published&&stale?"配色或灯光已变更，需重新校色":"")}</span>
-        {!choice && !stale && (record?.state==="review" || record?.state==="limit")&&<span className="mc-review">{record.state==="limit"?"当前材质色差较大，待复核":"待复核"}</span>}
+        {live && !live.seen && <span>请旋转模型以显示受光面</span>}
+        {stale && <span>灯光已更新，请按原目标重校</span>}
       </>}
+      <span role="status">{previewing?"灯光预览中，请先发布或取消":message ||
+        (!indices.length && channel!=="lining"?"请先勾选换色材质":"")}</span>
     </div>
   </div>;
 }

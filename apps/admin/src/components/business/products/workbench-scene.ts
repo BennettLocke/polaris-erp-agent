@@ -207,6 +207,7 @@ export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof sc
   }
   canvas.addEventListener("pointerdown",down);canvas.addEventListener("pointerup",up);
   return {
+    clearHighlight(){window.clearTimeout(timer);clear();timer=undefined;},
     view(){
       const tools=get();
       if(beforeCalibration!==undefined && !tools?.calibrating){

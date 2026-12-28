@@ -7,7 +7,7 @@ import { extract, hex, plausibleTone, type RGB } from "./product-model-sampling"
 
 export type Row = {key:string; name:string; image?:string; target?:string};
 type Lid = {state:LidPose; color:string; center:[number,number]};
-export type Sample = {target:string; quality:number; image:string; center:Lid["center"]; radius:number};
+export type Sample = {target:string; quality:number; warning?:string; source?:"flat"|"photo"; image?:string; center:Lid["center"]; radius:number};
 
 export function innerOverride(open:ModelSample|undefined, outer:number, colors:Record<string,string>) {
   return open && open.material!==outer && colors[open.material]?.toUpperCase()===open.value ? open : undefined;
@@ -22,8 +22,37 @@ export function trimmed(pixels:RGB[]) {
     .slice(from,to).reduce((a,b)=>a+b,0)/(to-from)) as RGB);
 }
 
+// The manual aperture is measured in decoded pixels, independently of photo size.
+export const aperture=4;
+export function samplePoint({data,width:w,height:h}:ImageData,center:Sample["center"],image:string) {
+  const cx=Math.min(w-1,Math.round(w*center[0]/1000));
+  const cy=Math.min(h-1,Math.round(h*center[1]/1000));
+  const pixel=(i:number):RGB=>[data[i],data[i+1],data[i+2]];
+  const origin=4*(cy*w+cx);
+  if(data[origin+3]<220)return;
+  const central=hex(pixel(origin));
+  let total=0, kept=0;
+  const sum:RGB=[0,0,0];
+  for(let y=Math.max(0,cy-aperture);y<=Math.min(h-1,cy+aperture);y++){
+    for(let x=Math.max(0,cx-aperture);x<=Math.min(w-1,cx+aperture);x++){
+      const d=(x-cx)**2+(y-cy)**2;
+      if(d>aperture**2)continue;
+      const weight=Math.exp(-d/8), i=4*(w*y+x);
+      total+=weight;
+      const color=pixel(i);
+      if(data[i+3]<220 || delta(central,hex(color))>5)continue;
+      kept+=weight;
+      color.forEach((v,c)=>sum[c]+=weight*v);
+    }
+  }
+  const quality=kept/total;
+  return {central,center,image,target:hex(sum.map(v=>v/kept) as RGB),quality,
+    radius:Math.min(500,Math.round(1000*aperture/Math.min(w,h))),
+    warning:quality<.8?"附近颜色不均，建议微调落点":undefined};
+}
+
 // Let the vision model locate the panel, but measure color only on the actual photo.
-export function sampleLid({data,width:w,height:h}:ImageData, lid:Pick<Lid,"center">, image:string, manual=false) {
+export function sampleLid({data,width:w,height:h}:ImageData, lid:Pick<Lid,"center">, image:string) {
   const center:[number,number]=[Math.round(lid.center[0]),Math.round(lid.center[1])];
   const cx=Math.round(w*center[0]/1000), cy=Math.round(h*center[1]/1000);
   const radius=Math.round(Math.min(w,h)*radiusPerMille/1000);
@@ -45,7 +74,7 @@ export function sampleLid({data,width:w,height:h}:ImageData, lid:Pick<Lid,"cente
   const keep=smooth.filter(p=>delta(hex(p),base)<9);
   // Fine embossing can alternate light/dark over almost the entire panel.
   const textured=keep.length<smooth.length*.65;
-  if (!manual && textured && (cutoff<16 || keep.length<smooth.length*.55)) return;
+  if (textured && (cutoff<16 || keep.length<smooth.length*.55)) return;
   const target=textured?base:trimmed(keep);
   return {target,quality:keep.length/smooth.length/(1+cutoff/12),image,
     center,radius:radiusPerMille};
@@ -195,10 +224,15 @@ async function colorGuides(palette:Row[],signal:AbortSignal,create?:typeof impor
 export function selectedLid(data:ImageData,lid:Lid|{state:"other"},url:string,row:Row,pose:LidPose){
   if(lid.state==="other" || !safeCenter(lid))throw Error("未定位到盒盖，请手动点选采样位置");
   if(lid.state!==pose)throw Error(pose==="closed"?"外盖需选择闭盒图":"内盖需选择开盒图");
-  if(lid.color!==row.name)throw Error("图片颜色与当前规格不符，请核对采样位置");
   const sample=sampleLid(data,lid,photoId(url));
-  if(!sample || !plausibleTone(sample.target,row.name))throw Error("采样不确定，请手动点选盒盖");
-  return sample;
+  const central=samplePoint(data,lid.center,photoId(url));
+  if(!sample || (central && delta(central.target,sample.target)>9)){
+    if(central)return {...central,warning:"周围颜色不均，已采用中心小核，请核对落点"};
+    throw Error("采样不确定，请手动点选盒盖");
+  }
+  const warning=lid.color!==row.name || !plausibleTone(sample.target,row.name)
+    ? "色名与当前规格可能不符，请核对采样位置":undefined;
+  return {...sample,warning};
 }
 
 export async function sampleSelected(url:string,row:Row,pose:LidPose,palette:Row[],signal:AbortSignal,
@@ -224,7 +258,7 @@ export async function sampleSelected(url:string,row:Row,pose:LidPose,palette:Row
       if(candidate){
         const best=identify(candidate.target,undefined,await colorGuides(palette,signal));
         if(best?.key===row.key)return {...candidate,quality:0};
-        if(best)throw Error("图片颜色与当前规格不符，请核对采样位置");
+        return {...candidate,quality:0,warning:"图片归属不确定，请核对当前规格"};
       }
     }
   }
@@ -232,7 +266,7 @@ export async function sampleSelected(url:string,row:Row,pose:LidPose,palette:Row
 }
 
 export async function readLids(rows:Row[],details:string[],signal:AbortSignal,progress:(s:string)=>void,palette=rows,
-  create?:typeof import("./model-analysis").analyzer, found?:(row:Row,sample:Sample)=>void) {
+  create?:typeof import("./model-analysis").analyzer) {
   const result=new Map<string,Sample>();
   const unique=uniqueColors(palette);
   const colors=unique.map(r=>r.name);
@@ -259,12 +293,17 @@ export async function readLids(rows:Row[],details:string[],signal:AbortSignal,pr
         if (lid.state==="other" || !safeCenter(lid)) {missed.add(url);continue;}
         const sample=sampleLid(data,lid,photoId(url));
         if(!sample){missed.add(url);continue;}
+        const center=samplePoint(data,sample.center,sample.image);
+        if(!center || delta(center.target,sample.target)>9){missed.add(url);continue;}
         const guides=await guidesReady;
-        const row=identify(sample.target,unique.find(r=>r.name===lid.color),guides);
+        const label=unique.find(r=>r.name===lid.color);
+        const match=identify(sample.target,label,guides);
+        const row=match??label;
         if(row){
-          if(rows.some(r=>r.key===row.key) && !shots.some(s=>s.row.key===row.key))found?.(row,sample);
-          shots.push({row,sample});
-          refsClosed.push({sample,outline:layout(data)});
+          const candidate=match && match===label?sample:
+            {...sample,quality:0,warning:"色名与参考色可能不符，请核对归属"};
+          shots.push({row,sample:candidate});
+          if(candidate.quality>0)refsClosed.push({sample,outline:layout(data)});
         } else missed.add(url);
       } catch { signal.throwIfAborted();missed.add(url); }
       finally { if(!signal.aborted)progress("定位实拍盒盖 "+(++done)+" / "+total); }
@@ -277,7 +316,7 @@ export async function readLids(rows:Row[],details:string[],signal:AbortSignal,pr
   }
   // Prefer the main centered product shot over the top lid of a stacked group.
   const score=({quality,center:[x,y]}:Sample)=>quality/(1+Math.hypot(x-500,y-500)/300);
-  shots.sort((a,b)=>score(b.sample)-score(a.sample) || a.sample.image.localeCompare(b.sample.image)).forEach(put);
+  shots.sort((a,b)=>score(b.sample)-score(a.sample) || (a.sample.image??"").localeCompare(b.sample.image??"")).forEach(put);
   // A missed label needs two independently located closed lids with the same composition.
   for(const url of missed) {
     if(refsClosed.length<2 || !guides.length || rows.every(r=>result.has(r.key))) break;
@@ -286,7 +325,9 @@ export async function readLids(rows:Row[],details:string[],signal:AbortSignal,pr
       const center=matchLayout(data,refsClosed);
       if(!center)continue;
       const sample=sampleLid(data,{center},photoId(url));
-      const row=sample && identify(sample.target,undefined,guides);
+      const central=sample && samplePoint(data,sample.center,sample.image);
+      if(!central || !sample || delta(central.target,sample.target)>9)continue;
+      const row=identify(sample.target,undefined,guides);
       if(row && sample && rows.some(r=>r.key===row.key))put({row,sample:{...sample,quality:0}});
     } catch { signal.throwIfAborted(); }
   }

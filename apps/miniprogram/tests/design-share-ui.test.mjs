@@ -342,7 +342,7 @@ test('studio-v1 face names and legacy schemaVersion 1 3D scene snapshot both wor
     versionNo: 2,
     title: '旧单礼盒',
     boxLabel: '喜悦 · 半斤',
-    color: { label: '红色', skuKey: '10', hex: '#C11515', indices: [1, 2], overrides: {} },
+    color: { label: '红色', skuKey: '10', hex: '#C11515', indices: [1, 2], overrides: { 1: "#00CC00" } },
     model: { assetId: 15, glb: 'model', closedAt: 'end', defaultPose: 'closed' },
     render: { engine: 'three@0.186.1', renderRevision: 1, profile: 'profile', environment: 'environment', environmentMeta: {} },
     finish: { uvHeightMm: 0.2, uvGlossPct: 50, grainContrast: 0.3, manualStrengthBaked: true, multiplyOpacityBaked: true },
@@ -385,6 +385,7 @@ test('studio-v1 face names and legacy schemaVersion 1 3D scene snapshot both wor
   assert.ok(fs.files.has(scene.path));
   assert.equal(scene.config.asset_id, 15);
   assert.equal(scene.config.sku_colors['10'], '#C11515');
+  assert.equal(scene.config.material_colors['10'][1], '#00CC00');
   assert.ok(scene.config.proof.plates.front.files.frontArt);
   snap.dispose();
 });

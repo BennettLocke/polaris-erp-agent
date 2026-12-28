@@ -153,8 +153,10 @@ export function designSnapshot(client, manifest, api) {
           !Number.isInteger(render.renderRevision) || !finish.manualStrengthBaked || !finish.multiplyOpacityBaked ||
           ![finish.uvHeightMm, finish.uvGlossPct, finish.grainContrast].every(n => Number.isFinite(n) && n >= 0) ||
           finish.uvHeightMm > 5 || finish.uvGlossPct > 100 || finish.grainContrast > 1 ||
-          !color.indices?.length || !color.indices.every(n => Number.isInteger(n) && n >= 0) ||
-          Object.keys(color.overrides ?? {}).length) throw failure();
+          !Array.isArray(color.indices) || !color.indices.length || !color.indices.every(n => Number.isInteger(n) && n >= 0) ||
+          typeof (color.overrides ?? {}) !== 'object' || Array.isArray(color.overrides) ||
+          Object.entries(color.overrides ?? {}).some(([index, value]) =>
+            !color.indices.some(i => String(i) === index) || typeof value !== 'string' || !/^#[a-f0-9]{6}$/i.test(value))) throw failure();
       const plates = {};
       const surfaces = sides.map(id => {
         const surface = layout.surfaces.find(f => f.id === id);
@@ -180,6 +182,7 @@ export function designSnapshot(client, manifest, api) {
       }
       return { path, config:{ version:2, asset_id:model.assetId, material_indices:color.indices,
         default_pose:'closed', sku_colors:{ [color.skuKey]:color.hex },
+        material_colors:{ [color.skuKey]:color.overrides ?? {} },
         proof:{ surfaces, faces:faceToBoard, board:entries[0].size, plates, finish,
           lighting:{ profile, environment, meta:render.environmentMeta } } } };
     },

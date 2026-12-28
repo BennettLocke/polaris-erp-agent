@@ -19,13 +19,15 @@ const protectedParts = /内衬|内里|内托|隔板|底衬|金卡|托盘|EVA|海
 export function suiteMaterial(original, name, parser, item, guides) {
   // Associations belong to the loader's material, never a solid/painted clone.
   const indices = item.material_indices;
-  const paint = indices?.length
-    ? indices.includes(parser.associations.get(original)?.materials)
-    : guides && !protectedParts.test(name + original.name);
+  const index = parser.associations.get(original)?.materials;
+  const fixed = item.lining?.indices?.includes(index);
+  const paint = fixed || (Array.isArray(indices)
+    ? indices.includes(index)
+    : guides && !protectedParts.test(name + original.name));
   if (!paint) return solid(original);
   const film = original.clone();
   film.wireframe = false;
-  film.color.set(item.base_color_hex);
+  film.color.set(fixed ? item.lining.color : item.material_colors?.[index] || item.base_color_hex);
   return film;
 }
 

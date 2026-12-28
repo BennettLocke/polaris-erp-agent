@@ -91,3 +91,18 @@
 @media (max-height:530px) and (min-width:861px) {
   .product-model-preview-layout:has(.mc-workspace) { overflow:auto; grid-template-rows:420px; }
 }
+
+.mc-aperture {
+  position:absolute; bottom:58px; display:grid; text-align:center; pointer-events:none;
+  font-variant-numeric:tabular-nums; padding:5px 9px; background:var(--sj-surface);
+  border:1px solid var(--sj-border); border-radius:6px; color:var(--sj-foreground);
+}
+.mc-swatches button { white-space:nowrap; }
+.mc-base { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--sj-muted); padding-block:4px; }
+.wb .product-model-config :is(.sj-button,.product-model-hex,[role=combobox]),
+.wb [data-compare=true] .product-model-preview-toolbar .sj-button {
+  height:var(--sj-control-height); white-space:nowrap;
+}
+.wb [data-compare=true] .product-model-preview-toolbar .sj-button {
+  flex-basis:var(--sj-control-height); width:var(--sj-control-height);
+}

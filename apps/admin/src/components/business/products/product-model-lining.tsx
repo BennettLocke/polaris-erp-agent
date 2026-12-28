@@ -14,7 +14,7 @@ type Props = {
   original?: Record<number,string>;
   disabled: boolean;
   value?: ProductModelConfig["lining"];
-  onInspect: () => void;
+  onInspect: (indices:number[]) => void;
   onChange: (lining?: ProductModelConfig["lining"]) => void;
 };
 
@@ -37,11 +37,12 @@ export function ProductModelLining({id, materials, shell, value, original, disab
   function toggle(index: number, checked: boolean) {
     const next = checked ? [...indices, index] : indices.filter(i => i !== index);
     setPending(next);
+    onInspect(next);
     if (value) onChange(next.length ? {...value, indices:next} : undefined);
   }
 
   return <FieldSet className="product-model-materials product-lining" disabled={disabled}
-    onFocus={e=>{if (!e.currentTarget.contains(e.relatedTarget)) onInspect();}}>
+    onFocus={e=>{if (!e.currentTarget.contains(e.relatedTarget)) onInspect(indices);}}>
     <FieldLegend>内衬颜色 <small>全部规格共用</small></FieldLegend>
     <div className="product-model-color-inputs">
       <input type="color" hidden ref={picker} aria-label="内衬取色器" disabled={locked}

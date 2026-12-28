@@ -145,6 +145,9 @@ def product_preview(db, body):
     match = re.fullmatch(r"spu:([1-9][0-9]{0,17})", str(body.get("templateId")))
     if not match:
         return None
+    sku = body.get("sku") if isinstance(body.get("sku"), dict) else {}
+    sku_key = str(sku.get("id") or sku.get("skuId") or "")
+    sku_id = int(sku_key) if re.fullmatch(r"[1-9][0-9]{0,17}", sku_key) else 0
     from src.services.business.flat_design import SMALL_BOX_SPEC_SQL, palette, resolve
     from src.services.business import model_proof
     rows = db.query(f"""SELECT sp.title,sp.size_label,sp.product_type,sp.length_mm,sp.width_mm,sp.height_mm,
@@ -161,7 +164,8 @@ def product_preview(db, body):
             LEFT JOIN system_setting fd ON fd.setting_key=CONCAT('flat_design_v1_',sp.id)
             WHERE sp.id=%s AND sp.deleted_at IS NULL AND sp.status='active'
             AND s.deleted_at IS NULL AND s.status='active' AND s.is_listed=1
-            ORDER BY (s.sku_no=%s) DESC,s.id LIMIT 1""", (int(match[1]), str(body.get("productCode", ""))))
+            ORDER BY (s.id=%s) DESC,(s.sku_no=%s) DESC,s.id LIMIT 1""",
+                    (int(match[1]), sku_id, str(body.get("productCode", ""))))
     if not rows:
         return None
     from src.services.business.gift_dimensions import measurements
@@ -171,12 +175,11 @@ def product_preview(db, body):
     if row["model_id"] and (row.get("glb_url") or "").startswith("https://"):
         product["glb_url"] = row["glb_url"]
     if row["model_id"]:
-        from design_orders.sharing import frozen_lighting, material_indices, public_bag
+        from design_orders.sharing import frozen_lighting, suite_colors, public_bag
         proof = model_proof.state(dict(row, id=row["model_id"], spu_id=int(match[1])))
         if lighting := frozen_lighting(proof):
             product["proof"] = dict(lighting=lighting)
-        if indices := material_indices(decode(row.get("model_config"), {})):
-            product["material_indices"] = indices
+        product.update(suite_colors(decode(row.get("model_config"), {}), str(row.get("sku_id"))))
     key = str(row.get("sku_id"))
     colors = palette(decode(row["draft"], {}), decode(row.get("model_config"), {}) if row["model_id"] else {}, [key])
     product.update(color=row.get("color") or "", colorHex=colors.get(key, ""))

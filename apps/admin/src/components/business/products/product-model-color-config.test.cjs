@@ -135,3 +135,17 @@ test('calibrated directions are normalized and camera movement never mutates geo
     assert.ok(modelViewDirection(invalid).equals(modelViewDirection(null)));
   }
 });
+
+test('A4/A7 workbench probes only the target and restores the SKU, override and lining',()=>{
+  const mats=[0,1,2].map(()=>new THREE.MeshStandardMaterial({color:'#9A9A9A'}));
+  const root=new THREE.Group();
+  mats.forEach(m=>root.add(new THREE.Mesh(new THREE.BoxGeometry(),m)));
+  const controller=helpers().createModelColorController(root,new Map(mats.map((m,materials)=>[m,{materials}])));
+  const tones=()=>mats.map(m=>m.color.getHexString());
+  controller.apply([0,1],'#AB1234',{1:'#00CC00'},{indices:[2],color:'#111111'});
+  assert.deepEqual(tones(),['ab1234','00cc00','111111']);
+  controller.probe(1,'#FFFFFF');
+  assert.deepEqual(tones(),['ab1234','ffffff','111111']);
+  controller.apply([],'#AB1234');
+  assert.deepEqual(tones(),Array(3).fill('9a9a9a'));
+});

@@ -51,7 +51,7 @@ test("choosing one photo keeps its ID, measures pixels and never silently switch
   const s=selectedLid(shot,lid,"/7",yellow,"closed");
   assert.equal(s.image,photoId("/7"));
   assert.equal(s.target,"#FDAD23");
-  assert.throws(()=>selectedLid(shot,lid,"/7",orange,"closed"),/颜色/);
+  assert.match(selectedLid(shot,lid,"/7",orange,"closed").warning,/色名/);
   assert.throws(()=>selectedLid(shot,{...lid,state:"open"},"/7",yellow,"closed"),/闭盒/);
   assert.throws(()=>selectedLid(shot,{state:"other"},"/7",yellow,"closed"),/采样/);
 });
@@ -67,7 +67,7 @@ test("two agreeing closed outlines recover a missed lid across pigments but reje
   assert.equal(matchLayout(target,refs),undefined);
 });
 
-test("batch and chosen-photo fallback both require a distinct SKU match and keep the actual image",async()=>{
+test("batch needs a distinct SKU match while a chosen-photo mismatch requests confirmation",async()=>{
   const photos={
     "/black":poster([20,25,26]),"/brown":poster([115,70,50]),
     "/7":poster([253,173,35]),"/11":poster([254,101,30]),
@@ -97,7 +97,7 @@ test("batch and chosen-photo fallback both require a distinct SKU match and keep
   const chosen=await pick(yellow);
   assert.equal(chosen.image,photoId("/7"));
   assert.equal(chosen.quality,0);
-  await assert.rejects(pick(orange),/颜色/);
+  assert.match((await pick(orange)).warning,/归属/);
 });
 
 test("automatic calibration skips open shots even when they are the only orange photos",async()=>{
@@ -172,4 +172,127 @@ test("sample coordinates are saveable and use the short dimension of a non-squar
   assert.deepEqual([...s.center],[250,500]);
   assert.equal(s.radius,87);
   assert.notEqual(id,photoId("/gallery/other.jpg"));
+});
+
+test("A1 manual aperture retains the red center even at a one-pixel boundary",()=>{
+  const {samplePoint,delta}=load("product-model-lids");
+  const data=new Uint8ClampedArray(960*960*4);
+  for(const h of [12,36,0]){
+    for(let y=0;y<960;y++) {
+      const color=Math.abs(y-480)<=h?[180,20,30,255]:[224,224,224,255];
+      for(let x=0;x<960;x++)data.set(color,4*(y*960+x));
+    }
+    const s=samplePoint({data,width:960,height:960},[500,500],"a");
+    assert.equal(s.central,"#B4141E");
+    assert.ok(delta(s.target,"#B4141E")<2);
+    assert.equal(s.target,"#B4141E");
+    assert.equal(!!s.warning,h===0);
+  }
+  data[4*(480*960+480)+3]=0;
+  assert.equal(samplePoint({data,width:960,height:960},[500,500],"a"),undefined);
+});
+test("B3 mixed names and pale brown can be confirmed even when heuristics disagree",()=>{
+  for(const [name,color] of [["浅棕",[226,176,141]],["金黑",[32,32,32]]]){
+    const sample=selectedLid(poster(color),{state:"closed",color:name,center:[500,500]},"/7",{name,key:"7"},"closed");
+    assert.ok(sample.warning);
+  }
+});
+
+test("A5 Three ACES 0.75 attenuated texture has an attainable solution",()=>{
+  const {optimize}=load("product-model-solver");
+  const {rgb,hex}=load("product-model-sampling");
+  const multiply=(rows,p)=>rows.map(row=>row.reduce((v,c,i)=>v+c*p[i],0));
+  function render(input){
+    const linear=rgb(input).map((n,i)=>{
+      const x=n/255;
+      return ((x<=.04045?x/12.92:((x+.055)/1.055)**2.4)*[.40,.08,.03][i]+.012)*.75/.6;
+    });
+    const fit=multiply([[.59719,.35458,.04823],[.076,.90834,.01566],[.0284,.13383,.83777]],linear)
+      .map(x=>(x*(x+.0245786)-.000090537)/(x*(.983729*x+.432951)+.238081));
+    return hex(multiply([[1.60475,-.53108,-.07367],[-.10208,1.10813,-.00605],[-.00327,-.07276,1.07602]],fit)
+      .map(x=>255*(x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055)));
+  }
+  assert.equal(render("#80FFFF"),"#444124");
+  const match=optimize("#444124",render,"#305F24");
+  const cold=optimize("#444124",render);
+  assert.equal(cold.seen,"#444124");
+  assert.ok(Math.abs(match.originalError-17.98)<.01);
+  assert.ok(cold.error<.35);
+  assert.ok(match.error<.35);
+  assert.equal(match.limited,false);
+  const limit=optimize("#FFFFFF",()=>"#646464","#123456");
+  assert.equal(limit.limited,true);
+  assert.equal(limit.value,"#123456");
+  assert.equal(limit.error,limit.originalError);
+});
+
+test("A2/A3 independent materials, stale sources, lining and deselection keep their own records",()=>{
+  const {currentSample,withSample,calibratePoint}=load("product-model-calibration");
+  const {sampleSource}=load("product-model-sample-id");
+  const {withProductModelMaterials}=load("product-model-material-selection");
+  const {rgb}=load("product-model-sampling");
+  const original={version:2,material_indices:[0,1,3],sku_colors:{a:"#AB1234"},
+    material_colors:{a:{1:"#00CC00",3:"#123456"}},lining:{indices:[2],color:"#111111"}};
+  let config=original;
+  const ref={image:photoId("/old"),center:[500,500],radius:4,target:"#B4141E",quality:1};
+  const probe=(draft,key,p,fn)=>fn((index,value,region)=>{
+    assert.equal(key,"a");
+    const width=region?.size??32;
+    const data=new Uint8Array(width*width*4);
+    const color=rgb(value);
+    for(let i=0;i<data.length;i+=4)data.set([...color,255],i);
+    return {width,height:width,data};
+  });
+  for(const [pose,channel,material] of [["closed","3",3],["closed","1",1],["open","lining",2]]){
+    const {sample}=calibratePoint(probe,config,"a",pose,channel,ref,"00000000");
+    assert.equal(sample.material,material);
+    config=withSample(config,"a",pose,channel,sample);
+    assert.equal(config.sku_colors.a,"#AB1234");
+  }
+  assert.equal(currentSample(config,"a","closed","3").target,ref.target);
+  assert.equal(currentSample(config,"a","closed","1").material,1);
+  assert.equal(currentSample(config,"a","closed","base"),undefined);
+  assert.equal(config.lining.color,ref.target);
+  assert.equal(original.lining.color,"#111111");
+  assert.equal(original.material_colors.a[3],"#123456");
+  assert.equal(staleSamples(config,"11111111").length,3);
+  const cleaned=withProductModelMaterials(config,[0,1]);
+  assert.equal(currentSample(cleaned,"a","closed","3"),undefined);
+  assert.equal(staleSamples(cleaned,"11111111").length,2);
+  const outer={...ref,material:0,value:"#AB1234",lighting:"00000000",seen:"#AB1234"};
+  const openConfig={...original,material_indices:[0,3],samples:{a:{closed:outer}}};
+  const inner=calibratePoint(probe,openConfig,"a","open","base",ref,"11111111");
+  const open=withSample(openConfig,"a","open","base",inner.sample);
+  assert.equal(open.sku_colors.a,"#AB1234");
+  assert.equal(open.material_colors.a[3],ref.target);
+  assert.equal(open.samples.a.closed,outer);
+  assert.equal(currentSample(open,"a","open","base").material,3);
+  const legacy={...ref,image:photoId("flat:a"+ref.target)};
+  assert.equal(sampleSource("a",legacy),"flat");
+  assert.equal(sampleSource("a",ref),"photo");
+  const {sample}=calibratePoint(probe,config,"a","closed","base",{...legacy,source:"flat"},"11111111");
+  assert.equal(sample.image,undefined);
+  assert.equal(sample.material,0);
+  const applied=withSample(config,"a","closed","base",sample);
+  assert.deepEqual(applied.material_colors,config.material_colors);
+  const job=staleSamples(applied,"22222222").find(j=>j.channel==="base");
+  assert.equal(job.record.target,ref.target);
+  assert.equal(job.record.source,"flat");
+  assert.equal(calibratePoint(probe,applied,"a",job.pose,job.channel,{...job.record,quality:1},
+    "22222222",job.record.material).sample.seen,ref.target);
+});
+
+test("A4 static background, clipped specular regions and dark shadows cannot win",()=>{
+  const {panel}=load("product-model-calibration");
+  function frame(values){
+    const data=new Uint8Array(100*30*4);
+    for(let i=0;i<3000;i++){
+      const v=values[Math.floor((i%100)/25)];
+      data.set([v,v,v,255],4*i);
+    }
+    return {width:100,height:30,data};
+  }
+  const patch=panel(frame([90,160,0,12]),frame([90,255,100,235]),frame([90,240,5,118]),false);
+  assert.ok(patch.region.x>=75);
+  assert.equal(panel(frame([90,160,0,12]),frame([90,255,100,235]),frame([90,240,5,255]),false),undefined);
 });
