@@ -117,6 +117,7 @@ import { staffBuild, staffSession, staffMessage, failure } from '../../api/desig
 import { createDesignAdmin, formatTime } from '../../api/design-admin.js';
 import { createShareViewer } from '../../api/design-share.js';
 import { designMessage, isShareGone } from '../../api/design-api.js';
+import { designThumbnail } from '../../api/design-api.js';
 import { designSnapshot } from '../../utils/design-snapshot.js';
 import { acquireModelScene } from '../../utils/model-resource.js';
 import { buildModelRenderConfig, buildModelRenderRetry } from '../../utils/model-render.js';
@@ -267,7 +268,8 @@ export default {
       try {
         await Promise.all(faces.map(async f => {
           const snapshot = this.suiteFiles.get(f.version);
-          f.src = await snapshot.flat(snapshot.proof.boards.findIndex(b => b.id === f.key));
+          f.original = await snapshot.flat(snapshot.proof.boards.findIndex(b => b.id === f.key));
+          f.src = designThumbnail(f.original);
         }));
         if (this.generation !== id) return;
         this.reviewed.add(index);

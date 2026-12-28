@@ -285,7 +285,10 @@ def test_customer_kh_code(publishing, client):
         assert call("customers", query_string=dict(keyword=keyword)).json["data"]["total"] == 0
 
 
-def test_studio_publish(publishing, tmp_path):
+def test_studio_publish(publishing, tmp_path, monkeypatch):
+    from design_orders import storage
+    from design_orders.archive import sha
+    monkeypatch.setattr(storage, "upload", lambda data: storage.DOMAIN+"/design_archive/"+"a"*32+"/"+sha(data)+".png")
     from io import BytesIO
     from PIL import Image
     call = publishing
@@ -298,6 +301,8 @@ def test_studio_publish(publishing, tmp_path):
         assert call(upload+filename, data=source, content_type="application/octet-stream").status_code == 415
     assert call(upload+"x.png", data=b"x", content_type="image/png",
                 environ_overrides={"CONTENT_LENGTH":str(65*1024*1024)}).status_code == 413
+    sj = call(upload+"a.sj", data=source, content_type="application/octet-stream").json["data"]
+    assert sj["discarded"] and sj["sha256"] == sha(source) and sj["bytes"] == len(source)
     src = call(upload+"a.vectorcraft", data=source, content_type="application/octet-stream").json["data"]
     png = call(upload+"a.png", data=image.getvalue(), content_type="image/png").json["data"]
     body = dict(customerId=1, templateId="spu:9", designRevision="d"*64, requestId="one",
@@ -345,13 +350,12 @@ def test_studio_publish(publishing, tmp_path):
         assert manifest[key] == body[key]
     assert manifest["productPreview"] == dict(title="礼盒", dimensions=[280,205,46],
         image="https://img.513sjbz.com/tea.jpg", color="红色", colorHex="#871D36", hasModel=False, names={"front": "主盒正面", "back": "主盒背面"})
-    url = manifest["source"]["url"]
-    assert call(url).data == source
-    assert call(url+"0").status_code == 410
-    assert call(url, headers={"X-Studio-Device":"a"*32}).status_code == 401
+    assert "source" not in manifest and src["discarded"]
+    assert not list((tmp_path/"objects").iterdir())
+    assert call("designs/file/"+first["versionId"]+"/source").status_code == 404
     assert "source" not in manifest["resources"]
     for key in [manifest["render3d"], *manifest["faces"].values()]:
-        assert call(manifest["resources"][key]["url"]).data == image.getvalue()
+        assert manifest["resources"][key]["url"] == png["url"]
     flat = publish(requestId="flat", baseVersionId=rows[0]["currentVersionId"], render3d=None,
                    faces={key: png["uploadId"] for key in ("front", "back", "bagFront", "bagBack", "bagSide")}).json["data"]
     manifest = call("designs/versions/"+flat["versionId"]).json["data"]["manifest"]

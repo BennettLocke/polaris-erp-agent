@@ -119,7 +119,7 @@ export default {
       }
     },
     zoom(images, i = 0) {
-      if (images[i]?.src) uni.previewImage({ current: images[i].src, urls: images.map(f => f.src).filter(Boolean) });
+      if (images[i]?.src) uni.previewImage({ current: images[i].original || images[i].src, urls: images.map(f => f.original || f.src).filter(Boolean) });
     }
   }
 };

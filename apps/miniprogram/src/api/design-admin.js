@@ -1,5 +1,5 @@
 import { getAuthToken } from './request.js';
-import { call, designError, signedDownloader, validId } from './design-api.js';
+import { call, designError, isDesignPng, signedDownloader, validId } from './design-api.js';
 
 // Design access: main-site miniapp session + server-side role check (docs/mini-design-share.md).
 const ADMIN_FILE = /^\/api\/mini\/designs\/file\/[\w-]{1,100}\/[\w-]{1,100}\?[\w=&-]{1,400}$/;
@@ -104,7 +104,9 @@ export function createDesignAdmin({ api = defaultApi(), token = getAuthToken } =
         get active() { return !closed; },
         download: signedDownloader({
           manifest: data.manifest, pattern: ADMIN_FILE,
-          get: path => request({ path, binary: true }),
+          get: path => !closed && isDesignPng(path)
+            ? call(api, { path, binary: true, tasks })
+            : request({ path, binary: true }),
           refresh: async () => (await client.detail({ orderId, versionId })).manifest,
         }),
       };

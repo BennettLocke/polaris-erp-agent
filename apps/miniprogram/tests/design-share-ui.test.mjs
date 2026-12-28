@@ -463,3 +463,33 @@ test('confirmation is scoped to the pinned share and reflected in the admin list
   assert.equal(shareRow(result).confirmedAt,123);
   viewer.close();
 });
+
+test('OSS originals are anonymous, hash-bound and distinct from grid thumbnails', async () => {
+  const { designThumbnail } = await import('../src/api/design-api.js');
+  const bytes = PNG.sync.write(new PNG({ width: 2, height: 2 }));
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const url = 'https://img.513sjbz.com/design_archive/' + 'a'.repeat(32) + '/' + sha256 + '.png';
+  const image = { url, sha256, bytes: bytes.length, mime: 'image/png', width: 2, height: 2 };
+  const manifest = { versionId: 'v1', schema: 'studio-v1', versionNo: 1, title: '样稿',
+    resources: { front: image }, faces: { front: 'front' } };
+  const requests = [];
+  const api = { request(req) {
+    requests.push(req);
+    req.success({ statusCode: 200, data: Uint8Array.from(bytes).buffer });
+  } };
+  for (const client of [createDesignAdmin({ api, token: 'private' }), createShareViewer(TOKEN, { api })]) {
+    const viewer = client.viewer({ order: { orderId: 'o1' }, manifest });
+    const snapshot = designSnapshot(viewer, manifest);
+    assert.equal(await snapshot.flat(0), url);
+    snapshot.dispose();
+    await viewer.download('v1', 'front', image);
+    assert.deepEqual(requests.at(-1).header, {});
+    assert.equal(requests.at(-1).url, url);
+    image.url = url.replace('.com/', '.com.evil/');
+    await assert.rejects(viewer.download('v1', 'front', image));
+    image.url = url;
+  }
+  assert.equal(requests.length, 2);
+  assert.equal(designThumbnail(url), url + '?x-oss-process=image/resize,w_800/format,webp');
+  assert.equal(designThumbnail('/api/file'), '/api/file');
+});
