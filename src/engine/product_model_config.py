@@ -42,18 +42,23 @@ def _samples(config, colors, overrides, keys=None):
             raise ValueError("model_config.samples must be an object")
         return {}
     result = {}
-    fields = {"image", "center", "radius", "target", "seen", "value", "material", "lighting"}
+    fields = {"center", "radius", "target", "seen", "value", "material", "lighting"}
     for key, pair in samples.items():
         mapped = keys.get(key) if keys is not None else key
-        if mapped not in colors or not isinstance(pair, dict) or set(pair) - {"open", "closed"}:
+        if mapped not in colors or not isinstance(pair, dict):
             if keys is not None:
                 raise ValueError("invalid sample SKU or pose")
             continue
         for pose, item in pair.items():
-            if not (isinstance(item, dict) and set(item) - {"state"} == fields
+            flat = isinstance(item, dict) and item.get("source") == "flat"
+            legacy = pose in ("open", "closed")
+            if not (isinstance(item, dict) and set(item) - {"state", "source"} == (fields if flat else fields | {"image"})
+                    and item.get("source", "photo") in ("flat", "photo")
+                    and (legacy or pose in {f"{prefix}{p}:{item['material']}" for p in ("open", "closed")
+                                            for prefix in ("", "lining:")})
                     and item.get("state", "matched") in ("matched", "review", "limit", "confirmed", "manual")
                     and all(isinstance(item[k], str) and re.fullmatch(r"[0-9a-f]{8}", item[k])
-                            for k in ("image", "lighting"))
+                            for k in (("lighting",) if flat else ("image", "lighting")))
                     and all(isinstance(item[k], str) and re.fullmatch(r"#[0-9A-F]{6}", item[k])
                             for k in ("value", "target", "seen"))
                     and isinstance(item["center"], list) and len(item["center"]) == 2
@@ -64,8 +69,15 @@ def _samples(config, colors, overrides, keys=None):
                     raise ValueError("invalid model_config sample")
                 continue
             index = item["material"]
-            tone = overrides.get("material_colors", {}).get(mapped, {}).get(str(index), colors[mapped])
-            if index in config.get("material_indices", []) and item["value"] == tone:
+            if pose.startswith("lining:"):
+                lining = overrides.get("lining", {})
+                selected, tone = lining.get("indices", []), lining.get("color")
+            else:
+                selected = config.get("material_indices", [])
+                tone = overrides.get("material_colors", {}).get(mapped, {}).get(str(index))
+                if legacy and not tone:
+                    tone = colors[mapped]
+            if index in selected and item["value"] == tone:
                 result.setdefault(mapped, {})[pose] = item
     return {"samples": result} if result else {}
 
@@ -173,9 +185,9 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
     values = {key: config[key] for key in required}
     if version == 2:
         values.update(_material_colors(config, mapped, sku_keys))
-        values.update(_samples(config, mapped, values, sku_keys))
         guides = {m.get("index") for m in asset["materials"] if isinstance(m, dict)
                   and re.search("设计区域|定位面", str(m.get("name", "")))}
         values.update(_lining(config, indices - guides))
+        values.update(_samples(config, mapped, values, sku_keys))
     return {**values, "sku_colors": mapped, "default_sku_key": sku_keys.get(default),
             "camera_direction": vector}

@@ -18,6 +18,9 @@ export function createModelColorController(root: Object3D, associations: Map<obj
     }
   });
   return {
+    probe(index:number, value:string) {
+      entries.forEach(entry=>{if(entry.index===index)entry.material.color.set(value);});
+    },
     originalColors() {
       const colors: Record<number, string> = {};
       entries.forEach(({index, original}) => { colors[index] ??= "#" + original.getHexString().toUpperCase(); });

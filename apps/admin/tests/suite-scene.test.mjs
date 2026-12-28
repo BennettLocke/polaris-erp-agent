@@ -109,6 +109,17 @@ test('contact shading is a translucent floor with no cast or received shadow', a
   assert.equal(plane.rotation.x, -Math.PI / 2);
 });
 
+test('A6 suite preserves overrides, lining and the distinction between absent and empty scope',()=>{
+  const mats = [0,1,2].map(()=>new T.MeshStandardMaterial({color:'#9A9A9A'}));
+  const parser = {associations:new Map(mats.map((m,materials)=>[m,{materials}]))};
+  const paint = item=>mats.map(m=>suiteMaterial(m,'box',parser,item,true).color.getHexString());
+  const base_color_hex='#AB1234';
+  assert.deepEqual(paint({base_color_hex,material_indices:[0,1],material_colors:{1:'#00CC00'},
+    lining:{indices:[2],color:'#111111'}}),['ab1234','00cc00','111111']);
+  assert.deepEqual(paint({base_color_hex,material_indices:[]}),Array(3).fill('9a9a9a'));
+  assert.deepEqual(paint({base_color_hex,material_indices:null}),Array(3).fill('ab1234'));
+});
+
 test('design ink replaces only paper colour and follows the lid grain at physical scale', () => {
   const cover = new T.MeshPhysicalMaterial({
     color: 0xb7090e, roughness: .762, metalness: .04, envMapIntensity: .72,

@@ -282,7 +282,7 @@ async function show(item) {
         return;
       }
       const paint = original => {
-        if (item.material_indices?.length || guides) {
+        if (Array.isArray(item.material_indices) || item.lining || guides) {
           return suiteMaterial(original, mesh.name, parser, item, guides);
         }
         const material = solid(original);

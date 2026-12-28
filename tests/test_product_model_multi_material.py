@@ -91,3 +91,24 @@ class MultiMaterialConfigTest(unittest.TestCase):
         config["material_indices"] = []
         saved = validate_config(config, {"id": 7, "materials": []}, {"new_0": "21"})
         self.assertEqual(saved["material_indices"], [])
+
+    def test_multiple_samples_flat_source_and_shared_lining_survive_private_round_trip(self):
+        asset = {"id": 7, "materials": [{"index": i} for i in range(4)]}
+        point = dict(source="photo", image="abc11111", lighting="def22222", center=[500, 500], radius=4,
+                     target="#AB1234", seen="#AB1234", value="#AB1234", material=0)
+        flat = dict(point, source="flat")
+        del flat["image"]
+        samples = {"closed": flat, "closed:1": dict(point, material=1, value="#00CC00"),
+                   "closed:3": dict(point, material=3, value="#ABCDEF"),
+                   "lining:open:2": dict(point, material=2, value="#111111")}
+        config = dict(self.config(), sku_colors={"new_0": "#AB1234"}, material_indices=[0, 1, 3],
+                      material_colors={"new_0": {"1": "#00CC00", "3": "#ABCDEF"}},
+                      lining={"indices": [2], "color": "#111111"}, samples={"new_0": samples})
+        saved = validate_config(config, asset, {"new_0": "7"})
+        assert project_config(saved, ["7"], include_samples=True)["samples"]["7"] == samples
+        public = project_config(saved, ["7"])
+        assert "samples" not in public
+        assert public["material_colors"]["7"]["2"] == "#111111"
+        for slot in ("closed:4", "untrusted", "open:01"):
+            with self.assertRaises(ValueError):
+                validate_config(dict(config, samples={"new_0": {slot: point}}), asset, {"new_0": "7"})

@@ -736,3 +736,23 @@ test('postprocess allocation failure retains its stage and tears down scene, pas
   });
   assert.equal(gpu.renderers.at(-1).disposed, 1); assert.equal(listeners.size, 0);
 });
+
+test('A7 product normalization to native scene preserves SKU, overrides, fixed lining and empty scope',async()=>{
+  const {normalizeProductModel}=await import('../src/utils/product-model.js');
+  for(const selection of [
+    {material_indices:[0,1,2],material_colors:{7:{1:'#00CC00',2:'#111111'}}},
+    {material_indices:[0,1],material_colors:{7:{1:'#00CC00'}},lining:{indices:[2],color:'#111111'}},
+    {material_indices:[]},
+  ]){
+    const {config}=normalizeProductModel({id:7,model:{id:8,url:'https://img.513sjbz.com/box.glb',
+      config:{version:2,asset_id:8,sku_colors:{7:'#AB1234'},...selection}}});
+    const mats=[0,1,2].map(()=>new THREE.MeshStandardMaterial({color:'#9A9A9A'}));
+    const root=new THREE.Group();
+    mats.forEach(m=>root.add(new THREE.Mesh(new THREE.BoxGeometry(),m)));
+    const parser={associations:new Map(mats.map((m,materials)=>[m,{materials}]))};
+    const colors=scene.createMaterialColors(root,parser,config);
+    colors.setSku('7');
+    assert.deepEqual(mats.map(m=>m.color.getHexString()),selection.material_indices.length?
+      ['ab1234','00cc00','111111']:Array(3).fill('9a9a9a'));
+  }
+});

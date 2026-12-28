@@ -277,17 +277,43 @@ def suite_bag(product):
     return None
 
 
-def material_indices(config):
-    indices = config.get("material_indices", [config.get("material_index")])
-    return [n for n in indices if type(n) is int and n >= 0] if isinstance(indices, list) else []
+def suite_colors(config, key=None):
+    """Only the selected SKU's public inputs. Missing indices enable legacy name matching."""
+    indices = config.get("material_indices")
+    if indices is None and type(config.get("material_index")) is int:
+        indices = [config["material_index"]]
+    selected = [n for n in indices if type(n) is int and n >= 0] if isinstance(indices, list) else None
+    overrides = config.get("material_colors") or {}
+    if key is not None and isinstance(overrides, dict):
+        overrides = overrides.get(key, {})
+    result = dict(material_indices=selected, material_colors={})
+    if isinstance(overrides, dict):
+        for i in selected or []:
+            color = overrides.get(str(i))
+            if isinstance(color, str) and re.fullmatch("#[a-fA-F0-9]{6}", color):
+                result["material_colors"][str(i)] = color.upper()
+    lining = config.get("lining")
+    if isinstance(lining, dict) and isinstance(lining.get("indices"), list):
+        color = lining.get("color")
+        fixed = [i for i in lining["indices"] if type(i) is int and i >= 0 and i not in (selected or [])]
+        if fixed and isinstance(color, str) and re.fullmatch("#[a-fA-F0-9]{6}", color):
+            result["lining"] = dict(indices=fixed, color=color.upper())
+    colors = config.get("sku_colors")
+    base = colors.get(key) if key is not None and isinstance(colors, dict) else config.get("base_color_hex")
+    if isinstance(base, str) and re.fullmatch("#[a-fA-F0-9]{6}", base):
+        result["base_color_hex"] = base.upper()
+    return result
 
 
 def suite_model(db, raw, product):
-    """Keep the asset, its material indices and SKU calibration together."""
+    """Keep each live or archived asset together with its own selected SKU."""
     from src.services.business.model_proof import decode
-    archived = (product.get("glb_url", "") if product.get("hasModel") else "",
-                raw.get("base_color_hex") or product.get("colorHex") or "#ffffff",
-                material_indices(product) or material_indices(raw))
+    archived = suite_colors(product)
+    if archived["material_indices"] is None:
+        archived = suite_colors(raw)
+    archived["glb_url"] = product.get("glb_url", "") if product.get("hasModel") else ""
+    archived["base_color_hex"] = (product.get("base_color_hex") or raw.get("base_color_hex")
+                                  or product.get("colorHex") or "#ffffff")
     match = re.fullmatch(r"spu:([1-9][0-9]{0,17})", raw.get("templateId", ""))
     if not match or db is None:
         return archived
@@ -305,11 +331,10 @@ def suite_model(db, raw, product):
         return archived
     row = rows[0]
     config = decode(row["model_config"], {})
-    colors = config.get("sku_colors") if isinstance(config, dict) else None
-    color = colors.get(str(row["sku_id"])) if isinstance(colors, dict) else None
-    if not isinstance(color, str) or not re.fullmatch("#[a-fA-F0-9]{6}", color):
+    colors = suite_colors(config, str(row["sku_id"])) if isinstance(config, dict) else {}
+    if "base_color_hex" not in colors:
         return archived
-    return row["url"], color.upper(), material_indices(config)
+    return dict(colors, glb_url=row["url"])
 
 
 def frozen_lighting(proof):
@@ -334,7 +359,7 @@ def build_styles(snapshots, sign_item, db=None):
             continue
         sign_item(item)
         product = raw.get("productPreview") or {}
-        url, color, indices = suite_model(db, raw, product)
+        model = suite_model(db, raw, product)
         lighting = frozen_lighting(raw.get("proof")) or frozen_lighting(product.get("proof"))
         if not lighting and current is None:
             current = model_render.read(db)["current"] if db is not None else model_render.normalize(model_render.DEFAULT)
@@ -344,10 +369,8 @@ def build_styles(snapshots, sign_item, db=None):
             product_kind=raw.get("product_kind") or "",
             bag_diff_sides=bool(raw.get("bag_diff_sides", False)),
             pouch_shared_side=raw.get("pouch_shared_side") is not False,
-            glb_url=url,
-            has_3d_model=bool(url),
-            base_color_hex=color,
-            material_indices=indices,
+            has_3d_model=bool(model["glb_url"]),
+            **model,
             lighting=lighting or current,
             face_urls={k: item["resources"][v]["url"] for k, v in item["faces"].items()},
         )

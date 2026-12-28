@@ -1,4 +1,4 @@
-import type { LidPose, ProductModelConfig } from "@/types";
+import type { LidPose, ModelSample, ProductModelConfig } from "@/types";
 
 // Only resolve stored identifiers against the current product gallery.
 export function signature(text:string) {
@@ -16,17 +16,23 @@ export function lightingId(settings:object) {
       ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])) : value));
 }
 
+export function sampleSource(key:string,record:ModelSample) {
+  if(record.source)return record.source;
+  return record.image===photoId("flat:"+key+record.target) ? "flat":"photo";
+}
+
 export function staleSamples(config?:ProductModelConfig|null, lighting?:string) {
   if (!lighting || config?.version!==2) return [];
-  const poses:LidPose[]=["closed","open"];
-  return Object.entries(config.samples??{}).flatMap(([key,pair])=>poses.flatMap(pose=>{
-    const record=pair[pose];
-    if (!record || record.state==="manual" || record.lighting===lighting ||
-        !config.sku_colors[key] || !config.material_indices.includes(record.material)) return [];
+  return Object.entries(config.samples??{}).flatMap(([key,pair])=>Object.entries(pair).flatMap(([slot,record])=>{
+    if(record.state==="manual" || record.lighting===lighting || !config.sku_colors[key])return [];
+    const lining=slot.startsWith("lining:");
+    const pose:LidPose=slot.includes("open")?"open":"closed";
     const override=config.material_colors?.[key]?.[record.material];
-    if (pose==="open" && (!override || pair.closed?.material===record.material)) return [];
-    if ((override??config.sku_colors[key]).toUpperCase()!==record.value) return [];
-    return [{key,pose,record,separate:!!override}];
+    if(lining ? !config.lining?.indices.includes(record.material) :
+      !config.material_indices.includes(record.material) || ((pose==="open" || slot.includes(":"))&&!override))return [];
+    const value=lining?config.lining?.color:override??config.sku_colors[key];
+    if(value?.toUpperCase()!==record.value)return [];
+    return [{key,pose,record,channel:lining?"lining":override && slot!=="open"?String(record.material):"base"}];
   }));
 }
 

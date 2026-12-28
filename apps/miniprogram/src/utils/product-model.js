@@ -74,6 +74,22 @@ export function normalizeProductModel(raw = {}) {
     config = { version: candidate.version, asset_id: id,
       ...(candidate.version === 2 ? { material_indices: materialIndices } : { material_index: materialIndices[0] ?? null }),
       sku_colors: Object.fromEntries(colors.map(c => [c.skuKey, c.hex])) };
+    if (candidate.version === 2) {
+      const overrides = {};
+      for (const { skuKey } of colors) {
+        const row = objectConfig(candidate.material_colors?.[skuKey]);
+        for (const index of materialIndices) {
+          const tone = hexColor(row?.[index]);
+          if (tone) (overrides[skuKey] ??= {})[index] = tone;
+        }
+      }
+      if (Object.keys(overrides).length) config.material_colors = overrides;
+      const fixed = candidate.lining, tone = hexColor(fixed?.color);
+      const indices = getModelMaterialIndices({ version: 2, material_indices: fixed?.indices });
+      if (tone && indices.length && indices.every(i => !materialIndices.includes(i))) {
+        config.lining = { indices, color: tone };
+      }
+    }
     if (['open', 'closed'].includes(candidate.default_pose)) config.default_pose = candidate.default_pose;
   }
   const ar = objectConfig(model.ar_config ?? raw.ar_config ?? raw.model_ar_config);

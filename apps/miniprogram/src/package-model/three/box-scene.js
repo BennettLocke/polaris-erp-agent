@@ -183,19 +183,25 @@ export async function parseBoxModel(buffer, signal = { aborted: false }, isResou
 
 export function createMaterialColors(root, parser, config = {}, onColorError = () => {}) {
   const selected = new Map();
-  const indices = getModelMaterialIndices(config), wanted = new Set(indices), found = new Set();
+  const fixed = config.version === 2 ? config.lining : null;
+  const lining = new Set(getModelMaterialIndices({ version: 2, material_indices: fixed?.indices }));
+  const indices = [...new Set([...getModelMaterialIndices(config), ...lining])];
+  const wanted = new Set(indices), found = new Set();
   if (indices.length) root.traverse(node => {
     for (const material of [node.material].flat().filter(Boolean)) {
       const index = parser?.associations?.get(material)?.materials;
       if (wanted.has(index) && material.color?.isColor) {
-        selected.set(material, material.color.clone());
+        selected.set(material, { base: material.color.clone(), index });
         found.add(index);
       }
     }
   });
   return {
     setSku(key) {
-      selected.forEach((base, material) => material.color.copy(base));
+      selected.forEach(({ base, index }, material) => {
+        material.color.copy(base);
+        if (lining.has(index) && /^#[\da-f]{6}$/i.test(fixed.color)) material.color.set(fixed.color);
+      });
       const hex = config.sku_colors && Object.hasOwn(config.sku_colors, key) ? config.sku_colors[key] : null;
       if (typeof hex !== 'string' || !/^#[\da-f]{6}$/i.test(hex)) return false;
       if (!indices.length || found.size !== wanted.size) {
@@ -203,7 +209,11 @@ export function createMaterialColors(root, parser, config = {}, onColorError = (
           materialIndices: indices, missingMaterialIndices: indices.filter(index => !found.has(index)), skuKey: key });
         return false;
       }
-      selected.forEach((_base, material) => material.color.set(hex));
+      selected.forEach(({ index }, material) => {
+        if (lining.has(index)) return;
+        const tone = config.material_colors?.[key]?.[index];
+        material.color.set(typeof tone === 'string' && /^#[\da-f]{6}$/i.test(tone) ? tone : hex);
+      });
       return true;
     },
   };

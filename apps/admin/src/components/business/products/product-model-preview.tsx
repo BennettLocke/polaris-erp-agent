@@ -4,7 +4,7 @@ import {bagPreview} from "./carry-bag/preview";
 import { useEffect, useId, useRef, useState, type ReactNode, type ComponentProps } from "react";
 import { AlertCircle, Loader2, Package, PackageOpen, RefreshCw, RotateCcw } from "lucide-react";
 
-import {publishPreview} from "./model-analysis";
+import type { Probe } from "./product-model-calibration";
 import { useGlobalRender, type Profile } from "./global-render-controls";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -52,6 +52,8 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
   toolsRef.current=tools;
   const hostRef = useRef<HTMLDivElement>(null);
   const commands = useRef<ViewerCommands | null>(null);
+  const probe=useRef<Probe|null>(null);
+  const [viewRevision,changedView]=useState(0);
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
@@ -87,6 +89,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
     function disposeViewer() {
       cancelAnimationFrame(frame);
       commands.current = null;
+      probe.current=null;
       while (disposers.length) {
         try { disposers.pop()!(); } catch { /* Continue releasing the remaining GPU resources. */ }
       }
@@ -166,7 +169,6 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       const result=toolsRef.current?scanModel(gltf.scene,animation,toolsRef.current.layout,geometry):undefined;
       if(result)toolsRef.current?.inspect(result.scan);
       const bounds = helpers.animationEnvelope(gltf.scene, gltf.animations, animation);
-      if(digest)disposers.push(publishPreview(digest,gltf,bounds));
       const size = bounds.getSize(new THREE.Vector3());
       const largest = Math.max(size.x, size.y, size.z);
       if (bounds.isEmpty() || ![...bounds.min.toArray(), ...bounds.max.toArray(), largest].every(Number.isFinite) || largest <= 0) {
@@ -191,7 +193,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       normalized.scale.setScalar(scale);
       normalized.add(pivot);
       const scene = new THREE.Scene();
-      scene.background = new THREE.Color("#edf0f2");
+      scene.background = new THREE.Color(0xffffff);
       scene.add(normalized);
       disposers.push(() => scene.clear());
 
@@ -252,6 +254,9 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         if (view === camera) updateDepth(camera, bag?.active ? bag.envelope : fitBounds);
         renderer.render(scene, view);
       }
+      function invalidateReading(){if(toolsRef.current?.calibrating)changedView(n=>n+1);}
+      controls.addEventListener("change",invalidateReading);
+      disposers.push(()=>controls.removeEventListener("change",invalidateReading));
       function orient() {
         lights?.orient(THREE.MathUtils.radToDeg(controls.getAzimuthalAngle()), 90 - THREE.MathUtils.radToDeg(controls.getPolarAngle()));
       }
@@ -325,6 +330,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         if (width <= 0 || height <= 0) return;
         const aspect = width / height;
         const before = fit().distance;
+        invalidateReading();
         camera.aspect = aspect;
         renderer.setSize(width, height, false);
         const next = fit();
@@ -345,6 +351,41 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         if (cover) toolsRef.current?.onCoverColor?.("#" + cover.color.getHexString());
         bag?.paint();
       }
+      // Probe the unpresented drawing buffer synchronously. The normal frame is
+      // restored before yielding, including on errors. This retains the exact
+      // camera, lights, textures, tone mapping and pixel ratio of the viewport.
+      probe.current=(draft,key,pose,measure)=>{
+        const gl=renderer.getContext(), ratio=renderer.getPixelRatio();
+        const width=gl.drawingBufferWidth,height=gl.drawingBufferHeight;
+        const state=animation?.getState();
+        const shell=productModelMaterialIndices(draft);
+        work?.clearHighlight();
+        try {
+          if(state){
+            if(state.moving)throw Error("请等待开合动画结束");
+            animation?.sample((state.openness>.5)===(pose==="open")?state.time:pose==="open"?0:state.duration);
+          }
+          return measure((index,value,region)=>{
+            if(!modelColors.hasAll([index]))throw Error("当前材质在模型中无对应部件");
+            modelColors.apply(shell,draft.sku_colors[key],draft.material_colors?.[key],draft.lining);
+            if(value!==undefined)modelColors.probe(index,value);
+            const x=region?.x??0,y=region?.y??0,w=region?.size??width,h=region?.size??height;
+            renderer.setScissorTest(!!region);
+            if(region)renderer.setScissor(x/ratio,y/ratio,w/ratio,h/ratio);
+            renderer.render(scene,camera);
+            if(gl.isContextLost())throw Error("3D 渲染已中断");
+            const data=new Uint8Array(w*h*4);
+            gl.readPixels(x,y,w,h,gl.RGBA,gl.UNSIGNED_BYTE,data);
+            return {width:w,height:h,data};
+          });
+        } finally {
+          renderer.setScissorTest(false);
+          if(state)animation?.sample(state.time);
+          modelColors.apply(productModelMaterialIndices(configRef.current),colorRef.current,
+            overridesRef.current,configRef.current?.lining);
+          renderer.render(scene,camera);
+        }
+      };
       commands.current = {
         reset,
         toggle: () => { animation?.toggle(); syncAnimation(); },
@@ -410,7 +451,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         {bar(phase === "ready",globalEdit)}
         <PhotoCompare comparison={comparison} config={config} ready={phase === "ready"} profile={profile}
           previewing={previewing} published={published}
-          file={file} pose={animationState && animationState.openness>.5?"open":"closed"}
+          probe={probe} viewRevision={viewRevision} openness={animationState?.openness} moving={animationState?.moving} pose={animationState && animationState.openness>.5?"open":"closed"}
           changePose={animationState ? pose=>commands.current?.seek(pose==="open"?1:0) : undefined}>
         <div className="product-model-preview-stage" data-state={phase} aria-busy={phase === "loading"}>
           <div ref={hostRef} className="product-model-preview-canvas" />

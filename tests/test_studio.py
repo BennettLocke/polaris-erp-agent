@@ -408,14 +408,37 @@ def test_suite_refreshes_only_matching_sku_and_asset(client, publishing):
     db, _ = client
     raw = dict(templateId="spu:9", productCode="X", base_color_hex="#CA2229")
     product = dict(hasModel=True, glb_url="https://example.org/old.glb", material_indices=[7])
-    archived = (product["glb_url"], "#CA2229", [7])
+    archived = dict(glb_url=product["glb_url"],base_color_hex="#CA2229",material_indices=[7],material_colors={})
     assert suite_model(db, raw, product) == archived
     config = dict(sku_colors={"8": "#B7090E"}, material_indices=[2, 3])
     db.conn.execute("INSERT INTO product_model_binding VALUES(9, 3, ?)", (json.dumps(config),))
     db.conn.execute("INSERT INTO product_model_asset VALUES(3, NULL, 'https://example.org/new.glb', 'abc')")
-    assert suite_model(db, raw, product) == ("https://example.org/new.glb", "#B7090E", [2, 3])
+    assert suite_model(db, raw, product) == dict(glb_url="https://example.org/new.glb",base_color_hex="#B7090E",material_indices=[2, 3],material_colors={})
     assert suite_model(db, dict(raw, productCode="unknown"), product) == archived
     renamed = dict(raw, sku=dict(id=8), productCode="previous")
-    assert suite_model(db, renamed, product) == ("https://example.org/new.glb", "#B7090E", [2, 3])
+    assert suite_model(db, renamed, product) == dict(glb_url="https://example.org/new.glb",base_color_hex="#B7090E",material_indices=[2, 3],material_colors={})
     db.conn.execute("UPDATE product_model_binding SET model_config='{}'")
     assert suite_model(db, raw, product) == archived
+
+
+def test_suite_matches_live_sku_archive_and_explicit_empty_selection(client, publishing):
+    from design_orders.sharing import suite_model
+    from src.channels.http_api.studio_publish import product_preview
+    import json
+    db, _ = client
+    config = dict(sku_colors={"8": "#AB1234", "7": "#AA1111"}, material_indices=[0, 1],
+                  material_colors={"8": {"1": "#00CC00"}, "7": {"0": "#AABBCC"}},
+                  lining=dict(indices=[2], color="#111111"))
+    db.conn.execute("INSERT INTO product_model_binding VALUES(9, 3, ?)", (json.dumps(config),))
+    url = "https://example.org/live.glb"
+    db.conn.execute("INSERT INTO product_model_asset VALUES(3, NULL, ?, 'abc')", (url,))
+    raw = dict(templateId="spu:9", productCode="X", base_color_hex="#CA2229", material_indices=[9])
+    expected = dict(glb_url=url, base_color_hex="#AB1234", material_indices=[0, 1],
+                    material_colors={"1": "#00CC00"}, lining=dict(indices=[2], color="#111111"))
+    assert suite_model(db, raw, {}) == expected
+    snapshot = product_preview(db, dict(raw, sku=dict(id=8)))
+    assert suite_model(None, raw, snapshot) == expected
+    assert suite_model(None, raw, dict(snapshot, material_indices=[]))["material_indices"] == []
+    assert suite_model(None, {}, {})["material_indices"] is None
+    db.conn.execute("UPDATE product_model_binding SET model_config=?", (json.dumps(dict(config, material_indices=[])),))
+    assert product_preview(db, raw)["material_indices"] == []
