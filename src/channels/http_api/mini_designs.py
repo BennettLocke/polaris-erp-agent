@@ -70,7 +70,11 @@ def preview_file_signature(vid, rid, until):
 
 def sign_preview(manifest, until):
     vid = manifest["versionId"]
+    archive_store = store()
     for rid, spec in manifest["resources"].items():
+        if url := archive_store.object_url(spec):
+            spec.update(url=url)
+            continue
         sig = preview_file_signature(vid, rid, until)
         spec.update(expiresAt=until, url=url_for("design_preview.preview_file",
                                                  vid=vid, rid=rid, until=until, sig=sig))
@@ -198,7 +202,11 @@ def signature(principal, vid, rid, until, public):
 
 def sign(manifest, principal, until, public=False):
     vid = manifest["versionId"]
+    archive_store = store()
     for rid, spec in manifest["resources"].items():
+        if url := archive_store.object_url(spec):
+            spec.update(url=url)
+            continue
         sig = signature(principal, vid, rid, until, public)
         target = "design_preview.file" if public else "mini_designs.admin_file"
         spec.update(expiresAt=until, url=url_for(target, sid=principal if public else None,
@@ -226,8 +234,8 @@ def preview_file(vid, rid):
     raw = archive_store.snapshot(vid)["manifest"]
     manifest = sharing.preview(raw)
     spec = manifest["resources"].get(rid)
-    resource(rid != "source" and spec and archive_store.valid(spec))
-    return send_file(archive_store.files/spec["sha256"], mimetype=spec["mime"], conditional=False, etag=False)
+    resource(rid != "source" and spec)
+    return send_file(archive_store.download_target(spec), mimetype=spec["mime"], conditional=False, etag=False)
 
 
 def download(principal, vid, rid, public):
@@ -243,5 +251,5 @@ def download(principal, vid, rid, public):
         manifest = viewer_manifest(archive_store.snapshot(vid)["manifest"])
     require(until > time.time(), "资源已过期，请重新打开设计稿", "RESOURCE_EXPIRED", 410)
     spec = manifest["resources"].get(rid)
-    resource(rid != "source" and spec and archive_store.valid(spec))
-    return send_file(archive_store.files/spec["sha256"], mimetype=spec["mime"], conditional=False, etag=False)
+    resource(rid != "source" and spec)
+    return send_file(archive_store.download_target(spec), mimetype=spec["mime"], conditional=False, etag=False)

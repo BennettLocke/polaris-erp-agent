@@ -95,12 +95,13 @@ def archive(root):
 def upload(store, actor):
     filename = request.args.get("filename", "")
     require(re.fullmatch(r"[^/\\\x00-\x1f]{1,240}", filename), "文件名无效")
-    mime = {".png": "image/png", ".vectorcraft": "application/octet-stream"}.get(Path(filename).suffix.lower())
+    mime = {".png": "image/png", ".sj": "application/octet-stream", ".vectorcraft": "application/octet-stream"}.get(Path(filename).suffix.lower())
     require(mime and request.mimetype == mime, "文件类型不匹配", "INVALID_TYPE", 415)
     require(request.content_length, "需要非空文件及 Content-Length")
     if mime == "image/png":
         require(request.content_length <= 20*1024*1024, "PNG 超过 20 MiB", "TOO_LARGE", 413)
-    return store.stage(actor, request.get_data(cache=False), mime)
+        return store.stage(actor, request.get_data(cache=False), mime)
+    return store.discard_source(actor, request.stream)
 
 
 def signature(actor, vid, rid, until):
@@ -118,22 +119,30 @@ def detail(store, actor, vid):
                                                  until=until, sig=signature(actor, vid, rid, until)))
 
     for rid, spec in manifest["resources"].items():
-        sign(rid, spec)
-    if manifest.get("schema") == "studio-v1":
+        url = store.object_url(spec)
+        if url:
+            spec.update(url=url)
+        else:
+            sign(rid, spec)
+    if manifest.get("schema") == "studio-v1" and manifest.get("source") and store.local_valid(manifest["source"]):
         sign("source", manifest["source"])
+    else:
+        manifest.pop("source", None)
     return data
 
 
 def download(store, actor, vid, rid):
+    manifest = store.snapshot(vid)["manifest"]
+    source = rid == "source" and manifest.get("schema") == "studio-v1"
+    if source:
+        require(manifest.get("source") and store.local_valid(manifest["source"]), "工程文件不存在", "NOT_FOUND", 404)
     until = request.args.get("until", 0, type=int)
     require(time.time() < until <= time.time()+601 and
             hmac.compare_digest(request.args.get("sig", "").encode(), signature(actor, vid, rid, until).encode()),
             "请刷新资源链接", "RESOURCE_EXPIRED", 410)
-    manifest = store.snapshot(vid)["manifest"]
-    source = rid == "source" and manifest.get("schema") == "studio-v1"
     spec = manifest["source"] if source else manifest["resources"].get(rid)
-    resource(spec and store.valid(spec))
-    response = send_file(store.files/spec["sha256"], mimetype=spec["mime"], as_attachment=source,
+    resource(spec)
+    response = send_file(store.download_target(spec), mimetype=spec["mime"], as_attachment=source,
                          download_name=vid+".vectorcraft" if source else None, conditional=False, etag=False)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"

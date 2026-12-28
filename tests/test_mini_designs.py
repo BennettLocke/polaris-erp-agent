@@ -41,6 +41,9 @@ def env(monkeypatch, tmp_path):
     legacy.upload("a", batch["batchId"], "frontArt", png)
     old = legacy.publish("a", "privateDesigner", batch)
     store = StudioArchive(tmp_path)
+    # Exercise historical signed URLs using the local PNG from legacy.upload.
+    from design_orders import storage
+    monkeypatch.setattr(storage, "upload", lambda data: None)
     image = store.stage("a", png, "image/png")["uploadId"]
     source = store.stage("a", b"private.vectorcraft", "application/octet-stream")["uploadId"]
     data = dict(requestId="1", productCode="P", title="First", templateId="box", designRevision="rev",
@@ -210,6 +213,7 @@ def test_legacy_scene(env):
 
 def test_projection_rejects_source_aliases_and_drops_unlisted_fields(env):
     m = env.store.snapshot(env.first["versionId"])["manifest"]
+    m["source"] = dict(sha256=hashlib.sha256(b"legacy").hexdigest(), bytes=6, mime="application/octet-stream")
     m["resources"]["source"] = m["source"]
     m["resources"]["render3d"]["note"] = "privateNote"
     safe = preview(m)
@@ -245,3 +249,18 @@ def test_flat_share_and_version_confirmation(env):
     assert c.post(RESOLVE, json=body).json["data"]["manifest"]["confirmedAt"] == result["confirmedAt"]
     c.post(path+"/"+link["shareId"]+"/revoke", headers=ADMIN)
     assert c.post(confirm, json=body).status_code == 410
+
+
+def test_oss_projection_for_share_and_admin(env):
+    from design_orders import storage
+    digest = hashlib.sha256(env.png).hexdigest()
+    key = "design_archive/"+"a"*32+"/"+digest+".png"
+    url = storage.DOMAIN+"/"+key
+    with env.store.connection(True) as c:
+        c.execute("INSERT INTO object_storage(sha256,object_key,url,size,mime) VALUES(?,?,?,?,?)",
+                  (digest, key, url, len(env.png), storage.PNG))
+    link = env.client.post(env.path+"/shares", headers=ADMIN, json={}).json["data"]
+    for data in (env.client.get(env.path, headers=ADMIN).json["data"],
+                 env.client.post(RESOLVE, json=dict(token=link["token"])).json["data"]):
+        assert data["manifest"]["resources"]["face_front"]["url"] == url
+        assert data["styles"][0]["items"][0]["face_urls"]["front"] == url
