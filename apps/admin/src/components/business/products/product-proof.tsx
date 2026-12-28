@@ -292,7 +292,7 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
             </>}
             {!mapped&&faces.map((f,i)=><div className="wb-row" key={f.key}>{f.label}<b>{f.board.join(" × ")} mm</b><span>画板 {draft.mode==="shared"&&i>=2?3:i+1}</span></div>)}
           </>}
-          {tab===5&&<><strong>网站模型、套装预览与打样库共用</strong><span>真实投影由首盏聚光灯或平行光产生。全局方案单独发布，已冻结的设计单保留原方案。</span></>}
+          {tab===5&&<><strong>网站模型、套装预览与打样库共用</strong><span>全局方案单独发布，已冻结的设计单保留原方案。</span></>}
         </aside>
       </div>
     </DialogContent>

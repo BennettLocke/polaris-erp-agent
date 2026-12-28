@@ -34,7 +34,9 @@ def shadow_settings(settings):
     if (not isinstance(value, dict) or set(value) != set(defaults) or value["type"] != "PCF"
             or type(value["mapSize"]) is not int or value["mapSize"] not in (512, 1024, 2048, 4096)):
         raise ValueError("阴影参数或贴图尺寸无效")
-    return dict(enabled=toggle(value["enabled"]), type="PCF", mapSize=value["mapSize"],
+    # Projected shadows are retired. Accept older booleans without enabling them.
+    toggle(value["enabled"])
+    return dict(enabled=False, type="PCF", mapSize=value["mapSize"],
                 opacity=number(value["opacity"], 0, 1), radius=number(value["radius"], 0, 16),
                 bias=number(value["bias"], -.01, .01), normalBias=number(value["normalBias"], 0, .2))
 

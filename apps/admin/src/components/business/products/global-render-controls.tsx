@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { History, Upload } from "lucide-react";
 import { request } from "@/api";
-import { Switch } from "@/components/ui/switch";
-import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import fallback from "./model-render-default.json";
 import { lightingId } from "./product-model-sample-id";
@@ -53,29 +51,10 @@ export function useGlobalRender() {
   const profile = draft?.profile ?? state?.current ?? fallback;
   const { reflection, lights, exposure, view } = (profile as Profile).settings;
   const mode = reflection.mode === "follow" ? "环境跟随" : profile.settings.environment.type === "SoftStudio" ? "均匀柔光" : "摄影棚";
-  const shadows = profile.settings.shadows ?? { ...fallback.settings.shadows, enabled: false };
-  function adjust(change: Partial<typeof shadows>) {
-    setMessage("");
-    setDraft({ action: "publish", profile: { ...profile, settings: {
-      ...profile.settings, shadows: { ...shadows, ...change },
-    } } });
-  }
   function bar(ready: boolean, editable = true) {
     return <div className="global-render-controls">
-      <strong>{draft ? (draft.action === "rollback" ? "上一版 · 仅预览" : "方案草稿 · 仅预览") : "全局渲染"}</strong>
+      <strong>{draft ? (draft.action === "rollback" ? "上一版 · 仅预览" : "导入方案 · 仅预览") : "全局渲染"}</strong>
       <span>{mode} · {lights.length} 灯 · 曝光 {exposure} · 水平 {+view.yaw.toFixed(2)}° · 俯视 {+view.pitch.toFixed(2)}°</span>
-      {state?.can_edit && (editable || draft) && <div className="shadow-controls">
-        <label><Switch disabled={busy} checked={shadows.enabled} onCheckedChange={enabled => adjust({enabled})} />真实投影</label>
-        {shadows.enabled && <>
-          <label>浓度 <Input type="range" min={0} max={1} step={.01} disabled={busy}
-            value={shadows.opacity} onChange={e => adjust({opacity:e.target.valueAsNumber})} />
-            {Math.round(shadows.opacity * 100)}%</label>
-          <label>柔边 <Input type="range" min={0} max={16} step={.5} disabled={busy}
-            value={shadows.radius} onChange={e => adjust({radius:e.target.valueAsNumber})} />
-            {shadows.radius}</label>
-          <span>PCF · {shadows.mapSize}</span>
-        </>}
-      </div>}
       <div role="status">{busy ? "处理中…" : message}</div>
       {state?.can_edit && (editable || draft) && (draft ? <>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setDraft(undefined); setMessage(""); }}>取消</Button>

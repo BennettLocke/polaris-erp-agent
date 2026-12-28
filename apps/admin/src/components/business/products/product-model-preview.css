@@ -161,10 +161,7 @@
 .global-render-controls > span, .global-render-controls [role=status] { color: var(--sj-muted); }
 .global-render-controls [role=status] { flex: 1; overflow-wrap: anywhere; }
 .global-render-controls [role=status]:empty { flex-basis: 0; }
-.global-render-controls button { flex-shrink: 0; white-space: nowrap; }
-.shadow-controls, .shadow-controls label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-.shadow-controls { flex-wrap: wrap; gap: 12px; font-variant-numeric: tabular-nums; }
-.shadow-controls input[type=range] { width: 72px; height: 22px; padding: 0; accent-color: var(--sj-primary); }
+.global-render-controls button { flex-shrink: 0; }
 @media (max-width: 600px) {
   .global-render-controls { gap: 5px; padding: 6px 10px; }
   .global-render-controls > span { flex: 1 1 70%; }

@@ -89,10 +89,10 @@ class TestGlobalRender(unittest.TestCase):
         raw = copy.deepcopy(render.DEFAULT)
         settings = raw["settings"]
         self.assertEqual([l["type"] for l in settings["lights"]], ["spot", "point", "point"])
-        self.assertTrue(settings["shadows"]["enabled"])
+        self.assertFalse(settings["shadows"]["enabled"])
         custom = dict(enabled=True, type="PCF", mapSize=1024, opacity=.24, radius=3, bias=-.002, normalBias=.02)
         settings["shadows"] = custom
-        self.assertEqual(render.normalize(raw)["settings"]["shadows"], custom)
+        self.assertEqual(render.normalize(raw)["settings"]["shadows"], dict(custom, enabled=False))
         for field, bad in (("type", "VSM"), ("mapSize", 1234), ("mapSize", 2048.0), ("radius", -1),
                            ("bias", 1), ("normalBias", -1), ("opacity", 1.1), ("enabled", 1)):
             settings["shadows"] = dict(custom, **{field: bad})

@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { fitShadowCamera } from "../../../../../../design_orders/web/src/shadow-camera.js";
+import { createContactShadow } from '../../../../../../design_orders/web/src/contact-shadow.js';
+
+export function contactShadow(width, depth) {
+  return createContactShadow(THREE, width, depth);
+}
 
 const wrap = a => ((a + 180) % 360 + 360) % 360 - 180;
 const { degToRad, clamp } = THREE.MathUtils;
@@ -46,49 +50,9 @@ export function setupLights(scene, settings, primary = null) {
   }
   orient(settings.view.front + settings.view.yaw, settings.view.pitch, true);
   return {
-    key: lamps[0], orient,
+    orient,
     dispose() {
       for (const lamp of lamps) if (lamp !== primary) lamp.removeFromParent().dispose();
     }
-  };
-}
-
-export function createShadowFloor(scene, renderer) {
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
-    new THREE.ShadowMaterial({ depthWrite: false }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  ground.visible = false;
-  scene.add(ground);
-  let key;
-  return {
-    apply(light, settings, model, contacts = []) {
-      key = light;
-      const enabled = !!(settings?.enabled && (key?.isSpotLight || key?.isDirectionalLight));
-      renderer.shadowMap.enabled = ground.visible = enabled;
-      renderer.shadowMap.type = THREE.PCFShadowMap;
-      if (key) key.castShadow = enabled;
-      model.traverse(node => {
-        if (node.isMesh && node !== ground) node.castShadow = node.receiveShadow = enabled && !contacts.includes(node);
-      });
-      for (const contact of contacts) contact.visible = !enabled;
-      if (!enabled) return;
-      const { mapSize, radius, bias, normalBias, opacity } = settings;
-      ground.material.opacity = opacity;
-      key.shadow.mapSize.set(mapSize, mapSize);
-      Object.assign(key.shadow, { radius, bias, normalBias });
-    },
-    fit(bounds) {
-      if (!ground.visible || bounds.isEmpty()) return;
-      fitShadowCamera(key, bounds);
-      const span = bounds.min.distanceTo(bounds.max);
-      ground.position.y = bounds.min.y - span * .001;
-      ground.scale.setScalar(span * 40);
-    },
-    dispose() {
-      ground.removeFromParent();
-      ground.geometry.dispose();
-      ground.material.dispose();
-    },
   };
 }

@@ -102,7 +102,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
 
     async function start() {
       // Keep Three and its loaders out of the unopened product editor's bundle path.
-      const [THREE, { GLTFLoader }, { OrbitControls }, studio, { setupLights }, { MeshoptDecoder }, helpers, colorHelpers] = await Promise.all([
+      const [THREE, { GLTFLoader }, { OrbitControls }, studio, { setupLights, contactShadow }, { MeshoptDecoder }, helpers, colorHelpers] = await Promise.all([
         import("three"),
         import("three/addons/loaders/GLTFLoader.js"),
         import("three/addons/controls/OrbitControls.js"),
@@ -172,12 +172,21 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       if (bounds.isEmpty() || ![...bounds.min.toArray(), ...bounds.max.toArray(), largest].every(Number.isFinite) || largest <= 0) {
         throw new Error("模型没有可显示的几何体。");
       }
+      // Use the closed footprint, keeping the opening lid out of the contact plane.
+      const pose = animation?.getState();
+      if (pose) animation?.sample(pose.duration);
+      const base = new THREE.Box3().setFromObject(gltf.scene, true);
+      if (pose) animation?.sample(pose.time);
+      const span = base.getSize(new THREE.Vector3());
+      const contact = contactShadow(span.x, span.z);
+      contact.position.add(base.getCenter(new THREE.Vector3()).setY(base.min.y));
+      resources.track(contact);
       const center = bounds.getCenter(new THREE.Vector3());
       const scale = 4 / largest;
       const radius = bounds.getBoundingSphere(new THREE.Sphere()).radius * scale;
       const pivot = new THREE.Group();
       pivot.position.copy(center).negate();
-      pivot.add(gltf.scene);
+      pivot.add(gltf.scene, contact);
       const normalized = new THREE.Group();
       normalized.scale.setScalar(scale);
       normalized.add(pivot);
@@ -220,8 +229,6 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       controls.minPolarAngle = 0.03;
       controls.maxPolarAngle = Math.PI * 0.97;
 
-      const floor = studio.createShadowFloor(scene, renderer);
-      disposers.push(() => floor.dispose());
       const fill = new THREE.HemisphereLight();
       scene.add(fill);
       const fitBounds = bounds.clone();
@@ -237,19 +244,12 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       const updateDepth = studio.createDepthUpdater();
       const work = result ? sceneTools(gltf, result, camera, controls, animation, syncAnimation, () => toolsRef.current) : undefined;
       disposers.push(() => work?.dispose());
-      let shadowBounds: import("three").Box3 | undefined;
       function draw() {
         const settings = toolsRef.current?.bag;
         if (!settings && bag?.active) bag.leave(pitch);
         const view = work?.view() ?? camera;
         if (settings) bag?.show(settings);
-        const envelope = bag?.active ? bag.envelope : fitBounds;
-        if (lights && shadowBounds !== envelope) {
-          floor.apply(lights.key, pending.current.settings.shadows, scene);
-          floor.fit(envelope);
-          shadowBounds = envelope;
-        }
-        if (view === camera) updateDepth(camera, envelope);
+        if (view === camera) updateDepth(camera, bag?.active ? bag.envelope : fitBounds);
         renderer.render(scene, view);
       }
       function orient() {
@@ -279,7 +279,6 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         }
         lights?.dispose();
         lights = setupLights(scene, s);
-        shadowBounds = undefined;
         fill.color.set(s.fillSky);
         fill.groundColor.set(s.fillGround);
         fill.intensity = s.fill.enabled ? s.fill.intensity : 0;

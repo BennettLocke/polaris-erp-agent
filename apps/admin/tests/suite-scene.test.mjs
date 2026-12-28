@@ -81,51 +81,30 @@ test('suite recolors only original glTF indices, even for shared or wireframe ma
 
 test('suite shares studio exposure, soft environment, fill and three lamps', () => {
   assert.deepEqual(adminDefaults, defaults);
-  const scene = new T.Scene(), renderer = {shadowMap:{}};
-  const model = new T.Mesh(), box = new T.Box3().setFromObject(model);
+  assert.equal(defaults.settings.shadows.enabled, false);
+  const scene = new T.Scene(), renderer = {};
   const lighting = suiteLighting(scene, renderer, {fromScene(room, sigma) {
     assert.ok(room.children[0].material.isShaderMaterial);
     assert.equal(sigma, .04);
     return {texture:new T.Texture(), dispose() {}};
   }});
-  lighting.apply(undefined, model, box);
+  lighting.apply();
   assert.equal(renderer.toneMapping, T.ACESFilmicToneMapping);
   assert.equal(renderer.toneMappingExposure, .75);
   assert.equal(scene.children.filter(x => x.isSpotLight || x.isPointLight).length, 3);
   assert.equal(scene.children.find(x => x.isHemisphereLight).intensity, .38);
   assert.equal(scene.environmentIntensity, .51);
   const settings = { ...defaults.settings, exposure: 1.2, fill: { enabled: false } };
-  lighting.apply({ settings }, model, box);
+  lighting.apply({ settings });
   assert.equal(renderer.toneMappingExposure, 1.2);
   assert.equal(scene.children.find(x => x.isHemisphereLight).intensity, 0);
   assert.equal(scene.children.filter(x => x.isLight).length, 4);
 });
 
-test('PCF uses only the key, fits the full envelope and excludes contact shading', async () => {
-  const { setupLights, createShadowFloor } = await import('../src/components/business/products/global-lights.js');
-  const scene = new T.Scene(), renderer = {shadowMap:{}}, s = defaults.settings;
-  const contact = new T.Mesh(), mesh = new T.Mesh(), model = new T.Group();
-  model.add(contact, mesh);
-  const floor = createShadowFloor(scene, renderer);
-  const bounds = new T.Box3(new T.Vector3(-4,-2,-2),new T.Vector3(4,2,2));
-  for (const type of ['spot','directional']) {
-    const lights = setupLights(scene, {...s, lights:[{...s.lights[0],type},...s.lights.slice(1)]});
-    floor.apply(lights.key,s.shadows,model,[contact]);
-    floor.fit(bounds);
-    assert.ok(lights.key.castShadow && mesh.castShadow && mesh.receiveShadow && !contact.visible);
-    assert.equal(scene.children.filter(x=>x.isLight && x.castShadow).length,1);
-    assert.equal(renderer.shadowMap.type,T.PCFShadowMap);
-    assert.equal(lights.key.shadow.mapSize.x,2048);
-    assert.ok(scene.children.some(x=>x.visible && x.receiveShadow && x.material?.isShadowMaterial));
-    lights.key.updateMatrixWorld();
-    lights.key.shadow.updateMatrices(lights.key);
-    for(const x of [-4,4]) for(const y of [-2,2]) for(const z of [-2,2]){
-      const p = new T.Vector3(x,y,z).project(lights.key.shadow.camera);
-      assert.ok(p.toArray().every(v=>Math.abs(v)<=1));
-    }
-    floor.apply(lights.key,undefined,model,[contact]);
-    assert.ok(!renderer.shadowMap.enabled && !lights.key.castShadow && contact.visible);
-    lights.dispose();
-  }
-  floor.dispose();
+test('contact shading is a translucent floor with no cast or received shadow', async () => {
+  const { contactShadow } = await import('../suite-scene.js');
+  const plane = contactShadow(.3, .19);
+  assert.ok(plane.material.transparent && !plane.material.depthWrite);
+  assert.ok(!plane.castShadow && !plane.receiveShadow && plane.position.y < 0);
+  assert.equal(plane.rotation.x, -Math.PI / 2);
 });

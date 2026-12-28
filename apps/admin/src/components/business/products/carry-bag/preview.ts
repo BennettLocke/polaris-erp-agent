@@ -1,6 +1,7 @@
 import { Box3, BufferGeometry, Group, LineBasicMaterial, LineLoop, MathUtils, PerspectiveCamera, Scene, Vector3 } from "three";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createModelResources } from "../product-model-preview.helpers";
+import { contactShadow } from "../global-lights";
 import { frameBounds } from "../studio-render";
 import { bagDimensions, createPaperBag, type BagSettings, type ClosedBox } from "./paper-bag.js";
 
@@ -8,6 +9,7 @@ export function bagPreview(source: ClosedBox, model: Group, bounds: Box3, scene:
   camera: PerspectiveCamera, controls: OrbitControls) {
   const scale = model.scale.x / 1000;
   let bag: ReturnType<typeof createPaperBag> | undefined;
+  let contact: ReturnType<typeof contactShadow> | undefined;
   let previous: BagSettings | undefined;
   let saved: { position: Vector3; target: Vector3; aspect: number } | undefined;
   let envelope = bounds;
@@ -20,6 +22,7 @@ export function bagPreview(source: ClosedBox, model: Group, bounds: Box3, scene:
     const resources = createModelResources(bag.borrowed);
     resources.track(bag.group);
     resources.dispose();
+    contact = undefined;
     bag = undefined;
   }
 
@@ -77,6 +80,7 @@ export function bagPreview(source: ClosedBox, model: Group, bounds: Box3, scene:
     const reframe = !bag || old?.view !== view;
     if (!bag) {
       bag = createPaperBag(dimensions, extra, { source, strap, finish });
+      contact = contactShadow(dimensions.width, dimensions.depth);
       scene.add(bag.group);
     }
     if (reframe || previous?.margins !== settings.margins) {
@@ -111,7 +115,9 @@ export function bagPreview(source: ClosedBox, model: Group, bounds: Box3, scene:
       group.position.z = bounds.max.z * .78;
     }
     model.visible = !single;
+    contact?.removeFromParent();
     envelope = new Box3().setFromObject(group);
+    if (contact) group.add(contact);
     if (!single) envelope.union(bounds);
     const offset = envelope.getCenter(new Vector3()).negate();
     group.position.add(offset);

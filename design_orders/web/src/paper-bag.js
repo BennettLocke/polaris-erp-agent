@@ -94,7 +94,6 @@ export function createPaperBag(dimensions, allowance = BAG_ALLOWANCE, options = 
     const mesh = new Mesh(geometry, material);
     mesh.name = name;
     mesh.position.set(x, y, z);
-    mesh.castShadow = true;
     group.add(mesh);
     return mesh;
   };

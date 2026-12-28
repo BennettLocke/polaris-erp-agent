@@ -301,23 +301,19 @@ async function show(item) {
     });
     const group = new T.Group();
     group.add(root);
-    const sweep = animationEnvelope(root, animations, anim);
     const base = closed?.bounds ?? new T.Box3().setFromObject(root, true);
     const span = base.getSize(new T.Vector3());
     const shadow = contactShadow(span.x, span.z);
     shadow.position.add(base.getCenter(new T.Vector3()).setY(base.min.y));
     group.add(shadow);
-    const contacts = [shadow];
-    const bag = closed && createSuiteBag(item, closed, sweep, artwork);
+    const bag = closed && createSuiteBag(item, closed, animationEnvelope(root, animations, anim), artwork);
     const bagBounds = bag && new T.Box3().setFromObject(bag, true);
     if (bag) {
       const { width, depth } = item.bag?.dimensions ?? bagDimensions(closed.size);
-      const bagShadow = contactShadow(width, depth);
-      contacts.push(bagShadow);
-      bag.add(bagShadow);
+      bag.add(contactShadow(width, depth));
       group.add(bag);
     }
-    lighting.apply(item.lighting, group, bagBounds ? sweep.union(bagBounds) : sweep, contacts);
+    lighting.apply(item.lighting);
     resources.track(group);
     boxAnim = anim;
     current = { root, group, resources, bag, bagBounds };

@@ -196,7 +196,7 @@ def test_resolve_uses_frozen_then_current_lighting(env):
         return data["styles"][0]["items"][0]
 
     assert item()["lighting"] == model_render.normalize(profile)
-    assert item()["lighting"]["settings"]["shadows"]["enabled"]
+    assert not item()["lighting"]["settings"]["shadows"]["enabled"]
     legacy = deepcopy(model_render.DEFAULT)
     del legacy["settings"]["shadows"]
     receipt = env.store.publish_studio("a", "private", dict(
