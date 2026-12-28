@@ -12,6 +12,10 @@ from . import flat_design, pouch, pouch_config as pc
 PREFIX = "making_project_v1_"
 SMALL = "pouch_hotstamp_small"
 FACTORY = "pouch_hotstamp_factory"
+UV = "pouch_uv"
+BATCH = "pouch_hotstamp_small_batch"
+POUCH_FINISH = {SMALL: "flat", UV: "uv_color", BATCH: "hotstamp_foil", FACTORY: "hotstamp_foil"}
+SIDES_PRICING = (SMALL, BATCH)
 WRAP = "shrink_wrap"
 BAG_UV = "bag_uv"
 LABEL = "label_print"
@@ -60,10 +64,15 @@ class SmallOptions(Options):
 
 
 class FactoryOptions(Options):
+    safe_inset_mm: pc.Amount = 5
     allow_custom_color: bool = True
     colors: list[pc.Ink]
     min_qty: pc.Quantity | None = None
     tiers: list[UnitTier] = Field(min_length=1)
+
+
+class BatchOptions(FactoryOptions):
+    tiers: list[SmallTier] = Field(min_length=1)
 
 
 class TeaOptions(Options):
@@ -116,14 +125,17 @@ DEFAULT_SPECS = {
     WRAP: [("three", "3小盒"), ("six", "6小盒"), ("half", "半斤"), ("single", "单独小盒子")],
     BAG_UV: [("single", "单面UV"), ("double", "双面UV")],
 }
-PROJECTS = {SMALL: ("小机器烫金泡袋", SmallOptions), FACTORY: ("厂里烫金泡袋", FactoryOptions),
+PROJECTS = {SMALL: ("店里烫金", SmallOptions), FACTORY: ("大批量烫金", FactoryOptions),
             TEA_MACHINE: ("机器包茶", TeaOptions), TEA_MANUAL: ("手工包茶", TeaOptions),
-            WRAP: ("烫膜", SpecOptions), BAG_UV: ("提袋UV", SpecOptions), LABEL: ("标签", LabelOptions)}
+            WRAP: ("烫膜", SpecOptions), BAG_UV: ("提袋UV", SpecOptions), LABEL: ("标签", LabelOptions),
+            UV: ("UV泡袋", FactoryOptions), BATCH: ("小批量烫金", BatchOptions)}
 DEFAULT_TIERS = {
     SMALL: [dict(min_qty=1, single_side_price=.25, double_side_price=.30),
             dict(min_qty=500, single_side_price=.20, double_side_price=.25)],
+    UV: [dict(min_qty=1, unit_price=0)],
+    BATCH: [dict(min_qty=1, single_side_price=0, double_side_price=0)],
     FACTORY: [dict(min_qty=n, unit_price=p) for n, p in
-              [(1000, .56), (2000, .38), (3000, .30), (5000, .25), (10000, .18)]],
+              [(1000, .56), (2000, .38), (3000, .30), (5000, .23), (10000, .18)]],
     TEA_MACHINE: [dict(min_qty=0, unit_price=3)],
     TEA_MANUAL: [dict(min_qty=0, unit_price=0)],
     LABEL: [dict(min_qty=1, unit_price=5), dict(min_qty=20, unit_price=4)],
@@ -192,7 +204,7 @@ def validate(code, raw, skus):
     names = [c.name for c in cfg.colors]
     if len(names) != len(set(names)) or any(len(n) > 60 for n in names):
         raise ValueError("色名不能重复或超过 60 字")
-    if cfg.enabled and not names and not getattr(cfg, "allow_custom_color", False):
+    if code == SMALL and cfg.enabled and not names:
         raise ValueError("请添加可用颜色")
     if code == SMALL and any(c.sku_id and c.sku_id not in skus for c in cfg.colors):
         raise ValueError("请关联有效的空白袋 SKU")
@@ -234,25 +246,61 @@ def projects(cur, save=None, actor=None, lock=False):
         names = {c.name for c in defaults.small_machine.colors}
         if "原色（未关联）" not in names:
             defaults.small_machine.colors.append(pc.Blank(name="原色（未关联）", hex="#F0EBDF"))
+
+    def read_setting(code):
+        cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s" +
+                    (" FOR UPDATE" if lock or save else ""), (PREFIX + code,))
+        return (cur.fetchone() or {}).get("setting_value")
+
+    def write_setting(code, name, old, data):
+        key = PREFIX + code
+        value = json.dumps(data, ensure_ascii=False)
+        now = datetime.now()
+        cur.execute("""INSERT INTO system_setting
+            (setting_key,setting_value,note,updated_by_user_id,created_at,updated_at)
+            VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE
+            setting_value=VALUES(setting_value),updated_by_user_id=VALUES(updated_by_user_id),
+            updated_at=VALUES(updated_at)""", (key, value, name, actor, now, now))
+        cur.execute("""INSERT INTO system_setting_log
+            (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
+                    (key, old, value, actor, now))
+        return value
+
+    # Lock in the same order for settings changes and final sales validation.
+    shared_raw = read_setting("pouch_common")
+    records = {code: read_setting(code) for code in PROJECTS}
+    shared = proof.decode(shared_raw, {})
+    if not shared:
+        # Legacy records remain untouched on read. Keep every previously enabled style.
+        store = proof.decode(records[SMALL], {})
+        factory = proof.decode(records[FACTORY], {})
+        styles = store.get("bag_styles", []) + factory.get("bag_styles", [])
+        shared = dict(bag_styles=list(dict.fromkeys(styles)) or list(STYLES),
+                      safe_inset_mm=store.get("config", {}).get("safe_inset_mm", defaults.small_machine.safe_inset_mm))
+        ink = factory.get("config", {})
+        default_ink = defaults.factory_print.model_dump()
+        for field in ("colors", "allow_custom_color"):
+            shared[field] = ink.get(field, default_ink[field])
+
+    if save:
+        code, raw = save
+        data = validate(code, raw, skus)
+        if code in POUCH_FINISH:
+            config = data["config"]
+            shared["bag_styles"] = data.pop("bag_styles")
+            inset = config.pop("safe_inset_mm")
+            if "safe_inset_mm" in raw["config"]:
+                shared["safe_inset_mm"] = inset
+            if code != SMALL:
+                for field in ("colors", "allow_custom_color"):
+                    shared[field] = config.pop(field)
+            if shared != proof.decode(shared_raw, {}):
+                write_setting("pouch_common", "泡袋公共配置", shared_raw, shared)
+        records[code] = write_setting(code, PROJECTS[code][0], records[code], data)
+
     result = []
     for code, (name, _) in PROJECTS.items():
-        key = PREFIX + code
-        cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s" +
-                    (" FOR UPDATE" if lock or save else ""), (key,))
-        old = (cur.fetchone() or {}).get("setting_value")
-        if save and code == save[0]:
-            data = validate(code, save[1], skus)
-            value = json.dumps(data, ensure_ascii=False)
-            now = datetime.now()
-            cur.execute("""INSERT INTO system_setting
-                (setting_key,setting_value,note,updated_by_user_id,created_at,updated_at)
-                VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE
-                setting_value=VALUES(setting_value),updated_by_user_id=VALUES(updated_by_user_id),
-                updated_at=VALUES(updated_at)""", (key, value, name, actor, now, now))
-            cur.execute("""INSERT INTO system_setting_log
-                (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
-                        (key, old, value, actor, now))
-            old = value
+        old = records[code]
         if code in DEFAULT_SPECS:
             specs = [dict(code=k, name=n, unit_price=0) for k, n in DEFAULT_SPECS[code]]
             data = proof.decode(old, dict(config=dict(enabled=True, unit="个", specs=specs)))
@@ -270,8 +318,16 @@ def projects(cur, save=None, actor=None, lock=False):
             extra = {}
         else:
             cfg = defaults.small_machine if code == SMALL else defaults.factory_print
-            data = proof.decode(old, dict(bag_styles=list(STYLES), config=cfg.model_dump(exclude={"tiers", "min_qty"})))
-            extra = dict(models=models, skus=list(skus.values()) if code == SMALL else [])
+            data = proof.decode(old, dict(config=cfg.model_dump(exclude={"tiers", "min_qty"})))
+            data["bag_styles"] = shared["bag_styles"]
+            data["config"]["safe_inset_mm"] = shared["safe_inset_mm"]
+            if code != SMALL:
+                data["config"].update(colors=shared["colors"], allow_custom_color=shared["allow_custom_color"])
+            if code in (UV, BATCH) and not old:
+                data["config"]["enabled"] = True
+            extra = dict(category="pouch", allows_side=code != SMALL, craft_finish=POUCH_FINISH[code],
+                         uses_store_blank_bag=code == SMALL, supports_sides_pricing=code in SIDES_PRICING,
+                         models=models, skus=list(skus.values()) if code == SMALL else [])
         # Earlier settings may contain just the palette, or legacy factory plate fees.
         config = data["config"]
         config.setdefault("tiers", DEFAULT_TIERS[code])
@@ -317,14 +373,14 @@ def calculate(items, order, draft=None):
         return dict(matched_tier=None, unit_price=None, plate_fee=0, total_price=None, sku_id=None,
                     min_qty_warning=f"{project['name']} {tiers[0]['min_qty']} {unit}起订", tiers=tiers)
     small = code == SMALL
-    field = ("single_side_price" if order.sides == 1 else "double_side_price") if small else "unit_price"
+    field = ("single_side_price" if order.sides == 1 else "double_side_price") if code in SIDES_PRICING else "unit_price"
     price = tier[field]
+    if price <= 0:
+        raise ValueError(f"{project['name']}暂未设置单价，请先在加工服务页设置价格")
     total = amount(price, order.qty)
     result = dict(project_code=code, matched_tier=tier, tiers=tiers, unit_price=price,
                   plate_fee=0, total_price=float(total))
     if code in UNIT_TIERS:
-        if price <= 0:
-            raise ValueError(f"{project['name']}暂未设置单价，请先在加工服务页设置价格")
         if total == 0:
             raise ValueError("包茶金额不足一分，请增加数量")
         if order.unit is not None and order.unit != unit:
@@ -342,16 +398,21 @@ def calculate(items, order, draft=None):
         raise ValueError("该空白袋 SKU 已失效，请重新配置")
     if blank and blank["bag_style"] != order.bag_style:
         raise ValueError("当前颜色关联了其他袋型的库存，请添加相应袋型的颜色")
-    face = ("单面" if order.sides == 1 else "正反双面") if small else "满版含正背"
-    title = f"{project['name']} · {STYLES[order.bag_style]} · {face}"
-    return dict(result, title=title, color_name=order.color_name, sku_id=sku,
+    parts = [project["name"]]
+    if code in SIDES_PRICING:
+        parts.append("单面" if order.sides == 1 else "双面")
+    if order.color_name:
+        parts.append(order.color_name)
+    title = f"定制泡袋（{'·'.join(parts)}）"
+    return dict(result, title=title, color_name=order.color_name, bag_style=STYLES[order.bag_style],
+                sku_id=sku if small else 0,
                 is_stock_item=blank["is_stock_item"] if blank else 0)
 
 
 def sales_line(items, item):
     order = selection(item["making"])
     result = calculate(items, order)
-    if result["total_price"] is None or (isinstance(order, Selection) and not order.color_name):
+    if result["total_price"] is None or (order.project_code == SMALL and not order.color_name):
         raise ValueError("请检查加工服务的颜色、数量和报价")
     if order.project_code == SMALL and not result["sku_id"]:
         raise ValueError("请先为当前颜色关联空白袋 SKU")

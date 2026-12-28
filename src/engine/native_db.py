@@ -8851,7 +8851,7 @@ class NativeDBClient:
                          warehouse_id,unit_id,quantity,unit_price,amount,price_source,remember_price,note,created_at)
                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'making',0,%s,%s)
                     """, (sales_id, index, sku_id, sku.get("sku_no", ""), quote["title"],
-                          quote.get("color_name"), wh, unit, qty, quote["unit_price"], amount, quote.get("note"), now))
+                          quote.get("bag_style", quote.get("color_name")), wh, unit, qty, quote["unit_price"], amount, quote.get("note"), now))
                     if (quote["project_code"] == making_projects.SMALL
                             and self._sku_tracks_inventory(sku)):
                         self._change_inventory(cursor, sku, wh, unit, -qty, "sales_out", sales_id,
