@@ -5,6 +5,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import type { ProductModelConfig, ProductModelAsset, ModelSamples, LidPose } from "@/types";
 import type { Profile } from "./global-render-controls";
 import { delta, innerOverride, sampleImage, sampleSelected, type Row, type Sample } from "./product-model-lids";
+import { galleryPhotos } from "./product-model-gallery";
 import { SampleView } from "./product-model-sample-view";
 import { productModelMaterialIndices } from "./product-model-material-selection";
 import "./product-model-compare.css";
@@ -15,7 +16,7 @@ export type Comparison = {
   onOriginalColors?: (source: {asset:string;colors:Record<number,string>}) => void;
   colors: Row[]; selectedKey?: string; initial: Values; disabled: boolean;
   visible?:boolean; focus?:number; liningFocus?:number; channel:string; initialSamples?:ModelSamples;
-  model:ProductModelAsset; detailImages:string[]; initialMaps?:Record<string,Values>;
+  model:ProductModelAsset; mainImages:string[]; galleryUrls:string[]; detailImages:string[]; initialMaps?:Record<string,Values>;
   applySamples: (v:Values, previousDefault?:string|null, maps?:Record<string,Values>, samples?:ModelSamples) => void;
   setMatching: (v:boolean) => void;
 };
@@ -29,17 +30,19 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
   const [compare,setCompare] = useState(true);
   const [message,setMessage] = useState("");
   const [processing,setProcessing] = useState(false);
+  const [all,setAll]=useState(false);
   const [choice,setChoice]=useState<string>();
   const [revision,refresh]=useState(0);
   const [undo,setUndo] = useState<{values:Values;maps:Record<string,Values>;samples:ModelSamples;defaultKey?:string|null}>();
   const abort=useRef<AbortController|null>(null);
-  const selecting=useRef(false);
+  const selecting=useRef<false | "photo" | "point">(false);
   useEffect(()=>{
     if(comparison?.visible&&ready){
       setCompare(true);
       if(comparison.focus)changePose?.("closed");
     }
   },[comparison?.focus,comparison?.visible,ready]);
+  useEffect(()=>setAll(false),[comparison?.selectedKey,comparison?.visible]);
   const inspected = useRef(comparison?.liningFocus);
   useEffect(()=>{
     if (!ready || !comparison?.visible || inspected.current === comparison.liningFocus) return;
@@ -52,8 +55,10 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
   const rows = comparison?.colors ?? [];
   const current = rows.find(row=>row.key===comparison?.selectedKey);
   const indices = productModelMaterialIndices(config).join(",");
-  const locked = !ready || !indices || processing || !!comparison?.disabled || !!previewing;
-  const displayed = compare && !!comparison?.detailImages.length;
+  const unavailable = !ready || !indices || !!comparison?.disabled || !!previewing;
+  const locked = unavailable || processing;
+  const canBrowse = !unavailable && (!processing || selecting.current==="photo");
+  const displayed = compare && !!comparison?.galleryUrls.length;
   const values = config?.sku_colors ?? {};
   const setMatching = comparison?.setMatching;
 
@@ -69,7 +74,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
     return ()=>{selecting.current=false;epoch.current++; abort.current?.abort();};
   },[indices,profile,ready,setMatching]);
 
-  if (!comparison || !current || !comparison.detailImages.length) return children;
+  if (!comparison || !current || !comparison.galleryUrls.length) return children;
   const selected = current;
   const tools = comparison;
   const key=selected.key;
@@ -91,12 +96,13 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
     selecting.current=false;abort.current?.abort();epoch.current++; setProcessing(false); tools.setMatching(false); setMessage("已取消");
   }
   async function run(scope:"current"|"empty"|"all"|"stale", picked:Sample|string|undefined=scope==="current"?choice:undefined) {
-    if (locked || !config || (scope==="stale" && !published)) return;
+    if ((typeof picked==="string" ? !canBrowse : locked) || !config || (scope==="stale" && !published)) return;
     const list = scope==="current" ? [selected] : rows.filter(r=>scope!=="empty" || !values[r.key]);
     setConfirm(false);
     if (!list.length) {setMessage("所有颜色已设置"); return;}
+    if (processing) abort.current?.abort();
     const token = ++epoch.current;
-    selecting.current=!!picked;
+    selecting.current=typeof picked==="string" ? "photo" : picked ? "point" : false;
     if(typeof picked==="string")setMessage("正在定位所选图片的盒盖…");
     setProcessing(true); tools.setMatching(true);
     const controller=new AbortController();
@@ -105,7 +111,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
     try {
       const {calibrate,calibratePoint,recalibrateSamples}=await import("./product-model-calibration");
       if(scope==="stale"){
-        const result=await recalibrateSamples(tools.model,config,rows,tools.detailImages,published!,signal,
+        const result=await recalibrateSamples(tools.model,config,rows,tools.galleryUrls,published!,signal,
           s=>{if(token===epoch.current)setMessage(s);},file);
         if(token!==epoch.current)return;
         signal.throwIfAborted();
@@ -119,7 +125,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
         if((channel!==undefined || pose==="open") && !values[key]){setMessage("请先设置外盖基础色");return;}
         const ref=typeof picked==="string" ? await sampleSelected(picked,selected,pose,rows,signal,
           Object.values(config.samples??{}).flatMap(({closed})=>{
-            const url=sampleImage(tools.detailImages,closed?.image);
+            const url=sampleImage(tools.galleryUrls,closed?.image);
             return url && closed ? [{url,sample:closed}] : [];
           })) : picked;
         if(token!==epoch.current)return;
@@ -159,26 +165,26 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
     JSON.stringify(config?.samples?.[key])!==JSON.stringify(tools.initialSamples?.[key]);
   return <div className="mc-workspace">
     <div className="mc-bar">
-      <Button type="button" size="sm" variant={displayed?"secondary":"outline"} aria-pressed={displayed}
+      <Button type="button" variant={displayed?"secondary":"outline"} aria-pressed={displayed}
         onClick={()=>setCompare(!compare)}><Columns2/>实拍对照</Button>
       {displayed && changePose && <div className="mc-poses">
-        {(["closed","open"] as const).map(p=><button type="button" key={p} aria-pressed={pose===p}
-          disabled={processing} onClick={()=>changePose(p)}>{p==="closed"?"外盖":"内盖"}</button>)}
+        {(["closed","open"] as const).map(p=><Button variant="ghost" key={p} aria-pressed={pose===p}
+          disabled={processing} onClick={()=>changePose(p)}>{p==="closed"?"外盖":"内盖"}</Button>)}
       </div>}
       <div className="mc-history">
-        <Button type="button" size="icon-sm" variant="ghost" title="撤销上次取色" aria-label="撤销上次取色"
+        <Button type="button" size="icon" variant="ghost" title="撤销上次取色" aria-label="撤销上次取色"
           disabled={!undo || locked} onClick={()=>{if(undo) tools.applySamples(undo.values,undo.defaultKey,undo.maps,undo.samples);
             setChoice(undefined);setUndo(undefined);setMessage("已撤销");refresh(v=>v+1);}}><Undo2/></Button>
-        <Button type="button" size="icon-sm" variant="ghost" title="恢复当前原色" aria-label="恢复当前原色"
+        <Button type="button" size="icon" variant="ghost" title="恢复当前原色" aria-label="恢复当前原色"
           disabled={locked || !changed} onClick={()=>{commit({[key]:initial},{[key]:tools.initialMaps?.[key]??{}},
             {[key]:tools.initialSamples?.[key]??{}});setMessage("已恢复原色");}}><RotateCcw/></Button>
       </div>
       {!!tools.staleCount && published && !processing &&
-        <Button type="button" size="sm" variant="outline" disabled={locked}
+        <Button type="button" variant="outline" disabled={locked}
           onClick={()=>void run("stale")}><RotateCcw/>按原采样重新校色 · {tools.staleCount}</Button>}
-      {processing ? <Button type="button" size="sm" variant="outline" onClick={stop}><Loader2 className="product-model-preview-spin"/>停止</Button> :
+      {processing ? <Button type="button" variant="outline" onClick={stop}><Loader2 className="product-model-preview-spin"/>停止</Button> :
       <DropdownMenu><DropdownMenuTrigger asChild>
-        <Button type="button" size="sm" disabled={locked}><WandSparkles/>自动取色<ChevronDown/></Button>
+        <Button type="button" disabled={locked}><WandSparkles/>自动取色<ChevronDown/></Button>
       </DropdownMenuTrigger><DropdownMenuContent align="end">
         <DropdownMenuItem onSelect={()=>void run("empty")}>补齐未识别颜色</DropdownMenuItem>
         <DropdownMenuItem disabled={!selected.image&&!tools.detailImages.length} onSelect={()=>void run("current")}>重新识别当前颜色</DropdownMenuItem>
@@ -194,7 +200,9 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
     </div>
     <div className="mc-stage" data-compare={displayed}>
       {displayed && <SampleView key={[key,pose,tools.channel,revision,record?.image].join(":")} name={selected.name}
-        pose={pose} record={record} photos={tools.detailImages} locked={locked}
+        pose={pose} record={record} photos={tools.galleryUrls} locked={locked}
+        picker={{active:!!tools.visible,disabled:!canBrowse,all,setAll,
+          gallery:galleryPhotos(tools.mainImages,tools.detailImages,rows,selected,sampleImage(tools.galleryUrls,record?.image))}}
         choice={choice} onChoose={src=>{
           setChoice(src);
           if(src)void run("current",src);else setMessage("");
@@ -204,8 +212,8 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,fi
     </div>
     <div className="mc-swatches">
       {confirm ? <><span>覆盖已设置的颜色？</span>
-        <Button type="button" size="sm" variant="outline" onClick={()=>setConfirm(false)}>取消</Button>
-        <Button type="button" size="sm" disabled={locked} onClick={()=>void run("all")}>确认重取</Button></> :
+        <Button type="button" variant="outline" onClick={()=>setConfirm(false)}>取消</Button>
+        <Button type="button" disabled={locked} onClick={()=>void run("all")}>确认重取</Button></> :
       <>
         {displayed && pose==="closed" && !record && !processing &&
           <button type="button" disabled={locked} onClick={()=>void run("current")}>识别当前颜色</button>}

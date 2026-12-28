@@ -2008,6 +2008,7 @@ function ProductEditorDialog({
                   loading={loading && !!productId}
                   config={modelConfig}
                   colors={productModelColorChoices(specs).map(row=>({...row,target:flat.sku_colors?.[row.key]}))}
+                  mainImages={mainImages}
                   detailImages={detailImages}
                   disabled={loading || saving}
                   onChange={(nextModel) => { setProposal(undefined);setProof(undefined);setModel(nextModel); setModelChanged(true); }}

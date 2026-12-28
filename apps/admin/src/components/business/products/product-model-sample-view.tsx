@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type PointerEvent } from "react";
 import { Eye, EyeOff, Pipette, ZoomIn, ZoomOut } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { GalleryPicker } from "./product-model-gallery-picker";
 import type { LidPose, ModelSample } from "@/types";
 import { photo, photoId, radiusPerMille, sampleImage, sampleLid, type Sample } from "./product-model-lids";
 
 type Props = {
+  picker:Omit<ComponentProps<typeof GalleryPicker>,"url"|"choose">;
   pose:LidPose; name:string; photos:string[]; record?:ModelSample; locked:boolean;
   choice?:string;onChoose:(src?:string)=>void;onMeasure:(point:Sample)=>void;
 };
-export function SampleView({pose,name,photos,record,locked,choice,onChoose,onMeasure}:Props) {
+export function SampleView({picker,pose,name,photos,record,locked,choice,onChoose,onMeasure}:Props) {
   const [edit,setEdit]=useState(false);
   const [hidden,setHidden]=useState(false);
   const [zoom,setZoom]=useState(false);
@@ -63,32 +66,27 @@ export function SampleView({pose,name,photos,record,locked,choice,onChoose,onMea
       </g>}
     </svg> : <span>{error || (url?"读取采样图…":empty)}</span>}
     <div className="mc-photo-tools">
-      <select aria-label="采样图" value={url??""} disabled={locked||!photos.length}
-        onChange={e=>{
-          const src=e.target.value;
-          setEdit(true);setPoint(undefined);
-          setError("");setHidden(false);setPhotoData(undefined);
-          onChoose(src);
-        }}>
-        <option value="" disabled>{name} · 选图</option>
-        {photos.map((src,i)=><option key={src} value={src}>{name} · 图 {i+1}</option>)}
-      </select>
+      <GalleryPicker {...picker} url={url} choose={src=>{
+        setEdit(true);setPoint(undefined);
+        setError("");setHidden(false);setPhotoData(undefined);
+        onChoose(src);
+      }}/>
       {pixels && <>
-        <button type="button" title="调整采样点" aria-pressed={edit} disabled={locked}
-          onClick={()=>{setEdit(!edit);setHidden(false);}}><Pipette/></button>
-        <button type="button" title={hidden?"显示采样圈":"隐藏采样圈"} disabled={!center}
-          onClick={()=>setHidden(!hidden)}>{hidden?<EyeOff/>:<Eye/>}</button>
-        <button type="button" title={zoom?"缩小采样图":"放大采样图"} aria-pressed={zoom}
-          onClick={()=>setZoom(!zoom)}>{zoom?<ZoomOut/>:<ZoomIn/>}</button>
+        <Button size="icon" variant="ghost" title="调整采样点" aria-pressed={edit} disabled={locked}
+          onClick={()=>{setEdit(!edit);setHidden(false);}}><Pipette/></Button>
+        <Button size="icon" variant="ghost" title={hidden?"显示采样圈":"隐藏采样圈"} disabled={!center}
+          onClick={()=>setHidden(!hidden)}>{hidden?<EyeOff/>:<Eye/>}</Button>
+        <Button size="icon" variant="ghost" title={zoom?"缩小采样图":"放大采样图"} aria-pressed={zoom}
+          onClick={()=>setZoom(!zoom)}>{zoom?<ZoomOut/>:<ZoomIn/>}</Button>
       </>}
     </div>
     {(point||choice||edit) && <div className="mc-adjust">
       {pixels && error && <span>{error}</span>}
-      <button type="button" disabled={locked} onClick={()=>{
+      <Button variant="ghost" disabled={locked} onClick={()=>{
         if(choice && (!record||photoId(choice)!==record.image))setPhotoData(undefined);
         setPoint(undefined);onChoose();setEdit(false);setError("");setHidden(false);
-      }}>取消</button>
-      <button type="button" disabled={locked||!point} onClick={measure}>重新校色</button>
+      }}>取消</Button>
+      <Button disabled={locked||!point} onClick={measure}>重新校色</Button>
     </div>}
   </div>;
 }

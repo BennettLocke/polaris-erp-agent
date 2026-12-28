@@ -104,7 +104,7 @@ type Props = {
   spuId?:number;
   onPersisted:(config?:ProductModelConfig)=>void;
   onCommit:(config:ProductModelConfig|undefined,proof:Settings|undefined,now:boolean)=>Promise<void>;
-  detailImages?:string[];
+  mainImages?:string[]; detailImages?:string[];
   loading?: boolean;
   model: ProductModelAsset | null;
   config: ProductModelConfig | null;
@@ -117,7 +117,7 @@ type Props = {
   onBusyChange: (busy: boolean) => void;
 };
 
-export function ProductModelEditor({ model:bound, config, title, proof, staged, spuId, onPersisted, onCommit, colors, detailImages=[], loading = false, disabled, onChange, onConfigChange, onUploaded, onMeasured, onBusyChange, lightingId }: Props) {
+export function ProductModelEditor({ model:bound, config, title, proof, staged, spuId, onPersisted, onCommit, colors, mainImages=[], detailImages=[], loading = false, disabled, onChange, onConfigChange, onUploaded, onMeasured, onBusyChange, lightingId }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadLock = useRef(false);
   const active = useRef(true);
@@ -141,6 +141,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
   const [running,setRunning]=useState(false);
   const [channel,setChannel]=useState("base");
   const task=useRef<AbortController | null>(null);
+  const galleryUrls=[...mainImages,...detailImages,...colors.flatMap(row=>row.image?[row.image]:[])];
   const inputs=JSON.stringify([colors,detailImages]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
@@ -425,7 +426,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
               task.current?.abort();setPending(undefined);setMatching(false);setStatus("");
               setPreview(undefined);setUploadError("");setDraft(null);
             } }} model={model}
-            comparison={{ model, focus, liningFocus, onLighting:setLighting, staleCount:stale.size, onOriginalColors:setOriginal, detailImages, colors, selectedKey, applySamples, setMatching, initial: config?.sku_colors ?? {},
+            comparison={{ model, focus, liningFocus, onLighting:setLighting, staleCount:stale.size, onOriginalColors:setOriginal, mainImages, galleryUrls, detailImages, colors, selectedKey, applySamples, setMatching, initial: config?.sku_colors ?? {},
               channel:overrideKey, initialMaps: config?.material_colors, initialSamples:config?.samples, disabled:disabled||running }}
             config={draft} activeColor={selectedKey && isProductModelHex(draft.sku_colors[selectedKey] || "") ? draft.sku_colors[selectedKey] : undefined}>
             <FieldGroup className="product-model-config">
@@ -484,7 +485,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
                 {(reviewing?review:colors).map(({ key, name }) => <ModelSkuColor key={key}
                   status={stale.has(key)?"需重新校色":review.some(r=>r.key===key)?(draft.samples?.[key]?.closed?.state==="limit"?"复核 · 材质受限":"待复核"):
                     draft.samples?.[key]?.closed?.state==="confirmed"?"已确认":!draft.sku_colors[key]?(running?"识别中":"未识别"):undefined}
-                  image={draft.samples?.[key]?.closed && sampleImage(detailImages,draft.samples[key].closed.image)}
+                  image={draft.samples?.[key]?.closed && sampleImage(galleryUrls,draft.samples[key].closed.image)}
                   name={name} active={key === selectedKey} onSelect={() => {setActiveKey(key);if(review.some(r=>r.key===key))focusClosed(i=>i+1);}}
                   value={(overrideKey==="base"?draft.sku_colors[key]:draft.material_colors?.[key]?.[overrideKey]) ?? ""}
                   inherited={overrideKey==="base"?undefined:draft.sku_colors[key]}
