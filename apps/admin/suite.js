@@ -1,8 +1,8 @@
 import * as T from 'three';
 import { animationEnvelope, createModelResources } from './src/components/business/products/product-model-preview.helpers.ts';
 import { bagDimensions, measureClosedBox } from './src/components/business/products/carry-bag/paper-bag.js';
-import { contactShadow, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
-import { bagArtwork, DEFAULT_VIEW, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteMaterial, suiteTabs } from './suite-art.js';
+import { contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
+import { bagArtwork, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteMaterial, suiteTabs } from './suite-art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { suiteLighting } from './suite-lighting.js';
@@ -31,17 +31,23 @@ function draw() { renderer?.render(scene, camera); }
 
 function frame(direction = camera.position.clone().sub(controls.target).toArray()) {
   if (!current) return;
-  const box = new T.Box3(), local = new T.Box3();
-  current.root.updateWorldMatrix(true, true);
-  current.root.traverseVisible(node => {
-    if (!node.isMesh) return;
-    const source = node.boundingBox !== undefined ? node : node.geometry;
-    if (!source.boundingBox || node.isSkinnedMesh) source.computeBoundingBox();
-    box.union(local.copy(source.boundingBox).applyMatrix4(node.matrixWorld));
-  });
+  // A rotated mesh's local bounding box can extend well past the closed lid.
+  // Reuse the measured vertices until the opening animation moves the lid.
+  const box = current.base.clone().translate(current.group.position);
+  if (boxAnim?.getState().openness) {
+    box.makeEmpty();
+    const local = new T.Box3();
+    current.root.updateWorldMatrix(true, true);
+    current.root.traverseVisible(node => {
+      if (!node.isMesh) return;
+      const source = node.boundingBox !== undefined ? node : node.geometry;
+      if (!source.boundingBox || node.isSkinnedMesh) source.computeBoundingBox();
+      box.union(local.copy(source.boundingBox).applyMatrix4(node.matrixWorld));
+    });
+  }
   if (box.isEmpty()) return;
   const distance = fitSuiteCamera(camera, controls.target, direction, box,
-    current.bag?.visible ? current.bagBounds : null);
+    current.bag?.visible ? current.bagBounds : null, current.overview ? 1.21 : 1.1);
   controls.minDistance = distance * .15;
   controls.maxDistance = distance * 8;
   controls.update();
@@ -100,7 +106,10 @@ function setup() {
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enablePan = false;
   controls.addEventListener('change', () => { lighting.orient(controls); draw(); });
-  controls.addEventListener('start', () => controlsBar.querySelector('.view-btn.selected')?.classList.remove('selected'));
+  controls.addEventListener('start', () => {
+    cancelAnimationFrame(orbitFrame);
+    controlsBar.querySelector('.view-btn.selected')?.classList.remove('selected');
+  });
   new ResizeObserver(() => {
     if (!stage.clientWidth || !stage.clientHeight) return;
     camera.aspect = stage.clientWidth / stage.clientHeight;
@@ -111,31 +120,52 @@ function setup() {
   }).observe(stage);
 }
 
+let orbitFrame = 0;
+
+function orbitTo(direction) {
+  const start = new T.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+  const end = new T.Spherical().setFromVector3(new T.Vector3(...direction));
+  const angle = T.MathUtils.euclideanModulo(end.theta - start.theta + Math.PI, 2 * Math.PI) - Math.PI;
+  const since = performance.now();
+  function step(now) {
+    const t = T.MathUtils.smoothstep(now - since, 0, 420);
+    frame(new T.Vector3().setFromSphericalCoords(1, T.MathUtils.lerp(start.phi, end.phi, t),
+      start.theta + angle * t).toArray());
+    if (t < 1) orbitFrame = requestAnimationFrame(step);
+  }
+  orbitFrame = requestAnimationFrame(step);
+}
+
+function selectView(view, animate = false) {
+  if (!current) return;
+  cancelAnimationFrame(orbitFrame);
+  if (!current.bag?.visible && !current.upright && view !== 'perspective') {
+    stopAnimationLoop();
+    boxAnim?.resetClosed();
+    syncToggleButton();
+  }
+  for (const button of controlsBar.children) button.classList.toggle('selected', button.dataset.view === view);
+  const direction = setSuiteView(current, view);
+  if (animate && current.bag?.visible) orbitTo(direction);
+  else frame(direction);
+}
+
 function buildControls() {
   controlsBar.replaceChildren();
-  const presets = [
-    ['正斜', DEFAULT_VIEW],
-    ['正面', [0, 0, 1]],
-    ['侧面', [1, 0, 0]],
-    ['背面', [0, 0, -1]],
-  ];
-  presets.forEach(([label, pos]) => {
+  Object.entries(suiteViews).forEach(([view, label]) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'view-btn';
     button.textContent = label;
-    button.onclick = () => {
-      controlsBar.querySelector('.view-btn.selected')?.classList.remove('selected');
-      button.classList.add('selected');
-      frame(pos);
-    };
+    button.dataset.view = view;
+    button.onclick = () => selectView(view, true);
     controlsBar.append(button);
   });
   comboBtn.onclick = () => {
     if (!current?.bag) return;
-    current.bag.visible = !current.bag.visible;
+    toggleSuiteBag(current);
     syncToggleButton();
-    frame();
+    selectView('perspective');
   };
   if (toggleBtn) {
     toggleBtn.hidden = true;
@@ -144,7 +174,7 @@ function buildControls() {
     if (toggleLabel) toggleLabel.textContent = '开盒';
     toggleBtn.onclick = () => {
       if (!boxAnim) return;
-      boxAnim.toggle();
+      toggleSuiteBox(current, boxAnim, selectView);
       syncToggleButton();
       if (!animFrame) {
         lastFrameTime = 0;
@@ -232,10 +262,15 @@ async function textures(item, resources) {
     ? maps.left : maps.sideright || maps.right || maps.left;
   maps.sideleft = maps.left;
   maps.sideright = item.pouch_shared_side ? maps.left : maps.right;
+  if (item.product_kind === 'bag' && artwork) {
+    [maps.front, maps.back] = artwork;
+    return { maps };
+  }
   return { maps, artwork };
 }
 
 function release() {
+  cancelAnimationFrame(orbitFrame);
   stopAnimationLoop();
   boxAnim?.dispose();
   boxAnim = null;
@@ -298,14 +333,17 @@ async function show(item) {
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(paint) : paint(mesh.material);
     });
     const group = new T.Group();
-    group.add(root);
+    const pivot = new T.Group();
+    pivot.add(root);
+    group.add(pivot);
     const base = closed?.bounds ?? new T.Box3().setFromObject(root, true);
     const span = base.getSize(new T.Vector3());
     const shadow = contactShadow(span.x, span.z);
     shadow.position.add(base.getCenter(new T.Vector3()).setY(base.min.y));
     group.add(shadow);
     const bag = artwork && closed && createSuiteBag(item, closed, animationEnvelope(root, animations, anim), artwork);
-    const bagBounds = bag && new T.Box3().setFromObject(bag, true);
+    group.position.y = -base.min.y;
+    const bagBounds = bag && new T.Box3().setFromObject(bag, true).translate(group.position);
     if (bag) {
       const { width, depth } = item.bag?.dimensions ?? bagDimensions(closed.size);
       bag.add(contactShadow(width, depth));
@@ -314,7 +352,13 @@ async function show(item) {
     lighting.apply(item.lighting);
     resources.track(group);
     boxAnim = anim;
-    current = { root, group, resources, bag, bagBounds };
+    const upright = /bag|pouch|提袋|泡袋/i.test(item.product_kind ||
+      [item.templateId, item.productPreview?.title, item.title].join(' '));
+    const liners = [];
+    root.traverseVisible(node => {
+      if (node.isMesh && /^(内衬|内托|liner)(?:[._]\d+)?$/i.test(node.name)) liners.push(node);
+    });
+    current = { root, group, resources, bag, bagBounds, pivot, base, upright, liners };
     scene.add(group);
     syncToggleButton();
     controlsBar.querySelector('.view-btn')?.click();

@@ -1,17 +1,97 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import defaults from '../../../src/services/business/model_render_default.json' with { type: 'json' };
 import adminDefaults from '../src/components/business/products/model-render-default.json' with { type: 'json' };
 import { suiteLighting } from '../suite-lighting.js';
-import { bagArtwork, DEFAULT_VIEW, suiteMaterial } from '../suite-art.js';
-import { createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from '../suite-scene.js';
+import { createSuiteBoxAnimation, bagArtwork, DEFAULT_VIEW, suiteMaterial } from '../suite-art.js';
+import { setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from '../suite-scene.js';
 
-test('the first view looks down at the closed lid, keeping the original azimuth', () => {
-  const [x, y, z] = DEFAULT_VIEW;
+function boxModel() {
+  return {
+    base: new T.Box3(new T.Vector3(-.3, -.02, 0), new T.Vector3(0, .052, .195)),
+    pivot: new T.Group(), bag: { visible: false }, liners: [new T.Mesh()],
+  };
+}
+
+test('three equal-width presets start with a left-front view of the lid and clasp', () => {
+  assert.deepEqual(Object.values(suiteViews), ['立体正面', '正面平视', '背面设计']);
+  const html = readFileSync(new URL('../suite.html', import.meta.url), 'utf8');
+  assert.match(html, /\.controls\{display:grid;grid-template-columns:repeat\(3, minmax\(0, 1fr\)\)/);
+  assert.match(html, /\.controls button\{[^}]*white-space:nowrap/);
+  const first = setSuiteView(boxModel(), Object.keys(suiteViews)[0]);
+  assert.deepEqual(first, DEFAULT_VIEW);
+  const [x, y, z] = first;
   const pitch = T.MathUtils.radToDeg(Math.atan2(y, Math.hypot(x, z)));
-  assert.ok(pitch >= 48 && pitch <= 55);
-  assert.equal(x / z, .58);
+  assert.ok(pitch >= 35 && pitch <= 38);
+  assert.ok(z > 0 && x / z === -.58);
+});
+
+test('back artwork faces up with its positive-X right and positive-Z top preserved on screen', () => {
+  const model = boxModel();
+  const { pivot, base } = model;
+  for (const next of ['front', 'perspective']) {
+    const dir = setSuiteView(model, 'back');
+    assert.ok(dir[1] === 1 && dir[2] > 0 && dir[2] < .001);
+    assert.equal(model.liners[0].visible, false);
+    pivot.updateMatrixWorld();
+    const flipped = base.clone().applyMatrix4(pivot.matrixWorld);
+    assert.ok(flipped.min.distanceTo(base.min) < 1e-8 && flipped.max.distanceTo(base.max) < 1e-8);
+    const camera = new T.PerspectiveCamera(34, 370 / 580);
+    fitSuiteCamera(camera, new T.Vector3(), dir, base);
+    camera.updateMatrixWorld();
+    const corner = new T.Vector3(base.min.x, base.min.y, base.max.z).applyMatrix4(pivot.matrixWorld);
+    assert.ok(Math.abs(corner.y - base.max.y) < 1e-8);
+    corner.project(camera);
+    assert.ok(corner.x < 0 && corner.y > 0);
+    const restored = setSuiteView(model, next);
+    if (next === 'front') assert.deepEqual(restored, dir);
+    assert.equal(pivot.rotation.x, 0);
+    assert.equal(pivot.position.length(), 0);
+    assert.ok(model.liners[0].visible);
+  }
+});
+
+test('opening and entering combo restore the lid before the action, combo rear faces the bag', () => {
+  const model = boxModel();
+  const select = view => setSuiteView(model, view);
+  select('back');
+  let opened = false;
+  toggleSuiteBox(model, { toggle() {
+    assert.equal(model.pivot.rotation.x, 0);
+    assert.ok(model.liners[0].visible);
+    opened = true;
+  } }, select);
+  assert.ok(opened);
+  select('back');
+  let visible = false;
+  model.bag = {
+    get visible() { return visible; },
+    set visible(value) { assert.equal(model.pivot.rotation.x, 0); visible = value; },
+  };
+  toggleSuiteBag(model);
+  assert.ok(visible && select('front')[2] > 0 && select('back')[2] < 0);
+  assert.equal(model.pivot.rotation.x, 0);
+  toggleSuiteBag(model);
+  model.upright = true;
+  assert.deepEqual(select('front'), [0, 0, 1]);
+  assert.deepEqual(select('back'), [0, 0, -1]);
+  assert.equal(model.pivot.rotation.x, 0);
+});
+
+test('a mid-opening lid resets to closed and can open again after inspecting the bottom', () => {
+  const root = new T.Group();
+  const track = new T.NumberKeyframeTrack('.position[y]', [0, 1], [1, 0]);
+  const anim = createSuiteBoxAnimation(root, [new T.AnimationClip('lid', 1, [track])], T);
+  anim.toggle();
+  anim.update(.4);
+  anim.resetClosed();
+  assert.equal(root.position.y, 0);
+  assert.equal(anim.getState().moving, false);
+  assert.ok(anim.toggle() && anim.update(.5));
+  assert.equal(root.position.y, .5);
+  anim.dispose();
 });
 
 test('combo requires nonempty bag artwork, reuses a single face and respects distinct backs', () => {

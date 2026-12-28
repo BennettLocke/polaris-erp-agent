@@ -1,5 +1,41 @@
 import * as T from 'three';
+import { DEFAULT_VIEW } from './suite-art.js';
 import { bagDimensions, createPaperBag, defaultStrap } from './src/components/business/products/carry-bag/paper-bag.js';
+
+export const suiteViews = { perspective: '立体正面', front: '正面平视', back: '背面设计' };
+
+// Keep a tiny +Z component so OrbitControls retains azimuth zero at the pole.
+const top = [0, 1, .00001];
+const directions = {
+  box: { perspective: DEFAULT_VIEW, front: top, back: top },
+  combo: { perspective: [.42, .72, 1], front: [0, .48, 1], back: [-.25, .24, -1] },
+  upright: { perspective: [-.58, .28, 1], front: [0, 0, 1], back: [0, 0, -1] },
+};
+
+export function setSuiteView(model, view) {
+  const mode = model.bag?.visible ? 'combo' : model.upright ? 'upright' : 'box';
+  const flip = mode === 'box' && view === 'back';
+  // Flip outside the animation hierarchy. Both guide UVs run right along +X
+  // after frontAxis normalization. Reflect Y/Z about the closed box centre.
+  const { pivot, base } = model;
+  pivot.rotation.x = flip ? Math.PI : 0;
+  pivot.position.set(0, flip ? base.min.y + base.max.y : 0, flip ? base.min.z + base.max.z : 0);
+  // Edge-on liner triangles can bleed through the bottom at MSAA samples.
+  // Only include liners that were visible in the original closed model.
+  for (const liner of model.liners) liner.visible = !flip;
+  model.overview = mode === 'box' && view === 'perspective';
+  return directions[mode][view];
+}
+
+export function toggleSuiteBag(model) {
+  if (model.pivot.rotation.x) setSuiteView(model, 'perspective');
+  model.bag.visible = !model.bag.visible;
+}
+
+export function toggleSuiteBox(model, animation, selectView) {
+  if (model.pivot.rotation.x) selectView('perspective');
+  animation.toggle();
+}
 
 // The closed lid and guide share world X/Z, but their UVs have different scales.
 // Keep ink on its own channel and sample paper at the same points as the rim.
@@ -78,7 +114,7 @@ export function createSuiteBag(item, closed, sweep, artwork) {
 
 // Fit the two boxes individually to avoid reserving empty diagonal corners.
 // For each corner, account for perspective using its depth toward the camera.
-export function fitSuiteCamera(camera, target, direction, box, bag) {
+export function fitSuiteCamera(camera, target, direction, box, bag, padding = 1.1) {
   const view = new T.Vector3(...direction).normalize();
   const right = new T.Vector3().crossVectors(camera.up, view).normalize();
   const up = new T.Vector3().crossVectors(view, right);
@@ -93,7 +129,7 @@ export function fitSuiteCamera(camera, target, direction, box, bag) {
       for (const z of [bounds.min.z, bounds.max.z]) {
         p.set(x, y, z).sub(target);
         const radius = Math.max(Math.abs(p.dot(right)) / camera.aspect, Math.abs(p.dot(up)));
-        distance = Math.max(distance, p.dot(view) + 1.1 * radius / tan);
+        distance = Math.max(distance, p.dot(view) + padding * radius / tan);
       }
     }
   }
