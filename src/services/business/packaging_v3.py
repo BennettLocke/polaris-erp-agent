@@ -1,7 +1,7 @@
 """Validated GLB asset.extras. Only contract fields enter the materials envelope."""
 import re
 
-from .flat_design import inset_rectangle
+from .flat_design import face_inset, inset_rectangle
 
 FIELDS = ("schemaVersion", "packageType", "seriesKey", "sealStyle", "frontAxis",
           "size_mm", "paperFinish", "designAreas", "designRegionVersion", "specKey", "insertCount",
@@ -202,7 +202,7 @@ def proof(asset, spu_id):
         w, h = area["widthMm"], area["heightMm"]
         label = area.get("name") or {"front": "正面", "back": "背面"}.get(key, key)
         target = dict(label=label, binding=dict(auto=key), pose="open" if key.startswith("inner") else "closed")
-        box = inset_rectangle(w, h) if asset.get("packageType") == "box" else [0, 0, w, h]
+        box = inset_rectangle(w, h, face_inset(key)) if asset.get("packageType") == "box" else [0, 0, w, h]
         x, y, width, height = box
         right, bottom = round(x+width, 3), round(y+height, 3)
         outline = [[x, y], [right, y], [right, bottom], [x, bottom]]

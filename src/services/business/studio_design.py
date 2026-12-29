@@ -108,7 +108,7 @@ def layout_fields(item, size, cleared):
     for i, (name, (w, h)) in enumerate(zip(ids, boards)):
         sheet = "inner1" if i >= 2 and item["mode"] == "shared" else name
         if not item["boards"]:
-            t, r, b, l = flat_design.default_margins(w, h)
+            t, r, b, l = flat_design.default_margins(w, h, flat_design.face_inset(name))
         else:
             t, r, b, l = item["margins"] if not i else [0]*4
         outline = rectangle(l, t, round(w-r, 3), round(h-b, 3))

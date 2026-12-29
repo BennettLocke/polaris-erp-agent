@@ -1,4 +1,4 @@
-import { designMargins } from "./workbench-layout";
+import { designMargins, faceInset } from "./workbench-layout";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { WandSparkles, Pipette, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { analyzer } from "./model-analysis";
@@ -93,7 +93,7 @@ export function FlatPanel({ faces, automatic, reset, change, disabled, colors, s
 }) {
   const [selected, select] = useState("");
   const current = faces.find(f => f.id === selected) ?? faces[0];
-  const inset = current?.id==="bagFront" || current?.id==="bagBack" ? 50 : 15;
+  const inset = faceInset(current?.id??"");
   const [y,x] = designMargins(current?.width??0,current?.height??0,inset);
 
   const [picker,setPicker] = useState(false);
