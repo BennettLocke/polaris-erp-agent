@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import flat_design, pouch
+from .packaging_v3 import SEAL_CODE
 
 PREFIX = "pouch_config_v1_"
 Quantity = Annotated[int, Field(gt=0, le=2147483647)]
@@ -76,7 +77,7 @@ class Factory(Channel):
 
 
 class Config(Record):
-    seal_style: Literal["center_seal", "side_seal"]
+    seal_style: str = Field(pattern=SEAL_CODE)
     small_machine: Machine
     factory_print: Factory
 
@@ -101,10 +102,12 @@ def resolve(row, skus, palette, seal_style=None):
         if v3:
             saved.seal_style = seal_style
         return saved
-    if seal_style not in ("center_seal", "side_seal") and family.get("modelFamily") == "pouch":
-        seal_style = family.get("sealStyle")
+    if not seal_style:
+        seal_style = family.get("sealStyle", "center_seal")
+    if not v3 and "侧封" in (row.get("title") or ""):
+        seal_style = "side_seal"
     return Config(
-        seal_style="side_seal" if (seal_style == "side_seal" or (not v3 and "侧封" in (row.get("title") or ""))) else "center_seal",
+        seal_style=seal_style,
         small_machine=Machine(enabled=True, colors=[
             Blank(name=s["color"] or s["sku_no"], hex=palette[str(s["id"])], sku_id=s["id"])
             for s in skus if str(s["id"]) in palette
@@ -148,6 +151,8 @@ def settings(db, spu_id, body=None, actor=None):
             config = body
             if family.get("schemaVersion") == 3 and config.seal_style != family["sealStyle"]:
                 raise ValueError("封口类型须与 V3 泡袋模型一致")
+            if family.get("schemaVersion") != 3 and config.seal_style not in pouch.SPECS:
+                raise ValueError("封口类型须与旧版泡袋模型一致")
             if any(c.sku_id is not None and c.sku_id not in ids for c in config.small_machine.colors):
                 raise ValueError("关联的空白袋 SKU 不属于当前商品或已下架")
             encoded = config.model_dump_json()

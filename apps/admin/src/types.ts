@@ -717,7 +717,7 @@ export type ProductModelAsset = {
   auto_material_indices?: number[];
   auto_lining_indices?: number[];
   modelFamily?: "pouch" | "gift_box";
-  sealStyle?: "center_seal" | "side_seal";
+  sealStyle?: string;
   designRegions?: import("./components/business/products/pouch-model").PouchRegion[];
   linkedMaterialIndices?: number[];
   id: number;

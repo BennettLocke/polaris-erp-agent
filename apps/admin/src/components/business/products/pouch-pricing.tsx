@@ -5,8 +5,9 @@ import type { SalesFormLine } from "../sales-create/types";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Toolbar } from "@/components/layout/toolbar";
+import { PouchModels, type ServiceModel } from "./pouch-models";
 import { factoryColors, type Color, type Tier } from "./pouch-print";
-import { Action, Choice, styles, type Style } from "./pouch-controls";
+import { Action, Choice } from "./pouch-controls";
 import { MakingQuote } from "../sales-create/making-quote";
 import { groupProjects } from "./making-groups";
 import "./pouch-pricing.css";
@@ -15,8 +16,8 @@ type PriceTier = Omit<Tier, "max_qty"> & {max_qty?:number|null};
 type Options = {enabled:boolean;tiers:PriceTier[]};
 type PouchOptions = Options & {colors:Color[];safe_inset_mm?:number;allow_custom_color?:boolean};
 export type PouchProject = {code:"pouch_hotstamp_small"|"pouch_hotstamp_factory"|"pouch_uv"|"pouch_hotstamp_small_batch";
-  category:"pouch"; allows_side:boolean; uses_store_blank_bag:boolean; supports_sides_pricing:boolean; craft_finish:"flat"|"uv_color"|"hotstamp_foil"; name:string; saved:boolean; bag_styles:Style[]; config:PouchOptions;
-  models:Partial<Record<Style,{asset_id:number}>>; skus:{id:number;sku_no:string;color:string;bag_style:Style|""}[]};
+  category:"pouch"; allows_side:boolean; uses_store_blank_bag:boolean; supports_sides_pricing:boolean; craft_finish:"flat"|"uv_color"|"hotstamp_foil"; name:string; saved:boolean; bag_styles:string[]; config:PouchOptions;
+  models:Record<string,ServiceModel>; skus:{id:number;spu_id:number;sku_no:string;color:string;bag_style:string}[]};
 export type UnitTierProject = {code:"tea_packing_machine"|"tea_packing_manual"|"label_print";name:string;saved:boolean;config:Options & {unit:string;note:string}};
 export type ServiceSpec = {code:string;name:string;unit_price:number};
 export type SpecProject = {code:"shrink_wrap"|"bag_uv";name:string;saved:boolean;config:{enabled:boolean;unit:string;note:string;specs:ServiceSpec[]}};
@@ -90,7 +91,9 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
     try {
       const result=await request<Project[]>(url+"/"+project.code,{method:"PUT",body:JSON.stringify(draft)});
       saved(result);
-      setConfig(result.find(p=>p.code===project.code)!.config);
+      const updated = result.find(p=>p.code===project.code)!;
+      setConfig(updated.config);
+      if ("bag_styles" in updated) setAvailable(updated.bag_styles);
       setDirty(false);setNotice("已保存");
     } catch(e) {setNotice((e as Error).message);}
     finally {setSaving(false);}
@@ -105,14 +108,13 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
         <label><Checkbox checked={config.enabled} onCheckedChange={v=>edit(d=>d.enabled=v===true)}/>启用</label>
       </Toolbar>
     {"bag_styles" in project && "colors" in config && <section>
-      <Toolbar title="泡袋公共配置"><small>四种工艺共用</small></Toolbar>
-      <div className="pp-row">{(Object.keys(styles) as Style[]).map(s=>
-        <label key={s}><Checkbox checked={available.includes(s)} onCheckedChange={v=>{
-          setAvailable(v ? [...available,s] : available.filter(x=>x!==s));setDirty(true);setNotice("");
-        }}/>{styles[s]}<small>{project.models[s] ? "模型 #"+project.models[s]?.asset_id : "待绑模型"}</small></label>)}
+      <Toolbar title="泡袋公共配置" actions={
         <label>安全留边<Input type="number" min={0} step="any" aria-label="安全留边" value={config.safe_inset_mm ?? ""}
           onChange={e=>edit(d=>{if ("colors" in d) d.safe_inset_mm=e.target.valueAsNumber;})}/>mm</label>
-      </div>
+      }><small>四种工艺共用袋型 · 各袋型按下方阶梯价计费</small></Toolbar>
+      <PouchModels models={project.models} available={available} toggle={(s,checked)=>{
+        setAvailable(checked ? [...available,s] : available.filter(x=>x!==s));setDirty(true);setNotice("");
+      }} refresh={async()=>saved(await request<Project[]>(url))} busy={setSaving}/>
     </section>}
     {"specs" in config ? <SpecTable specs={config.specs} unit={config.unit}
       change={apply=>edit(d=>{if ("specs" in d) apply(d.specs);})}/> :

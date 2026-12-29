@@ -59,7 +59,7 @@ export function detectPouchSealStyle(
 
 export function describePouchModel(model?: {
   modelFamily?: string; schemaVersion?: number;
-  sealStyle?: PouchSealStyle;
+  sealStyle?: string;
   designRegions?: ReadonlyArray<{id: string; name: string; widthMm: number; heightMm?: number}>;
 } | null) {
   if (model?.modelFamily !== "pouch") {
@@ -75,6 +75,16 @@ export function describePouchModel(model?: {
       ],
     };
   }
+  if (model.schemaVersion === 3 && model.sealStyle) {
+    const seal = model.sealStyle;
+    const label = seal === "side_seal" ? "侧封侧风琴" : seal === "center_seal" ? "中封侧风琴" : seal;
+    return {
+      sealStyle: seal,
+      subtitle: `V3 · ${label} · 五区独立 UV0`,
+      rows: (model.designRegions ?? []).map(({id,name,widthMm,heightMm}) =>
+        ({id,name,size:`${widthMm} × ${heightMm}`})),
+    };
+  }
   const sealStyle: PouchSealStyle =
     model.sealStyle === "side_seal" || model.sealStyle === "center_seal"
       ? model.sealStyle
@@ -82,7 +92,7 @@ export function describePouchModel(model?: {
   const spec = pouchSpecs[sealStyle];
   return {
     sealStyle,
-    subtitle: model.schemaVersion===3?`V3 · ${sealStyle==="side_seal"?"侧封":"中封"}侧风琴 · 五区独立 UV0`:`${pouchSealLabels[sealStyle]} · 满袋设计 · 留边 0 mm · 出血 0 mm`,
+    subtitle: `${pouchSealLabels[sealStyle]} · 满袋设计 · 留边 0 mm · 出血 0 mm`,
     rows: spec.map(([id, name, widthMm]) => {
       const found = model.designRegions?.find(r => r.id === id);
       return { id, name, size: `${found?.widthMm ?? widthMm} × ${found?.heightMm ?? 150}` };

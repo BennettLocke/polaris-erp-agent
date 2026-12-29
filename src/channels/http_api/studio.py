@@ -161,7 +161,7 @@ def desktop(**params):
         from src.services.business import model_proof
         data = model_proof.catalog(auth.db, workspace=True)
         items = [item for item in data["items"] if item.get("layout", {}).get("version", 1) <= 3]
-        ids = tuple(item["skus"][0]["id"] for item in items)
+        ids = tuple(item["skus"][0]["id"] for item in items if not item.get("styleCode"))
         if ids:
             details = {row["id"]: row for row in auth.db.query("""
                 SELECT s.id, pc.name AS category, COALESCE(
@@ -173,6 +173,8 @@ def desktop(**params):
                 LEFT JOIN product_category pc ON pc.id=COALESCE(sp.default_category_id, s.primary_category_id)
                 WHERE s.id IN (""" + ",".join(["%s"] * len(ids)) + ")", ids)}
             for item in items:
+                if item.get("styleCode"):
+                    continue
                 detail = details.get(item["skus"][0]["id"], {})
                 # Only pass through colors for the currently listed variants.
                 colors = item.get("skuColors", {})
@@ -182,7 +184,8 @@ def desktop(**params):
                 image = (detail.get("image") or "").split("?", 1)[0]
                 if image.startswith("https://img.513sjbz.com/"):
                     item["thumbnail"] = image + "?x-oss-process=image/resize,m_lfit,w_112,h_112/format,jpg"
-        return reply(items=items, profile=data["profile"], renderRevision=data["renderRevision"])
+        return reply(items=items, profile=data["profile"], renderRevision=data["renderRevision"],
+                     makingProjects=data["makingProjects"])
     if route == "version":
         return reply(version=VERSION, channel="internal", editor="0.27.0")
     if route == "devices":

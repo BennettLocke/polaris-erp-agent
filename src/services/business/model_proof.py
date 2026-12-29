@@ -350,6 +350,30 @@ def workbench(db, asset_id, body=None, actor=None):
                     skuColors=flat_design.palette(saved, decode(row.get("model_config"), {}), keys))
 
 
+def _service_template(style, row, projects):
+    from . import making_projects as mp
+
+    # Studio requires a nonempty variant array. This local color key never participates in inventory.
+    key = row["spu_id"]
+    code = f"POUCH-{style}"
+    variant = dict(spu_id=key, id=key, sku_no=code, color="标准色")
+    config = row["model_config"]
+    materials, family = pouch.unpack(decode(row["materials_json"], {}))
+    family.update(auto_material_indices=config["material_indices"], linkedMaterialIndices=config["material_indices"])
+    small = next(p for p in projects if p["code"] == mp.SMALL)
+    factory = next(p for p in projects if p["code"] == mp.FACTORY)
+    pricing = dict(sealStyle=row["sealStyle"], smallMachine=small["config"],
+                   factoryPrint=dict(factory["config"], tiers=[
+                       dict(min_qty=t["min_qty"], max_qty=t["max_qty"], unit_price=t["unit_price"], plate_fee=0)
+                       for t in factory["tiers"]]))
+    item = dict(state(row), **family, title=row["title"], url=row["url"], bytes=row["byte_size"],
+                codes=[code], skus=[variant], materials=materials, config=config, skuColors=config["sku_colors"],
+                styleCode=style, category="加工服务 · 泡袋", pouchConfig=pricing)
+    studio_design.enrich(item, row, {}, row["previous_ids"])
+    item["templateId"] = "pouch:" + style
+    return item
+
+
 def catalog(db, *, workspace=False):
     # The staff editor works from current product bindings, including models
     # awaiting calibration. The published proof library remains opt-in.
@@ -358,7 +382,7 @@ def catalog(db, *, workspace=False):
         (SELECT pc.setting_value FROM system_setting pc
          WHERE pc.setting_key=CONCAT('pouch_config_v1_',sp.id)) AS pouch_value,
         ss.updated_at AS proof_updated, a.created_at AS asset_created,
-        sp.product_type,sp.length_mm,sp.width_mm,sp.height_mm,sp.updated_at AS product_updated,
+        sp.product_type,sp.size_label,sp.length_mm,sp.width_mm,sp.height_mm,sp.updated_at AS product_updated,
         (SELECT JSON_ARRAYAGG(old.id) FROM product_model_asset old
          WHERE old.origin_spu_id=b.spu_id AND old.id<>a.id) AS previous_ids"""
     rows = db.query(SELECT + ",ss.setting_value" + fields + SOURCE + join +
@@ -366,11 +390,11 @@ def catalog(db, *, workspace=False):
                     ACTIVE + "AND sp.status='active' ORDER BY sp.title,a.id", (PREFIX,))
     if workspace:
         by_spu = {}
-        pouches = set()
+        pouches = {}
         for row in rows:
             _, family = pouch.unpack(decode(row["materials_json"], []))
             if family["modelFamily"] == "pouch":
-                pouches.add(row["spu_id"])
+                pouches[row["spu_id"]] = row
             elif row.get("product_type") in ("bag", "bubble_bag"):
                 continue
             by_spu[row["spu_id"]] = row
@@ -426,7 +450,12 @@ def catalog(db, *, workspace=False):
     render = model_render.read(db)
     result = dict(items=items, profile=render["current"], renderRevision=render["revision"])
     if workspace:
-        from . import making_projects
+        from . import making_projects, making_pouches
         with db.transaction() as cur:
-            result["makingProjects"] = making_projects.projects(cur)
+            service_rows = making_pouches.load(cur)
+            projects = making_projects.projects(cur, pouch_rows=pouches.values(), service_rows=service_rows)
+        result["makingProjects"] = projects
+        for style, row in service_rows.items():
+            items.append(_service_template(style, row, projects))
+
     return result

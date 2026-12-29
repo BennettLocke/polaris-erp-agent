@@ -238,3 +238,22 @@ test('inner panels share only a nonempty digest within one version, independent 
   const both = suiteStyle({ items:[item, { ...item, versionId:'v2' }] });
   assert.deepEqual(both.tiles.filter(t => t.count === 2).map(t => t.version), ['v1','v2']);
 });
+
+test('six service pouches keep five UV0 panels and tint only the approved slots', async () => {
+  const { pouchMaps, suiteMaterial } = await import('../../admin/suite-art.js');
+  const ids = ['front', 'backLeft', 'backRight', 'left', 'right'];
+  const faces = Object.fromEntries(ids.map(id => [id, 'pouch'+id[0].toUpperCase()+id.slice(1)]));
+  for (const [w,d,h,l,r] of [[55,25,150,22.5,27.5],[55,25,150,39,11],[52,20,110,21,26],
+    [52,20,110,36,11],[65,25,130,27.5,32.5],[65,25,130,49,11]]) {
+    const designRegions = ids.map((id,i) => ({id,widthMm:[w,l,r,d,d][i],heightMm:h,materialIndex:[0,1,2,3,7][i],uvChannel:0}));
+    const item = {schemaVersion:3,packageType:'pouch',faces,designRegions,pouch_shared_side:false,
+      has_3d_model:true,glb_url:'https://img.513sjbz.com/pouch.glb',material_indices:[0,1,2,3,4,5]};
+    const images = style(item).pouches[0].columns.flatMap(c=>c.images);
+    assert.deepEqual(images.map(f=>f.ratio), [w,l,r,d,d].map(x=>x/h));
+    assert.deepEqual(images.map(f=>f.materialIndex), [0,1,2,3,7]);
+    assert.deepEqual(suiteTabs({items:[item]}).map(t=>t.id), ['all','pouch','model']);
+    assert.equal(pouchMaps(designRegions, {left:'L',right:'R'},false).get(7),'R');
+    const mat = {};
+    assert.equal(suiteMaterial(mat,'right',{associations:new Map([[mat,{materials:7}]])},item,true),mat);
+  }
+});

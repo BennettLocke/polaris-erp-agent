@@ -2969,6 +2969,9 @@ class NativeDBClient:
             asset = cursor.fetchone()
             if not asset:
                 raise ValueError("模型资产不存在")
+            stored = _json_loads(asset.get("materials_json"), {})
+            if isinstance(stored, dict) and stored.get("making_style"):
+                raise ValueError("加工服务泡袋模型不能用于商品操作")
             if asset.get("origin_spu_id") is not None or asset.get("uploaded_by") != actor:
                 raise ValueError("仅上传者可删除从未绑定过商品的模型")
             cursor.execute(
@@ -3107,6 +3110,9 @@ class NativeDBClient:
         asset = assets.get(asset_id)
         if not asset or asset.get("deleted_at") is not None:
             raise ValueError("模型资产不存在或已删除")
+        stored = _json_loads(asset.get("materials_json"), {})
+        if isinstance(stored, dict) and stored.get("making_style"):
+            raise ValueError("加工服务泡袋模型不能用于商品操作")
         origin_spu_id = asset.get("origin_spu_id")
         if origin_spu_id is not None and int(origin_spu_id) != spu_id:
             raise ValueError("同一模型不能用于不同商品，仅同一商品的不同颜色可共享")

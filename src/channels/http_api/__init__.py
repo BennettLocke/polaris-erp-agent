@@ -143,7 +143,7 @@ class WorkbenchUploadRequest(Request):
             return 91 * 1024 * 1024
         if self.path == "/api/cases/drafts":
             return 51 * 1024 * 1024
-        if self.path == "/api/product/models/upload":
+        if self.path == "/api/product/models/upload" or self.endpoint == "product_model_upload_api":
             return MAX_MODEL_UPLOAD_BYTES + 1024 * 1024
         if self.path.startswith("/api/product/bag-import/"):
             return MAX_BAG_IMPORT_BATCH_BYTES + BAG_IMPORT_MULTIPART_ENVELOPE_BYTES
@@ -175,7 +175,7 @@ def _upload_too_large(error):
         message = "单个案例文件不能超过 50MB"
     elif request.path == "/api/images/upload-batch":
         message = f"本批图片过大，最多 {MAX_IMAGE_BATCH_UPLOAD_BYTES / (1024 * 1024):g}MB；单张图片最多 {image_mb:g}MB。"
-    elif request.path == "/api/product/models/upload":
+    elif request.path == "/api/product/models/upload" or request.endpoint == "product_model_upload_api":
         message = f"模型文件过大，最多允许 {MAX_MODEL_UPLOAD_BYTES / (1024 * 1024):g}MB。"
     elif request.path.startswith("/api/product/bag-import/"):
         if error.description != RequestEntityTooLarge.description:

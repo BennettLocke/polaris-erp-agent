@@ -7,6 +7,7 @@ FIELDS = ("schemaVersion", "packageType", "seriesKey", "sealStyle", "frontAxis",
           "size_mm", "paperFinish", "designAreas", "designRegionVersion", "specKey", "insertCount",
           "playOnce", "flat_mm", "gusset_mm", "fin", "liningBase")
 POUCH = dict(front="正面", backLeft="背面左侧", backRight="背面右侧", left="左侧风琴面", right="右侧风琴面")
+SEAL_CODE = r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
 
 
 def check(condition, field):
@@ -49,7 +50,10 @@ def parse(doc):
     check(kind in ("box", "pouch"), "packageType")
     pouch = kind == "pouch"
     style = raw.get("sealStyle")
-    check(style in ("center_seal", "side_seal") or (not pouch and style is None), "sealStyle")
+    if pouch:
+        check(isinstance(style, str) and re.fullmatch(SEAL_CODE, style), "sealStyle")
+    else:
+        check(style in (None, "center_seal", "side_seal"), "sealStyle")
     series = raw.get("seriesKey")
     check(isinstance(series, str) and 0 < len(series.strip()) <= 128, "seriesKey")
     check(raw.get("frontAxis") == "-Z" and vector(raw.get("size_mm"), .01, 10000), "frontAxis / size_mm")
@@ -102,7 +106,19 @@ def parse(doc):
     if pouch and isinstance(raw.get("fin"), dict) and "width_mm" in raw["fin"]:
         width = raw["fin"]["width_mm"]
         check(number(width), "fin.width_mm")
-        optional["fin"] = dict(width_mm=width)
+        source = raw["fin"]
+        fin = optional["fin"] = dict(width_mm=width)
+        if "back_layout_mm" in source:
+            check(vector(source["back_layout_mm"], 0, 1000) and source["back_layout_mm"][1] == width,
+                  "fin.back_layout_mm")
+            fin["back_layout_mm"] = source["back_layout_mm"]
+        if "direction" in source:
+            check(source["direction"] in ("back-view-left", "back-view-right"), "fin.direction")
+            fin["direction"] = source["direction"]
+        for field in ("root_mm", "freeEdge_mm"):
+            if field in source:
+                check(number(source[field]), "fin." + field)
+                fin[field] = source[field]
     regions = {}
     guide_nodes = set()
     parents = {child: parent for parent in doc.get("nodes", []) for child in parent.get("children", [])}

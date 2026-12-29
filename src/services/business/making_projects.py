@@ -1,4 +1,5 @@
-"""Independent processing services. Model links are read from existing pouch bindings."""
+"""Independent processing services. Prefer service models while retaining historical product bindings."""
+from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 import json
@@ -8,7 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from . import flat_design, pouch, pouch_config as pc
+from . import flat_design, making_pouches, pouch, pouch_config as pc
 
 PREFIX = "making_project_v1_"
 SMALL = "pouch_hotstamp_small"
@@ -151,7 +152,7 @@ DEFAULT_TIERS = {
     TEA_MANUAL: [dict(min_qty=0, unit_price=0)],
     LABEL: [dict(min_qty=1, unit_price=5), dict(min_qty=20, unit_price=4)],
 }
-STYLES = {"center_seal": "15CM 中封泡袋", "side_seal": "15CM 侧封泡袋"}
+STYLES = {key: spec.label for key, spec in making_pouches.SPECS.items() if key == spec.seal}
 
 
 class LabelSettings(pc.Record):
@@ -221,7 +222,7 @@ def selection(raw):
     return model.model_validate(raw)
 
 
-def validate(code, raw, skus):
+def validate(code, raw, skus, models=()):
     if code in DEFAULT_SPECS:
         return SpecSettings.model_validate(raw).model_dump()
     if code == LABEL:
@@ -231,7 +232,8 @@ def validate(code, raw, skus):
     if code not in PROJECTS:
         raise ValueError("未知加工服务")
     data = Settings.model_validate(raw)
-    if not set(data.bag_styles) <= STYLES.keys() or len(set(data.bag_styles)) != len(data.bag_styles):
+    selected = set(data.bag_styles)
+    if selected - STYLES.keys() - set(models) or len(selected) != len(data.bag_styles):
         raise ValueError("请选择有效且不重复的袋型")
     cfg = PROJECTS[code][1].model_validate(data.config)
     names = [c.name for c in cfg.colors]
@@ -244,44 +246,65 @@ def validate(code, raw, skus):
     return dict(bag_styles=data.bag_styles, config=cfg.model_dump())
 
 
-def projects(cur, save=None, actor=None, lock=False):
+def pouch_catalog(cur, pouch_rows):
     from src.engine.native_db import NativeDBClient
     from . import model_proof as proof
 
-    cur.execute(proof.BOUND + proof.ACTIVE + "AND sp.status='active' ORDER BY a.id DESC", ())
+    if pouch_rows is None:
+        cur.execute(proof.SELECT + ",sp.size_label,pc.setting_value AS pouch_value" + proof.SOURCE +
+                    " LEFT JOIN system_setting pc ON pc.setting_key=CONCAT(%s,sp.id)" +
+                    proof.ACTIVE + "AND sp.status='active'", (pc.PREFIX,))
+        pouch_rows = [r for r in cur.fetchall()
+                      if pouch.unpack(proof.decode(r["materials_json"], []))[1]["modelFamily"] == "pouch"]
+    # A replacement GLB must not change the style key or take over a legacy style.
+    rows = sorted(pouch_rows, key=lambda r: r["spu_id"])
+    variants = defaultdict(list)
+    sku_query = """SELECT s.id,s.spu_id,s.sku_no,s.color,s.inventory_policy,s.is_stock_item,sp.product_type,sp.title
+                   FROM product_sku s JOIN product_spu sp ON sp.id=s.spu_id
+                   WHERE sp.deleted_at IS NULL AND s.deleted_at IS NULL
+                   AND sp.status='active' AND s.status='active' AND s.is_listed=1 """
+    if rows:
+        ids = tuple(r["spu_id"] for r in rows)
+        cur.execute(sku_query + "AND s.spu_id IN (" + ",".join(["%s"]*len(ids)) + ") ORDER BY s.id", ids)
+        for sku in cur.fetchall():
+            variants[sku["spu_id"]].append(sku)
+
     models, skus, defaults = {}, {}, None
+
     def add_sku(sku, bag_style):
         color = (sku["color"] or "").strip()
         if not color or color == "默认颜色":
             color = re.sub(r"^\s*(?:【[^】]+】|\[[^\]]+\])", "", sku["title"] or "").strip()
-        skus[sku["id"]] = dict(id=sku["id"], sku_no=sku["sku_no"], color=color, bag_style=bag_style,
+        skus[sku["id"]] = dict(id=sku["id"], spu_id=sku["spu_id"], sku_no=sku["sku_no"], color=color, bag_style=bag_style,
                                is_stock_item=int(NativeDBClient._sku_tracks_inventory(sku)))
 
-    for row in cur.fetchall():
+    reserved = set()
+    for row in rows:
+        spu = row["spu_id"]
         _, family = pouch.unpack(proof.decode(row["materials_json"], []))
-        if family["modelFamily"] != "pouch":
+        sku_ids = [s["id"] for s in variants[spu]]
+        palette = flat_design.palette(None, proof.decode(row["model_config"], {}), sku_ids)
+        config = pc.resolve(row, variants[spu], palette)
+        seal = "side_seal" if family.get("sealStyle") == "side_seal" else config.seal_style
+        label = " ".join(filter(None, [row["title"], row["size_label"]]))
+        # Pre-V3 geometry was always 150 mm. Reserve the original 15 cm codes
+        # before filtering unlisted SKUs, so sibling bindings keep their own keys.
+        legacy = family.get("schemaVersion") != 3 or re.search(r"(?<![\d.])(?:15\s*cm|150\s*mm)", label, re.I)
+        bag_style = f"pouch_spu_{spu}"
+        if legacy and seal in STYLES and seal not in reserved:
+            bag_style = seal
+            reserved.add(seal)
+        if not sku_ids:
             continue
-        cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s",
-                    (pc.PREFIX + str(row["spu_id"]),))
-        row["pouch_value"] = (cur.fetchone() or {}).get("setting_value")
-        cur.execute("""SELECT s.id,s.sku_no,s.color,s.inventory_policy,s.is_stock_item,sp.product_type,sp.title
-                       FROM product_sku s JOIN product_spu sp ON sp.id=s.spu_id
-                       WHERE s.spu_id=%s AND s.deleted_at IS NULL
-                       AND s.status='active' AND s.is_listed=1 ORDER BY s.id""", (row["spu_id"],))
-        variants = list(cur.fetchall())
-        palette = flat_design.palette(None, proof.decode(row["model_config"], {}), [s["id"] for s in variants])
-        config = pc.resolve(row, variants, palette, seal_style=family.get("sealStyle"))
-        bag_style = family["sealStyle"] if family.get("sealStyle") == "side_seal" else config.seal_style
-        models.setdefault(bag_style, dict(asset_id=row["id"], spu_id=row["spu_id"], url=row["url"]))
-        for sku in variants:
+        models[bag_style] = dict(style_code=bag_style, label=STYLES.get(bag_style, label or bag_style),
+                                 seal_style=seal, asset_id=row["id"], model_asset_id=row["id"],
+                                 spu_id=spu, url=row["url"], sku_ids=sku_ids, sku_colors=palette)
+        for sku in variants[spu]:
             add_sku(sku, bag_style)
         if defaults is None or bag_style == "center_seal":
             defaults = config
     # Model bindings take precedence. Catalog-only blanks fit either seal style.
-    cur.execute("""SELECT s.id,s.sku_no,s.color,s.inventory_policy,s.is_stock_item,sp.product_type,sp.title
-                   FROM product_sku s JOIN product_spu sp ON sp.id=s.spu_id
-                   WHERE sp.product_type='bag' AND sp.deleted_at IS NULL AND s.deleted_at IS NULL
-                   AND sp.status='active' AND s.status='active' AND s.is_listed=1
+    cur.execute(sku_query + """AND sp.product_type IN ('bag','bubble_bag')
                    AND (sp.title LIKE %s OR sp.title LIKE %s) ORDER BY s.sku_no,s.id""",
                 ("%纯色泡袋%", "%空白泡袋%"))
     for sku in cur.fetchall():
@@ -295,6 +318,16 @@ def projects(cur, save=None, actor=None, lock=False):
         names = {c.name for c in defaults.small_machine.colors}
         if "原色（未关联）" not in names:
             defaults.small_machine.colors.append(pc.Blank(name="原色（未关联）", hex="#F0EBDF"))
+    return models, skus, defaults
+
+
+def projects(cur, save=None, actor=None, lock=False, *, pouch_rows=None, service_rows=None):
+    from . import model_proof as proof
+
+    models, skus, defaults = pouch_catalog(cur, pouch_rows)
+    if service_rows is None:
+        service_rows = making_pouches.load(cur)
+    models.update({s: making_pouches.model(s, row) for s, row in service_rows.items()})
 
     def read_setting(code):
         cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s" +
@@ -331,12 +364,19 @@ def projects(cur, save=None, actor=None, lock=False):
         for field in ("colors", "allow_custom_color"):
             shared[field] = ink.get(field, default_ink[field])
 
+    # Historical records select only legacy styles. New bindings opt in automatically
+    # until an operator explicitly disables them, including across temporary delisting.
+    dynamic = models.keys() - STYLES.keys()
+    disabled = set(shared.get("disabled_styles", []))
     if save:
         code, raw = save
-        data = validate(code, raw, skus)
+        data = validate(code, raw, skus, models)
         if code in POUCH_FINISH:
             config = data["config"]
             shared["bag_styles"] = data.pop("bag_styles")
+            disabled = (disabled | dynamic) - set(shared["bag_styles"])
+            if disabled or "disabled_styles" in shared:
+                shared["disabled_styles"] = sorted(disabled)
             inset = config.pop("safe_inset_mm")
             if "safe_inset_mm" in raw["config"]:
                 shared["safe_inset_mm"] = inset
@@ -347,6 +387,9 @@ def projects(cur, save=None, actor=None, lock=False):
                 write_setting("pouch_common", "泡袋公共配置", shared_raw, shared)
         records[code] = write_setting(code, PROJECTS[code][0], records[code], data)
 
+    enabled = [s for s in shared["bag_styles"] if s in STYLES or s in models]
+    new_styles = dynamic - set(enabled) - disabled
+    enabled.extend(s for s in models if s in new_styles)
     result = []
     for code, (name, _) in PROJECTS.items():
         old = records[code]
@@ -368,7 +411,7 @@ def projects(cur, save=None, actor=None, lock=False):
         else:
             cfg = defaults.small_machine if code == SMALL else defaults.factory_print
             data = proof.decode(old, dict(config=cfg.model_dump(exclude={"tiers", "min_qty"})))
-            data["bag_styles"] = shared["bag_styles"]
+            data["bag_styles"] = enabled
             data["config"]["safe_inset_mm"] = shared["safe_inset_mm"]
             if code != SMALL:
                 data["config"].update(colors=shared["colors"], allow_custom_color=shared["allow_custom_color"])
@@ -376,7 +419,7 @@ def projects(cur, save=None, actor=None, lock=False):
                 data["config"]["enabled"] = True
             extra = dict(category="pouch", allows_side=code != SMALL, craft_finish=POUCH_FINISH[code],
                          uses_store_blank_bag=code == SMALL, supports_sides_pricing=code in SIDES_PRICING,
-                         models=models, skus=list(skus.values()) if code == SMALL else [])
+                         models=models, skus=list(skus.values()))
         # Earlier settings may contain just the palette, or legacy factory plate fees.
         config = data["config"]
         config.setdefault("tiers", DEFAULT_TIERS[code])
@@ -399,7 +442,8 @@ def calculate(items, order, draft=None):
     if not project:
         raise ValueError("未知加工服务")
     code = order.project_code
-    data = validate(code, draft, {s["id"] for s in project.get("skus", [])}) if draft is not None else project
+    data = validate(code, draft, {s["id"] for s in project.get("skus", [])},
+                    project.get("models", {})) if draft is not None else project
     cfg = PROJECTS[code][1].model_validate(data["config"])
     if not cfg.enabled:
         raise ValueError("此加工服务已停用")
@@ -415,6 +459,8 @@ def calculate(items, order, draft=None):
                     matched_spec=spec.model_dump(), unit=cfg.unit, unit_price=spec.unit_price,
                     total_price=float(amount(spec.unit_price, order.qty)), note=order.note,
                     sku_id=None, is_stock_item=0)
+    if code in POUCH_FINISH and order.bag_style not in data["bag_styles"]:
+        raise ValueError("此项目未启用该袋型")
     tiers = data["config"]["tiers"]
     tier = next((t for t in reversed(tiers) if order.qty >= t["min_qty"]), None)
     unit = cfg.unit if code in UNIT_TIERS else "个"
@@ -440,8 +486,6 @@ def calculate(items, order, draft=None):
             raise ValueError("计价单位已变化，请重新加入订单")
         title = project["name"] if code == LABEL else f"{project['name']} · 按{unit}计价"
         return dict(result, title=title, unit=unit, note=order.note, sku_id=None, is_stock_item=0)
-    if order.bag_style not in data["bag_styles"]:
-        raise ValueError("此项目未启用该袋型")
     color = next((c for c in cfg.colors if c.name == order.color_name), None)
     if order.color_name and not color and (small or not cfg.allow_custom_color):
         raise ValueError("请选择该加工服务的颜色")
@@ -459,7 +503,8 @@ def calculate(items, order, draft=None):
     if order.color_name:
         parts.append(order.color_name)
     title = f"定制泡袋（{'·'.join(parts)}）"
-    return dict(result, title=title, color_name=order.color_name, bag_style=STYLES[order.bag_style],
+    label = STYLES.get(order.bag_style) or project["models"][order.bag_style]["label"]
+    return dict(result, title=title, color_name=order.color_name, bag_style=label,
                 sku_id=sku if small else 0,
                 is_stock_item=blank["is_stock_item"] if blank else 0)
 

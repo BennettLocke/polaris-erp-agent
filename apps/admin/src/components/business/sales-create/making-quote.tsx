@@ -7,7 +7,8 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Toolbar } from "@/components/layout/toolbar";
 import { factoryColors, factoryPriceWarning, matchesBlank, range, type Tier } from "../products/pouch-print";
-import { Action, Choice, styles, money, type Style } from "../products/pouch-controls";
+import { Action, money } from "../products/pouch-controls";
+import { styleLabels } from "../products/pouch-print";
 import type { Project, UnitTierProject, PouchProject, SpecProject, ServiceSpec } from "../products/pouch-pricing";
 import "./making-quote.css";
 
@@ -24,6 +25,7 @@ export function MakingQuote({project,onAdd,customerId}:{project:Project;customer
 
 function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormLine)=>void}) {
   const {config,bag_styles:available} = project;
+  const styles = styleLabels(project.models);
   const {uses_store_blank_bag:small,supports_sides_pricing:sided} = project;
   const [revision,refresh] = useState(0);
   const [style,setStyle] = useState(project.bag_styles[0]);
@@ -53,12 +55,15 @@ function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormL
     <Card className="pp-preview">
       <Toolbar title={<span className="pp-row"><Calculator size={17}/>实时试算</span>}
         actions={<Action variant="ghost" onClick={()=>refresh(n=>n+1)}><RefreshCw/>重算</Action>}/>
-      <div><small>袋型</small>
-        <Choice label="袋型" value={style || ""} items={available.map(s=>[s,styles[s]])} change={v=>{
-          setStyle(v as Style);
-          if (small && !matchesBlank(project.skus,chosen?.sku_id,v))
-            select(Math.max(0,colors.findIndex(c=>matchesBlank(project.skus,c.sku_id,v))));
-        }}/>
+      <div><small>袋型　{project.models[style]?.dimensions_mm?.join(" × ")}{project.models[style]?.dimensions_mm && " mm"}</small>
+        <div className="pp-style-options" role="group" aria-label="袋型">
+          {Object.keys(styles).filter(s=>available.includes(s)).map(v=>
+            <Action key={v} variant={style===v ? "default":"outline"} aria-pressed={style===v} onClick={()=>{
+              setStyle(v);
+              if (small && !matchesBlank(project.skus,chosen?.sku_id,v))
+                select(Math.max(0,colors.findIndex(c=>matchesBlank(project.skus,c.sku_id,v))));
+            }}>{styles[v]}</Action>)}
+        </div>
       </div>
       <div><small>{small ? "空白袋颜色" : "厂家专色"}　{custom ? "" : chosen?.stock_hint || chosen?.note}</small>
         <div className="pp-row">

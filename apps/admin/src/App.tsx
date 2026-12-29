@@ -1,7 +1,7 @@
 import { SidebarTrigger } from "./components/ui/sidebar";
 import { editLabelPrice, validLabelPrice } from "./components/business/sales-create/label-price";
 import { MakingPage } from "./components/business/products/pouch-pricing";
-﻿import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+﻿import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import {
@@ -29,7 +29,6 @@ import { SupplierAccounts } from "./components/business/suppliers/supplier-accou
 import { InventoryPage } from "./components/business/inventory";
 import { OrdersPage } from "./components/business/orders";
 import { ProductsPage } from "./components/business/products";
-import { PolarisPage } from "./PolarisPage";
 import { SettingsPage } from "./components/business/settings";
 import { WorkbenchPage } from "./components/business/workbench";
 import { PrintFeedbackToast, useSalesPrintFeedback } from "./components/business/print-feedback";
@@ -121,6 +120,8 @@ import type {
   SalesProduct,
   Warehouse
 } from "./types";
+
+const PolarisPage = lazy(async () => ({ default: (await import("./PolarisPage")).PolarisPage }));
 
 type RouteKey = "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "making" | "products" | "media" | "miniapp-images" | "inventory" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
 
@@ -1645,7 +1646,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
         </div>
       ) : null}
       {route === "polaris" && managePolaris ? (
-        <PolarisPage />
+        <Suspense fallback="加载中…"><PolarisPage /></Suspense>
       ) : route === "dashboard" ? (
         <WorkbenchPage />
       ) : route === "settings" || route === "media" || route === "miniapp-images" ? (

@@ -225,3 +225,14 @@ test("restores fractional tea quantities and notes without a product", () => {
   session(storage).setField("lines", [tea]);
   assert.deepEqual(session(storage).getSnapshot().draft.lines, [tea]);
 });
+
+test("pouch drafts restore both original 15cm keys alongside the four new service styles", () => {
+  const storage = memoryStorage();
+  const codes = ["center_seal","side_seal","center_seal_11cm","side_seal_11cm","center_seal_13cm_wide","side_seal_13cm_wide"];
+  const lines = codes.map(bag_style => ({
+    ...line, product_id:0, spec:bag_style, price_source:"making", making_total:560, buy_number:1000, price:0.56,
+    making:{ project_code:"pouch_hotstamp_factory", bag_style, sides:2, qty:1000, color_name:"" }
+  }));
+  session(storage).setField("lines", lines);
+  assert.deepEqual(session(storage).getSnapshot().draft.lines, lines);
+});

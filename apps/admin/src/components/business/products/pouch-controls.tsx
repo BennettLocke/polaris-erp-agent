@@ -1,7 +1,5 @@
 import { Button, type ButtonProps } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-export const styles = {center_seal:"15CM 中封泡袋", side_seal:"15CM 侧封泡袋"};
-export type Style = keyof typeof styles;
 export function Action(props:ButtonProps) {
   return <Button className="whitespace-nowrap shrink-0" {...props}/>;
 }

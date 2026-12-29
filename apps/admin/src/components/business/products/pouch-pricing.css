@@ -24,6 +24,7 @@
 .pp-settings fieldset { padding-top: 16px }
 .pp-settings :is(section + section,section section) { margin-top: 16px; border-top: 1px solid var(--sj-border); padding-top: 16px }
 .pp-settings section > .pp-row { margin-top: 14px; gap: 24px }
+.pp-settings .pp-row label { max-width: 100%; overflow-wrap: anywhere }
 .pp-page label .sj-input { width: 84px }
 .pp-page table { border-collapse: collapse; width: 100%; text-align: left }
 .pp-page :is(th,td) { padding: 5px 0; border-bottom: 1px solid var(--sj-border); vertical-align: middle }
@@ -58,3 +59,29 @@
 .pp-settings .pp-factory { min-width: 640px; table-layout: fixed; white-space: nowrap }
 .pp-settings .pp-factory th:last-child { width: 44px; text-align: center }
 .pp-settings .pp-factory td:first-child { width: auto }
+
+.pp-replace-description { overflow-wrap: anywhere }
+.pp-models { margin-top: 8px }
+.pp-settings:has(.pp-models) { padding-block: 8px }
+.pp-settings:has(.pp-models) fieldset > section + section { padding-top: 8px; margin-top: 8px }
+.pp-settings:has(.pp-models) fieldset > .sj-toolbar { margin-bottom: 8px }
+.pp-settings:has(.pp-models) fieldset { padding-top: 8px }
+.pp-model-row {
+  display: grid; gap: 8px; align-items: center; padding-block: 4px;
+  grid-template-columns: 1.25fr 1fr 1.25fr 1fr auto;
+  border-bottom: 1px solid var(--sj-border);
+}
+.pp-model-row:last-child { border-bottom: none }
+.pp-model-row a { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--sj-foreground) }
+.pp-model-row i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--sj-border) }
+.pp-model-dialog.sj-dialog-content { width: min(920px, 96vw); max-width: none; max-height: 94dvh; overflow: auto }
+.pp-model-dialog > small { color: var(--sj-muted) }
+.pp-model-dialog .pouch-editor { border: none; padding: 0 }
+.pp-model-dialog .pouch-grid { margin-top: 0 }
+.pp-model-dialog .pouch-view { background: var(--sj-page); height: 380px }
+.pp-model-dialog .pouch-art { border-top: 1px solid var(--sj-border); padding-top: 16px }
+.pp-model-dialog .pouch-art > svg { height: 156px }
+@media (max-width: 1060px) {
+  .pp-model-row { display: flex; flex-wrap: wrap; gap: 12px }
+  .pp-model-row .pp-row { margin-left: auto }
+}

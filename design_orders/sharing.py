@@ -322,12 +322,15 @@ def suite_colors(config, key=None):
     return result
 
 
+PACKAGING_FIELDS = "schemaVersion packageType sealStyle designRegions size_mm frontAxis flat_mm gusset_mm fin"
+
+
 def packaging(row):
     from src.services.business import model_proof, pouch
     _, family = pouch.unpack(model_proof.decode(row.get("materials_json"), []))
     if family.get("schemaVersion") != 3:
         return {}
-    return pick(family, "schemaVersion packageType sealStyle designRegions size_mm frontAxis")
+    return pick(family, PACKAGING_FIELDS)
 
 
 def suite_model(db, raw, product):
@@ -337,7 +340,7 @@ def suite_model(db, raw, product):
     if archived["material_indices"] is None:
         archived = suite_colors(raw)
     if product.get("schemaVersion") == 3:
-        archived.update(pick(product, "schemaVersion packageType sealStyle designRegions size_mm frontAxis"))
+        archived.update(pick(product, PACKAGING_FIELDS))
     archived["glb_url"] = product.get("glb_url", "") if product.get("hasModel") else ""
     archived["base_color_hex"] = (product.get("base_color_hex") or raw.get("base_color_hex")
                                   or product.get("colorHex") or "#ffffff")
