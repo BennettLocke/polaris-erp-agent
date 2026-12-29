@@ -2,6 +2,7 @@
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 import json
+import re
 
 from typing import Annotated, Literal
 
@@ -249,6 +250,13 @@ def projects(cur, save=None, actor=None, lock=False):
 
     cur.execute(proof.BOUND + proof.ACTIVE + "AND sp.status='active' ORDER BY a.id DESC", ())
     models, skus, defaults = {}, {}, None
+    def add_sku(sku, bag_style):
+        color = (sku["color"] or "").strip()
+        if not color or color == "默认颜色":
+            color = re.sub(r"^\s*(?:【[^】]+】|\[[^\]]+\])", "", sku["title"] or "").strip()
+        skus[sku["id"]] = dict(id=sku["id"], sku_no=sku["sku_no"], color=color, bag_style=bag_style,
+                               is_stock_item=int(NativeDBClient._sku_tracks_inventory(sku)))
+
     for row in cur.fetchall():
         _, family = pouch.unpack(proof.decode(row["materials_json"], []))
         if family["modelFamily"] != "pouch":
@@ -266,10 +274,19 @@ def projects(cur, save=None, actor=None, lock=False):
         bag_style = family["sealStyle"] if family.get("sealStyle") == "side_seal" else config.seal_style
         models.setdefault(bag_style, dict(asset_id=row["id"], spu_id=row["spu_id"], url=row["url"]))
         for sku in variants:
-            skus[sku["id"]] = dict(id=sku["id"], sku_no=sku["sku_no"], color=sku["color"], bag_style=bag_style,
-                                   is_stock_item=int(NativeDBClient._sku_tracks_inventory(sku)))
+            add_sku(sku, bag_style)
         if defaults is None or bag_style == "center_seal":
             defaults = config
+    # Model bindings take precedence. Catalog-only blanks fit either seal style.
+    cur.execute("""SELECT s.id,s.sku_no,s.color,s.inventory_policy,s.is_stock_item,sp.product_type,sp.title
+                   FROM product_sku s JOIN product_spu sp ON sp.id=s.spu_id
+                   WHERE sp.product_type='bag' AND sp.deleted_at IS NULL AND s.deleted_at IS NULL
+                   AND sp.status='active' AND s.status='active' AND s.is_listed=1
+                   AND (sp.title LIKE %s OR sp.title LIKE %s) ORDER BY s.sku_no,s.id""",
+                ("%纯色泡袋%", "%空白泡袋%"))
+    for sku in cur.fetchall():
+        if sku["id"] not in skus:
+            add_sku(sku, "")
     if defaults is None:
         defaults = pc.resolve(dict(title=""), [], {})
     if not defaults.small_machine.colors:
@@ -432,7 +449,7 @@ def calculate(items, order, draft=None):
     blank = next((s for s in project["skus"] if s["id"] == sku), None)
     if sku and not blank:
         raise ValueError("该空白袋 SKU 已失效，请重新配置")
-    if blank and blank["bag_style"] != order.bag_style:
+    if blank and blank["bag_style"] and blank["bag_style"] != order.bag_style:
         raise ValueError("当前颜色关联了其他袋型的库存，请添加相应袋型的颜色")
     parts = [project["name"]]
     if code in SIDES_PRICING:
