@@ -363,7 +363,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
         try {
           if(state){
             if(state.moving)throw Error("请等待开合动画结束");
-            animation?.sample((state.openness>.5)===(pose==="open")?state.time:pose==="open"?0:state.duration);
+            animation?.sample(pose==="closed"?state.duration:0);
           }
           return measure((index,value,region)=>{
             if(!modelColors.hasAll([index]))throw Error("当前材质在模型中无对应部件");

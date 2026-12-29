@@ -104,6 +104,10 @@ export function normalizeProductModel(raw = {}) {
     byteSize: nonnegativeInteger(model.byte_size ?? raw.model_byte_size),
     animationCount: nonnegativeInteger(model.animation_count ?? raw.model_animation_count),
     config, arConfig, colors,
+    ...(model.schemaVersion === 3 && model.packageType === 'pouch' ? {
+      packageType: 'pouch', schemaVersion: 3, sealStyle: model.sealStyle, size_mm: model.size_mm,
+      designRegions: model.designRegions, pouchSharedSide: candidate?.pouch_shared_side !== false,
+    } : {}),
     ...(raw.render_profile?.version === 2 ? { renderProfile: raw.render_profile } : {}),
     defaultSkuKey: colors.some(c => c.skuKey === defaultKey) ? defaultKey : colors[0]?.skuKey || '',
   };

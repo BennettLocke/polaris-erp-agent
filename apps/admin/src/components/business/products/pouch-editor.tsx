@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { ImagePlus, X, Upload } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { Select,SelectTrigger,SelectValue,SelectContent,SelectItem } from "@/components/ui/select";
+import { safeWindow } from "./pouch-print";
+import type { Paint, Artwork } from "./pouch-preview";
 import { api } from "@/api";
 import { Button } from "@/components/ui/button";
 import type { ProductModelAsset, ProductModelConfig } from "@/types";
-import { checkPouchFile, describePouchModel, filmSlots } from "./pouch-model";
+import { describePouchModel, filmSlots } from "./pouch-model";
 import "./pouch-editor.css";
 
 type Props = {
@@ -21,22 +26,53 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
   const [selected, select] = useState("");
   const key = colors.find(c => c.key === selected)?.key ?? colors[0]?.key;
   const color = config?.sku_colors[key];
-  const [paint, setPaint] = useState<(hex?:string) => void>();
+  const [paint, setPaint] = useState<Paint>();
+  const [images,setImages]=useState<Artwork>({});
+  const [active,setActive]=useState("front");
+  const artwork=useRef<HTMLInputElement>(null);
+  const shared=config?.pouch_shared_side!==false;
+  const region=model?.designRegions?.find(r=>r.id===active);
+  const safe=region && safeWindow(region);
+  const face=shared&&active==="right"?"left":active;
+  const v3=model?.schemaVersion===3;
+  const live=useRef(new Set<string>());
+  useEffect(()=>{
+    const urls=new Set(Object.values(images).map(img=>img.src));
+    for(const url of live.current)if(!urls.has(url))URL.revokeObjectURL(url);
+    live.current=urls;
+  },[images]);
+  useEffect(()=>()=>live.current.forEach(url=>URL.revokeObjectURL(url)),[]);
+  async function loadImage(file:File){
+    const src=URL.createObjectURL(file);
+    const img=new Image();
+    try{
+      img.src=src;await img.decode();
+      if(img.naturalWidth*img.naturalHeight>32000000)throw Error();
+      setImages(prev=>({...prev,[face]:img}));setError("");
+    }catch{URL.revokeObjectURL(src);setError("请选择 3200 万像素以内的 PNG 或 JPEG 图片");}
+
+  }
   const url = model?.modelFamily === "pouch" ? model.url : "";
   const spec = describePouchModel(model);
   useEffect(() => {
     setPaint(undefined);
-    if (!url || !host.current) return;
+    setImages({});setActive("front");
+    if (!url || !host.current || !model) return;
     const element = host.current;
     const controller = new AbortController();
-    import("./pouch-preview").then(m => m.preview(element, url, controller.signal)).then(fn => {
+    import("./pouch-preview").then(m => m.preview(element, model, controller.signal)).then(fn => {
       if (!controller.signal.aborted) setPaint(() => fn);
     }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [url]);
-  useEffect(() => { paint?.(color); }, [paint, color]);
+  useEffect(() => { paint?.(color,images,shared); }, [paint, color,images,shared]);
 
   function bind(asset:ProductModelAsset, sku_colors = {...config?.sku_colors}) {
+    if(asset.auto_config){
+      change(asset,asset===model?{...asset.auto_config,...config,sku_colors,
+        default_sku_key:config?.default_sku_key??Object.keys(sku_colors)[0]??null}:asset.auto_config);
+      return;
+    }
     change(asset, {version:2, asset_id:asset.id, material_indices:[...filmSlots], sku_colors,
       default_sku_key:Object.keys(sku_colors)[0] ?? null, camera_direction:null, default_pose:"open"});
   }
@@ -45,7 +81,7 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
     busy(true);
     setError("");
     try {
-      await checkPouchFile(file);
+      if(file.size>50*1024*1024)throw Error("请选择 50 MB 以内的 GLB 文件");
       const asset = await api.uploadProductModel(file);
       if (asset.modelFamily !== "pouch") {
         await api.deletePendingProductModel(asset.id);
@@ -62,8 +98,8 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
       <input hidden ref={input} type="file" accept=".glb" onChange={e => {
         const file = e.target.files?.[0]; e.target.value = ""; if (file) void upload(file);
       }}/>
-      <Button disabled={disabled} onClick={() => input.current?.click()}>{model ? "更换模型" : "上传 GLB"}</Button>
-      {model && <Button disabled={disabled} variant="outline" onClick={() => change(null, null)}>解除绑定</Button>}
+      <Button type="button" className="whitespace-nowrap shrink-0" disabled={disabled} onClick={() => input.current?.click()}><Upload/>{model ? "更换模型" : "上传 GLB"}</Button>
+      {model && <Button type="button" className="whitespace-nowrap shrink-0" disabled={disabled} variant="outline" onClick={() => change(null, null)}>解除绑定</Button>}
     </header>
     {error && <p role="alert">{error}</p>}
     <div className="pouch-grid">
@@ -71,17 +107,40 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
       <div>
         <strong>{url ? model?.file_name : "模型要求"}</strong>
         <small>五个设计区域（宽 × 高，mm）</small>
-        {spec.rows.map(({id, name, size}) => <div className="pouch-region" key={id}><span>{name}</span><b>{size}</b></div>)}
+        {spec.rows.map(({id, name, size}) => <div className="pouch-region" key={id}>{v3?<Button type="button" size="sm" className="whitespace-nowrap shrink-0" variant={id===active?"secondary":"ghost"}
+          aria-pressed={id===active} onClick={()=>setActive(id)}>{name} · #{model.designRegions?.find(r=>r.id===id)?.materialIndex}</Button>:<span>{name}</span>}<b>{size}</b></div>)}
         {model && url && key && <div className="pouch-color">
-          <small>外膜联动换色 · 材质槽 0–5</small>
-          <select aria-label="泡袋规格" value={key} onChange={e => select(e.target.value)}>
-            {colors.map(c => <option key={c.key} value={c.key}>{c.name}</option>)}
-          </select>
+          <small>外膜联动换色 · 材质槽 {(model.auto_material_indices??filmSlots).join("、")}</small>
+          <Select value={key} onValueChange={select}><SelectTrigger aria-label="泡袋规格"><SelectValue/></SelectTrigger>
+            <SelectContent>{colors.map(c=><SelectItem key={c.key} value={c.key}>{c.name}</SelectItem>)}</SelectContent>
+          </Select>
           <input type="color" aria-label="外膜颜色" disabled={disabled} value={color || "#971932"}
             onChange={e => bind(model, {...config?.sku_colors, [key]:e.target.value})}/>
           <output>{color?.toUpperCase() || "原色"}</output>
         </div>}
       </div>
     </div>
+    {v3 && region && safe && <div className="pouch-art">
+      <svg aria-label={region.name+"热封安全线"} viewBox={`0 0 ${region.widthMm} ${region.heightMm}`}>
+        <rect width="100%" height="100%" fill={color??"var(--sj-border)"}/>
+        {images[face] && <image href={images[face].src} width="100%" height="100%" preserveAspectRatio="none"/>}
+        <rect {...safe} fill="none" stroke="var(--sj-heading)" strokeWidth="2" vectorEffect="non-scaling-stroke"/>
+        <rect {...safe} fill="none" stroke="var(--sj-surface)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke"/>
+      </svg>
+      <div>
+        <strong>{region.name} · UV0</strong>
+        <small>热封与背封安全线 · 可用 {Number(safe.width.toFixed(3))} × {Number(safe.height.toFixed(3))} mm</small>
+        <label><Switch checked={shared} disabled={disabled} onCheckedChange={checked=>change(model,{...model.auto_config!,...config,pouch_shared_side:checked})}/>
+          左右风琴{shared?"同图":"分图"}</label>
+        <div className="pouch-color">
+          <input hidden type="file" ref={artwork} accept="image/png,image/jpeg" onChange={e=>{
+            const f=e.target.files?.[0];e.target.value="";if(f)void loadImage(f);
+          }}/>
+          <Button type="button" variant="outline" className="whitespace-nowrap shrink-0" onClick={()=>artwork.current?.click()}><ImagePlus/>试贴图片</Button>
+          {images[face] && <Button type="button" variant="ghost" className="whitespace-nowrap shrink-0" onClick={()=>setImages(({[face]:_,...rest})=>rest)}><X/>移除</Button>}
+        </div>
+        <small>试贴仅在本地预览。保存商品会记录风琴同图设置，正式印稿由设计工作台发布。</small>
+      </div>
+    </div>}
   </section>;
 }

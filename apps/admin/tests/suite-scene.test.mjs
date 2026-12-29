@@ -225,3 +225,16 @@ test('design ink replaces only paper colour and follows the lid grain at physica
   assert.equal(mesh.geometry.attributes.uv.getX(0), -.5);
   assert.equal(mesh.geometry.attributes.uv.getY(0), 1);
 });
+
+test('V3 shared and separate gussets use original material indices and independent UV0 maps', async()=>{
+  const { pouchMaps, printFilm } = await import('../suite-art.js');
+  const regions=['front','backLeft','backRight','left','right'].map((regionKey,i)=>({regionKey,materialIndex:9-i}));
+  const maps=Object.fromEntries(regions.map(r=>[r.regionKey.toLowerCase(),new T.Texture()]));
+  assert.equal(pouchMaps(regions,maps,true).get(5),maps.left);
+  assert.equal(pouchMaps(regions,maps,false).get(5),maps.right);
+  assert.equal(pouchMaps(regions,{left:maps.left},false).has(5),false);
+  const film=printFilm(new T.MeshStandardMaterial(),pouchMaps(regions,maps,false).get(8));
+  assert.equal(film.map,maps.backleft);
+  assert.equal(film.map.flipY,false);
+  assert.equal(film.map.channel,0);
+});

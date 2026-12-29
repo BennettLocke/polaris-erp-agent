@@ -205,3 +205,18 @@ test('3D-to-flat tab switch keeps page stack bounded across 15 round trips and f
   });
   assert.deepEqual(tabs.map(t => t.id), ['all', 'box', 'bag', 'model']);
 });
+
+test('V3 pouches use physical ratios and original UV slots in the approval spread',()=>{
+  const designRegions=['front','backLeft','backRight','left','right'].map((regionKey,i)=>({
+    regionKey,materialIndex:8-i,uvChannel:0,width_mm:23+i,heightMm:168,sealMargins_mm:{top:9}
+  }));
+  const data={packageType:'pouch',schemaVersion:3,designRegions,
+    faces:{front:'front',backLeft:'pouchBackLeft',backRight:'pouchBackRight',left:'pouchLeft',right:'pouchRight'}};
+  const shared=style(data).pouches[0].columns;
+  assert.equal(shared.length,3);
+  assert.equal(shared[1].ratio,24/168+25/168);
+  const separate=style({...data,pouch_shared_side:false}).pouches[0].columns;
+  const images=separate.flatMap(c=>c.images);
+  assert.deepEqual(images.map(f=>f.materialIndex),[8,7,6,5,4]);
+  assert.ok(images.every(f=>f.uvChannel===0 && f.sealMarginsMm.top===9));
+});

@@ -2,8 +2,9 @@ import * as T from 'three';
 import { animationEnvelope, createModelResources } from './src/components/business/products/product-model-preview.helpers.ts';
 import { bagDimensions, measureClosedBox } from './src/components/business/products/carry-bag/paper-bag.js';
 import { contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
-import { bagArtwork, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteMaterial, suiteTabs } from './suite-art.js';
+import { pouchMaps, printFilm, bagArtwork, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteMaterial, suiteTabs } from './suite-art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { suiteLighting } from './suite-lighting.js';
 
@@ -258,10 +259,7 @@ async function textures(item, resources) {
   });
   const [artwork] = await Promise.all([urls && Promise.all([front, back]), ...faces]);
   maps.left ||= maps.sideleft || maps.side || maps.sharedside;
-  maps.right = item.pouch_shared_side && /pouch|泡袋/i.test((item.product_kind || '') + (item.title || ''))
-    ? maps.left : maps.sideright || maps.right || maps.left;
-  maps.sideleft = maps.left;
-  maps.sideright = item.pouch_shared_side ? maps.left : maps.right;
+  maps.right ||= maps.sideright;
   if (item.product_kind === 'bag' && artwork) {
     [maps.front, maps.back] = artwork;
     return { maps };
@@ -289,7 +287,7 @@ async function show(item) {
   let anim;
   try {
     const [{ scene: root, animations, parser }, { maps, artwork }] = await Promise.all([
-      new GLTFLoader().loadAsync(item.glb_url).then(gltf => {
+      new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(item.glb_url).then(gltf => {
         resources.track(gltf.scene);
         return gltf;
       }),
@@ -300,13 +298,38 @@ async function show(item) {
     anim = createSuiteBoxAnimation(root, animations, T);
     // Capture the unprinted lid material before binding customer artwork.
     const guides = root.getObjectsByProperty('isMesh', true).some(m => m.userData.guideOnly);
-    const closed = (artwork || guides || maps.front || maps.back) && measureClosedBox(root);
+    const meta = parser.json.asset.extras;
+    const pouch = meta?.schemaVersion === 3 && meta.packageType === 'pouch';
+    // Only legacy layouts fall back to printing the left artwork on an absent right panel.
+    if (!pouch) {
+      maps.right = item.pouch_shared_side && /pouch|泡袋/i.test((item.product_kind || '') + (item.title || ''))
+        ? maps.left : maps.right || maps.left;
+      maps.sideleft = maps.left;
+      maps.sideright = item.pouch_shared_side ? maps.left : maps.right;
+    }
+    const prints = pouch && pouchMaps(meta.designAreas, maps, item.pouch_shared_side !== false);
+    const closed = !pouch && (artwork || guides || maps.front || maps.back) && measureClosedBox(root);
     if (maps.backleft || maps.backright) {
       if (item.pouch_shared_side) maps.right = maps.left;
     }
     root.traverse(mesh => {
       if (hideGuide(mesh) || !mesh.isMesh) return;
-      const region = mesh.userData.regionKey?.toLowerCase() ||
+      if (prints) {
+        if (mesh.userData.guideOnly || meta.designAreas.some(a => a.guideNode === (mesh.userData.name || mesh.name))) {
+          mesh.visible = false;
+          return;
+        }
+        const film = original => {
+          const map = prints.get(parser.associations.get(original)?.materials);
+          if (!map) return suiteMaterial(original, mesh.name, parser, item, false);
+          if (!mesh.geometry.attributes.uv) throw Error('泡袋印刷面缺少 UV0');
+          return printFilm(original.clone(), map);
+        };
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(film) : film(mesh.material);
+        return;
+      }
+      const area = meta?.schemaVersion === 3 && meta.designAreas.find(a => a.guideNode === (mesh.userData.name || mesh.name));
+      const region = (area?.id || area?.regionKey || mesh.userData.regionKey)?.toLowerCase() ||
         ({ 正面设计区域: 'front', 背面设计区域: 'back' })[mesh.name] ||
         (/^小盒子设计区域/.test(mesh.name) ? 'inner' + (mesh.name.slice(7) || '1') : '');
       if (mesh.userData.guideOnly || region) {
@@ -352,7 +375,7 @@ async function show(item) {
     lighting.apply(item.lighting);
     resources.track(group);
     boxAnim = anim;
-    const upright = /bag|pouch|提袋|泡袋/i.test(item.product_kind ||
+    const upright = pouch || /bag|pouch|提袋|泡袋/i.test(item.product_kind ||
       [item.templateId, item.productPreview?.title, item.title].join(' '));
     const liners = [];
     root.traverseVisible(node => {

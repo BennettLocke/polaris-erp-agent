@@ -27,6 +27,7 @@ export async function inspectGeometry(bytes:ArrayBuffer, issues?:string[]) {
   const manager = new LoadingManager().setURLModifier(embeddedResourceUrl);
   const loader = new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder);
   loader.register(parser => ({name:"SJ_geometry_only", async beforeRoot() {
+    if (parser.json.asset.extras?.schemaVersion === 3) return;
     for (const mesh of parser.json.meshes) for (const primitive of mesh.primitives) delete primitive.material;
   }}));
   const gltf = registerDesignManifest(await loader.parseAsync(bytes, ""));

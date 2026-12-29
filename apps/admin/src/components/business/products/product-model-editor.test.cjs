@@ -96,7 +96,7 @@ test('finishing an upload preserves the latest SKU draft rather than the upload-
     MAX_MODEL_BYTES: 50 * 1024 * 1024, config: config(), colors: [{ key: '10', name: 'Old' }, { key: 'new_1', name: 'Deleted' }],
     latestDraft: { current: { config: current, colors: [{ key: '10', name: 'Renamed' }] } },
     preflight:{current:null}, AbortController, analyzer:()=>undefined, setPreview(){},
-    openLocal(){}, task:{current:null}, setPending(){},setDraft(){},setStatus(){},
+    openLocal(){}, task:{current:null}, setPending(){},setDraft(){},setStatus(){},setMissing(){},
     chooseMaterials:()=>[],preview:null,local:null,setUploadError(){},
     onMeasured: undefined, onBusyChange() {}, setUploading() {}, setProgress() {}, setError() {}, onUploaded() {}, onChange() {},
     onConfigChange: (value) => { emitted = value; }, api: { uploadProductModel: async () => ({ id: 22 }) },

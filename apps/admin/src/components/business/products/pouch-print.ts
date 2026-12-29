@@ -34,3 +34,10 @@ export const factoryColors = [
 export function factoryPriceWarning(tier:Tier, color:typeof factoryColors[number]) {
   return (tier[color.field] ?? 0) > 0 ? "" : `大批量烫金（${color.label}）暂未设置单价，请先在加工服务页设置价格`;
 }
+
+export function safeWindow(region:import("./pouch-model").PouchRegion) {
+  const {top=0,bottom=0,left=0,right=0,backSeam=0}=region.sealMarginsMm??{};
+  const x=left+(region.id==="backRight"?backSeam:0);
+  const end=right+(region.id==="backLeft"?backSeam:0);
+  return {x,y:top,width:region.widthMm-x-end,height:region.heightMm-top-bottom};
+}

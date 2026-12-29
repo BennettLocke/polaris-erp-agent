@@ -452,6 +452,13 @@ export async function createBoxScene({
     const dimensions = value => Number.isFinite(value) && value > 0;
     if (!dimensions(width) || !dimensions(height)) throw new Error('Measured scene dimensions are required');
     if (!canvas || !context) throw new Error('Adapted canvas and WebGL2 context are required');
+    const extras = gltf.parser?.json?.asset?.extras;
+    if (extras?.schemaVersion === 3) {
+      const guides = new Set(extras.designAreas?.map(area => area.guideNode).filter(Boolean));
+      gltf.scene.traverse(node => {
+        if (node.userData?.guideOnly || guides.has(node.userData?.name || node.name)) node.visible = false;
+      });
+    }
     animation = createBoxAnimation(gltf.scene, gltf.animations);
     // Measure in GLB units before display normalization, just like the AR session.
     animation?.seek(animation.getState().duration);

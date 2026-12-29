@@ -2,7 +2,7 @@
 import * as T from 'three';
 import { faceFrame, findSurfaces } from './artwork-surface.js';
 import { boxPanels, namedRegions, regionName, resolveRegions } from './design-region.js';
-import { manifestFor, checkGuide, checkBoard, guideAxes } from './guide-axes.js';
+import { boxManifest, manifestFor, checkGuide, checkBoard, guideAxes } from './guide-axes.js';
 
 function boxFace(part,helper,key,strict,managed=false){
   const id=key==='front'?'lid':key==='back'?'bottom':key;
@@ -49,7 +49,56 @@ function boxFace(part,helper,key,strict,managed=false){
   return {id,part,...frame};
 }
 
+function planarFaces(root, {meta, associations}) {
+  const faces = {}, meshes = [], guides = new Map();
+  const names = new Set(meta.designAreas.map(a=>a.guideNode).filter(Boolean));
+  root.updateWorldMatrix(true,true);
+  root.traverse(node=>{
+    const name=node.userData.name || node.name;
+    if(names.has(name) || node.userData.guideOnly) {
+      node.visible=false;
+      guides.set(name,node);
+    } else if(node.isMesh) meshes.push(node);
+  });
+  for(const area of meta.designAreas) {
+    const id=area.id??area.regionKey;
+    const guide=guides.get(area.guideNode);
+    const axis=new T.Vector3(...(area.normalLocal??[0,0,id==='back'?1:-1]));
+    const right=new T.Vector3(...(area.rightLocal??[1,0,0]));
+    const candidates=meshes.filter(m=>associations.get(m.material)?.materials===area.materialIndex);
+    const matches=candidates.flatMap(part=>{
+      const frame=faceFrame(part.geometry,axis,right);
+      if(!frame)return [];
+      const width=(area.widthMm??area.width_mm)/1000, height=(area.heightMm??area.height_mm)/1000;
+      if(frame.width+.0001<width || frame.height+.0001<height)return [];
+      const score=Math.abs(frame.width-width)+Math.abs(frame.height-height);
+      return [{id,part,...frame,score,width,height}];
+    }).sort((a,b)=>a.score-b.score);
+    const face=matches.find(m=>m.part===guide?.parent)??matches[0];
+    if(!face || !face.x.lengthSq())throw Error(id+' 未找到对应的 V3 外纸平面，请核对局部轴和材质槽');
+    if(guide?.isMesh) {
+      const bounds=new T.Box3().setFromBufferAttribute(guide.geometry.attributes.position);
+      const center=bounds.getCenter(new T.Vector3()).applyMatrix4(guide.matrixWorld);
+      face.part.worldToLocal(center);
+      center.addScaledVector(face.z,face.center.clone().sub(center).dot(face.z));
+      face.center.copy(center);
+    }
+    const triangles=new Set(), point=new T.Vector3();
+    const {index,attributes:{position}}=face.part.geometry;
+    for(let i=0;i<(index?.count??position.count);i+=3){
+      if([0,1,2].every(j=>Math.abs(point.fromBufferAttribute(position,index?index.getX(i+j):i+j)
+        .sub(face.center).dot(face.z))<.00001))triangles.add(i);
+    }
+    const w=area.widthMm??area.width_mm,h=area.heightMm??area.height_mm;
+    face.region={board:[w,h],size:[w,h],outline:[[0,0],[w,0],[w,h],[0,h]],triangles,source:'named'};
+    faces[id]=face;
+  }
+  return faces;
+}
+
 export function proofFaces(root,strict=false,issues) {
+  const contract=boxManifest(root);
+  if(contract)return planarFaces(root,contract);
   const helpers=namedRegions(root,strict,issues);
   if(strict){
     const faces={};

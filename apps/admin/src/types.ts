@@ -674,7 +674,12 @@ export type ProductSavePayload = {
 };
 
 export type LidPose = "closed" | "open";
+export type PhotoOrigin = {
+  pose:"closed"; kind:"own"|"borrowed"|"series"; color_name:string;
+  source_spu_id:number; source_size_label:string; source_image_url:string;
+};
 export type ModelSample = {
+  origin?: PhotoOrigin;
   source?: "photo" | "flat";
   image?: string;
   center: [number, number];
@@ -690,6 +695,7 @@ export type ModelSamples = Record<string, Record<string, ModelSample>>;
 
 export type ProductModelConfig = {
   samples?: ModelSamples;
+  pouch_shared_side?: boolean;
   asset_id: number;
   sku_colors: Record<string, string>;
   material_colors?: Record<string, Record<string, string>>;
@@ -700,9 +706,17 @@ export type ProductModelConfig = {
 } & ({ version: 1; material_index: number | null } | { version: 2; material_indices: number[] });
 
 export type ProductModelAsset = {
+  schemaVersion?: number;
+  packageType?: "box" | "pouch";
+  auto_config?: ProductModelConfig;
+  auto_proof?: import("./components/business/products/workbench-layout").Settings;
+  paperFinish?: {albedoMean?: number[]; base:string; fixedMaterials:number[]};
+  auto_design_regions?: Array<{id:string;materialIndex:number}>;
+  auto_material_indices?: number[];
+  auto_lining_indices?: number[];
   modelFamily?: "pouch" | "gift_box";
   sealStyle?: "center_seal" | "side_seal";
-  designRegions?: Array<{id:string; name:string; widthMm:number; heightMm:number; insetMm:number; bleedMm:number}>;
+  designRegions?: import("./components/business/products/pouch-model").PouchRegion[];
   linkedMaterialIndices?: number[];
   id: number;
   url: string;
