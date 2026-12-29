@@ -1,5 +1,41 @@
 <template>
-  <view class="sj-order-card" :style="cardStyle" @tap="$emit('tap', order)">
+  <view v-if="order.tracks" class="work-card" @tap="$emit('tap', order)">
+    <view class="work-row">
+      <text v-if="order.lineLabel" class="work-tag">{{ order.lineLabel }}</text>
+      <text class="work-code">{{ orderNo }}</text>
+      <text v-if="priorityText" class="work-urgent">{{ priorityText }}</text>
+      <text class="work-status" :class="order.overall_status || order.phase">{{ order.overall_status === 'done' ? '✓ ' : '' }}{{ order.overall_label || order.state }}</text>
+    </view>
+    <view class="work-row">
+      <image v-if="designImageUrl" class="work-art" :src="designImageUrl" mode="aspectFit" />
+      <view class="work-info">
+        <text class="work-title">{{ productName }}</text>
+        <text class="work-meta">{{ workMeta }}</text>
+      </view>
+    </view>
+    <view v-for="track in order.tracks" :key="track.key" class="work-row work-track">
+      <view class="work-info">
+        <text v-if="order.tracks.length > 1 || track.line === 'uv'" class="work-name">{{ track.title }}</text>
+        <view class="work-steps">
+          <text v-for="step in track.steps" :key="step.label" class="work-step"
+            :class="{ reached: step.reached, current: step.current }">{{ step.label }}</text>
+        </view>
+      </view>
+      <template v-if="role === 'employee' && canEdit">
+        <button v-if="track.rollback" class="work-button" @tap.stop="$emit('rollback', track)">撤回</button>
+        <button v-if="track.action" class="work-button work-next" @tap.stop="$emit('advance', track)">{{ track.action }}</button>
+      </template>
+    </view>
+    <text v-if="remarkText" class="work-note">{{ remarkText }}</text>
+    <view v-if="order.overall_summary || role === 'customer'" class="work-row">
+      <text class="work-hint">{{ order.overall_summary }}</text>
+      <template v-if="role === 'customer'">
+        <button class="work-button" @tap.stop="$emit('detail', order)">看设计图</button>
+        <button class="work-button work-next" @tap.stop="$emit('contact')">联系客服</button>
+      </template>
+    </view>
+  </view>
+  <view v-else class="sj-order-card" :style="cardStyle" @tap="$emit('tap', order)">
     <view class="sj-order-card__top">
       <view class="sj-order-card__badges">
         <text v-if="order.lineLabel" class="sj-order-card__badge sj-order-card__line">{{ order.lineLabel }}</text>
@@ -154,6 +190,12 @@ export default {
     },
   },
   computed: {
+    workMeta() {
+      const row = this.order;
+      const fields = [this.role === 'customer' ? '' : row.customer_name, row.goods_color, row.bag_size, this.orderQuantity, row.craft, row.plate_no];
+      if (row.line === 'tea') fields.push('泡袋 ' + row.bag_name, '礼盒 ' + row.box_name);
+      return [...fields, this.headerTime].filter(Boolean).join(' · ');
+    },
     cardStyle() {
       return { "--sj-order-card-scale": this.scale };
     },
@@ -313,6 +355,78 @@ export default {
 </script>
 
 <style scoped>
+.work-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 9px var(--sj-space-md-px);
+  background: var(--sj-surface);
+  color: var(--sj-foreground);
+  border: 1px solid var(--sj-border);
+  border-radius: var(--sj-radius-lg-px);
+  font-size: var(--sj-font-xs-px);
+  line-height: 18px;
+}
+.work-row, .work-steps {
+  display: flex;
+  align-items: center;
+  gap: var(--sj-space-sm-px);
+  white-space: nowrap;
+}
+.work-code, .work-info, .work-hint {
+  min-width: 0;
+  flex: 1;
+}
+.work-code, .work-title, .work-meta, .work-hint {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-code { font-family: var(--sj-font-mono); color: var(--sj-text-secondary); }
+.work-title { font-weight: 700; font-size: var(--sj-font-lg-px); line-height: 23px; }
+.work-meta, .work-note, .work-hint { color: var(--sj-muted); }
+.work-note { overflow-wrap: anywhere; }
+.work-art { width: 44px; height: 44px; border-radius: var(--sj-radius-sm-px); }
+.work-tag, .work-status {
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--sj-radius-sm-px);
+  background: var(--sj-surface-subtle);
+}
+.work-urgent, .work-status.partial { color: var(--sj-warning-foreground); background: var(--sj-warning-soft); }
+.work-status.done { color: var(--sj-success-foreground); background: var(--sj-success-soft); }
+.work-track {
+  padding: 6px 10px;
+  background: var(--sj-surface-subtle);
+  border-radius: var(--sj-radius-md-px);
+}
+.work-name { font-weight: 700; font-size: var(--sj-font-sm-px); }
+.work-steps { margin-top: 2px; gap: 4px; }
+.work-step {
+  flex: 1;
+  font-size: 11px;
+  padding-top: 2px;
+  border-top: 3px solid var(--sj-border-strong);
+  color: var(--sj-muted);
+}
+.work-step.reached { border-color: var(--sj-foreground); }
+.work-step.current { color: var(--sj-foreground); font-weight: 700; }
+.work-button {
+  flex: none;
+  margin: 0;
+  padding: 0 10px;
+  line-height: 32px;
+  font-size: var(--sj-font-xs-px);
+  font-weight: 600;
+  border-radius: var(--sj-radius-md-px);
+  background: var(--sj-surface);
+  color: var(--sj-foreground);
+  border: 1px solid var(--sj-border);
+}
+.work-next { background: var(--sj-primary); color: var(--sj-primary-foreground); border-color: var(--sj-primary); }
+
+
 .sj-order-card {
   box-sizing: border-box;
   width: 100%;

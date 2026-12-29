@@ -6,6 +6,7 @@ import re
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlsplit
 
+from src.engine.orderflow import BAG_JOIN, OVERALL_PHASE, PROGRESS_FIELDS, progress
 from .tea_packing import Conflict, like, decode
 
 FIELDS = dict(customer_name=120, customer_phone=40, bag_spec=200, bag_size=80,
@@ -202,7 +203,7 @@ LINES = {
         CASE WHEN SUBSTR(JSON_UNQUOTE(JSON_EXTRACT(details,'$.note')),1,4) IN ('【加急】','[加急]') THEN 1 ELSE 0 END urgent
         FROM tea_packing_order WHERE status IN ('received','waiting','done')""",
     "bag": """SELECT 'bag' line,id,created_at,
-        CASE WHEN status='printing' THEN 'waiting' ELSE status END phase,urgent
+        status phase,urgent
         FROM bag_print_workorders WHERE status<>'canceled'""",
 }
 DETAIL = {
@@ -214,11 +215,21 @@ DETAIL = {
 }
 
 
+MERGED_UV = f"""SELECT 'uv' line,wo.id,wo.created_at,({OVERALL_PHASE}) phase,
+    CASE WHEN SUBSTR(wo.remark,1,4) IN ('【加急】','[加急]') OR bp.urgent=1 THEN 1 ELSE 0 END urgent
+    FROM workflow_order wo {BAG_JOIN}
+    WHERE wo.deleted_at IS NULL AND wo.status NOT IN ('canceled','deleted')"""
+MERGED_DETAIL = f"""SELECT wo.id,wo.workflow_no,wo.customer_name_snapshot customer_name,
+    wo.goods_name_snapshot bag_spec,wo.color_snapshot color_name,wo.quantity qty,wo.remark note,
+    wo.created_at,wo.is_screen_print,wo.order_image_urls,{PROGRESS_FIELDS},
+    JSON_LENGTH(bp.events_json) bag_revision FROM workflow_order wo {BAG_JOIN}"""
+
+
 def summary(db, scopes, args):
     line = args.get("line", "all")
-    phase = args.get("phase", "active")
+    phase = args.get("overall_status") or args.get("phase", "active")
     conditions = {"active": "phase<>'done'", "waiting": "phase='waiting'",
-                  "printing": "phase='printing'", "done": "phase='done'",
+                  "printing": "phase='printing'", "partial": "phase='partial'", "done": "phase='done'",
                   "urgent": "urgent=1 AND phase<>'done'", "all": "1=1"}
     if phase not in conditions or line not in (*scopes, "all"):
         raise ValueError("产线或状态无效")
@@ -229,12 +240,21 @@ def summary(db, scopes, args):
         "bag": "id,order_no,customer_name,bag_spec,bag_size,color_name,craft,plate_no",
     }
 
-    def source_for(keys):
+    merged = line == "all" and {"uv", "bag"}.issubset(scopes)
+
+    def source_for(keys, combine=False):
         sql, params = [], []
         for key in keys:
             query = LINES[key]
+            search = fields[key]
+            if combine and key == "uv":
+                query = MERGED_UV
+                search = ",".join("wo." + field for field in fields["uv"].split(","))
+                search += "," + ",".join("bp." + field for field in fields["bag"].split(","))
+            elif combine and key == "bag":
+                query += " AND source_workflow_order_id IS NULL"
             if keyword:
-                query += f" AND CONCAT_WS(' ',{fields[key]}) LIKE %s ESCAPE '='"
+                query += f" AND CONCAT_WS(' ',{search}) LIKE %s ESCAPE '='"
                 params.append(like(keyword))
             sql.append(query)
         return " UNION ALL ".join(sql), params
@@ -245,10 +265,12 @@ def summary(db, scopes, args):
                        SUM(CASE WHEN phase<>'done' THEN urgent ELSE 0 END) urgent,
                        SUM(CASE WHEN {conditions[phase]} THEN 1 ELSE 0 END) matched
                        FROM ({union}) jobs GROUP BY line""", count_params)
-    # Count all authorized tabs, but avoid duplicating UV artwork in the combined feed.
-    visible = [line] if line != "all" else [key for key in scopes if key != "bag" or len(scopes) == 1]
-    total = sum(int(r["matched"]) for r in counts if r["line"] in visible)
-    source, params = source_for(visible)
+    visible = [line] if line != "all" else scopes
+    source, params = source_for(visible, merged)
+    if merged:
+        total = db.query(f"SELECT COUNT(*) total FROM ({source}) jobs WHERE {conditions[phase]}", params)[0]["total"]
+    else:
+        total = sum(int(r["matched"]) for r in counts if r["line"] in visible)
     offset = (max(1, int(args.get("page", 1))) - 1) * 20
     rows = db.query(f"""SELECT line,id,phase,urgent FROM ({source}) jobs WHERE {conditions[phase]}
                      ORDER BY urgent DESC,created_at DESC,line,id DESC LIMIT 21 OFFSET %s""", (*params, offset))
@@ -257,7 +279,8 @@ def summary(db, scopes, args):
         ids = [row["id"] for row in rows[:20] if row["line"] == key]
         if not ids:
             continue
-        for row in db.query(DETAIL[key]+" WHERE id IN ("+",".join(["%s"]*len(ids))+")", ids):
+        detail = MERGED_DETAIL + " WHERE wo.id" if merged and key == "uv" else DETAIL[key] + " WHERE id"
+        for row in db.query(detail+" IN ("+",".join(["%s"]*len(ids))+")", ids):
             if key == "tea":
                 d = decode(row)
                 def material(kind):
@@ -267,6 +290,10 @@ def summary(db, scopes, args):
                            customer_name=d["customer"]["name"], bag_spec=d["tea"],
                            qty=f"{d['total']}{d['total_unit']}", note=d["note"], craft=f"{d['grams']}g/泡")
             elif key == "uv":
+                if merged:
+                    row.update(progress(row, admin=True))
+                    for column in ("uv_status", "uv_updated", "uv_phase", "bag_id", "bag_status", "bag_updated", "bag_revision"):
+                        row.pop(column)
                 images = json.loads(row.pop("order_image_urls") or "[]")
                 row["artwork_url"] = images[0] if images else ""
                 # Keep short business numbers, otherwise follow the original UV list.
@@ -279,6 +306,7 @@ def summary(db, scopes, args):
                 row["created_at"] = str(row["created_at"])
             else:
                 row = public(row)
+                row["standalone"] = row.get("source_workflow_order_id") is None
             items[key, row["id"]] = row
     return dict(counts=[dict(line=r["line"], pending=int(r["pending"]), urgent=int(r["urgent"])) for r in counts if r["pending"]],
                 total=total,

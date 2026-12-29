@@ -29,11 +29,11 @@
           </view>
         </view>
 
-        <view v-if="activeMode === 'orders' && lineOptions.length" class="production-pills">
+        <view v-if="activeMode === 'orders' && lineOptions.length" class="production-pills line-tabs">
           <text v-for="item in lineOptions" :key="item.value" :class="{selected: item.value === activeLine}"
             @tap="$emit('line-change', item.value)">{{ item.label }}</text>
         </view>
-        <view v-if="activeMode === 'orders' && production" class="production-pills">
+        <view v-if="activeMode === 'orders' && (production || roleIsCustomer)" class="production-pills phase-tabs">
           <text v-for="item in statusOptions" :key="item.value" :class="{selected: item.value === activeStatus}"
             @tap="selectStatus(item.value)">{{ item.label }}</text>
         </view>
@@ -77,8 +77,8 @@
                   :order="item"
                   :role="role"
                   :can-edit="canEditOrders"
-                  @rollback="$emit('rollback', item)"
-                  @advance="$emit('advance', item)"
+                  @rollback="$emit('rollback', $event)"
+                  @advance="$emit('advance', $event)"
                   @contact="$emit('contact')"
                   @tap="emitOrderTap(item)"
                   @detail="emitOrderTap(item)"
@@ -279,7 +279,7 @@ export default {
       const right = Math.max(12, Math.round(windowWidth - Number(menu.left || fallbackLeft) + gap));
       const top = Math.max(0, Math.round(Number(menu.top || fallbackTop)));
       const height = Math.max(28, Math.round(Number(menu.height || fallbackHeight)));
-      const navHeight = Math.max(105, Math.round(Number(menu.bottom || top + height) + 10));
+      const navHeight = Math.max(60, Math.round(Number(menu.bottom || top + height) + 10));
       this.navLayout = { left, right, top, height, navHeight };
     },
     scheduleSearch(event) {
@@ -329,24 +329,32 @@ export default {
 </script>
 
 <style scoped>
+.line-tabs text { font-weight: 700; }
 .production-pills {
-  margin-bottom: 12px;
+  margin-bottom: 4px;
   display: flex;
   padding: 4px;
   border-radius: 24px;
-  background: #fff;
+  background: var(--sj-surface);
   gap: 2px;
 }
 .production-pills text, .load-more {
   flex: 1;
   text-align: center;
   font-size: 13px;
-  line-height: 32px;
+  line-height: 30px;
   white-space: nowrap;
-  color: #52525b;
+  color: var(--sj-text-secondary);
   border-radius: 20px;
 }
-.production-pills .selected { background: #18181b; color: #fff; }
+.production-pills .selected { background: var(--sj-foreground); color: var(--sj-surface); }
+
+.production-pills.phase-tabs { background: transparent; }
+.production-pills.phase-tabs .selected {
+  background: var(--sj-border);
+  color: var(--sj-heading);
+  font-weight: 700;
+}
 
 .sj-order-page {
   box-sizing: border-box;
@@ -355,8 +363,8 @@ export default {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: #f4f4f5;
-  color: #18181b;
+  background: var(--sj-page);
+  color: var(--sj-foreground);
   font-family: "PingFang SC", "PingFang TC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   letter-spacing: 0;
 }
@@ -366,8 +374,8 @@ export default {
   position: relative;
   width: 100%;
   flex: none;
-  background: #ffffff;
-  border-bottom: 1px solid #e4e4e7;
+  background: var(--sj-surface);
+  border-bottom: 1px solid var(--sj-border);
 }
 
 .sj-order-page__search {
@@ -379,9 +387,9 @@ export default {
   align-items: center;
   gap: 14rpx;
   padding: 0 22rpx;
-  border: 1rpx solid #d9d9d9;
+  border: 1rpx solid var(--sj-border-strong);
   border-radius: 20px;
-  background: #ffffff;
+  background: var(--sj-surface);
 }
 
 .sj-order-page__search-icon {
@@ -389,7 +397,7 @@ export default {
   width: 24rpx;
   height: 24rpx;
   flex: 0 0 auto;
-  border: 3rpx solid #a1a1aa;
+  border: 3rpx solid var(--sj-text-faint);
   border-radius: 999px;
 }
 
@@ -401,7 +409,7 @@ export default {
   width: 11rpx;
   height: 3rpx;
   border-radius: 999px;
-  background: #a1a1aa;
+  background: var(--sj-text-faint);
   transform: rotate(45deg);
   transform-origin: center;
 }
@@ -413,13 +421,13 @@ export default {
   outline: 0;
   padding: 0;
   background: transparent;
-  color: #18181b;
+  color: var(--sj-foreground);
   font-size: 24rpx;
   font-weight: 500;
 }
 
 .sj-order-page__placeholder {
-  color: #a1a1aa;
+  color: var(--sj-text-faint);
   font-weight: 500;
 }
 
@@ -428,27 +436,27 @@ export default {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
-  margin-bottom: 16px;
+  margin-bottom: 4px;
   padding: 4px;
   border-radius: 999px;
-  background: #ffffff;
-  box-shadow: 0 0 0 1px rgba(24, 24, 27, 0.08);
+  background: var(--sj-surface);
+  box-shadow: 0 0 0 1px var(--sj-border);
 }
 
 .sj-order-page__mode-option {
-  height: 34px;
+  height: 30px;
   display: grid;
   place-items: center;
   border-radius: 999px;
-  color: #71717a;
+  color: var(--sj-muted);
   font-size: 14px;
   line-height: 20px;
   font-weight: 700;
 }
 
 .sj-order-page__mode-option.is-active {
-  background: #18181b;
-  color: #ffffff;
+  background: var(--sj-foreground);
+  color: var(--sj-surface);
 }
 
 .sj-order-page__tabs {
@@ -468,7 +476,7 @@ export default {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  color: #71717a;
+  color: var(--sj-muted);
   font-family: inherit;
   font-size: 14px;
   line-height: 20px;
@@ -476,7 +484,7 @@ export default {
 }
 
 .sj-order-page__tab.is-active {
-  color: #18181b;
+  color: var(--sj-foreground);
   font-weight: 800;
 }
 
@@ -498,7 +506,7 @@ export default {
   width: 18px;
   height: 3px;
   border-radius: 2px;
-  background: #18181b;
+  background: var(--sj-foreground);
   transform: translateX(-50%);
 }
 
@@ -520,18 +528,19 @@ export default {
 .sj-order-page__skeleton,
 .sj-order-page__inventory-slot {
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
 }
 
 .sj-order-page__title,
 .sj-order-page__empty-title {
-  color: #18181b;
+  color: var(--sj-foreground);
   font-weight: 700;
 }
 
 .sj-order-page__empty-text,
 .sj-order-page__count {
-  color: #71717a;
+  color: var(--sj-muted);
   font-size: 12px;
   line-height: 18px;
   font-weight: 500;
@@ -557,8 +566,8 @@ export default {
   place-items: center;
   padding: 48px 22px;
   border-radius: 14px;
-  background: #ffffff;
-  box-shadow: 0 0 0 1px rgba(24, 24, 27, 0.08);
+  background: var(--sj-surface);
+  box-shadow: 0 0 0 1px var(--sj-border);
 }
 
 .sj-order-page__empty-inner {
@@ -574,8 +583,8 @@ export default {
   display: grid;
   place-items: center;
   border-radius: 999px;
-  background: #f4f4f5;
-  color: #71717a;
+  background: var(--sj-surface-subtle);
+  color: var(--sj-muted);
   font-size: 22px;
   line-height: 1;
   font-weight: 800;
@@ -584,9 +593,9 @@ export default {
 .sj-order-page__skeleton-card {
   height: 236px;
   border-radius: 14px;
-  background: linear-gradient(110deg, #ffffff 8%, #ececef 18%, #ffffff 33%);
+  background: linear-gradient(110deg, var(--sj-surface) 8%, var(--sj-surface-subtle) 18%, var(--sj-surface) 33%);
   background-size: 200% 100%;
-  box-shadow: 0 0 0 1px rgba(24, 24, 27, 0.08);
+  box-shadow: 0 0 0 1px var(--sj-border);
   animation: sj-order-page-skeleton 1.15s ease-in-out infinite;
 }
 

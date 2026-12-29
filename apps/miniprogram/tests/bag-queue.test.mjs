@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { jobView, productionFilters, actionRequest, productionLines } from "../src/pages/orderflow/queue.js";
+import { progressCard, jobView, productionFilters, actionRequest, productionLines } from "../src/pages/orderflow/queue.js";
 
 test("UV production and delivery are separate states and actions", () => {
   const job = { id: 9, line: "uv", phase: "waiting" };
@@ -19,13 +19,13 @@ test("tea and bag use six fields, distinct keys and production-specific steps", 
   assert.equal(bag.fields[5].value,"A02");
   assert.equal(tea.fields[4].value,"自带");
   assert.equal(tea.fields.length,6);
-  assert.deepEqual(bag.steps.map(x => x.label), ["已下单","待印刷","已完成"]);
+  assert.deepEqual(bag.steps.map(x => x.label), ["已下单","待印刷","印刷中","已完成"]);
   assert.equal(tea.steps.length,4);
   assert.equal(bag.priority_text,"加急");
 });
 test("production cards map to existing UV and tea endpoints and versioned bag actions", () => {
   const job = { line: "bag", id: 42, revision: 3, phase: "waiting" };
-  assert.equal(jobView(job).action, "完成");
+  assert.equal(jobView(job).action, "丝印完成");
   assert.deepEqual(actionRequest(job), {
     url: "/api/bag-print-orders/42/action",
     data: { revision: 3, action: "complete" },
@@ -51,7 +51,7 @@ test("shared card gives customers only preview and support, no urgency or worksh
   assert.equal(card.computed.priorityText.call(customer), "");
   assert.equal(card.computed.remarkText.call(customer), "");
   const employee = {role:"employee", canEdit:true, order};
-  assert.equal(card.computed.actionItems.call(employee)[0].label,"完成");
+  assert.equal(card.computed.actionItems.call(employee)[0].label,"丝印完成");
   assert.equal(card.computed.canDeliveryDone.call({canEdit:true,flowLevel:2}), false);
 });
 
@@ -117,22 +117,22 @@ test("rollback requires scope and confirmation before posting, then refreshes co
   assert.deepEqual(events, ["/api/workflow/orders/1/status", 1]);
 });
 
-test("screen print goes directly to done and back, with legacy printing pending", async () => {
+test("screen print goes directly to done and back, with printing preserved", async () => {
   const { computed } = await loadCard();
   for (const phase of ["waiting", "printing", "done"]) {
     const order = jobView({id:1, line:"bag", phase, revision:8});
     const done = phase === "done";
     const buttons = computed.actionItems.call({role:"employee", canEdit:true, order});
-    assert.deepEqual(buttons.map(x => x.label), [done ? "取消完成" : "完成"]);
-    assert.equal(order.progress_level, done ? 3 : 2);
+    assert.deepEqual(buttons.map(x => x.label), phase === "printing" ? ["撤回印刷","丝印完成"] : [done ? "取消完成" : "丝印完成"]);
+    assert.equal(order.progress_level, done ? 4 : phase === "printing" ? 3 : 2);
     assert.deepEqual(actionRequest(order, done).data, {revision:8, action:done ? "withdraw" : "complete"});
   }
-  assert.deepEqual(productionFilters("bag").map(x => x.label), ["全部", "待印刷", "加急", "已完成"]);
+  assert.deepEqual(productionFilters("bag").map(x => x.label), ["全部", "待印刷", "印刷中", "加急", "已完成"]);
 });
 
 test("line tabs have labels only and single-line roles skip them", async () => {
   const tabs = productionLines(["uv","tea","bag"]);
-  assert.deepEqual(tabs.map(x => x.label), ["全部","UV","包茶","丝印"]);
+  assert.deepEqual(tabs.map(x => x.label), ["全部","礼盒UV","提袋丝印","包茶"]);
   assert.ok(tabs.every(tab => !("badge" in tab)));
   assert.deepEqual(productionLines(["bag"]), []);
   const { readFileSync } = await import("node:fs");
@@ -140,7 +140,7 @@ test("line tabs have labels only and single-line roles skip them", async () => {
   assert.doesNotMatch(template, /line-count|item\.badge/);
 });
 
-test("initial production load and each line switch request waiting, even after history", async () => {
+test("initial production load and each line switch request all, even after history", async () => {
   const { readFileSync } = await import("node:fs");
   const vue = readFileSync(new URL("../src/pages/orderflow/index.vue", import.meta.url), "utf8");
   const methods = vue.slice(vue.indexOf("    async loadIdentity()"), vue.indexOf("    updatePermissions()"))
@@ -153,28 +153,53 @@ test("initial production load and each line switch request waiting, even after h
     loadVersion:0, clearOrders(){}, clearInventory(){}, updatePermissions(){},
     applyStoredKeyword:()=>false, reload:()=>[page.line,page.activeStatus],
   });
-  assert.deepEqual(await page.loadIdentity(), ["all","waiting"]);
+  assert.deepEqual(await page.loadIdentity(), ["all","all"]);
   for (const line of [...scopes, "all"]) {
     page.activeStatus = "done";
-    assert.deepEqual(page.changeLine(line), [line,"waiting"]);
+    assert.deepEqual(page.changeLine(line), [line,"all"]);
   }
 });
 
-test("legacy all skips bag-only pages and excludes mixed bag jobs, explicit bag remains visible", async () => {
-  const { readFileSync } = await import("node:fs");
-  const vue = readFileSync(new URL("../src/pages/orderflow/index.vue", import.meta.url), "utf8");
-  const methods = vue.slice(vue.indexOf("    async loadProduction"), vue.indexOf("    async reload(page"));
-  const bag = {id:1, line:"bag", phase:"waiting"};
-  const request = async (_, {data}) => data.page === 1
-    ? {items:[bag], more:data.line === "all", total:data.line === "all" ? 3 : 1}
-    : {items:[bag,{id:2,line:"uv",phase:"waiting"}], more:false, total:3};
-  const page = Function("request","jobView","lines","return ({" + methods + "})")(request, jobView, {uv:"UV"});
-  page.line = "all";
-  await page.loadProduction(1);
-  assert.deepEqual(page.workflows.map(row => row.line), ["uv"]);
-  assert.equal(page.page, 2);
-  assert.equal(page.total, 1);
-  page.line = "bag";
-  await page.loadProduction(1);
-  assert.deepEqual(page.workflows.map(row => row.line), ["bag"]);
+test("combined cards dispatch the child id and revision, while customer tracks are read only", () => {
+  const row = {line:'uv', id:8, phase:'partial', overall_status:'partial', lines:[
+    {line:'uv', id:8, phase:'done'}, {line:'bag', id:16, revision:4, phase:'printing'},
+  ]};
+  const [uv, bag] = progressCard(row, true).tracks;
+  assert.equal(actionRequest(uv, true).data.value, 4);
+  assert.deepEqual(actionRequest(bag), {url:'/api/bag-print-orders/16/action',data:{revision:4, action:'complete'}});
+  assert.equal(actionRequest(bag, true).data.action, 'withdraw');
+  const customer = progressCard(row);
+  assert.equal(customer.tracks[1].steps.find(x=>x.current).label, '印刷中');
+  assert.ok(customer.tracks.every(x=>!x.action && !x.rollback));
+  row.lines[1] = {line:'bag', phase:'missing', id:null};
+  const missing = progressCard(row, true).tracks[1];
+  assert.equal(missing.steps[0].label, '待核');
+  assert.equal(actionRequest(missing), null);
+});
+
+test("standalone bags and tea remain labeled and tea actions preserve revision", () => {
+  assert.equal(progressCard({line:'bag', standalone:true, phase:'waiting'},true).lineLabel,'纯丝印单');
+  for (const [phase,next,back] of [['waiting','queue'],['printing','complete','unqueue'],['done',null,'reopen']]) {
+    const card = progressCard({line:'tea',id:5,revision:7,phase}, true);
+    assert.equal(card.lineLabel,'包茶工单');
+    const job = card.tracks[0];
+    for (const [undo, action] of [[false,next],[true,back]]) {
+      const request = actionRequest(job, undo);
+      if (!action) assert.equal(request,null);
+      else {
+        assert.equal(request.url,'/api/tea-orders/5/action');
+        assert.equal(request.data.revision,7);
+        assert.equal(request.data.action,action);
+      }
+    }
+  }
+});
+
+test("delivered UV cannot mark a customer order complete while printing continues", async () => {
+  const {normalizeOrderFlow, filterWorkflowOrdersByStatus} = await import('../src/utils/order.js');
+  const raw = {id:4, is_delivered:1, overall_status:'partial', overall_label:'部分完成 1/2',
+    lines:[{line:'uv', phase:'done'}, {line:'bag', phase:'printing'}]};
+  const {workflows} = normalizeOrderFlow({workflows:[raw], workflow_total:31});
+  assert.equal(filterWorkflowOrdersByStatus(workflows, 'done').length, 0);
+  assert.equal(progressCard(workflows[0]).tracks[1].steps[1].current, true);
 });

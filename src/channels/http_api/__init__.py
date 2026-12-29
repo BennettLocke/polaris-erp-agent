@@ -5031,7 +5031,7 @@ def mini_orderflow_list_api():
     """Mini-program order flow backed by existing workflow and sales order data."""
     payload = _mini_request_payload()
     keyword = str(_mini_value(payload, "keyword", "wd", "q", default="")).strip()
-    status_arg = str(_mini_value(payload, "status", "filter", default="")).strip()
+    status_arg = str(_mini_value(payload, "overall_status", "status", "filter", default="")).strip()
     workflow_status_filter = "all" if keyword or status_arg in {"all", "done", "completed", "delivered"} else "active"
     page, page_size = _mini_page_payload(payload)
     user = _mini_request_user()
@@ -5041,6 +5041,10 @@ def mini_orderflow_list_api():
 
     if not _mini_orderflow_should_query(keyword, user):
         return jsonify({"code": 0, "data": _mini_orderflow_empty_payload(page, page_size)})
+
+    if not internal_user:
+        selected = {"completed": "done", "delivered": "done"}.get(status_arg, status_arg)
+        workflow_status_filter = "mini_" + (selected or workflow_status_filter)
 
     workflows = []
     workflow_total = 0
@@ -5074,6 +5078,29 @@ def mini_orderflow_list_api():
             sales_total = len(sales)
     except Exception as e:
         logger.warning(f"mini orderflow sales query failed: {e}")
+
+    if not internal_user:
+        workflow_fields = {
+            "id", "order_no", "workflow_no", "goods_name", "goods_color", "order_quantity",
+            "is_screen_print", "is_made", "is_delivered", "order_type", "status_text",
+            "order_time_text", "complete_time_text", "overall_status",
+            "overall_label", "overall_summary",
+        }
+        line_fields = {"line", "id", "phase", "status", "updated_at"}
+        sale_fields = {"id", "sales_no", "status", "status_text", "total_quantity", "date_text"}
+        # Historical images may be objects with uploader metadata.
+        def display_image(image):
+            if isinstance(image, dict):
+                image = image.get("url") or image.get("src") or image.get("image") or image.get("images")
+            return image if isinstance(image, str) else ""
+
+        workflows = [
+            {**{k: v for k, v in item.items() if k in workflow_fields},
+             "order_images": list(filter(None, map(display_image, item.get("order_images") or []))),
+             "lines": [{k: v for k, v in line.items() if k in line_fields} for line in item.get("lines", [])]}
+            for item in workflows
+        ]
+        sales = [{k: v for k, v in item.items() if k in sale_fields} for item in sales]
 
     return jsonify({
         "code": 0,
