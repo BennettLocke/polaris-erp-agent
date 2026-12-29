@@ -226,6 +226,7 @@ CREATE TABLE IF NOT EXISTS sales_order_item (
     amount DECIMAL(12,2) NOT NULL,
     cost_price_snapshot DECIMAL(12,2) NULL,
     price_source VARCHAR(30) NULL,
+    project_code VARCHAR(64) NULL,
     workflow_order_id BIGINT UNSIGNED NULL,
     note VARCHAR(500) NULL,
     created_at DATETIME NOT NULL,

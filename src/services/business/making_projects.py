@@ -5,7 +5,7 @@ import json
 
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from . import flat_design, pouch, pouch_config as pc
 
@@ -162,6 +162,15 @@ class LabelSelection(pc.Record):
     qty: pc.Quantity = Field(le=999_999_999)
     note: str = Field(default="", max_length=500)
     unit: str | None = None
+    unit_price: Price | None = None
+
+    @field_validator("unit_price", mode="before")
+    @classmethod
+    def validate_label_price(cls, value):
+        if (type(value) not in (int, float) or not 0 < value < 10_000_000_000
+                or Decimal(str(value)).as_tuple().exponent < -2):
+            raise ValueError("标签单价必须为正数，最多两位小数")
+        return value
 
 
 class TeaSettings(pc.Record):
@@ -401,7 +410,7 @@ def calculate(items, order, draft=None):
     if code == FACTORY:
         color_label, field = FACTORY_COLORS[order.color_count]
         service += f"（{color_label}）"
-    price = tier[field]
+    price = order.unit_price if code == LABEL and order.unit_price is not None else tier[field]
     if price <= 0:
         raise ValueError(f"{service}暂未设置单价，请先在加工服务页设置价格")
     total = amount(price, order.qty)
@@ -445,6 +454,8 @@ def sales_line(items, item):
         raise ValueError("请检查加工服务的颜色、数量和报价")
     if order.project_code == SMALL and not result["sku_id"]:
         raise ValueError("请先为当前颜色关联空白袋 SKU")
+    if order.project_code == LABEL and type(item.get("price")) not in (int, float):
+        raise ValueError("标签单价无效")
     if (order.qty != item.get("buy_number") or result["unit_price"] != item.get("price")
             or result["total_price"] != item.get("making_total")
             or (result["sku_id"] or 0) != (item.get("product_id") or 0)):

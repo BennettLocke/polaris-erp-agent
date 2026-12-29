@@ -105,6 +105,11 @@ class SalesService(BusinessService):
             return "suggest"
         return str(rules.get("default_policy") or "suggest")
 
+    def label_price_preview(self, customer_id: int) -> dict:
+        price = self.db.label_history_price(customer_id)
+        return {"customer_id": customer_id, "project_code": "label_print", "price": price,
+                "source": "customer_history" if price else "tier"}
+
     def price_preview(
         self,
         *,

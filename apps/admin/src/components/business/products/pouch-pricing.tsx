@@ -23,8 +23,8 @@ export type SpecProject = {code:"shrink_wrap"|"bag_uv";name:string;saved:boolean
 export type Project = PouchProject | UnitTierProject | SpecProject;
 const defaultHex = () => getComputedStyle(document.documentElement).getPropertyValue("--sj-muted").trim();
 const url = "/api/making/projects";
-export function MakingPage(props:{selected:Project;onAdd:(line:SalesFormLine)=>void} | {selected?:never;onAdd?:never}) {
-  return props.selected ? <MakingQuote project={props.selected} onAdd={props.onAdd}/> : <Settings/>;
+export function MakingPage(props:{selected:Project;customerId?:number;onAdd:(line:SalesFormLine)=>void} | {selected?:never;onAdd?:never}) {
+  return props.selected ? <MakingQuote customerId={props.customerId} project={props.selected} onAdd={props.onAdd}/> : <Settings/>;
 }
 
 const icons = {泡袋:Printer, 包茶:Leaf, 烫膜:Package, 提袋UV:ShoppingBag, 标签:Tag};

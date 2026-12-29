@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Calculator, Plus, RefreshCw } from "lucide-react";
 import { request } from "@/api";
+import { labelPrice, validLabelPrice } from "./label-price";
 import type { SalesFormLine } from "./types";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -16,9 +17,9 @@ function isSpecProject(project:Project): project is SpecProject {
   return "specs" in project.config;
 }
 
-export function MakingQuote({project,onAdd}:{project:Project;onAdd:(line:SalesFormLine)=>void}) {
+export function MakingQuote({project,onAdd,customerId}:{project:Project;customerId?:number;onAdd:(line:SalesFormLine)=>void}) {
   if (isSpecProject(project)) return <SpecQuote project={project} onAdd={onAdd}/>;
-  return !("bag_styles" in project) ? <UnitTierQuote project={project} onAdd={onAdd}/> : <PouchQuote project={project} onAdd={onAdd}/>;
+  return !("bag_styles" in project) ? <UnitTierQuote customerId={customerId} project={project} onAdd={onAdd}/> : <PouchQuote project={project} onAdd={onAdd}/>;
 }
 
 function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormLine)=>void}) {
@@ -117,15 +118,30 @@ function useQuote(body:string,qty:number,revision:number,tea=false) {
   return {quote,warning};
 }
 
-function UnitTierQuote({project,onAdd}:{project:UnitTierProject;onAdd:(line:SalesFormLine)=>void}) {
+function UnitTierQuote({project,onAdd,customerId}:{project:UnitTierProject;customerId?:number;onAdd:(line:SalesFormLine)=>void}) {
   const tea = project.code!=="label_print";
   const service = tea ? "包茶" : project.name;
   const {unit,tiers,note:description} = project.config;
   const [qty,setQty] = useState(tiers[0].min_qty || 1);
   const [note,setNote] = useState("");
-  const making = {project_code:project.code,qty,unit};
-  const {quote,warning} = useQuote(JSON.stringify(making),qty,0,tea);
-  const ready = quote?.matched_tier && quote.unit_price > 0 && quote.total_price > 0;
+  const [history,setHistory] = useState<number|null>();
+  const [historyError,setHistoryError] = useState(false);
+  const [choice,setChoice] = useState<"tier"|{manual:string}>();
+  useEffect(()=>{
+    if (tea || !customerId) return;
+    const controller = new AbortController();
+    request<{price:number|null}>(`/api/sales/price-preview?customer_id=${customerId}&project_code=label_print`,{signal:controller.signal})
+      .then(data=>{ if (!controller.signal.aborted) setHistory(data.price); })
+      .catch(()=>{ if (!controller.signal.aborted) { setHistoryError(true); setHistory(null); } });
+    return ()=>controller.abort();
+  },[customerId,tea]);
+  const tier = [...tiers].reverse().find(t=>qty>=t.min_qty)?.unit_price ?? 0;
+  const {value,source} = labelPrice(choice,history,tier);
+  const pending = !tea && customerId && history === undefined && !choice;
+  const invalid = !tea && source !== "tier" && !validLabelPrice(value);
+  const making = {project_code:project.code,qty,unit,...(!tea && source !== "tier" && {unit_price:Number(value)})};
+  const {quote,warning} = useQuote(JSON.stringify(making),invalid || pending ? NaN : qty,0,tea);
+  const ready = !invalid && !pending && quote?.matched_tier && quote.unit_price > 0 && quote.total_price > 0;
   function add() {
     if (!ready || !quote) return;
     onAdd({making:{...making,note},making_total:quote.total_price,product_id:0,title:quote.title,
@@ -138,13 +154,25 @@ function UnitTierQuote({project,onAdd}:{project:UnitTierProject;onAdd:(line:Sale
       <div><small>数量（{unit}）</small>
         <Input aria-label={service+"数量"} type="number" min={tea ? .001 : 1} step={tea ? .001 : 1} value={Number.isFinite(qty) ? qty : ""}
           onChange={e=>setQty(e.target.valueAsNumber)}/></div>
+      {!tea && <div>
+        <small>标签单价（元/{unit}）</small>
+        <div className="pp-label-price">
+          <Input aria-label={`标签单价（元/${unit}）`} inputMode="decimal" value={pending ? "" : value}
+            aria-invalid={invalid} onChange={e=>setChoice({manual:e.target.value})}/>
+          <Action variant="outline" onClick={()=>setChoice("tier")}>恢复阶梯价</Action>
+        </div>
+        <small aria-live="polite">{pending ? "正在查询客户上次成交价…" :
+          source === "history" ? `已带入该客户上次成交价 ${money(Number(value))}（默认阶梯价 ${money(tier)}）` :
+          source === "manual" ? `自定义单价 · 默认阶梯价 ${money(tier)}` :
+          (historyError ? "历史价查询失败，" : "")+"单价随数量自动调整"}</small>
+      </div>}
       <div><small>备注（选填）</small>
         <Input aria-label={service+"备注"} placeholder={"填写"+service+"要求"} value={note} maxLength={500} onChange={e=>setNote(e.target.value)}/></div>
-      <div className="pp-result" aria-live="polite">{ready && quote?.matched_tier ? <>
+      <div className="pp-result" aria-live="polite">{pending ? "查询中…" : invalid ? "请输入大于 0 的单价，最多两位小数" : ready && quote?.matched_tier ? <>
         <div>命中档位<b>{quote.matched_tier.max_qty == null
           ? quote.matched_tier.min_qty+" "+unit+(tea ? "起" : "及以上")
           : range(quote.matched_tier)+" "+unit}</b></div>
-        <div>{service}单价<b>{money(quote.unit_price)} / {unit}</b></div>
+        {tea && <div>{service}单价<b>{money(quote.unit_price)} / {unit}</b></div>}
         <div>预估总价<output>{money(quote.total_price)}</output></div>
       </> : warning || quote?.min_qty_warning || (quote?.matched_tier ? project.name+"暂未设置单价，请先在加工服务页设置价格" : "试算中…")}</div>
       <small>仅加入销售单，不扣库存，不会自动创建{tea ? "包茶" : ""}工单。</small>

@@ -747,6 +747,9 @@ class NativeDBClient:
                 return
             try:
                 with self.cursor() as cursor:
+                    cursor.execute("SHOW COLUMNS FROM sales_order_item LIKE 'project_code'")
+                    if not cursor.fetchone():
+                        cursor.execute("ALTER TABLE sales_order_item ADD COLUMN project_code VARCHAR(64) NULL")
                     cursor.execute("SHOW COLUMNS FROM sales_order_item LIKE 'remember_price'")
                     if not cursor.fetchone():
                         cursor.execute(
@@ -8848,10 +8851,11 @@ class NativeDBClient:
                     cursor.execute("""
                         INSERT INTO sales_order_item
                         (sales_order_id,line_no,sku_id,sku_no_snapshot,title_snapshot,color_snapshot,
-                         warehouse_id,unit_id,quantity,unit_price,amount,price_source,remember_price,note,created_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'making',0,%s,%s)
+                         warehouse_id,unit_id,quantity,unit_price,amount,price_source,remember_price,note,created_at,project_code)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'making',0,%s,%s,%s)
                     """, (sales_id, index, sku_id, sku.get("sku_no", ""), quote["title"],
-                          quote.get("bag_style", quote.get("color_name")), wh, unit, qty, quote["unit_price"], amount, quote.get("note"), now))
+                          quote.get("bag_style", quote.get("color_name")), wh, unit, qty, quote["unit_price"], amount,
+                          quote.get("note"), now, quote["project_code"]))
                     if (quote["project_code"] == making_projects.SMALL
                             and self._sku_tracks_inventory(sku)):
                         self._change_inventory(cursor, sku, wh, unit, -qty, "sales_out", sales_id,
@@ -9543,6 +9547,31 @@ class NativeDBClient:
 
     def cancel_sales_order(self, sales_id: int, operator_user_id: Any = None) -> dict:
         return self.delete_sales_order(sales_id=sales_id, operator_user_id=operator_user_id)
+
+    def label_history_price(self, customer_id: int) -> float | None:
+        self._ensure_sales_delete_columns()
+        self._ensure_sales_price_columns()
+        # Before project codes were stored, label service rows had a fixed title.
+        # Prefer service orders over legacy products, even after a backdated sale.
+        rows = self.query(
+            """
+            SELECT i.unit_price
+            FROM sales_order s JOIN sales_order_item i ON i.sales_order_id=s.id
+            WHERE s.customer_id=%s AND s.deleted_at IS NULL
+              AND s.status NOT IN ('canceled','cancelled','void','voided','deleted')
+              AND i.unit_price>0
+              AND (i.project_code='label_print'
+                   OR (i.project_code IS NULL AND (
+                       (i.sku_id=0 AND i.price_source='making' AND i.title_snapshot='标签')
+                       OR (i.sku_id>0 AND COALESCE(i.price_source,'')<>'making'
+                           AND (i.sku_no_snapshot='SJ1518' OR i.title_snapshot='标签'))
+                   )))
+            ORDER BY CASE WHEN i.project_code='label_print' OR i.sku_id=0 THEN 0 ELSE 1 END,
+                     s.sales_at DESC, s.id DESC, i.id DESC
+            LIMIT 1
+            """, (customer_id,),
+        )
+        return float(rows[0]["unit_price"]) if rows else None
 
     def sales_price_context(self, customer_id: int, product_id: int, *, limit: int = 10) -> dict:
         self._ensure_sales_price_columns()
