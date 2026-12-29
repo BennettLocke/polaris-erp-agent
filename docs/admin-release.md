@@ -32,4 +32,6 @@ mv -Tf "$live.next" "$live"
 
 同目录重命名原子替换符号链接。若首次快进后仍有旧文件形成实体目录，先确认其来源并由运维备份迁出，禁止覆盖。核验 /admin/ 和静态资源后恢复正常代理，保留旧包及旧哈希资源供已打开的页面过渡。后续回滚时确认 previous 指向可用的兼容版本，执行 `ln -s "$(cat "$release/previous")" "$live.next" && mv -Tf "$live.next" "$live"` 并复测。首次回滚用备份目录。后端回退遵循 GitHub 审核流程。
 
+涉及礼盒上传、识别、入库或其依赖的版本，快进到批准的提交后必须单独执行 `systemctl restart sjagent-gift.service`。仅重启 Web 服务无法更新常驻礼盒进程。用 `systemctl is-active sjagent-gift.service` 和 `systemctl show sjagent-gift.service -p ExecMainStartTimestamp` 核对运行状态与本次启动时间，再从 `journalctl -u sjagent-gift.service` 核对任务阶段和逐图耗时。
+
 原有三个 systemd 入口继续透传参数和退出码。新装服务使用 deploy/systemd/ 的模板。渲染依赖独立于后台构建，在对应环境用 `npm --prefix scripts/render ci` 和 `npm --prefix scripts/render/bag_template ci` 安装。scripts/common 保留共享业务转换工具，运维、迁移、打印、渲染入口分别位于 scripts/ops、scripts/migrations、scripts/print、scripts/render。
