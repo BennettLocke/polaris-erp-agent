@@ -20,10 +20,13 @@ function direction(columns:RGB[], residual:RGB):RGB {
   return system.map(row=>row[3]) as RGB;
 }
 
-export function optimize(target:string,read:(value:string)=>string,original?:string){
+export function optimize(target:string,read:(value:string)=>string,original?:string,albedo?:number[]){
   const goal=rgb(target);
+  // A near-black tint must still modulate the paper texture, even on a clipped render.
+  const floor=Math.max(...goal)<40?12:0;
   const cache=new Map<string,{value:string;seen:string;error:number}>();
   function test(value:string){
+    if(floor)value=hex(rgb(value).map(v=>Math.max(v,floor)) as RGB);
     const known=cache.get(value);
     if(known)return known;
     const seen=read(value);
@@ -40,6 +43,12 @@ export function optimize(target:string,read:(value:string)=>string,original?:str
     return true;
   }
   consider(target);
+  // Albedo is linear RGB. Use it only to seed the search, then measure the real lit GPU frame.
+  if(albedo?.length===3)consider(hex(goal.map((v,i)=>{
+    const s=v/255;
+    const linear=(s<=.04045?s/12.92:((s+.055)/1.055)**2.4)/Math.max(.01,albedo[i]);
+    return 255*(linear<=.0031308?12.92*linear:1.055*linear**(1/2.4)-.055);
+  }) as RGB));
   for(let i=0;i<8 && best.error>.15;i++){
     const start=best, base=rgb(start.value), seen=rgb(start.seen);
     const residual=goal.map((v,k)=>v-seen[k]) as RGB;

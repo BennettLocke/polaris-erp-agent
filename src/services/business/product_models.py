@@ -473,7 +473,7 @@ def _geometry_and_metadata(doc, contents, accessors, views):
 
 
 def validate_model_bytes(data: bytes, max_bytes: int = MAX_MODEL_BYTES) -> dict:
-    """Validate the container before deriving any family-specific metadata."""
+    """Validate GLB references before reading V3 asset.extras or legacy pouch guides."""
     from .pouch import identify
     _integer(max_bytes, 1)
     _require(isinstance(data, (bytes, bytearray, memoryview)), "模型必须为二进制数据")

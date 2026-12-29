@@ -13,6 +13,11 @@ export function registerDesignManifest(gltf) {
   return gltf;
 }
 
+export function boxManifest(root) {
+  const entry = manifests.get(root);
+  if (entry?.meta.schemaVersion === 3 && entry.meta.packageType === 'box') return entry;
+}
+
 export function manifestFor(root, count, issues) {
   const manifest = manifests.get(root);
   if (!manifest) return;

@@ -173,7 +173,7 @@ def publishing(client, tmp_path, monkeypatch):
     monkeypatch.setenv("SJAGENT_STUDIO_ARCHIVE", str(tmp_path))
     db.conn.executescript("""
         CREATE TABLE product_model_binding(spu_id,model_asset_id,model_config);
-        CREATE TABLE product_model_asset(id,deleted_at,url,sha256);
+        CREATE TABLE product_model_asset(id,deleted_at,url,sha256,materials_json);
         CREATE TABLE system_setting(setting_key,setting_value);
         ALTER TABLE product_spu ADD COLUMN title DEFAULT '礼盒';
         ALTER TABLE product_spu ADD COLUMN size_label TEXT;
@@ -391,7 +391,7 @@ def test_product_preview_pins_only_the_bound_proof_bag(client, publishing):
     from src.services.business.studio_design import default_bag
     db, _ = client
     db.conn.execute("INSERT INTO product_model_binding VALUES(9, 3, NULL)")
-    db.conn.execute("INSERT INTO product_model_asset VALUES(3, NULL, 'https://example.org/a.glb', 'abc')")
+    db.conn.execute("INSERT INTO product_model_asset(id,deleted_at,url,sha256) VALUES(3, NULL, 'https://example.org/a.glb', 'abc')")
     bag = default_bag([301, 210, 62])
     from src.services.business import model_render
     saved = dict(assetId=3, spuId=9, sha256="abc", bag=bag, _studio=dict(secret="private"),
@@ -416,7 +416,7 @@ def test_suite_refreshes_only_matching_sku_and_asset(client, publishing):
     assert suite_model(db, raw, product) == archived
     config = dict(sku_colors={"8": "#B7090E"}, material_indices=[2, 3])
     db.conn.execute("INSERT INTO product_model_binding VALUES(9, 3, ?)", (json.dumps(config),))
-    db.conn.execute("INSERT INTO product_model_asset VALUES(3, NULL, 'https://example.org/new.glb', 'abc')")
+    db.conn.execute("INSERT INTO product_model_asset(id,deleted_at,url,sha256) VALUES(3, NULL, 'https://example.org/new.glb', 'abc')")
     assert suite_model(db, raw, product) == dict(glb_url="https://example.org/new.glb",base_color_hex="#B7090E",material_indices=[2, 3],material_colors={})
     assert suite_model(db, dict(raw, productCode="unknown"), product) == archived
     renamed = dict(raw, sku=dict(id=8), productCode="previous")
@@ -435,7 +435,7 @@ def test_suite_matches_live_sku_archive_and_explicit_empty_selection(client, pub
                   lining=dict(indices=[2], color="#111111"))
     db.conn.execute("INSERT INTO product_model_binding VALUES(9, 3, ?)", (json.dumps(config),))
     url = "https://example.org/live.glb"
-    db.conn.execute("INSERT INTO product_model_asset VALUES(3, NULL, ?, 'abc')", (url,))
+    db.conn.execute("INSERT INTO product_model_asset(id,deleted_at,url,sha256) VALUES(3, NULL, ?, 'abc')", (url,))
     raw = dict(templateId="spu:9", productCode="X", base_color_hex="#CA2229", material_indices=[9])
     expected = dict(glb_url=url, base_color_hex="#AB1234", material_indices=[0, 1],
                     material_colors={"1": "#00CC00"}, lining=dict(indices=[2], color="#111111"))

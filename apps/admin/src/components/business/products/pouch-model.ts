@@ -5,6 +5,10 @@ export type PouchRegion = {
   name: string;
   widthMm: number;
   heightMm: number;
+  guideNode?:string;
+  materialIndex?:number;
+  uvChannel?:number;
+  sealMarginsMm?:Partial<Record<"top"|"bottom"|"left"|"right"|"backSeam",number>>;
   insetMm: number;
   bleedMm: number;
 };
@@ -36,6 +40,8 @@ export const pouchSealLabels: Record<PouchSealStyle, string> = {
 const fixedWidths: Record<string, number> = { front: 55, left: 25, right: 25 };
 
 type Document = {
+  asset?:{extras?:{schemaVersion?:number; packageType?:string; designAreas?:Array<Partial<PouchRegion> & {
+    regionKey?:string; width_mm?:number; height_mm?:number; sealMargins_mm?:PouchRegion["sealMarginsMm"]}>}};
   nodes: Array<{name?:string; mesh?:number; extras?:Record<string, unknown>}>;
   meshes: Array<{primitives:Array<{material:number}>}>;
 };
@@ -52,7 +58,7 @@ export function detectPouchSealStyle(
 }
 
 export function describePouchModel(model?: {
-  modelFamily?: string;
+  modelFamily?: string; schemaVersion?: number;
   sealStyle?: PouchSealStyle;
   designRegions?: ReadonlyArray<{id: string; name: string; widthMm: number; heightMm?: number}>;
 } | null) {
@@ -76,7 +82,7 @@ export function describePouchModel(model?: {
   const spec = pouchSpecs[sealStyle];
   return {
     sealStyle,
-    subtitle: `${pouchSealLabels[sealStyle]} · 满袋设计 · 留边 0 mm · 出血 0 mm`,
+    subtitle: model.schemaVersion===3?`V3 · ${sealStyle==="side_seal"?"侧封":"中封"}侧风琴 · 五区独立 UV0`:`${pouchSealLabels[sealStyle]} · 满袋设计 · 留边 0 mm · 出血 0 mm`,
     rows: spec.map(([id, name, widthMm]) => {
       const found = model.designRegions?.find(r => r.id === id);
       return { id, name, size: `${found?.widthMm ?? widthMm} × ${found?.heightMm ?? 150}` };
@@ -85,6 +91,20 @@ export function describePouchModel(model?: {
 }
 
 export function inspectPouch(doc: Document): PouchRegion[] {
+  const meta=doc.asset?.extras;
+  if(meta?.schemaVersion===3){
+    const areas=meta.designAreas;
+    if(meta.packageType!=="pouch" || areas?.length!==5 || new Set(areas.map(a=>a.materialIndex)).size!==5)
+      throw Error("V3 泡袋须有五个独立区域");
+    return regions.map(([id,name])=>{
+      const a=areas.find(a=>(a.id??a.regionKey)===id);
+      const widthMm=a?.widthMm??a?.width_mm, heightMm=a?.heightMm??a?.height_mm;
+      if(!a || !widthMm || !heightMm || (a.uvChannel??0)!==0 || !Number.isInteger(a.materialIndex))
+        throw Error(name+"缺少尺寸或 UV0 材质");
+      return {id,name,widthMm,heightMm,materialIndex:a.materialIndex,uvChannel:0,
+        sealMarginsMm:a.sealMarginsMm??a.sealMargins_mm,insetMm:0,bleedMm:0};
+    });
+  }
   const guides = new Map<string, Record<string, unknown>>();
   const film = new Set<number>();
   for (const {name = "", mesh, extras} of doc.nodes) {

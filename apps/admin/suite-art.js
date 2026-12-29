@@ -1,4 +1,5 @@
 ﻿// Guide planes still carry the artwork. Never display their construction lines.
+export { pouchMaps, printFilm } from './src/components/business/products/pouch-art.js';
 export function hideGuide(node) {
   if (node.isLine || node.isPoints || (node.isMesh && /设计区.*框|安全区|出血线|guide[_ -]?(frame|outline)|wireframe/i.test(node.name))) {
     node.visible = false;
@@ -37,9 +38,9 @@ const cleanKey = key => String(key || '').replace(/[-_]/g, '').toLowerCase();
 export function suiteTabs(style) {
   const types = new Set(['all']);
   for (const item of style?.items || []) {
-    const kind = item.product_kind || '';
+    const kind = item.packageType || item.product_kind || '';
     const faces = Object.keys(item.faces || {});
-    const isPouch = /pouch|泡袋/i.test(kind + (item.templateId || '') + (item.productPreview?.title || ''))
+    const isPouch = item.packageType === "pouch" || /pouch|泡袋/i.test(kind + (item.templateId || '') + (item.productPreview?.title || ''))
       || (!faces.some(k => /bag|box/i.test(k)) && /泡袋/.test(item.title || ''))
       || faces.some(k => /^(backleft|backright|gusset)/.test(cleanKey(k)));
     for (const key of faces) {

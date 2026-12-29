@@ -64,31 +64,22 @@ export function liveReading(probe:Probe,config:ProductModelConfig,key:string,pos
 }
 
 export function calibratePoint(probe:Probe, config:ProductModelConfig,key:string,pose:LidPose,
-  channel:string,ref:Sample,lighting:string,material?:number){
+  channel:string,ref:Sample,lighting:string,material?:number,albedo?:number[]){
+  if(pose!=="closed" || channel==="lining")throw Error("仅支持闭盒外纸校色");
   const shell=productModelMaterialIndices(config);
   const map=config.material_colors?.[key]??{};
-  const lining=channel==="lining";
-  const separate=channel!=="base" || pose==="open";
+  const separate=channel!=="base";
   if(separate && !/^#[0-9a-f]{6}$/i.test(config.sku_colors[key]))throw Error("请先设置外盖基础色");
-  let indices=lining?config.lining?.indices??[]:channel!=="base"?shell.filter(i=>i===Number(channel)):
+  let indices=channel!=="base"?shell.filter(i=>i===Number(channel)):
     shell.filter(i=>!map[i]);
-  if(pose==="open" && channel==="base"){
-    const saved=currentSample(config,key,pose,channel);
-    if(saved)indices=[saved.material];
-    else {
-      const outer=config.samples?.[key]?.closed?.material ??
-        probe(config,key,"closed",read=>area(read,shell,"closed").index);
-      indices=shell.filter(i=>i!==outer);
-    }
-  }
   if(material!==undefined)indices=indices.filter(i=>i===material);
-  if(!indices.length)throw Error(lining?"请先设置共享内衬材质和颜色":"请点选独立材质，或检查基础色适用范围");
+  if(!indices.length)throw Error("当前外纸材质没有可校色的区域");
   return probe(config,key,pose,read=>{
     const patch=area(read,indices,pose);
-    const original=lining?config.lining?.color:map[patch.index]??config.sku_colors[key];
-    const best=optimize(ref.target,patch.read,original);
+    const original=map[patch.index]??config.sku_colors[key];
+    const best=optimize(ref.target,patch.read,original,albedo);
     const {center,radius,target,image,source="photo"}=ref;
-    const sample:ModelSample={source,...(source==="photo"?{image}:{}),center,radius,target,
+    const sample:ModelSample={source,...(ref.origin && channel==="base"?{origin:ref.origin}:{}),...(source==="photo"?{image}:{}),center,radius,target,
       material:patch.index,lighting,value:best.value,seen:best.seen,
       state:best.limited?"limit":ref.warning || ref.quality<.5?"review":"matched"};
     return {sample,warning:ref.warning,error:best.error,originalError:best.originalError};

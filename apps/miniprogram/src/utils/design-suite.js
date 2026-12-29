@@ -5,7 +5,7 @@ const clean = key => key.replace(/[-_]/g, '').toLowerCase();
 
 function pouchProduct(item) {
   const keys = Object.keys(item.faces || {});
-  if (/pouch|泡袋/i.test(item.product_kind)) return true;
+  if (item.packageType === "pouch" || /pouch|泡袋/i.test(item.product_kind)) return true;
   if (/^(box|bag|gift_box|礼盒|提袋)$/i.test(item.product_kind)) return false;
   return /pouch|泡袋/i.test((item.templateId || '') + (item.productPreview?.title || ''))
     || (!keys.some(k => /bag|box/i.test(k)) && /泡袋/.test(item.title))
@@ -21,7 +21,7 @@ export function suiteStyle(style) {
   for (const item of style.items) {
     if (item.render3d && item.productPreview?.hasModel !== false)
       renders.push({ version: item.versionId, title: item.productPreview?.title || item.title });
-    const kind = item.product_kind || '';
+    const kind = item.packageType || item.product_kind || '';
     const pouch = pouchProduct(item);
     const bag = {}, parts = {};
     for (const [key, id] of Object.entries(item.faces)) {
@@ -31,7 +31,15 @@ export function suiteStyle(style) {
       if (/^(bag|carrybag|handbag)/.test(k) || kind === 'bag') {
         bag[k.replace(/^(carrybag|handbag|bag)/, '') || 'front'] = face;
       } else if (pouch || k.startsWith('pouch')) {
-        parts[k.replace(/^pouch/, '').replace('gusset', 'side').replace(/^(left|right)side$/, 'side$1')] = face;
+        const part = k.replace(/^pouch/, '').replace('gusset', 'side').replace(/^(left|right)(side|back)$/, '$2$1');
+        const id = part.replace(/^side(left|right)$/, '$1').replace(/^(side|sharedside)$/, 'left');
+        const region = item.designRegions?.find(r => clean(r.id || r.regionKey) === id);
+        if (region && region.uvChannel === 0) {
+          const width = region.widthMm ?? region.width_mm, height = region.heightMm ?? region.height_mm;
+          if (width > 0 && height > 0) Object.assign(face, { ratio: width / height, width, height,
+            materialIndex: region.materialIndex, uvChannel: 0, sealMarginsMm: region.sealMarginsMm ?? region.sealMargins_mm });
+        }
+        parts[part] = face;
       } else {
         face.type = 'box';
         face.name ||= ({ front: '主盒正面', back: '主盒背面', lid: '盒盖', top: '顶面', bottom: '底面',
