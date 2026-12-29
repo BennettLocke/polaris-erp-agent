@@ -1,8 +1,10 @@
 # Product GLB Models / 商品 3D 模型
 
+新版模型请先阅读 [3D 包装交付契约 V3](3d-packaging-contract-v3.md)，包含礼盒与泡袋 GLB 样例、手传与代传、严格闭盒校色及跨端验收步骤。
+
 ## Behavior
 
-商品编辑的「3D 模型」页签维护整款商品的一个模型。该 SPU 的颜色 SKU 共用绑定，不建立跨商品模型库。上传不修改材质或颜色；绑定及颜色配置在保存商品时提交，取消编辑保留旧绑定和配置。颜色仅用于预览，不改写原始 GLB。
+商品编辑的「3D 模型」页签维护整款商品的一个模型。该 SPU 的颜色 SKU 共用绑定，不建立跨商品模型库。网页上传时 V3 自动填入材质槽与设计区。绑定及颜色配置在保存商品时提交，取消编辑保留旧绑定和配置。脚本可在同一上传接口携带 `spu_id` 和 `auto_bind=true` 直接绑定。颜色仅用于预览，不改写原始 GLB。
 
 解除绑定或更换模型在保存商品成功后删除旧 GLB 的 OSS 文件；事务失败或取消编辑不删除文件。
 删除请求先把已解除的资产标记为不可再绑定，再在事务提交后清理 OSS。
@@ -83,7 +85,7 @@ view while retaining SKU colors; unbinding still clears the whole config.
 - Camera direction must be null or a finite, nonzero, three-number JSON array.
   Booleans are rejected. Scale-first normalization with `math.hypot` handles huge
   and subnormal finite vectors without overflow. The only default pose is `open`.
-- Omit `model_config` to preserve config. Replacing the model with config omitted
+- Omit `model_config` to preserve config. New V3 bindings start with the declared slots and an empty color map. Replacing a legacy model with another legacy model with config omitted
   retains same-SPU SKU hexes and the valid default key, updates `asset_id`, resets
   material and camera to null, and sets pose to `open`. Explicit null resets only
   config; unbinding clears the binding and its config. Config without a bound

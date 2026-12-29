@@ -51,7 +51,10 @@ class ProductModelEndpointTest(unittest.TestCase):
             self.assertEqual(self.client.post(url,json=payload).get_json()["data"], other)
             ask.return_value = dict(pose="closed", color="红色", center=[380,415], box=[200,250,550,590])
             self.assertEqual(self.client.post(url,json=payload).get_json()["data"]["pose"], "closed")
-            ask.return_value = dict(state="open",color="黄色",center=[380,415])
+            for pose in ("open", "uncertain", None):
+                ask.return_value = dict(pose=pose, color="红色", center=[380,415], box=[200,250,550,590])
+                self.assertEqual(self.client.post(url,json=payload).get_json()["data"], other)
+            ask.return_value = dict(pose="closed",color="黄色",center=[380,415],box=[200,250,550,590])
             self.assertEqual(self.client.post(url,json=payload).get_json()["data"], other)
             ask.return_value = dict(state="closed",color="红色",center=[1010,300])
             self.assertEqual(self.client.post(url,json=payload).get_json()["data"], other)

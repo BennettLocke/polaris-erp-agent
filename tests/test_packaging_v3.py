@@ -157,3 +157,49 @@ def test_series_isolation_borrow_order_and_confirm():
     assert black["calibration"] is None and not black["candidates"]
     assert red["calibration"]["target_srgb"] == sample["target"] and not red["candidates"]
     assert red["calibration"]["source_size_label"] == "半斤"
+
+
+def test_pouch_config_survives_projection_and_share_snapshot():
+    from design_orders.sharing import suite_model
+    from src.engine.product_model_config import project_config, validate_config
+    from src.services.business import packaging_v3, pouch_config
+
+    asset = dict(product_models.validate_model_bytes(glb(package("pouch"))), id=3)
+    config = dict(packaging_v3.defaults(asset), pouch_shared_side=False, sku_colors={"8": "#AB1122"})
+    saved = validate_config(config, asset, {"8": "8"})
+    assert project_config(saved, ["8"], include_samples=True)["pouch_shared_side"] is False
+    with pytest.raises(ValueError, match="V3 材质"):
+        validate_config(dict(config, material_indices=[0]), asset, {"8": "8"})
+    row = dict(materials_json=json.dumps(pouch.pack(asset["materials"], asset)),
+               model_config=json.dumps(saved), sku_id=8, url="https://example.org/film.glb")
+    assert pouch_config.resolve(row, [], {}, seal_style="center_seal").seal_style == "side_seal"
+
+    class Catalog:
+        def query(self, *args):
+            return [row]
+
+    live = suite_model(Catalog(), dict(templateId="spu:9", sku=dict(id=8)), {})
+    assert live["designRegions"] == asset["designRegions"]
+    archived = suite_model(None, {}, dict(live, hasModel=True))
+    assert archived == live
+
+
+def test_series_route_checks_permissions_and_spu(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(http_api, "_current_web_user", lambda: {"id": 7})
+    monkeypatch.setattr(http_api, "_has_permission", lambda p: False)
+    client = http_api.app.test_client()
+    path = "/api/product/models/series-calibration"
+    assert client.get(path + "?spu_id=1").status_code == 403
+    monkeypatch.setattr(http_api, "_has_permission", lambda p: True)
+    assert client.get(path).status_code == 400
+    db = Mock()
+    db.transaction.return_value = nullcontext("cursor")
+    monkeypatch.setattr("src.channels.http_api.product_models.get_product_service", lambda: ProductService(db))
+    with patch.object(series_calibration, "read", return_value={"colors": []}) as read:
+        response = client.get(path + "?spu_id=1")
+        assert response.get_json()["data"] == {"colors": []}
+        assert response.cache_control.no_store
+        read.assert_called_once_with("cursor", 1)
