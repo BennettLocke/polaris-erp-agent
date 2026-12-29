@@ -23,3 +23,8 @@ test("tier insertion closes the last range and preserves the other channel", () 
   assert.equal(config.small_machine.tiers[1].min_qty, 1500);
   assert.equal(config.small_machine.tiers[1].double_side_price, 0);
 });
+test('back seam mirrors on the two rear UV panels',()=>{
+  const face={widthMm:32,heightMm:178,sealMarginsMm:{backSeam:4,top:9,bottom:9,left:2,right:3}};
+  assert.deepEqual({...helpers.safeWindow({...face,id:"backLeft"})},{x:2,y:9,width:23,height:160});
+  assert.deepEqual({...helpers.safeWindow({...face,id:"backRight"})},{x:6,y:9,width:23,height:160});
+});

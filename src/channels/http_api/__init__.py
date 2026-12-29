@@ -1506,7 +1506,7 @@ def _mini_product_payload(product: dict, *, list_item: bool = False) -> dict:
         public_model = None
         if isinstance(model, dict) and model.get("url"):
             public_model = {key: model.get(key) for key in ("id", "url", "animation_count")}
-            for key in ("modelFamily", "sealStyle", "designRegions", "linkedMaterialIndices"):
+            for key in ("modelFamily", "sealStyle", "designRegions", "linkedMaterialIndices", "schemaVersion", "packageType", "size_mm", "frontAxis"):
                 if key in model:
                     public_model[key] = model[key]
             public_model["materials"] = [

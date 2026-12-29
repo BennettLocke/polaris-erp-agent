@@ -62,6 +62,9 @@ def metadata(seal_style="center_seal", regions=None):
 
 
 def pack(materials, meta):
+    if isinstance(meta, dict) and meta.get("schemaVersion") == 3:
+        from .packaging_v3 import FIELDS
+        return dict(materials=materials, packaging={key: meta[key] for key in FIELDS if key in meta})
     if not isinstance(meta, dict) or meta.get("modelFamily") != "pouch":
         return materials
     info = metadata(meta.get("sealStyle") or meta.get("seal_style"), meta.get("designRegions"))
@@ -70,6 +73,9 @@ def pack(materials, meta):
 
 
 def identify(doc):
+    from .packaging_v3 import parse
+    if contract := parse(doc):
+        return contract
     nodes = doc.get("nodes", [])
     markers = {name for _, name, _ in REGIONS[1:]}
     if not any(n.get("name") in markers for n in nodes):
@@ -109,7 +115,9 @@ def identify(doc):
 
 
 def unpack(stored):
-    # Legacy assets retain the original array. Only validated pouches use an envelope.
+    if isinstance(stored, dict) and "packaging" in stored:
+        from .packaging_v3 import expand
+        return stored["materials"], expand(stored["packaging"])
     if isinstance(stored, dict) and stored.get("model_family") == "pouch":
         regions = stored.get("design_regions") or stored.get("designRegions")
         style = _infer_seal_style(stored.get("seal_style") or stored.get("sealStyle"), regions)

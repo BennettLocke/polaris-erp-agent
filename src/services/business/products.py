@@ -95,7 +95,9 @@ class ProductService(BusinessService):
             return result
         return self.db.save_product(payload)
 
-    def record_model_asset(self, metadata: dict, *, operator_user_id: Any) -> dict:
+    def record_model_asset(self, metadata: dict, *, operator_user_id: Any, bind_spu_id=None) -> dict:
+        if bind_spu_id is not None:
+            return self.db.record_product_model_asset(metadata, operator_user_id=operator_user_id, bind_spu_id=bind_spu_id)
         return self.db.record_product_model_asset(metadata, operator_user_id=operator_user_id)
 
     def delete_pending_model_asset(self, asset_id: int, *, operator_user_id: Any) -> dict:

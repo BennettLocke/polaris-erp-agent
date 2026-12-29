@@ -1,7 +1,6 @@
 """SPU-scoped printing options for validated pouch bindings only."""
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
-import json
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -91,21 +90,21 @@ class Order(Record):
 
 
 def resolve(row, skus, palette, seal_style=None):
+    from .model_proof import decode
+    _, family = pouch.unpack(decode(row.get("materials_json"), []))
+    v3 = family.get("schemaVersion") == 3 and family["modelFamily"] == "pouch"
+    if v3:
+        seal_style = family["sealStyle"]
     raw = row.get("pouch_value")
     if raw is not None:
-        return Config.model_validate_json(raw) if isinstance(raw, str) else Config.model_validate(raw)
-    if seal_style not in ("center_seal", "side_seal") and row.get("materials_json") is not None:
-        stored = row["materials_json"]
-        if isinstance(stored, str):
-            try:
-                stored = json.loads(stored)
-            except ValueError:
-                stored = None
-        _, family = pouch.unpack(stored)
-        if family.get("modelFamily") == "pouch":
-            seal_style = family.get("sealStyle")
+        saved = Config.model_validate_json(raw) if isinstance(raw, str) else Config.model_validate(raw)
+        if v3:
+            saved.seal_style = seal_style
+        return saved
+    if seal_style not in ("center_seal", "side_seal") and family.get("modelFamily") == "pouch":
+        seal_style = family.get("sealStyle")
     return Config(
-        seal_style="side_seal" if (seal_style == "side_seal" or "侧封" in (row.get("title") or "")) else "center_seal",
+        seal_style="side_seal" if (seal_style == "side_seal" or (not v3 and "侧封" in (row.get("title") or ""))) else "center_seal",
         small_machine=Machine(enabled=True, colors=[
             Blank(name=s["color"] or s["sku_no"], hex=palette[str(s["id"])], sku_id=s["id"])
             for s in skus if str(s["id"]) in palette
@@ -133,7 +132,8 @@ def settings(db, spu_id, body=None, actor=None):
     with db.transaction() as cur:
         cur.execute(proof.BOUND + proof.ACTIVE + "AND b.spu_id=%s" + lock, (spu_id,))
         row = cur.fetchone()
-        if not row or pouch.unpack(proof.decode(row["materials_json"], []))[1]["modelFamily"] != "pouch":
+        family = pouch.unpack(proof.decode(row["materials_json"], []))[1] if row else {}
+        if family.get("modelFamily") != "pouch":
             raise ValueError("请先保存定制泡袋模型绑定")
         cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s" + lock, (key,))
         row["pouch_value"] = (cur.fetchone() or {}).get("setting_value")
@@ -146,6 +146,8 @@ def settings(db, spu_id, body=None, actor=None):
             config = resolve(row, skus, palette)
         else:
             config = body
+            if family.get("schemaVersion") == 3 and config.seal_style != family["sealStyle"]:
+                raise ValueError("封口类型须与 V3 泡袋模型一致")
             if any(c.sku_id is not None and c.sku_id not in ids for c in config.small_machine.colors):
                 raise ValueError("关联的空白袋 SKU 不属于当前商品或已下架")
             encoded = config.model_dump_json()

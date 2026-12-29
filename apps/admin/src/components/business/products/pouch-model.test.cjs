@@ -100,3 +100,14 @@ test('Side-seal V2 GLB full-film dimensions', {skip:!process.env.POUCH_SIDE_SEAL
   assert.equal(detectPouchSealStyle(faces), 'side_seal');
   assert.ok(faces.every(r => r.heightMm === 150 && r.bleedMm === 0 && r.insetMm === 0));
 });
+
+test('V3 uses declared UV slots and sizes even without guide meshes', async()=>{
+  const areas=regions.map(([regionKey],i)=>({regionKey,width_mm:32+i,heightMm:177+i,sealMargins_mm:{top:7},materialIndex:8-i,uvChannel:0}));
+  const doc={asset:{extras:{schemaVersion:3,packageType:'pouch',designAreas:areas.reverse()}}};
+  const result=await checkPouchFile(makeGlbFile(doc,'v3.glb'));
+  assert.deepEqual(result.map(r=>r.materialIndex),[8,7,6,5,4]);
+  assert.equal(result[3].heightMm,180);
+  assert.equal(result[4].sealMarginsMm.top,7);
+  areas[0].materialIndex=8;
+  assert.throws(()=>inspectPouch(doc));
+});

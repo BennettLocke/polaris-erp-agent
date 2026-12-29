@@ -3,6 +3,7 @@ import {BagPanel,defaultBag} from "./carry-bag/panel";
 import {bagDimensions,type BagSettings} from "./carry-bag/paper-bag.js";
 import {useMemo,useRef,useState,type ReactNode} from "react";
 import {Box,Palette,ScanLine,Layers,View,Undo2,Redo2,Save,Sun,Plus,Trash2,MousePointer2,ArrowUp,ArrowDown,RotateCw,X,ShoppingBag} from "lucide-react";
+import {Badge} from "@/components/ui/badge";
 import {Button} from "@/components/ui/button";
 import {Switch} from "@/components/ui/switch";
 import {Dialog,DialogContent,DialogTitle} from "@/components/ui/dialog";
@@ -232,6 +233,12 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
           {tab===0&&<>
             <strong>{model.file_name}</strong>
             <span>{(model.byte_size/1048576).toFixed(2)} MB · {model.materials.length} 个材质 · {model.animation_count} 段动画</span>
+            {model.schemaVersion===3 && <>
+              <div className="wb-row"><Badge variant="secondary">V3 自动识别</Badge>
+                <span>外纸 {model.auto_material_indices?.join("、")} · 内衬 {model.auto_lining_indices?.join("、")||"无"}</span>
+              </div>
+              {model.size_mm && <div className="wb-row">标称尺寸<b>{model.size_mm.join(" × ")} mm</b></div>}
+            </>}
             <div className="wb-row">模型闭盒尺寸<b>{scan?scan.dimensions.join(" × ")+" mm":"识别中"}</b></div>
             {visibility}
             <div className="wb-row">已配色<b>{Object.keys(config.sku_colors).length} / {comparison.colors.length}</b></div>

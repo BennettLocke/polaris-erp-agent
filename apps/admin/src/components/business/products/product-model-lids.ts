@@ -1,13 +1,13 @@
 import { differenceCiede2000 } from "culori";
 import { request } from "@/api";
-import type { LidPose, ModelSample } from "@/types";
+import type { LidPose, ModelSample, PhotoOrigin } from "@/types";
 import { photoId } from "./product-model-sample-id";
 export { photoId, signature, sampleImage } from "./product-model-sample-id";
-import { extract, hex, plausibleTone, type RGB } from "./product-model-sampling";
+import { hex, plausibleTone, type RGB } from "./product-model-sampling";
 
 export type Row = {key:string; name:string; image?:string; target?:string};
-type Lid = {state:LidPose; color:string; center:[number,number]};
-export type Sample = {target:string; quality:number; warning?:string; source?:"flat"|"photo"; image?:string; center:Lid["center"]; radius:number};
+type Lid = {pose:"closed"; box:[number,number,number,number]; color:string; center:[number,number]};
+export type Sample = {origin?:PhotoOrigin;target:string; quality:number; warning?:string; source?:"flat"|"photo"; image?:string; center:Lid["center"]; radius:number};
 
 export function innerOverride(open:ModelSample|undefined, outer:number, colors:Record<string,string>) {
   return open && open.material!==outer && colors[open.material]?.toUpperCase()===open.value ? open : undefined;
@@ -52,10 +52,13 @@ export function samplePoint({data,width:w,height:h}:ImageData,center:Sample["cen
 }
 
 // Let the vision model locate the panel, but measure color only on the actual photo.
-export function sampleLid({data,width:w,height:h}:ImageData, lid:Pick<Lid,"center">, image:string) {
+export function sampleLid({data,width:w,height:h}:ImageData, lid:Pick<Lid,"center"> & Partial<Pick<Lid,"box">>, image:string) {
   const center:[number,number]=[Math.round(lid.center[0]),Math.round(lid.center[1])];
   const cx=Math.round(w*center[0]/1000), cy=Math.round(h*center[1]/1000);
-  const radius=Math.round(Math.min(w,h)*radiusPerMille/1000);
+  const [left,top,right,bottom]=lid.box??[0,0,1000,1000];
+  const radius=Math.floor(Math.min(Math.round(Math.min(w,h)*radiusPerMille/1000),
+    cx-left*w/1000,cy-top*h/1000,right*w/1000-cx,bottom*h/1000-cy));
+  if(!Number.isFinite(radius)||radius<9)return;
   const samples:{pixel:RGB; edge:number}[]=[];
   for(let y=Math.max(1,cy-radius);y<=Math.min(h-2,cy+radius);y+=2) {
     for(let x=Math.max(1,cx-radius);x<=Math.min(w-2,cx+radius);x+=2) {
@@ -70,14 +73,15 @@ export function sampleLid({data,width:w,height:h}:ImageData, lid:Pick<Lid,"cente
   samples.sort((a,b)=>a.edge-b.edge);
   const cutoff=samples[Math.floor(samples.length*.78)].edge;
   const smooth=samples.filter(v=>v.edge<=cutoff).map(v=>v.pixel);
-  const base=trimmed(smooth);
+  const median=(pixels:RGB[])=>hex([0,1,2].map(c=>pixels.map(p=>p[c]).sort((a,b)=>a-b)[Math.floor(pixels.length/2)]) as RGB);
+  const base=median(smooth);
   const keep=smooth.filter(p=>delta(hex(p),base)<9);
   // Fine embossing can alternate light/dark over almost the entire panel.
   const textured=keep.length<smooth.length*.65;
   if (textured && (cutoff<16 || keep.length<smooth.length*.55)) return;
-  const target=textured?base:trimmed(keep);
+  const target=median(keep);
   return {target,quality:keep.length/smooth.length/(1+cutoff/12),image,
-    center,radius:radiusPerMille};
+    center,radius:lid.box?Math.round(1000*radius/Math.min(w,h)):radiusPerMille};
 }
 
 type Processor = NonNullable<ReturnType<typeof import("./model-analysis").analyzer>>;
@@ -113,57 +117,6 @@ export async function photo(url:string, signal:AbortSignal, needJpeg=false, work
   } finally { im.close(); }
 }
 
-type Guide = {row:Row; tone:string};
-
-export function identify(target:string, label:Row|undefined, guides:Guide[]) {
-  const ranked=guides.map(g=>({...g,d:delta(target,g.tone)}))
-    .sort((a,b)=>a.d-b.d);
-  const best=ranked[0];
-  if (best && plausibleTone(target,best.row.name)) {
-    const gap=(ranked[1]?.d??Infinity)-best.d;
-    // Cross-pose brightness can shift substantially. Require a wide lead for inferred shots.
-    if(!label)return ranked.length>1 && best.d<20 && gap>10?best.row:undefined;
-    if(best.d>=15)return label && plausibleTone(target,label.name)?label:undefined;
-    if (label?.key===best.row.key) return label;
-    if (gap<3) return;
-    // Do not reassign an unreferenced SKU to the only available reference.
-    if (guides.some(g=>g.row.key===label.key)) return best.row;
-  }
-  if (label && plausibleTone(target,label.name)) return label;
-}
-
-// Compare edges, not saturation: yellow and black can have opposite contrast
-// against the same backdrop. Ignore the shared poster header and footer.
-export function layout({data,width,height}:ImageData) {
-  const side=20, bins=Array<number>(side*side).fill(0);
-  const stride=Math.max(1,Math.round(Math.max(width,height)/480));
-  for(let y=Math.max(1,Math.ceil(height*.26));y<Math.min(height-1,height*.84);y+=stride){
-    for(let x=1;x<width-1;x+=stride){
-      const p=4*(y*width+x);
-      let edge=0;
-      for(let c=p;c<p+3;c++){
-        edge+=Math.abs(data[c+4]-data[c-4])+Math.abs(data[c+4*width]-data[c-4*width]);
-      }
-      if(edge>=50)bins[Math.floor(y*side/height)*side+Math.floor(x*side/width)]++;
-    }
-  }
-  const edges=bins.slice(side*5,side*17).map(Math.sqrt);
-  const mean=edges.reduce((s,x)=>s+x,0)/edges.length;
-  const norm=Math.hypot(...edges.map(x=>x-mean))||1;
-  return edges.map(x=>(x-mean)/norm);
-}
-
-type Reference={outline:number[];sample:Pick<Sample,"center">};
-export function matchLayout(data:ImageData,refs:Reference[]){
-  if(refs.length<2)return;
-  const outline=layout(data);
-  const [first,second]=refs.map(({outline:a,sample})=>({
-    center:sample.center,score:a.reduce((sum,v,i)=>sum+v*outline[i],0),
-  })).sort((a,b)=>b.score-a.score);
-  if(first.score>=.80 && second.score>=.75 &&
-    first.center.every((v,i)=>Math.abs(v-second.center[i])<=100))return first.center;
-}
-
 // Cache coordinates only. Image content and the complete palette must both match.
 const locations=new Map<string,{lid:Lid;expires:number}>();
 async function locate(colors:string[],jpeg:string,signal:AbortSignal) {
@@ -174,9 +127,9 @@ async function locate(colors:string[],jpeg:string,signal:AbortSignal) {
   if(cached && cached.expires>Date.now())return cached.lid;
   for(let retry=0;;retry++){
     try{
-      const lid=await request<Lid|{state:"other"}>("/api/product/models/lid",{
+      const lid=await request<Lid|{pose:"other"}>("/api/product/models/lid",{
         method:"POST",signal,body:JSON.stringify({colors,jpeg})});
-      if(key && lid.state!=="other"){
+      if(key && lid.pose==="closed"){
         if(locations.size>=128)locations.delete(locations.keys().next().value!);
         locations.set(key,{lid,expires:Date.now()+1800000});
       }
@@ -193,144 +146,109 @@ function uniqueColors(palette:Row[]){
   return palette.filter(r=>r.name && r.name!=="默认颜色" && palette.filter(s=>s.name===r.name).length===1);
 }
 
-function safeCenter(lid:Lid){
-  return lid.center.every(v=>v>=radiusPerMille && v<=1000-radiusPerMille);
-}
-
 async function processQueue(signal:AbortSignal,fn:(worker?:Processor)=>Promise<void>,
   create?:typeof import("./model-analysis").analyzer){
   const processor=create?.(signal);
   try {await fn(processor);} finally {processor?.close();}
 }
 
-async function colorGuides(palette:Row[],signal:AbortSignal,create?:typeof import("./model-analysis").analyzer){
-  const refs=uniqueColors(palette).filter(row=>!row.target&&row.image&&!palette.some(r=>r.key!==row.key&&r.image===row.image));
-  const guides:Guide[]=uniqueColors(palette).flatMap(row=>row.target?[{row,tone:row.target}]:[]);
-  async function worker(processor?:Processor){
-    while(refs.length && !signal.aborted){
-      const row=refs.shift()!;
-      try {
-        const timed=AbortSignal.any([signal,AbortSignal.timeout(12000)]);
-        const {data,tone}=await photo(row.image!,timed,false,processor,row.name);
-        const sampled=tone??extract(data,row.name);
-        if(!sampled.uncertain && plausibleTone(sampled.main,row.name))guides.push({row,tone:sampled.main});
-      } catch { signal.throwIfAborted(); }
-    }
-  }
-  await Promise.all(Array.from({length:Math.min(2,refs.length)},()=>processQueue(signal,worker,create)));
-  return guides;
-}
+export const missingPhoto="缺闭盒图待人工补图";
 
-export function selectedLid(data:ImageData,lid:Lid|{state:"other"},url:string,row:Row,pose:LidPose){
-  if(lid.state==="other" || !safeCenter(lid))throw Error("未定位到盒盖，请手动点选采样位置");
-  if(lid.state!==pose)throw Error(pose==="closed"?"外盖需选择闭盒图":"内盖需选择开盒图");
+export function selectedLid(data:ImageData,lid:Lid|{pose:"other"},url:string,row:Row,pose:LidPose){
+  if(pose!=="closed" || lid.pose!=="closed" || !Array.isArray(lid.box) || lid.box.length!==4 ||
+    !Array.isArray(lid.center) || lid.center.length!==2 || lid.color!==row.name)throw Error(missingPhoto);
   const sample=sampleLid(data,lid,photoId(url));
-  const central=samplePoint(data,lid.center,photoId(url));
-  if(!sample || (central && delta(central.target,sample.target)>9)){
-    if(central)return {...central,warning:"周围颜色不均，已采用中心小核，请核对落点"};
-    throw Error("采样不确定，请手动点选盒盖");
-  }
-  const warning=lid.color!==row.name || !plausibleTone(sample.target,row.name)
-    ? "色名与当前规格可能不符，请核对采样位置":undefined;
-  return {...sample,warning};
+  if(!sample)throw Error(missingPhoto);
+  return {...sample,warning:plausibleTone(sample.target,row.name)?undefined:"色名与采样可能不符，请复核"};
 }
 
-export async function sampleSelected(url:string,row:Row,pose:LidPose,palette:Row[],signal:AbortSignal,
-  references:{url:string;sample:ModelSample}[]){
+export async function sampleSelected(url:string,row:Row,pose:LidPose,palette:Row[],signal:AbortSignal,picked?:Sample){
   const colors=uniqueColors(palette).map(r=>r.name);
-  if(!colors.includes(row.name))throw Error("颜色名称不明确，请手动点选盒盖");
+  if(!colors.includes(row.name) || pose!=="closed")throw Error(missingPhoto);
   const {data,jpeg}=await photo(url,signal,true);
-  const lid=await locate(colors,jpeg!,signal).catch(()=>{
-    signal.throwIfAborted();
-    return {state:"other" as const};
-  });
-  if(pose==="closed" && (lid.state==="other" || (lid.state==="closed" && !safeCenter(lid)))){
-    const others=new Map(references.filter(r=>r.url!==url).map(r=>[r.url,r.sample]));
-    if(others.size>=2){
-      const refs:Reference[]=[];
-      for(const [src,sample] of [...others].slice(0,5)){
-        try{
-          refs.push({outline:layout((await photo(src,signal)).data),sample});
-        }catch{signal.throwIfAborted();}
-      }
-      const center=matchLayout(data,refs);
-      const candidate=center && sampleLid(data,{center},photoId(url));
-      if(candidate){
-        const best=identify(candidate.target,undefined,await colorGuides(palette,signal));
-        if(best?.key===row.key)return {...candidate,quality:0};
-        return {...candidate,quality:0,warning:"图片归属不确定，请核对当前规格"};
-      }
-    }
-  }
-  return selectedLid(data,lid,url,row,pose);
+  const lid=await locate(colors,jpeg!,signal);
+  const sample=selectedLid(data,lid,url,row,pose);
+  if(!picked)return sample;
+  if(lid.pose!=="closed" || photoId(url)!==picked.image)throw Error(missingPhoto);
+  const [x,y]=picked.center, [left,top,right,bottom]=lid.box;
+  if(x<=left || x>=right || y<=top || y>=bottom)throw Error("请在闭盒外纸定位框内取色");
+  return picked;
+}
+
+type Source=Pick<PhotoOrigin,"source_spu_id"|"source_size_label"|"source_image_url">;
+type Entry={sku_ids:number[];color_name:string;images:Source[];candidates:Source[];
+  calibration?:Source & {target_srgb:string;sample_meta_json:string|Pick<Sample,"center"|"radius">}};
+const normalize=(name:string)=>name.normalize("NFKC").replace(/\s/g,"").toLowerCase();
+
+export function sourceLabel(origin?:PhotoOrigin){
+  if(!origin)return "";
+  const size=origin.source_size_label||"商品 "+origin.source_spu_id;
+  return origin.kind==="series"?"复用同系列校色 · 来源："+size:
+    origin.kind==="borrowed"?"借用同系列 "+size+" 规格合盖图":"本商品闭盒图";
 }
 
 export async function readLids(rows:Row[],details:string[],signal:AbortSignal,progress:(s:string)=>void,palette=rows,
-  create?:typeof import("./model-analysis").analyzer) {
+  create?:typeof import("./model-analysis").analyzer,spuId?:number) {
   const result=new Map<string,Sample>();
-  const unique=uniqueColors(palette);
-  const colors=unique.map(r=>r.name);
-  const queue=Array.from(new Set(details.filter(Boolean))).slice(0,24);
-  const total=queue.length;
-  if(!total)throw Error("缺少商品详情实拍图");
-  progress("核对商品颜色");
-  const guidesReady=colorGuides(palette,signal,create);
-  type Shot={sample:Sample;row:Row};
-  const shots:Shot[]=[];
-  const refsClosed:Reference[]=[];
-  const missed=new Set<string>();
-  let done=0;
-  async function worker(processor?:Processor){
-    while(queue.length && colors.length && !signal.aborted){
-      if(rows.every(r=>shots.some(s=>s.row.key===r.key && s.sample.quality>.7 &&
-        s.sample.center.every(v=>Math.abs(v-500)<100))))break;
-      const url=queue.shift()!;
-      try {
-        const timed=AbortSignal.any([signal,AbortSignal.timeout(50000)]);
-        const {data,jpeg}=await photo(url,timed,true,processor);
-        const lid=await locate(colors,jpeg!,timed);
-        if (lid.state==="open")continue;
-        if (lid.state==="other" || !safeCenter(lid)) {missed.add(url);continue;}
-        const sample=sampleLid(data,lid,photoId(url));
-        if(!sample){missed.add(url);continue;}
-        const center=samplePoint(data,sample.center,sample.image);
-        if(!center || delta(center.target,sample.target)>9){missed.add(url);continue;}
-        const guides=await guidesReady;
-        const label=unique.find(r=>r.name===lid.color);
-        const match=identify(sample.target,label,guides);
-        const row=match??label;
-        if(row){
-          const candidate=match && match===label?sample:
-            {...sample,quality:0,warning:"色名与参考色可能不符，请核对归属"};
-          shots.push({row,sample:candidate});
-          if(candidate.quality>0)refsClosed.push({sample,outline:layout(data)});
-        } else missed.add(url);
-      } catch { signal.throwIfAborted();missed.add(url); }
-      finally { if(!signal.aborted)progress("定位实拍盒盖 "+(++done)+" / "+total); }
+  const data=spuId?await request<{colors:Entry[]}>("/api/product/models/series-calibration?spu_id="+spuId,
+    {signal,cache:"no-store"}):undefined;
+  const entry=(r:Row)=>data?.colors.find(e=>e.sku_ids.includes(Number(r.key)) && normalize(e.color_name)===normalize(r.name));
+  const eligible=data?palette.filter(r=>entry(r)):uniqueColors(palette);
+  const colors=Array.from(new Set(eligible.map(r=>r.name)));
+  const pending=rows.filter(r=>eligible.some(e=>e.key===r.key && e.name===r.name));
+  function origin(r:Row,source:Source,kind:PhotoOrigin["kind"]):PhotoOrigin{
+    const {source_image_url,source_spu_id,source_size_label}=source;
+    return {kind,pose:"closed",color_name:r.name,source_image_url,source_spu_id,source_size_label};
+  }
+  for(const row of pending){
+    const hit=entry(row)?.calibration;
+    if(!hit)continue;
+    const meta=typeof hit.sample_meta_json==="string"?JSON.parse(hit.sample_meta_json):hit.sample_meta_json;
+    result.set(row.key,{target:hit.target_srgb,source:"photo",image:photoId(hit.source_image_url),
+      quality:1,center:meta?.center??[500,500],radius:meta?.radius??1,origin:origin(row,hit,"series")});
+  }
+  async function scan(borrow:boolean){
+    const todo=pending.filter(r=>!result.has(r.key));
+    const queue=new Map<string,Map<string,Source|undefined>>();
+    for(const row of todo){
+      const e=entry(row);
+      const add=(url:string,src?:Source)=>{
+        if(!url)return;
+        if(!queue.has(url))queue.set(url,new Map());
+        queue.get(url)!.set(row.key,src);
+      };
+      if(!data && !borrow)details.forEach(u=>add(u));
+      for(const src of (borrow?e?.candidates:e?.images)??[])add(src.source_image_url,src);
     }
+    const jobs=Array.from(queue);
+    let done=0;
+    async function worker(processor?:Processor){
+      while(jobs.length && !signal.aborted){
+        const [url,allowed]=jobs.shift()!;
+        if([...allowed.keys()].every(k=>result.has(k)))continue;
+        progress((borrow?"筛选同系列闭盒图 ":"筛选本商品闭盒图 ")+(++done)+" / "+queue.size);
+        try{
+          const timed=AbortSignal.any([signal,AbortSignal.timeout(50000)]);
+          const {data:pixels,jpeg}=await photo(url,timed,true,processor);
+          const lid=await locate(colors,jpeg!,timed);
+          if(lid.pose!=="closed")continue;
+          const matched=todo.filter(r=>r.name===lid.color && allowed.has(r.key) && !result.has(r.key));
+          if(!matched.length)continue;
+          const sample=selectedLid(pixels,lid,url,matched[0],"closed");
+          for(const row of matched){
+            const src=allowed.get(row.key);
+            result.set(row.key,{...sample,origin:src?origin(row,src,borrow?"borrowed":"own"):undefined});
+          }
+        }catch(e){
+          signal.throwIfAborted();
+          if((e as Error).message!==missingPhoto)progress("图片读取或识别失败，继续检查下一张");
+        }
+      }
+    }
+    // Preserve the server's size order when borrowing.
+    await Promise.all(Array.from({length:Math.min(jobs.length,borrow?1:3)},()=>processQueue(signal,worker,create)));
   }
-  progress("定位实拍盒盖 0 / "+total);
-  const [guides]=await Promise.all([guidesReady,...Array.from({length:Math.min(total,3)},()=>processQueue(signal,worker,create))]);
-  function put({row,sample}:Shot){
-    if(!result.has(row.key))result.set(row.key,sample);
-  }
-  // Prefer the main centered product shot over the top lid of a stacked group.
-  const score=({quality,center:[x,y]}:Sample)=>quality/(1+Math.hypot(x-500,y-500)/300);
-  shots.sort((a,b)=>score(b.sample)-score(a.sample) || (a.sample.image??"").localeCompare(b.sample.image??"")).forEach(put);
-  // A missed label needs two independently located closed lids with the same composition.
-  for(const url of missed) {
-    if(refsClosed.length<2 || !guides.length || rows.every(r=>result.has(r.key))) break;
-    try {
-      const {data}=await photo(url,AbortSignal.any([signal,AbortSignal.timeout(12000)]));
-      const center=matchLayout(data,refsClosed);
-      if(!center)continue;
-      const sample=sampleLid(data,{center},photoId(url));
-      const central=sample && samplePoint(data,sample.center,sample.image);
-      if(!central || !sample || delta(central.target,sample.target)>9)continue;
-      const row=identify(sample.target,undefined,guides);
-      if(row && sample && rows.some(r=>r.key===row.key))put({row,sample:{...sample,quality:0}});
-    } catch { signal.throwIfAborted(); }
-  }
+  await scan(false);
+  await scan(true);
   return result;
 }
-

@@ -164,7 +164,7 @@ def product_preview(db, body):
             COALESCE((SELECT pm.url FROM product_media pm WHERE pm.spu_id=sp.id
                 AND pm.sku_id IS NULL AND pm.media_type='main_image' AND pm.is_active=1
                 ORDER BY pm.sort_order,pm.id DESC LIMIT 1),s.main_image_url) AS image,
-            a.id AS model_id, a.sha256, a.url AS glb_url, proof.setting_value,
+            a.id AS model_id, a.sha256, a.url AS glb_url, a.materials_json, proof.setting_value,
             b.model_config, s.id AS sku_id, s.color, fd.setting_value AS draft
             FROM product_spu sp JOIN product_sku s ON s.spu_id=sp.id
             LEFT JOIN product_model_binding b ON b.spu_id=sp.id
@@ -188,7 +188,12 @@ def product_preview(db, body):
         proof = model_proof.state(dict(row, id=row["model_id"], spu_id=int(match[1])))
         if lighting := frozen_lighting(proof):
             product["proof"] = dict(lighting=lighting)
-        product.update(suite_colors(decode(row.get("model_config"), {}), str(row.get("sku_id"))))
+        config = decode(row.get("model_config"), {})
+        product.update(suite_colors(config, str(row.get("sku_id"))))
+        from design_orders.sharing import packaging
+        product.update(packaging(row))
+        if product.get("packageType") == "pouch":
+            product["pouch_shared_side"] = config.get("pouch_shared_side", True)
     key = str(row.get("sku_id"))
     colors = palette(decode(row["draft"], {}), decode(row.get("model_config"), {}) if row["model_id"] else {}, [key])
     product.update(color=row.get("color") or "", colorHex=colors.get(key, ""))

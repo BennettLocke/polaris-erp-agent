@@ -132,6 +132,24 @@ def register_product_model_routes(app):
         response.set_etag(version)
         return response.make_conditional(request)
 
+    @app.get("/api/product/models/series-calibration")
+    def series_calibration():
+        _, error = actor_or_error()
+        if error:
+            return error
+        spu_id = request.args.get("spu_id", type=int)
+        if not spu_id or not 0 < spu_id < 10**18:
+            return jsonify(code=400, msg="商品编号无效"), 400
+        from src.services.business.series_calibration import read
+        db = get_product_service().db
+        db._ensure_system_settings_tables()
+        try:
+            with db.transaction() as cur:
+                data = read(cur, spu_id)
+            return jsonify(code=0, data=http_api._safe_json(data)), 200, {"Cache-Control": "no-store"}
+        except ValueError as exc:
+            return jsonify(code=400, msg=str(exc)), 400
+
     @app.post("/api/product/models/lid")
     def product_lid():
         _, error = actor_or_error()
@@ -157,6 +175,12 @@ def register_product_model_routes(app):
         actor, error = actor_or_error()
         if error:
             return error
+        auto = request.values.get("auto_bind", "false").lower()
+        spu = request.values.get("spu_id", "")
+        if auto not in ("1", "0", "true", "false") or (auto in ("1", "true") and
+                not (spu.isascii() and spu.isdigit() and len(spu) <= 18 and int(spu) > 0)):
+            return jsonify(code=400, msg="自动绑定需要有效的 spu_id 和 auto_bind"), 400
+        binding = {"bind_spu_id": int(spu)} if auto in ("1", "true") else {}
         file = request.files.get("model")
         if file is None:
             return jsonify({"code": 400, "msg": "请选择 GLB 模型文件"}), 400
@@ -187,10 +211,14 @@ def register_product_model_routes(app):
                     raise RuntimeError("模型 OSS 上传未返回完整结果")
                 uploaded_key = result["path"]
                 metadata.update({"url": result["url"], "oss_key": uploaded_key, "file_name": filename[:255]})
-                asset = get_product_service().record_model_asset(metadata, operator_user_id=actor)
+                asset = get_product_service().record_model_asset(metadata, operator_user_id=actor, **binding)
                 if not isinstance(asset, dict) or not asset.get("id"):
                     raise RuntimeError("模型资产未成功保存")
                 registered_asset = asset
+                detached = (asset.get("model_cleanup") or {}).get("asset_ids")
+                if detached:
+                    from src.services.business.product_model_cleanup import cleanup_product_model_assets
+                    asset["model_cleanup"] = cleanup_product_model_assets(get_product_service().db, detached)
             return jsonify({"code": 0, "data": http_api._safe_json(registered_asset)})
         except RequestEntityTooLarge:
             raise

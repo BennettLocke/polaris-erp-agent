@@ -1,15 +1,23 @@
 """Single worker; systemd restarts pick up the same revision and OSS keys."""
 import logging
+import multiprocessing
 import re
 import shutil
 import time
 from PIL import Image,ImageOps
 
-from .gift_import import ROOT, categories, read_data, validate, dumps
-from .gift_vision import recognize, square, jpeg
+from .gift_import import ROOT, InvalidTask, categories, read_data, validate, dumps
+from .gift_vision import VisionError, recognize, square, jpeg
 from .listing_terms import cost_value, resolve_gift_supplier
 
 log = logging.getLogger("gift")
+TASK_TIMEOUT = 600
+PUBLIC_ERRORS = {
+    "账号已停用或没有商品上传权限", "分类不可用", "未启用单位：套",
+    "已有同名礼盒，请核对商品，不会覆盖原商品", "这组原图已入库，请勿重复创建",
+    "图片上传失败，请稍后重试", "任务状态已改变", "商品保存失败",
+    "供货商已停用或不存在，请重新选择", "请选择有效供货商", "请选择有效礼盒分类",
+}
 
 
 def ensure_owner(owner):
@@ -129,17 +137,44 @@ def publish(db,row,data):
         log.exception("Could not record color report for gift task %s", tid)
 
 
+def fail(db, row, exc):
+    publishing = row["status"] == "publishing"
+    phase = "入库失败" if publishing else "识别失败"
+    kind = type(exc).__name__
+    # Never persist upstream messages, credentials, file paths or SQL.
+    if isinstance(exc, (VisionError, InvalidTask)):
+        detail = str(exc)
+    elif isinstance(exc, ValueError) and str(exc) in PUBLIC_ERRORS:
+        detail = str(exc)
+    elif isinstance(exc, ValueError) and publishing:
+        detail = "商品校验或保存失败，请核对草稿"
+    elif isinstance(exc, ChildProcessError):
+        detail = "处理进程异常退出，请重试"
+    elif isinstance(exc, TimeoutError):
+        detail = "任务超时，请重试"
+    elif isinstance(exc, ModuleNotFoundError):
+        detail = "服务组件缺失，请联系管理员检查部署"
+    else:
+        detail = f"服务异常（{kind}），请重试"
+    log.error("gift task=%s phase=%s error=%s", row["id"], phase, kind)
+    db.execute("UPDATE gift_import_task SET status=%s,error=%s,revision=revision+1 WHERE id=%s AND revision=%s",
+               ("review" if publishing and not isinstance(exc, InvalidTask) else "failed",
+                phase + "：" + detail, row["id"], row["revision"]))
+
+
 def process(db,row):
     tid,rev = row["id"],row["revision"]
-    data = read_data(row)
-    publishing = row["status"]=="publishing"
     try:
+        data = read_data(row)
         ensure_owner(row["owner_id"])
-        if publishing:
+        if row["status"] == "publishing":
             publish(db,row,data)
             return
+
         def progress(status):
-            db.execute("UPDATE gift_import_task SET status=%s WHERE id=%s AND revision=%s",(status,tid,rev))
+            db.execute("UPDATE gift_import_task SET status=%s,data=%s WHERE id=%s AND revision=%s",
+                       (status, dumps(data), tid, rev))
+
         cats = categories(db)
         recognize(data,ROOT/tid,cats,progress)
         try:
@@ -148,14 +183,69 @@ def process(db,row):
                 preflight(cur,row,data["form"])
         except ValueError as exc:
             data["notes"].append(str(exc))
-        status = "publishing" if data["settings"]["auto"] and not data["notes"] else "review"
-        db.execute("UPDATE gift_import_task SET data=%s,status=%s,error=NULL,revision=revision+1 "
-                   "WHERE id=%s AND revision=%s",(dumps(data),status,tid,rev))
-    except Exception as e:
-        log.exception("gift task failed %s",tid)
-        error = str(e)[:200] if isinstance(e,ValueError) else ("入库失败，请核对后重试" if publishing else "识别失败，请重试")
-        db.execute("UPDATE gift_import_task SET status=%s,error=%s,revision=revision+1 WHERE id=%s AND revision=%s",
-                   ("review" if publishing else "failed",error,tid,rev))
+        errors = [p for p in data["photos"] if p.get("error")]
+        error = (f'{len(errors)} 张图片需核对，第{errors[0]["i"]}张：{errors[0]["error"]}' if errors else None)
+        status = "publishing" if data["settings"]["auto"] and not data["notes"] and not errors else "review"
+        db.execute("UPDATE gift_import_task SET data=%s,status=%s,error=%s,revision=revision+1 "
+                   "WHERE id=%s AND revision=%s",(dumps(data),status,error,tid,rev))
+    except Exception as exc:
+        fail(db, row, exc)
+
+
+def child_task(row):
+    logging.basicConfig()
+    log.setLevel(logging.INFO)
+    from src.engine.native_db import get_native_db_client
+    process(get_native_db_client(), row)
+
+
+def isolated_task(db, row):
+    # A blocked native decoder or streaming socket cannot be stopped by cancelling a Future.
+    start = time.monotonic()
+    try:
+        child = multiprocessing.get_context("spawn").Process(target=child_task, args=(row,))
+        child.start()
+        try:
+            child.join(timeout=TASK_TIMEOUT)
+            if child.is_alive():
+                child.kill()
+                child.join()
+                raise TimeoutError()
+            if child.exitcode:
+                raise ChildProcessError()
+        finally:
+            child.close()
+    except Exception as exc:
+        # Revision guard also protects a publish committed just before a timeout.
+        fail(db, row, exc)
+    finally:
+        log.info("gift task=%s phase=%s elapsed=%.2fs", row["id"], row["status"], time.monotonic()-start)
+
+
+def cleanup(db):
+    for path in ROOT.iterdir():
+        if (path.is_symlink() or not path.is_dir() or
+                not re.fullmatch(r"(?:upload-[\w-]+|[a-f0-9]{32})",path.name)):
+            continue
+        if time.time()-path.stat().st_mtime>86400 and not db.query(
+                "SELECT id FROM gift_import_task WHERE id=%s",(path.name,)):
+            shutil.rmtree(path,ignore_errors=True)
+    for r in db.query("SELECT id FROM gift_import_task WHERE cleaned=0 AND (status='removed' OR expires_at<=NOW())"):
+        if re.fullmatch("[a-f0-9]{32}",r["id"]):
+            if (ROOT/r["id"]).exists():
+                shutil.rmtree(ROOT/r["id"])
+            db.execute("UPDATE gift_import_task SET cleaned=1,data=JSON_OBJECT() WHERE id=%s",(r["id"],))
+
+
+def next_task(db):
+    with db.transaction() as cur:
+        cur.execute("""SELECT * FROM gift_import_task WHERE expires_at>NOW()
+            AND status IN ('queued','reading','checking','publishing')
+            ORDER BY status='publishing' DESC, created_at, batch_order, id LIMIT 1 FOR UPDATE""")
+        row = cur.fetchone()
+        if row and row["status"]!="publishing":
+            cur.execute("UPDATE gift_import_task SET status='reading' WHERE id=%s",(row["id"],))
+    return row
 
 
 def run(db):
@@ -163,35 +253,26 @@ def run(db):
     while True:
         if time.monotonic()-last>60 or not last:
             last = time.monotonic()
-            for path in ROOT.iterdir():
-                if (path.is_symlink() or not path.is_dir() or
-                        not re.fullmatch(r"(?:upload-[\w-]+|[a-f0-9]{32})",path.name)):
-                    continue
-                if time.time()-path.stat().st_mtime>86400 and not db.query(
-                        "SELECT id FROM gift_import_task WHERE id=%s",(path.name,)):
-                    shutil.rmtree(path,ignore_errors=True)
-            for r in db.query("SELECT id FROM gift_import_task WHERE cleaned=0 AND (status='removed' OR expires_at<=NOW())"):
-                if re.fullmatch("[a-f0-9]{32}",r["id"]):
-                    if (ROOT/r["id"]).exists():
-                        shutil.rmtree(ROOT/r["id"])
-                    db.execute("UPDATE gift_import_task SET cleaned=1,data=JSON_OBJECT() WHERE id=%s",(r["id"],))
-        with db.transaction() as cur:
-            cur.execute("""SELECT * FROM gift_import_task WHERE expires_at>NOW()
-                AND status IN ('queued','reading','checking','publishing')
-                ORDER BY status='publishing' DESC, created_at, batch_order, id LIMIT 1 FOR UPDATE""")
-            row = cur.fetchone()
-            if row and row["status"]!="publishing":
-                cur.execute("UPDATE gift_import_task SET status='reading' WHERE id=%s",(row["id"],))
-        if row:
-            process(db,row)
-        else:
-            time.sleep(2)
+            try:
+                cleanup(db)
+            except Exception as exc:
+                log.error("gift cleanup error=%s", type(exc).__name__)
+        try:
+            row = next_task(db)
+            if row:
+                isolated_task(db, row)
+                continue
+        except Exception as exc:
+            log.error("gift queue error=%s", type(exc).__name__)
+        time.sleep(2)
 
 
 if __name__=="__main__":
     import fcntl
     from dotenv import load_dotenv
     load_dotenv(".env")
+    logging.basicConfig()
+    log.setLevel(logging.INFO)
     from src.engine.native_db import get_native_db_client
     ROOT.mkdir(parents=True,exist_ok=True)
     with (ROOT/".lock").open("a") as lock:

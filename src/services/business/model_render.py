@@ -124,12 +124,9 @@ def calibration_sources(db, ids):
         try:
             valid = project_config(config, row["sku_ids"].split(","), include_samples=True)
             groups = []
-            for key, pair in valid.get("samples", {}).items():
-                colors = valid.get("material_colors", {}).get(key, {})
+            for pair in valid.get("samples", {}).values():
                 lights = {r["lighting"] for pose, r in pair.items()
-                          if r.get("state") != "manual" and
-                          (pose == "closed" or (str(r["material"]) in colors and
-                           r["material"] != pair.get("closed", {}).get("material")))}
+                          if r.get("state") != "manual" and (pose == "closed" or pose.startswith("closed:"))}
                 if lights:
                     groups.append(sorted(lights))
             if groups:

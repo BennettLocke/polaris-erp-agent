@@ -134,6 +134,8 @@ def enrich(item, row, meta, history):
     draft = None if is_pouch else row.get("flat")
     if is_pouch:
         item["defaultInsetMm"] = 0
+        if item.get("schemaVersion") == 3:
+            item["pouchSharedSide"] = item["config"].get("pouch_shared_side", True)
         faces = [dict(id=r["id"], name=r["name"], width=r["widthMm"], height=r["heightMm"],
                       insetMm=0, bleedMm=0) for r in item["designRegions"]]
         flat_design.project(item, {"automatic": True, "faces": faces}, rectangle, inset=0)
@@ -149,6 +151,8 @@ def enrich(item, row, meta, history):
                 legacyKeys=[str(i) for i in [item["assetId"], *previous] if i])
     content = {key: item.get(key) for key in (
         "assetId", "sha256", "mode", "boards", "margins", "layout", "bag", "defaultInsetMm", "designFaces", "modelLayout")}
+    if item.get("schemaVersion") == 3:
+        content.update(designRegions=item.get("designRegions"), pouchSharedSide=item.get("pouchSharedSide"))
     if item.get("skuColors"):
         content["skuColors"] = item["skuColors"]
     raw = json.dumps(content, sort_keys=True, separators=(",", ":"))

@@ -15,7 +15,7 @@ function load(module,globals={}) {
   return exports;
 }
 
-const {identify,sampleLid,photoId,sampleImage,innerOverride,selectedLid,matchLayout,layout} = load("product-model-lids");
+const {sampleLid,photoId,sampleImage,innerOverride,selectedLid} = load("product-model-lids");
 const {lightingId,signature,staleSamples} = load("product-model-sample-id");
 
 test("lighting comparisons are independent of property order and reversible, including confirmed samples",()=>{
@@ -29,13 +29,13 @@ test("lighting comparisons are independent of property order and reversible, inc
   assert.equal(staleSamples(config,undefined).length,0);
   assert.equal(staleSamples(config,current).length,1);
   assert.equal(staleSamples(config,current)[0].pose,"closed");
-  assert.equal(staleSamples(config,old)[0].pose,"open");
+  assert.equal(staleSamples(config,old).length,0);
   delete config.material_colors.a;
   assert.equal(staleSamples(config,old).length,0);
   assert.equal(staleSamples({...config,material_indices:[2]},current).length,0);
 });
 const orange={name:"橙色",key:"o"}, yellow={name:"黄色",key:"y"};
-const guides=[{row:orange,tone:"#F9680D"},{row:yellow,tone:"#EB9908"}];
+const box=[220,220,780,780];
 
 function poster(rgb,open=false) {
   const width=180,height=280,data=new Uint8ClampedArray(width*height*4);
@@ -47,27 +47,16 @@ function poster(rgb,open=false) {
 }
 
 test("choosing one photo keeps its ID, measures pixels and never silently switches SKU or pose",()=>{
-  const shot=poster([253,173,35]),lid={state:"closed",color:"黄色",center:[500,500]};
+  const shot=poster([253,173,35]),lid={pose:"closed",box,color:"黄色",center:[500,500]};
   const s=selectedLid(shot,lid,"/7",yellow,"closed");
   assert.equal(s.image,photoId("/7"));
   assert.equal(s.target,"#FDAD23");
-  assert.match(selectedLid(shot,lid,"/7",orange,"closed").warning,/色名/);
-  assert.throws(()=>selectedLid(shot,{...lid,state:"open"},"/7",yellow,"closed"),/闭盒/);
-  assert.throws(()=>selectedLid(shot,{state:"other"},"/7",yellow,"closed"),/采样/);
+  assert.throws(()=>selectedLid(shot,lid,"/7",orange,"closed"),/缺闭盒/);
+  assert.throws(()=>selectedLid(shot,{...lid,pose:"open"},"/7",yellow,"closed"),/闭盒/);
+  assert.throws(()=>selectedLid(shot,{pose:"other"},"/7",yellow,"closed"),/缺闭盒/);
 });
 
-test("two agreeing closed outlines recover a missed lid across pigments but reject a different layout",()=>{
-  const shots=[[20,25,26],[115,70,50]].map((rgb,i)=>({data:poster(rgb),center:[500+i,500]}));
-  const target=poster([253,173,35]);
-  const refs=shots.map(s=>({outline:layout(s.data),sample:{center:s.center}}));
-  assert.ok(matchLayout(target,refs));
-  assert.equal(matchLayout(target,refs.slice(1)),undefined);
-  assert.equal(matchLayout(poster([253,173,35],true),refs),undefined);
-  refs[0].sample.center=[200,300];
-  assert.equal(matchLayout(target,refs),undefined);
-});
-
-test("batch needs a distinct SKU match while a chosen-photo mismatch requests confirmation",async()=>{
+test("batch and single reject ambiguous shots even with identical layouts",async()=>{
   const photos={
     "/black":poster([20,25,26]),"/brown":poster([115,70,50]),
     "/7":poster([253,173,35]),"/11":poster([254,101,30]),
@@ -83,21 +72,17 @@ test("batch needs a distinct SKU match while a chosen-photo mismatch requests co
     };}},
     request:async(_,options)=>{
       const path=JSON.parse(options.body).jpeg;
-      if(path==="/7")return {state:"other"};
+      if(path==="/7")return {pose:"other"};
       if(path==="/11")throw Error("service unavailable");
-      return {state:"closed",color:path==="/black"?"黑色":"咖色",center:[500,500]};
+      return {pose:"closed",box,color:path==="/black"?"黑色":"咖色",center:[500,500]};
     },
   });
   const signal=new AbortController().signal;
   const results=await readLids(palette,Object.keys(photos),signal,()=>{});
-  assert.equal(results.get("y")?.target,"#FDAD23");
-  assert.equal(results.get("o")?.target,"#FE651E");
-  const refs=["/black","/brown"].map(url=>({url,sample:{center:[500,500]}}));
-  const pick=row=>sampleSelected("/7",row,"closed",palette,signal,refs);
-  const chosen=await pick(yellow);
-  assert.equal(chosen.image,photoId("/7"));
-  assert.equal(chosen.quality,0);
-  assert.match((await pick(orange)).warning,/归属/);
+  assert.equal(results.has("y"),false);
+  assert.equal(results.has("o"),false);
+  assert.equal(results.size,2);
+  await assert.rejects(sampleSelected("/7",yellow,"closed",palette,signal),/缺闭盒图/);
 });
 
 test("automatic calibration skips open shots even when they are the only orange photos",async()=>{
@@ -117,7 +102,7 @@ test("automatic calibration skips open shots even when they are the only orange 
     request:async(_,options)=>{
       requests++;
       const path=JSON.parse(options.body).jpeg;
-      return {state:path==="/open"?"open":"closed",color:"橙色",center:path==="/edge"?[951,500]:[500,500]};
+      return {box,pose:path==="/open"?"open":"closed",color:"橙色",center:path==="/edge"?[951,500]:[500,500]};
     }
   });
   const run=details=>readLids([orange],details,new AbortController().signal,()=>{});
@@ -126,10 +111,10 @@ test("automatic calibration skips open shots even when they are the only orange 
   assert.equal(sample.image,photoId("/closed"));
   assert.equal(sample.target,"#FD601E");
   await run(["/closed"]);
-  assert.equal(requests,2);
+  assert.equal(requests,3);
   assert.equal((await run(["/edge"])).size,0);
   await readLids([orange],["/closed"],new AbortController().signal,()=>{},[orange,yellow]);
-  assert.equal(requests,4);
+  assert.equal(requests,5);
 });
 
 test("the thumbnail follows the actual saved image, not SKU order or a fallback photo",()=>{
@@ -146,18 +131,6 @@ test("only a separately configured inner material can retain a manual inner samp
   assert.equal(innerOverride(open,2,{3:"#FF8822"}),open);
   assert.equal(innerOverride(open,3,{3:"#FF8822"}),undefined);
   assert.equal(innerOverride(open,2,{3:"#222222"}),undefined);
-});
-
-test("a yellow lid labelled orange cannot displace the real orange lid in either pose",()=>{
-  for(const target of ["#FD601E","#F75610"])assert.equal(identify(target,orange,guides),orange);
-  for(const target of ["#F2AB23","#F3A60C"])assert.equal(identify(target,orange,guides),yellow);
-});
-
-test("a missed pose requires corroboration; ambiguous references cannot override a label",()=>{
-  assert.equal(identify("#F2AB23",undefined,guides.slice(1)),undefined);
-  assert.equal(identify("#F2AB23",orange,[{row:orange,tone:"#F3A60C"},{row:yellow,tone:"#F2AB23"}]),undefined);
-  const blue={key:"b",name:"蓝色"};
-  assert.equal(identify("#368A8F",undefined,[...guides,{row:blue,tone:"#235A5A"}]),blue);
 });
 
 test("sample coordinates are saveable and use the short dimension of a non-square image",()=>{
@@ -193,7 +166,7 @@ test("A1 manual aperture retains the red center even at a one-pixel boundary",()
 });
 test("B3 mixed names and pale brown can be confirmed even when heuristics disagree",()=>{
   for(const [name,color] of [["浅棕",[226,176,141]],["金黑",[32,32,32]]]){
-    const sample=selectedLid(poster(color),{state:"closed",color:name,center:[500,500]},"/7",{name,key:"7"},"closed");
+    const sample=selectedLid(poster(color),{pose:"closed",box,color:name,center:[500,500]},"/7",{name,key:"7"},"closed");
     assert.ok(sample.warning);
   }
 });
@@ -243,7 +216,7 @@ test("A2/A3 independent materials, stale sources, lining and deselection keep th
     for(let i=0;i<data.length;i+=4)data.set([...color,255],i);
     return {width,height:width,data};
   });
-  for(const [pose,channel,material] of [["closed","3",3],["closed","1",1],["open","lining",2]]){
+  for(const [pose,channel,material] of [["closed","3",3],["closed","1",1]]){
     const {sample}=calibratePoint(probe,config,"a",pose,channel,ref,"00000000");
     assert.equal(sample.material,material);
     config=withSample(config,"a",pose,channel,sample);
@@ -252,21 +225,16 @@ test("A2/A3 independent materials, stale sources, lining and deselection keep th
   assert.equal(currentSample(config,"a","closed","3").target,ref.target);
   assert.equal(currentSample(config,"a","closed","1").material,1);
   assert.equal(currentSample(config,"a","closed","base"),undefined);
-  assert.equal(config.lining.color,ref.target);
+  assert.equal(config.lining.color,"#111111");
   assert.equal(original.lining.color,"#111111");
   assert.equal(original.material_colors.a[3],"#123456");
-  assert.equal(staleSamples(config,"11111111").length,3);
+  assert.equal(staleSamples(config,"11111111").length,2);
   const cleaned=withProductModelMaterials(config,[0,1]);
   assert.equal(currentSample(cleaned,"a","closed","3"),undefined);
-  assert.equal(staleSamples(cleaned,"11111111").length,2);
+  assert.equal(staleSamples(cleaned,"11111111").length,1);
   const outer={...ref,material:0,value:"#AB1234",lighting:"00000000",seen:"#AB1234"};
   const openConfig={...original,material_indices:[0,3],samples:{a:{closed:outer}}};
-  const inner=calibratePoint(probe,openConfig,"a","open","base",ref,"11111111");
-  const open=withSample(openConfig,"a","open","base",inner.sample);
-  assert.equal(open.sku_colors.a,"#AB1234");
-  assert.equal(open.material_colors.a[3],ref.target);
-  assert.equal(open.samples.a.closed,outer);
-  assert.equal(currentSample(open,"a","open","base").material,3);
+  assert.throws(()=>calibratePoint(probe,openConfig,"a","open","base",ref,"11111111"),/闭盒/);
   const legacy={...ref,image:photoId("flat:a"+ref.target)};
   assert.equal(sampleSource("a",legacy),"flat");
   assert.equal(sampleSource("a",ref),"photo");
@@ -295,4 +263,53 @@ test("A4 static background, clipped specular regions and dark shadows cannot win
   const patch=panel(frame([90,160,0,12]),frame([90,255,100,235]),frame([90,240,5,118]),false);
   assert.ok(patch.region.x>=75);
   assert.equal(panel(frame([90,160,0,12]),frame([90,255,100,235]),frame([90,240,5,255]),false),undefined);
+});
+
+test("series targets precede own shots, then only matching borrowed closed images are sampled",async()=>{
+  const rows=["红色","黑色","橙色","蓝色"].map((name,i)=>({key:String(i+1),name}));
+  const source=(path,id=4)=>({source_image_url:path,source_spu_id:id,source_size_label:"半斤"});
+  const colors=rows.map(({name},i)=>({color_name:name,sku_ids:[i+1],images:[],candidates:[]}));
+  colors[0].calibration={...source("/cached"),target_srgb:"#AF2020",sample_meta_json:"{}"};
+  colors[0].images.push(source("/unused"));
+  rows.push({key:"5",name:"黑色"},{key:"6",name:"黑色"});
+  colors[1].sku_ids.push(5);
+  colors[1].images.push(source("/black",2));
+  colors[1].candidates.push(source("/unused2"));
+  colors[2].images.push(source("/open",2));
+  colors[2].candidates.push(source("/orange"));
+  const paths=[];
+  const {readLids}=load("product-model-lids",{
+    location:{href:"https://test.invalid/"},URL,AbortSignal,
+    fetch:async src=>({ok:true,blob:async()=>src.pathname}),
+    request:async(path,opts)=>{
+      if(path.includes("series-calibration"))return {colors};
+      const {jpeg}=JSON.parse(opts.body);
+      paths.push(jpeg);
+      return {box,center:[500,500],color:jpeg==="/black"?"黑色":"橙色",pose:jpeg==="/open"?"open":"closed"};
+    },
+  });
+  const worker=()=>({close(){},photo:async jpeg=>({jpeg,data:poster(jpeg==="/black"?[21,22,23]:[253,96,30])})});
+  const result=await readLids(rows,[],new AbortController().signal,()=>{},rows,worker,2);
+  assert.equal(result.get("1").target,"#AF2020");
+  assert.equal(result.get("1").origin.kind,"series");
+  assert.equal(result.get("2").origin.kind,"own");
+  assert.equal(result.get("5").origin.kind,"own");
+  assert.equal(result.has("6"),false);
+  assert.equal(result.get("3").origin.kind,"borrowed");
+  assert.equal(result.get("3").origin.source_spu_id,4);
+  assert.equal(result.has("4"),false);
+  assert.deepEqual(paths,["/black","/open","/orange"]);
+});
+
+test("median discards central foil, shadow and highlight and dark tint retains paper modulation",()=>{
+  const shot=poster([21,22,23]);
+  for(let x=84;x<=96;x++)for(let y=136;y<=144;y++){
+    shot.data.set(x<88?[0,0,0,255]:x>92?[255,255,255,255]:[230,181,45,255],(y*180+x)*4);
+  }
+  assert.equal(sampleLid(shot,{box,center:[500,500]},"photo").target,"#151617");
+  const {optimize}=load("product-model-solver");
+  const attempts=[];
+  const best=optimize("#000000",v=>{attempts.push(v);return v;},undefined,[.2,.3,.4]);
+  assert.equal(best.value,"#0C0C0C");
+  assert.ok(!attempts.includes("#000000"));
 });

@@ -5,8 +5,9 @@ import { validateEmbeddedGlb } from "./product-model-preview.helpers";
 async function analyze({file,blob,name}:{file?:File;blob:Blob;name?:string}) {
   if(file){
     const bytes=await file.arrayBuffer();
-    const glb=validateEmbeddedGlb(bytes) as {nodes?:Array<{name?:string}>;materials?:Array<{name?:string}>;animations?:unknown[]};
+    const glb=validateEmbeddedGlb(bytes) as {asset?:{extras?:{schemaVersion?:number}}; nodes?:Array<{name?:string}>;materials?:Array<{name?:string}>;animations?:unknown[]};
     // Pouch guides must never start a local rigid-box scan, even during upload.
+    if (glb.asset?.extras?.schemaVersion===3)return;
     if (glb.nodes?.some(n => regions.slice(1).some(([,name]) => n.name === name))) return;
     const hash=await crypto.subtle.digest("SHA-256",bytes);
     return {id:-1,url:"blob:local-preview",file_name:file.name,byte_size:file.size,

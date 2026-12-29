@@ -50,9 +50,15 @@ def _samples(config, colors, overrides, keys=None):
                 raise ValueError("invalid sample SKU or pose")
             continue
         for pose, item in pair.items():
+            if isinstance(item, dict) and "origin" in item:
+                from src.services.business.series_calibration import valid_origin
+                if pose != "closed" or item.get("source") != "photo" or not valid_origin(item["origin"]):
+                    if keys is not None:
+                        raise ValueError("invalid closed sample source")
+                    continue
             flat = isinstance(item, dict) and item.get("source") == "flat"
             legacy = pose in ("open", "closed")
-            if not (isinstance(item, dict) and set(item) - {"state", "source"} == (fields if flat else fields | {"image"})
+            if not (isinstance(item, dict) and set(item) - {"state", "source", "origin"} == (fields if flat else fields | {"image"})
                     and item.get("source", "photo") in ("flat", "photo")
                     and (legacy or pose in {f"{prefix}{p}:{item['material']}" for p in ("open", "closed")
                                             for prefix in ("", "lining:")})
@@ -123,6 +129,8 @@ def project_config(config: dict | None, sku_ids: list[str], *, include_samples=F
         overrides.update(_lining(config))
         if include_samples:
             overrides.update(_samples(config, colors, overrides))
+    if config.get("version") == 2 and type(config.get("pouch_shared_side")) is bool:
+        overrides["pouch_shared_side"] = config["pouch_shared_side"]
     result = {key: config.get(key) for key in fields} | overrides | {
         "sku_colors": colors,
         "default_sku_key": default if default in colors else next(iter(colors), None),
@@ -138,6 +146,8 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
         raise ValueError("model_config.version must be 1 or 2")
     required = FIELDS if version == 1 else MULTI_FIELDS
     optional = {"material_colors", "samples", "lining"} if version == 2 else set()
+    if version == 2 and asset.get("modelFamily") == "pouch" and type(config.get("pouch_shared_side")) is bool:
+        optional.add("pouch_shared_side")
     if set(config) - optional != required:
         raise ValueError("model_config must contain exactly its version's fields")
     if type(config["asset_id"]) is not int or config["asset_id"] != asset["id"]:
@@ -180,14 +190,22 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
         vector = [v / scale for v in vector]
         length = math.hypot(*vector)
         vector = [v / length for v in vector]
-    if config["default_pose"] != "open":
+    if config["default_pose"] != "open" and not (
+            asset.get("schemaVersion") == 3 and asset.get("packageType") == "box" and config["default_pose"] == "closed"):
         raise ValueError("model_config.default_pose must be open")
     values = {key: config[key] for key in required}
+    if "pouch_shared_side" in config:
+        values["pouch_shared_side"] = config["pouch_shared_side"]
+    if asset.get("schemaVersion") == 3 and (
+            version != 2 or config["material_indices"] != asset["auto_material_indices"]
+            or not isinstance(config.get("lining", {}), dict)
+            or ("lining" in config and config["lining"].get("indices") != asset["auto_lining_indices"])):
+        raise ValueError("V3 材质绑定必须与模型声明一致")
     if version == 2:
         values.update(_material_colors(config, mapped, sku_keys))
         guides = {m.get("index") for m in asset["materials"] if isinstance(m, dict)
                   and re.search("设计区域|定位面", str(m.get("name", "")))}
-        values.update(_lining(config, indices - guides))
+        values.update(_lining(config, indices if asset.get("schemaVersion") == 3 else indices - guides))
         values.update(_samples(config, mapped, values, sku_keys))
     return {**values, "sku_colors": mapped, "default_sku_key": sku_keys.get(default),
             "camera_direction": vector}

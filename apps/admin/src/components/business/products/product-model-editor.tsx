@@ -133,6 +133,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
   const stale=new Set(staleSamples(draft??config,draft?lighting??lightingId:lightingId??lighting).map(s=>s.key));
   const [preview,setPreview]=useState<ProductModelAsset>();
   const model=preview??bound;
+  const [missing,setMissing]=useState<string[]>([]);
   const [onlyReview,filter]=useState(false);
   const [focus,focusClosed]=useState(0);
   const [liningTargets,setLiningTargets]=useState<number[]>([]);
@@ -150,7 +151,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
   const [retry,reload]=useState(0);
   const [local,setLocal]=useState<{file:File;id:number}>();
   const settings:Settings|undefined=model&&(preview||staged&&!proof)
-    ? {assetId:model.id,sha256:model.sha256,spuId:0,revision:0,visible:true,enabled:false,mode:"shared",margins:[0,0,0,0],boards:[]}
+    ? model.auto_proof??{assetId:model.id,sha256:model.sha256,spuId:0,revision:0,visible:true,enabled:false,mode:"shared",margins:[0,0,0,0],boards:[]}
     : proof??(loaded?.proof.assetId===model?.id?loaded?.proof:undefined);
   useEffect(()=>{
     if(!model||proof||loading||preview||staged)return;
@@ -214,6 +215,13 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
       succeeded=true;
       onUploaded(asset);
       onChange(asset);
+      setMissing([]);
+      if(asset.schemaVersion===3 && asset.auto_config){
+        onConfigChange(asset.auto_config);
+        setLocal({file,id:asset.id});setDraft(asset.auto_config);
+        filter(false);setActiveKey(null);setChannel("base");
+        return;
+      }
       if(onMeasured){
         const scan = await import("./workbench-scene").then(module=>module.scanFile(file,new AbortController().signal)).catch(()=>null);
         if(!active.current)return;
@@ -340,7 +348,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
               {uploadError&&local&&<span role="alert">{uploadError}<Button size="sm" type="button" onClick={()=>void upload(local.file)}>重试上传</Button></span>}
               {uploading&&<span>{progress<100?"正在上传 "+progress+"%":"正在校验并保存模型"}</span>}
             </div>}
-            onPick={i=>{if(model.materials.some(m=>m.index===i&&!/设计区域|定位面/.test(m.name))){
+            onPick={i=>{if(model.schemaVersion===3)return;if(model.materials.some(m=>m.index===i&&!/设计区域|定位面/.test(m.name))){
               if (draft.lining?.indices.includes(i)) {
                 setChannel("lining");document.getElementById(materialId+"-lining")?.focus();
                 return;
@@ -363,11 +371,15 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
               setMatching(false);
               setPreview(undefined);setUploadError("");setDraft(null);
             } }} model={model}
-            comparison={{ model, focus, liningFocus, liningTargets, original:originalColors, initialConfig:config,
+            comparison={{ model, spuId, onMissing:setMissing, focus, liningFocus, liningTargets, original:originalColors, initialConfig:config,
               applyConfig:next=>setDraft(reconcileProductModelConfig(next,colors)), onLighting:setLighting, staleCount:stale.size, onOriginalColors:setOriginal, mainImages, galleryUrls, detailImages, colors, selectedKey,setMatching,
               channel:channel==="lining"?channel:overrideKey,disabled:disabled||uploading }}
             config={draft} activeColor={selectedKey && isProductModelHex(draft.sku_colors[selectedKey] || "") ? draft.sku_colors[selectedKey] : undefined}>
             <FieldGroup className="product-model-config">
+              {model.schemaVersion===3 ? <div className="wb-review">
+                <Badge variant="secondary">V3 自动识别</Badge>
+                <span>外纸 {selectedMaterials.join("、")} · 内衬 {model.auto_lining_indices?.join("、")||"无"}</span>
+              </div> : <>
               <FieldSet className="product-model-materials" disabled={disabled||matching}>
                 <FieldLegend>换色材质</FieldLegend>
                 <div className="product-model-material-toolbar">
@@ -393,6 +405,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
                   const {lining: _previous, ...rest} = draft;
                   setDraft(withProductModelMaterials(lining?{...rest,lining}:rest,selectedMaterials));
                 }}/>
+              </>}
               <FieldSet className="product-model-skus">
                 <FieldLegend>商品颜色</FieldLegend>
                 {draft.version===2 && (selectedMaterials.length>0||draft.lining) && <Select value={channel==="lining"?"lining":overrideKey} disabled={disabled||matching} onValueChange={setChannel}>
@@ -428,9 +441,9 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
                   </>}
                 </div>
                 {(reviewing?review:colors).map(({ key, name }) => <ModelSkuColor key={key}
-                  status={stale.has(key)?"需重新校色":review.some(r=>r.key===key)?(Object.values(draft.samples?.[key]??{}).some(s=>s.state==="limit")?"复核 · 材质受限":"待复核"):
+                  status={missing.includes(key)&&!draft.sku_colors[key]?"缺闭盒图待人工补图":stale.has(key)?"需重新校色":review.some(r=>r.key===key)?(Object.values(draft.samples?.[key]??{}).some(s=>s.state==="limit")?"复核 · 材质受限":"待复核"):
                     draft.samples?.[key]?.closed?.state==="confirmed"?"已确认":!draft.sku_colors[key]?"未识别":undefined}
-                  image={draft.samples?.[key]?.closed && sampleImage(galleryUrls,draft.samples[key].closed.image)}
+                  image={draft.samples?.[key]?.closed?.origin?.source_image_url ?? (draft.samples?.[key]?.closed && sampleImage(galleryUrls,draft.samples[key].closed.image))}
                   name={name} active={key === selectedKey} onSelect={() => {setActiveKey(key);if(review.some(r=>r.key===key))focusClosed(i=>i+1);}}
                   value={(overrideKey==="base"?draft.sku_colors[key]:draft.material_colors?.[key]?.[overrideKey]) ?? ""}
                   inherited={overrideKey==="base"?undefined:draft.sku_colors[key]}

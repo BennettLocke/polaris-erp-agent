@@ -2,10 +2,14 @@
 import base64
 import io
 import json
+import logging
 import math
 import re
+import time
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import lru_cache
+from threading import Lock
 
 import cv2
 import numpy as np
@@ -22,26 +26,64 @@ def jpeg(im, limit, quality=96):
     return buf.getvalue()
 
 
+log = logging.getLogger("gift")
+WORKERS = 5
+_client_lock = Lock()
+
+
+@lru_cache(maxsize=1)
+def vision_client():
+    from langchain_anthropic import ChatAnthropic
+    from src.core.config import get_config
+
+    config = get_config()
+    # The SDK retries by default. Keep a single retry budget including invalid JSON.
+    return ChatAnthropic(model=config.llm_model, anthropic_api_key=config.llm_api_key,
+                         base_url=config.llm_base_url, max_tokens=config.llm_max_tokens,
+                         temperature=0.1, timeout=25, max_retries=0)
+
+
+class VisionError(Exception):
+    """Only safe, locally generated summaries can cross the task boundary."""
+
+
 def ask(data, prompt, *, locate_only=False):
-    from src.core.llm import get_llm
     from langchain_core.messages import HumanMessage
     msg = HumanMessage(content=[
         dict(type="image", source=dict(type="base64", media_type="image/jpeg", data=base64.b64encode(data).decode())),
         dict(type="text", text=prompt)])
-    for _ in range(2):
+    allow_fast = True
+    for attempt in range(2):
         try:
-            client = get_llm()
-            if locate_only and str(getattr(client, "model", "")).lower().startswith("mimo-v2.6"):
-                # Localize one flat panel only. Do not change the shared chat client.
-                client = client.bind(thinking={"type": "disabled"}, max_tokens=256)
+            if locate_only:
+                from src.core.llm import get_llm
+                client = get_llm()
+            else:
+                # Serialize cold initialization only. Inference stays concurrent.
+                with _client_lock:
+                    client = vision_client()
+            model = str(getattr(client, "model", "")).lower()
+            if allow_fast and (model.startswith("mimo-v2.6") or (not locate_only and model == "mimo-v2.5-pro")):
+                client = client.bind(thinking={"type": "disabled"}, max_tokens=256 if locate_only else 768)
             result = client.invoke([msg]).content
             out = result if isinstance(result, str) else "".join(x["text"] for x in result if x.get("type") == "text")
             obj = json.loads(out[out.index("{"):out.rindex("}")+1])
-            if isinstance(obj, dict):
+            if isinstance(obj, dict) and obj:
                 return obj
-        except Exception:
-            continue
-    return {}
+            raise ValueError()
+        except Exception as exc:
+            # Some gateways reject thinking overrides. Retry once with their defaults.
+            if getattr(exc, "status_code", None) == 400:
+                allow_fast = False
+            kind = type(exc).__name__
+            reason = ("请求超时" if "Timeout" in kind else "上游限流" if kind == "RateLimitError"
+                      else "返回格式异常" if isinstance(exc, ValueError) else "服务异常")
+            log.warning("vision attempt=%d error=%s", attempt + 1, kind)
+            if not attempt:
+                time.sleep(0.5)
+    if locate_only:
+        return {}
+    raise VisionError(reason)
 
 
 def square(path, rect):
@@ -144,20 +186,64 @@ def style(v):
     return ""
 
 
+def run_stage(data, directory, status, items, operation, progress):
+    def timed(photo):
+        start = time.monotonic()
+        try:
+            return operation(photo)
+        except VisionError as exc:
+            return {"error": str(exc)}
+        except OSError as exc:
+            log.warning("gift image error=%s", type(exc).__name__)
+            return {"error": "图片读取失败"}
+        finally:
+            log.info("gift task=%s stage=%s photo=%s elapsed=%.2fs",
+                     directory.name, status, photo["i"], time.monotonic() - start)
+
+    data["progress"] = {"done": 0, "total": len(items)}
+    progress(status)
+    with ThreadPoolExecutor(WORKERS) as pool:
+        futures = {pool.submit(timed, p): p for p in items}
+        for future in as_completed(futures):
+            # Only the worker thread mutates the JSON snapshot or touches the DB.
+            photo = futures[future]
+            result = future.result()
+            if "error" in result:
+                log.warning("gift task=%s stage=%s photo=%s error=%s",
+                            directory.name, status, photo["i"], result["error"])
+                if status == "reading":
+                    result.update(state="识别失败", raw={})
+            photo.update(result)
+            data["progress"]["done"] += 1
+            progress(status)
+
+
+def reset_results(data):
+    for key in ("form", "palette", "notes", "progress"):
+        data.pop(key, None)
+    for p in data["photos"]:
+        for key in ("state", "raw", "error", "hint", "rect", "verified", "check"):
+            p.pop(key, None)
+
+
 def recognize(data, directory, categories, progress):
+    reset_results(data)
     photos = data["photos"]
     notes = []
     def scan(p):
         r = ask((directory / (str(p["i"])+".view")).read_bytes(), READ)
-        p["raw"] = {k:v.strip()[:80] for k,v in r.items() if isinstance(v,str)}
+        raw = {k:v.strip()[:80] for k,v in r.items() if isinstance(v,str) and k != "框"}
         if isinstance(r.get("全部颜色"), list):
-            p["raw"]["全部颜色"] = [color(x.strip()) for x in r["全部颜色"] if isinstance(x,str) and x.strip()][:30]
+            raw["全部颜色"] = [color(x.strip()) for x in r["全部颜色"] if isinstance(x,str) and x.strip()][:30]
         if valid_box(r):
-            p["raw"]["框"] = r["框"]
-        p["state"] = p["raw"].get("状态") or "识别失败"
-    with ThreadPoolExecutor(2) as pool:
-        list(pool.map(scan, photos))
-    progress("checking")
+            raw["框"] = r["框"]
+        if raw.get("状态") not in ("打开","合盖","细节","其他"):
+            raise VisionError("未识别到图片状态")
+        return dict(raw=raw, state=raw["状态"])
+
+    run_stage(data, directory, "reading", photos, scan, progress)
+    if all(p.get("error") for p in photos):
+        raise VisionError("全部图片识别失败：" + photos[0]["error"])
     raw = [p["raw"] for p in photos]
     def vote(key, fn, label):
         counts = Counter(v for r in raw if (v := fn(r.get(key,""))))
@@ -188,23 +274,25 @@ def recognize(data, directory, categories, progress):
     seen = set()
     def check(p):
         r = p["raw"]
-        if not valid_box(r):
-            return
         path = directory / str(p["i"])
         peers = [q["raw"]["框"] for q in photos if valid_box(q["raw"]) and
                  abs(q["h"]/q["w"]-p["h"]/p["w"])<.03] if p["w"]<p["h"] else [r["框"]]
         rect = refine(path,peers)
         tile = jpeg(square(path,rect),540,93)
-        result = ask(tile,CHECK)
+        try:
+            result = ask(tile,CHECK)
+        except VisionError as exc:
+            # Preserve the proposed crop for manual color entry, never auto-approve it.
+            return dict(rect=rect, hint="", verified=False, error=str(exc))
         label = color(r.get("颜色",""))
         visual = str(result.get("视觉色","")).split("（")[0]
         sample = lid(tile)
         tag = label if label and label in palette and label in (sample,visual) else ""
         hint = tag or sample or (visual if visual!="未知" else "")
         ok = result.get("完整开盒") is True and result.get("文字残留") is False
-        p.update(rect=rect, hint=hint, verified=bool(tag and ok), check=str(result.get("说明",""))[:100])
-    with ThreadPoolExecutor(2) as pool:
-        list(pool.map(check, photos))
+        return dict(rect=rect, hint=hint, verified=bool(tag and ok), check=str(result.get("说明",""))[:100])
+    targets = [p for p in photos if valid_box(p["raw"])]
+    run_stage(data, directory, "checking", targets, check, progress)
     for p in photos:
         if p["sha"] in seen:
             notes.append("第%d张原图重复"%p["i"])
