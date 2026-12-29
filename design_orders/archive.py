@@ -187,6 +187,10 @@ class Archive:
                              DEFAULT 'published' CHECK(status IN ('published','disabled'))""")
             if not any(row["name"] == "customer_id" for row in c.execute("PRAGMA table_info(design_order)")):
                 c.execute("ALTER TABLE design_order ADD COLUMN customer_id INTEGER CHECK(customer_id > 0)")
+            if not any(row["name"] == "publish_group_id" for row in c.execute("PRAGMA table_info(design_order)")):
+                c.execute("ALTER TABLE design_order ADD COLUMN publish_group_id TEXT")
+            c.execute("""CREATE INDEX IF NOT EXISTS design_publish_group
+                         ON design_order(customer_id,publish_group_id,id)""")
             columns = {row["name"] for row in c.execute("PRAGMA table_info(design_share_confirmation)")}
             if "terms_version" not in columns:
                 c.execute("ALTER TABLE design_share_confirmation ADD COLUMN terms_version TEXT")
@@ -334,14 +338,16 @@ class Archive:
     def append_version(self, c, actor, designer, current, body, manifest, internal, product, source, batch,
                        customer_id=None):
         now,vid = instant(),opaque()
+        group = manifest.get("publish_group_id")
         if current:
             oid,number,seq = current["id"],current["number"],current["seq"]+1
-            c.execute("UPDATE design_order SET current_version=?,updated_at=? WHERE id=?", (vid,now,oid))
+            c.execute("UPDATE design_order SET current_version=?,updated_at=?,publish_group_id=? WHERE id=?",
+                      (vid,now,group,oid))
         else:
             oid,seq = opaque(),1
             number = "DS"+now[:10].replace("-","")+oid[:10].upper()
-            c.execute("INSERT INTO design_order(id,number,customer,owner,current_version,updated_at,customer_id) VALUES(?,?,?,?,?,?,?)",
-                      (oid,number,text(body["customer"],255),actor,vid,now,customer_id))
+            c.execute("INSERT INTO design_order(id,number,customer,owner,current_version,updated_at,customer_id,publish_group_id) VALUES(?,?,?,?,?,?,?,?)",
+                      (oid,number,text(body["customer"],255),actor,vid,now,customer_id,group))
         result = dict(orderId=oid,orderNo=number,versionId=vid,versionNo=seq,publishedAt=now)
         manifest.update(versionId=vid, versionNo=seq, publishedAt=now)
         c.execute("INSERT INTO design_version VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -371,7 +377,7 @@ class Archive:
                     versionId=row["current_version"],versionNo=row["seq"],thumbnail="frontFlat",
                     status=row["status"],shareStatus="disabled",actions=["preview","history"])
 
-    def listing(self, body):
+    def listing(self, body, *, grouped=False):
         page,size = body.get("page",1),body.get("pageSize",20)
         require(all(type(n) is int for n in (page,size)) and 1<=page<=100000 and 1<=size<=100)
         require(body.get("status") in (None,"","all","published","disabled"))
@@ -400,11 +406,47 @@ class Archive:
         search = self.summary + (" WHERE "+" AND ".join(filters) if filters else "")
         with self.connection() as c:
             c.execute("BEGIN")
-            total = c.execute("SELECT COUNT(*) FROM ("+search+")",params).fetchone()[0]
-            rows = c.execute(search+" ORDER BY updated_at DESC,o.id LIMIT ? OFFSET ?",params+[size,(page-1)*size])
             designers = [r[0] for r in c.execute("""SELECT DISTINCT designer FROM design_order o
                          JOIN design_version v ON v.id=o.current_version ORDER BY designer""")]
+            if grouped:
+                return dict(self.grouped_listing(c, search, params, page, size), designers=designers)
+            total = c.execute("SELECT COUNT(*) FROM ("+search+")",params).fetchone()[0]
+            rows = c.execute(search+" ORDER BY updated_at DESC,o.id LIMIT ? OFFSET ?",params+[size,(page-1)*size])
             return dict(items=[self.info(row) for row in rows],total=total,page=page,pageSize=size,designers=designers)
+
+    def grouped_listing(self, c, search, params, page, size):
+        # Match any member, then expand the complete batch before ranking cards.
+        # Keep legacy orders in a separate key space, even if IDs collide.
+        groups = f"""WITH hits AS ({search}),
+            matched AS (
+                SELECT DISTINCT customer_id, publish_group_id,
+                    CASE WHEN publish_group_id IS NULL THEN id END AS single_id FROM hits
+            )"""
+        total = c.execute(groups + " SELECT COUNT(*) FROM matched", params).fetchone()[0]
+        query = groups + """, members AS (
+            SELECT o.id, o.updated_at, m.* FROM matched m JOIN design_order o
+              ON o.id=m.single_id OR (o.customer_id=m.customer_id AND o.publish_group_id=m.publish_group_id)
+        ), cards AS (
+            SELECT max(updated_at) AS latest, min(id) AS anchor, customer_id, publish_group_id, single_id
+            FROM members GROUP BY customer_id,publish_group_id,single_id
+            ORDER BY latest DESC,anchor LIMIT ? OFFSET ?
+        ) """ + self.summary + """
+            JOIN cards g ON g.single_id=o.id
+              OR (g.customer_id=o.customer_id AND g.publish_group_id=o.publish_group_id)
+            ORDER BY g.latest DESC,g.anchor,o.updated_at DESC,o.id"""
+        cards = {}
+        for row in c.execute(query, [*params, size, (page-1)*size]):
+            group = row["publish_group_id"]
+            key = (row["customer_id"], group) if group else row["id"]
+            item = self.info(row)
+            if not group:
+                cards[key] = item
+                continue
+            if key not in cards:
+                cards[key] = dict(item, publishGroupId=group, members=[], versionIds=[])
+            cards[key]["members"].append(item)
+            cards[key]["versionIds"].append(item["versionId"])
+        return dict(items=list(cards.values()), total=total, page=page, pageSize=size)
 
     def detail(self, body):
         with self.connection() as c:

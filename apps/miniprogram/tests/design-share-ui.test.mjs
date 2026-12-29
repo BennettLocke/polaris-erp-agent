@@ -495,3 +495,22 @@ test('OSS originals are anonymous, hash-bound and distinct from grid thumbnails'
   assert.equal(designThumbnail(url), url + '?x-oss-process=image/resize,w_800/format,webp');
   assert.equal(designThumbnail('/api/file'), '/api/file');
 });
+
+test('batch navigation pins all orders in memory and retrieves each version in card order', async () => {
+  const members = [{ orderId:'o1',versionId:'v1' }, { orderId:'o2',versionId:'v2' }];
+  const params = { admin:'1', orderId:'o1' };
+  let url;
+  openManagedPreview({ navigateTo: opts => { url = opts.url; } }, { ...params, members });
+  assert.ok(!url.includes('o2'));
+  const pages = [{ route:'pages/design/index' }, {}];
+  assert.deepEqual(previewEntry(params, pages).members, members);
+  assert.equal(previewEntry(params, pages).members, undefined);
+  const { api } = mockApi(({ url, data }, n) => {
+    const { orderId, versionId } = members[n-1];
+    assert.ok(url.endsWith('/'+orderId));
+    assert.equal(data.version_id, versionId);
+    return ok({ order:{ orderId }, manifest:{ versionId }, styles:[{ name:versionId, items:[{ versionId }] }] });
+  });
+  const batch = await createDesignAdmin({ api, token:'token' }).batchDetail(members);
+  assert.deepEqual(batch.styles.map(s => s.name), ['v1','v2']);
+});

@@ -40,6 +40,10 @@
 
 ## V3 套装
 
+肆界发布时可传 `publish_group_id` 或 `publishGroupId`（最长 128 字符）。不传或只传空白时该单独立展示。管理员列表按同客户、同非空批次合并后分页，命中任意一款会返回整组。`members` 和 `versionIds` 按更新时间降序、单 ID 升序排列。整组分享传 `wholeBatch: true`，以首个版本为 `versionId`，其余版本为 `versionIds`。服务端在事务内核对完整批次，批次变化时返回 409，要求刷新。
+
+预览和分享的 Studio 面稿提供 `face_shas`，按面名映射到 PNG 的 SHA-256。平面预览仅合并同版本下摘要相同的小盒，3D 仍按原始面名加载。
+
 管理员在设计单管理中选择主版本，可勾选当前列表内同一客户的其他已发布设计单。创建分享时可附加 `versionIds` 数组，最多 19 个其他 Studio 版本。服务端在同一事务中校验客户 ID、状态、重复版本和完整预览面。后续发布不会改变套装。撤销或任意成员停用会使整个链接和资源签名失效。整套确认仍提交主版本 ID，记录在主单的分享列表。
 
 resolve 保留原始 manifest，并为 Studio 完整面稿返回 styles 数组。每项有 name 和 items，同名 style_group_name 归为一款，空分组独立成款。仅显式勾选的版本获得授权。items 包含原图 face_urls、原始资源摘要、bag_diff_sides、pouch_shared_side、base_color_hex、has_3d_model 和 glb_url。旧单没有模型地址时沿用已归档的效果图。

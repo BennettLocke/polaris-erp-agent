@@ -34,7 +34,17 @@
         <view class="row" @tap="open(order)">
           <image v-if="order.cover" class="cover" :src="order.cover" mode="aspectFit" />
           <view v-else-if="staff" class="cover pending">{{ order.failed ? '暂无预览' : '' }}</view>
-          <view class="info">
+          <view v-if="order.batch" class="info">
+            <view class="line">
+              <text class="name truncate">{{ order.client }}</text>
+              <text class="version">{{ order.members.length }} 款套装</text>
+            </view>
+            <view v-for="member in order.members" :key="member.orderId" class="line product">
+              <text class="truncate">{{ member.title }}</text>
+              <text class="status">{{ member.status === 'disabled' ? '已停用 · ' : '' }}V{{ member.versionNo }}</text>
+            </view>
+          </view>
+          <view v-else class="info">
             <view class="line"><text class="name truncate">{{ order.client || order.title }}</text><text class="version">V{{ order.version }}</text></view>
             <view v-if="order.client" class="product truncate">{{ order.title }}</view>
             <view class="codes">
@@ -49,7 +59,8 @@
         </view>
         <view class="actions footer">
           <text class="owner truncate">{{ order.designer }}</text>
-          <button class="manage" @tap="manage(order)">{{ staff ? '历史版本' : '版本与分享' }}</button>
+          <button v-if="order.batch" class="manage" :disabled="shareBusy || !order.shareable" @tap="shareBatch(order)">直接分享整组</button>
+          <button v-else class="manage" @tap="manage(order)">{{ staff ? '历史版本' : '版本与分享' }}</button>
           <button class="preview" @tap="open(order)">查看预览</button>
         </view>
       </view>
@@ -58,32 +69,37 @@
       <view v-if="selected" class="scrim" @tap="close" @touchmove.stop.prevent>
         <view class="sheet" @tap.stop>
           <view class="line"><text class="name">{{ selected.title }}</text><button class="clear" aria-label="关闭" @tap="close">×</button></view>
-          <view class="label">历史版本{{ staff ? '' : ' · 选择要分享的版本' }}</view>
-          <view v-if="historyMessage" class="detail">{{ historyMessage }}</view>
-          <scroll-view scroll-y class="history">
-            <view v-for="v in history" :key="v.versionId" class="option" :class="{ chosen: v.versionId === pickedVersion }"
-              @tap="pickVersion(v)">
-              <view class="info">V{{ v.versionNo }} · {{ v.title }}<view class="detail">{{ v.designer }} · {{ v.publishedAt }}</view></view>
-              <text class="status">{{ v.versionId === latest ? '当前版' : '' }}</text>
-              <button v-if="!staff" class="preview" @tap.stop="open(selected, v.versionId)">预览</button>
-            </view>
-          </scroll-view>
-          <template v-if="!staff">
-            <view class="label">分享给客户</view>
-            <checkbox-group v-if="companions.length" @change="bundleIds = $event.detail.value">
-              <view class="detail">可勾选同一客户的其他当前版合并分享</view>
-              <label v-for="o in companions" :key="o.key" class="option">
-                <checkbox :value="o.versionId" />{{ o.title }} · V{{ o.version }}
-              </label>
-            </checkbox-group>
-            <view class="option">
-              <view class="duration">
-                <button v-for="n in ttlDays" :key="n" class="period" :class="{ picked: days === n }" @tap="days = n">{{ n }} 天</button>
+          <view v-if="selected.batch" class="label">{{ selected.members.length }} 款套装 · 分享有效期 {{ days }} 天</view>
+          <template v-else>
+            <view class="label">历史版本{{ staff ? '' : ' · 选择要分享的版本' }}</view>
+            <view v-if="historyMessage" class="detail">{{ historyMessage }}</view>
+            <scroll-view scroll-y class="history">
+              <view v-for="v in history" :key="v.versionId" class="option" :class="{ chosen: v.versionId === pickedVersion }"
+                @tap="pickVersion(v)">
+                <view class="info">V{{ v.versionNo }} · {{ v.title }}<view class="detail">{{ v.designer }} · {{ v.publishedAt }}</view></view>
+                <text class="status">{{ v.versionId === latest ? '当前版' : '' }}</text>
+                <button v-if="!staff" class="preview" @tap.stop="open(selected, v.versionId)">预览</button>
               </view>
-              <button class="primary" :disabled="shareBusy || !pickedVersion || selected.status !== 'published'" @tap="createShare">
-                生成 V{{ pickedNo }} 分享</button>
-            </view>
-            <view v-if="selected.status !== 'published'" class="detail revoke">设计单已停用，不能创建分享</view>
+            </scroll-view>
+          </template>
+          <template v-if="!staff">
+            <template v-if="!selected.batch">
+              <view class="label">分享给客户</view>
+              <checkbox-group v-if="companions.length" @change="bundleIds = $event.detail.value">
+                <view class="detail">可勾选同一客户的其他当前版合并分享</view>
+                <label v-for="o in companions" :key="o.key" class="option">
+                  <checkbox :value="o.versionId" />{{ o.title }} · V{{ o.version }}
+                </label>
+              </checkbox-group>
+              <view class="option">
+                <view class="duration">
+                  <button v-for="n in ttlDays" :key="n" class="period" :class="{ picked: days === n }" @tap="days = n">{{ n }} 天</button>
+                </view>
+                <button class="primary" :disabled="shareBusy || !pickedVersion || selected.status !== 'published'" @tap="createShare">
+                  生成 V{{ pickedNo }} 分享</button>
+              </view>
+              <view v-if="selected.status !== 'published'" class="detail revoke">设计单已停用，不能创建分享</view>
+            </template>
             <view v-if="shareMessage" class="detail">{{ shareMessage }}</view>
             <view v-for="s in shares" :key="s.shareId" class="share">
               <view class="line">
@@ -129,7 +145,9 @@ export default {
   computed: {
     companions() {
       const id = this.selected?.customerId;
-      return id ? this.orders.filter(o => o.customerId === id && o.key !== this.current && o.status === 'published') : [];
+      return id ? this.orders.flatMap(o => o.batch ? o.members.map(m => ({
+        ...m, key: m.orderId, version: m.versionNo,
+      })) : [o]).filter(o => o.customerId === id && o.key !== this.current && o.status === 'published') : [];
     },
     selected() { return this.orders.find(o => o.key === this.current); },
     pickedNo() { return this.history.find(v => v.versionId === this.pickedVersion)?.versionNo || ''; },
@@ -245,9 +263,10 @@ export default {
         }
         this.page = page;
         this.total = data.total;
-        this.orders.push(...data.items.map(o => ({ key: o.orderId, customerId: o.customerId, versionId: o.versionId, number: o.orderNo, title: o.title, version: o.versionNo,
+        this.orders.push(...data.items.map(o => ({ key: o.orderId, customerId: o.customerId, versionId: o.versionId, number: o.orderNo, title: o.members?.length > 1 ? o.members.map(m => m.title).join('、') : o.title, version: o.versionNo,
           code: o.productCode || o.boxLabel, client: (o.customer?.name || (typeof o.customer === 'string' ? o.customer : '')).trim(), designer: o.designer?.name || o.designer,
-          status: o.status, cover: '', failed: false })));
+          batch: !this.staff && o.members?.length > 1, members: o.members, versionIds: o.versionIds,
+          shareable: o.members?.every(m => m.status === 'published'), status: o.status, cover: '', failed: false })));
         if (this.staff) await this.thumbnails(client, data.items, id);
       } catch (e) { if (this.requestId === id) this.failure(e); }
       finally { if (this.requestId === id) this.busy = false; }
@@ -319,12 +338,26 @@ export default {
         this.shareMessage = this.shares.length ? '' : '还没有分享记录';
       } catch (e) { if (this.current === key) this.shareMessage = designMessage(e); }
     },
+    async shareBatch(order) {
+      if (!order.shareable || this.shareBusy) return;
+      this.current = order.key;
+      this.history = order.members;
+      this.shares = [];
+      this.shareTotal = 0;
+      this.sharePage = 0;
+      this.shareMessage = '正在生成整组分享…';
+      this.pickedVersion = order.versionIds[0];
+      this.bundleIds = order.versionIds.slice(1);
+      await this.createShare();
+      if (this.current === order.key) this.loadShares(1);
+    },
     async createShare() {
       const key = this.current, versionId = this.pickedVersion;
       if (!this.admin || !key || !versionId || this.shareBusy) return;
       this.shareBusy = true;
       try {
-        const share = await this.admin.createShare(key, { versionId, versionIds: this.bundleIds, ttlSeconds: this.days * 86400 });
+        const share = await this.admin.createShare(key, { versionId, versionIds: this.bundleIds,
+          wholeBatch: this.selected.batch, ttlSeconds: this.days * 86400 });
         this.tokens.set(share.shareId, share.token);
         if (this.current !== key) return;
         this.shares = [shareRow(share, { versions: this.versionNumbers(), tokens: this.tokens }),
@@ -370,7 +403,8 @@ export default {
     copyNumber(data) { uni.setClipboardData({ data }); },
     open(order, versionId) {
       if (!this.ready()) return;
-      openManagedPreview({ navigateTo: options => uni.navigateTo(options) }, { [this.staff ? 'staff' : 'admin']: '1', orderId: order.key, versionId });
+      openManagedPreview({ navigateTo: options => uni.navigateTo(options) }, { [this.staff ? 'staff' : 'admin']: '1', orderId: order.key, versionId,
+        members: order.batch ? order.members.map(({ orderId, versionId }) => ({ orderId, versionId })) : undefined });
     },
   },
 };
@@ -397,6 +431,7 @@ export default {
 .info{flex:1;min-width:0}
 .name{font-weight:600;font-size:17px}
 .label{font-size:13px;font-weight:600;padding:14px 0 4px}
+.version,.status{flex:none;margin-left:8px}
 .version,.number,.status,.detail{font-size:12px;color:var(--sj-muted)}
 .detail{margin:7px 0;line-height:18px}
 .duration{display:flex;gap:3px}

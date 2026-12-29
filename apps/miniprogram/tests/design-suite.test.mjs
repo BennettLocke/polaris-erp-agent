@@ -220,3 +220,21 @@ test('V3 pouches use physical ratios and original UV slots in the approval sprea
   assert.deepEqual(images.map(f=>f.materialIndex),[8,7,6,5,4]);
   assert.ok(images.every(f=>f.uvChannel===0 && f.sealMarginsMm.top===9));
 });
+
+test('inner panels share only a nonempty digest within one version, independent of signed URLs', () => {
+  const faces = { inner3:'c', back:'b', inner2:'d', inner1:'a', front:'f', bagFront:'g', bagBack:'h' };
+  const resources = Object.fromEntries(Object.values(faces).map(id => [id, { width:10, height:5, url:'signed/'+id }]));
+  const item = { faces, resources, versionId:'v1', face_shas:{ inner1:'x', inner2:'x', inner3:'x' } };
+  const original = structuredClone(item);
+  assert.deepEqual(style(item).tiles.map(t => t.name), ['主盒正面','主盒背面','小盒（×3 共用）','提袋']);
+  assert.deepEqual(item, original);
+  item.face_shas.inner2 = 'y';
+  assert.deepEqual(style(item).tiles.slice(2,4).map(t => t.name), ['小盒（×2 共用）','小盒2']);
+  item.face_shas.inner1 = 'z';
+  assert.equal(style(item).tiles.length, 6);
+  item.face_shas = {};
+  assert.equal(style(item).tiles.length, 6);
+  resources.c.sha256 = resources.a.sha256 = 'x';
+  const both = suiteStyle({ items:[item, { ...item, versionId:'v2' }] });
+  assert.deepEqual(both.tiles.filter(t => t.count === 2).map(t => t.version), ['v1','v2']);
+});

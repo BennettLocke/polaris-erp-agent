@@ -215,9 +215,9 @@ test('design ink replaces only paper colour and follows the lid grain at physica
   for (const key of ['roughness','roughnessMap','normalMap','metalness','envMapIntensity','clearcoat','clearcoatRoughness'])
     assert.equal(paper[key], cover[key]);
   assert.deepEqual(paper.normalScale, cover.normalScale);
-  assert.equal(paper.color.getHex(), 0xffffff);
+  assert.equal(paper.color.getHex(), 0xb7090e);
   assert.equal(cover.color.getHex(), 0xb7090e);
-  assert.equal(paper.transparent, true);
+  assert.equal(paper.transparent, false);
   assert.equal(paper.map.source, ink.source);
   assert.equal(paper.map.channel, 1);
   assert.equal(ink.channel, 0);
@@ -264,3 +264,19 @@ test('V3 numeric guide nodes bind shared paper to each distinct parent, includin
   designAreas[0].node = 99;
   assert.throws(() => proofFaces(scene, true), /定位面/);
 });
+
+for (const alpha of [0, 128, 255]) {
+  test('lid ink coverage ' + alpha + ' preserves calibrated opaque paper and uses PNG alpha only for RGB', () => {
+    const ink = new T.DataTexture(new Uint8Array([27, 35, 56, alpha]), 1, 1);
+    const cover = new T.MeshStandardMaterial({ color: '#F98E00', roughness: .762, normalMap: new T.Texture() });
+    const material = suiteArtworkMaterial(new T.Mesh(new T.PlaneGeometry()), ink, { cover });
+    const shader = { fragmentShader: T.ShaderLib.standard.fragmentShader };
+    material.onBeforeCompile(shader);
+    assert.match(shader.fragmentShader, /diffuseColor.rgb = mix\(diffuseColor.rgb, ink.rgb, ink.a\)/);
+    assert.doesNotMatch(shader.fragmentShader, /#include <map_fragment>/);
+    assert.equal(material.map.image.data[3], alpha);
+    assert.equal(material.color.getHex(), 0xf98e00);
+    assert.equal(material.normalMap, cover.normalMap);
+    assert.ok(material.depthWrite && !material.transparent && material.opacity === 1);
+  });
+}

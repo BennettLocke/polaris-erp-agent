@@ -234,6 +234,8 @@ def test_customer_upgrade_preserves_legacy_immutable_versions(tmp_path):
     with archive.connection(True) as db:
         db.executescript("""
             DROP INDEX design_customer;
+            DROP INDEX design_publish_group;
+            ALTER TABLE design_order DROP COLUMN publish_group_id;
             DROP INDEX design_product;
             ALTER TABLE design_order DROP COLUMN customer_id;
             PRAGMA user_version=3;
