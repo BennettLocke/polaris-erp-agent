@@ -280,3 +280,52 @@ for (const alpha of [0, 128, 255]) {
     assert.ok(material.depthWrite && !material.transparent && material.opacity === 1);
   });
 }
+
+test('suite yaw rotates the studio and follow anchors without accumulating across models', () => {
+  const scene = new T.Scene();
+  const lighting = suiteLighting(scene, {}, { fromScene: () => ({ texture: new T.Texture(), dispose() {} }) });
+  const settings = structuredClone(defaults.settings);
+  settings.lights.push({ ...settings.lights[2], follow: 'full' });
+  const original = structuredClone(settings);
+  const positions = () => scene.children.filter(l => l.isSpotLight || l.isPointLight).map(l => l.position.clone());
+  const orient = yaw => lighting.orient({ getAzimuthalAngle: () => yaw, getPolarAngle: () => 1.2 });
+  lighting.apply({ settings });
+  const initial = positions();
+  orient(-.5);
+  const moved = positions();
+  for (const modelYawRad of [Math.PI, .7, 0]) {
+    lighting.apply({ settings, modelYawRad });
+    const check = expected => positions().forEach((p, i) => {
+      const rotated = expected[i].clone().applyAxisAngle(new T.Vector3(0, 1, 0), modelYawRad);
+      assert.ok(p.distanceTo(rotated) < 1e-10);
+    });
+    check(initial);
+    orient(-.5 + modelYawRad);
+    check(moved);
+    assert.equal(positions()[0].z > 0, modelYawRad === Math.PI);
+    const expected = T.MathUtils.degToRad(174) + modelYawRad;
+    assert.ok(Math.abs(Math.cos(scene.environmentRotation.y - expected) - 1) < 1e-10);
+    assert.deepEqual(settings, original);
+  }
+  settings.reflection.mode = 'follow';
+  lighting.apply({ settings, modelYawRad: Math.PI });
+  orient(.2);
+  assert.ok(Math.abs(scene.environmentRotation.y - (T.MathUtils.degToRad(-186) + .2)) < 1e-10);
+});
+
+test('standalone bags and pouches pass the root correction to lighting, independent of combo placement', () => {
+  for (const [file, condition] of [
+    ['suite.js', "parser.json.asset.extras?.frontAxis === '-Z'"],
+    ['src/components/business/products/pouch-preview.ts', 'v3'],
+  ]) {
+    const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+    assert.ok(source.includes('const modelYawRad = ' + condition + ' ? Math.PI : 0'));
+    assert.match(source, /root\.rotateY\(modelYawRad\)/);
+    assert.match(source, /lighting\.apply\(\{ \.\.\.[\w.]+, modelYawRad \}\)/);
+  }
+  const bounds = new T.Box3(new T.Vector3(), new T.Vector3(.28, .046, .205));
+  const bag = createSuiteBag({}, { bounds, size: { length: 280, width: 205, height: 46 } },
+    bounds, [new T.Texture(), new T.Texture()]);
+  const normal = bag.getObjectByName('正面设计区域').getWorldDirection(new T.Vector3());
+  assert.ok(normal.z > .9 && normal.x > 0);
+});

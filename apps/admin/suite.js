@@ -294,7 +294,8 @@ async function show(item) {
       textures(item, resources),
     ]);
     if (id !== generation) return resources.dispose();
-    if (parser.json.asset.extras?.frontAxis === '-Z') root.rotateY(Math.PI);
+    const modelYawRad = parser.json.asset.extras?.frontAxis === '-Z' ? Math.PI : 0;
+    if (modelYawRad) root.rotateY(modelYawRad);
     anim = createSuiteBoxAnimation(root, animations, T);
     // Capture the unprinted lid material before binding customer artwork.
     const guides = root.getObjectsByProperty('isMesh', true).some(m => m.userData.guideOnly);
@@ -378,7 +379,7 @@ async function show(item) {
       bag.add(contactShadow(width, depth));
       group.add(bag);
     }
-    lighting.apply(item.lighting);
+    lighting.apply({ ...item.lighting, modelYawRad });
     resources.track(group);
     boxAnim = anim;
     const upright = pouch || /bag|pouch|提袋|泡袋/i.test(item.product_kind ||
