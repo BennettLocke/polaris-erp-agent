@@ -37,3 +37,14 @@ test("factory quotes require a positive price for the selected ink count", () =>
   assert.equal(factoryPriceWarning({...legacy, triple_color_price:.72}, triple), "");
   assert.match(factoryPriceWarning({...legacy, triple_color_price:.72}, double), /双色/);
 });
+
+import {matchesBlank} from "../apps/admin/src/components/business/products/pouch-print.ts";
+
+test("generic blanks work for both seals while model bindings stay specific", () => {
+  const skus = [{id:401, bag_style:""}, {id:6, bag_style:"center_seal"}];
+  for (const style of ["center_seal", "side_seal"]) {
+    assert.equal(matchesBlank(skus, 401, style), true);
+    assert.equal(matchesBlank(skus, 6, style), style === "center_seal");
+    assert.equal(matchesBlank(skus, 999, style), false);
+  }
+});

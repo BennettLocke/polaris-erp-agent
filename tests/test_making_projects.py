@@ -290,7 +290,62 @@ def test_side_seal_model_auto_binding(client, config, store):
     assert items_by_title[0]["models"]["side_seal"]["asset_id"] == 13
 
 
-def test_mixed_sales_transaction(client, config, store, monkeypatch):
+@pytest.fixture
+def blanks(store, config):
+    store.conn.executescript("""
+        INSERT INTO product_spu(id,title,status,product_type) VALUES
+            (401,'【SJ0401】纯色泡袋-水泥灰','active','bag'),
+            (402,'空白泡袋-雪白','active','bag');
+        INSERT INTO product_sku(id,spu_id,sku_no,color) VALUES
+            (401,401,'SJ0401','默认颜色'), (402,402,'SJ0402',''), (403,402,'SJ0403','珍珠白');
+    """)
+
+
+def test_blank_candidates(client, store, blanks):
+    store.conn.execute("UPDATE product_spu SET title='纯色泡袋-朱红' WHERE id=9")
+    small = client.get(URL).json["data"][0]
+    assert [(s["id"], s["color"], s["bag_style"]) for s in small["skus"]] == [
+        (6, "朱红", "center_seal"), (401, "纯色泡袋-水泥灰", ""),
+        (402, "空白泡袋-雪白", ""), (403, "珍珠白", ""),
+    ]
+
+
+@pytest.mark.parametrize("change", [
+    "product_spu SET status='inactive'", "product_spu SET deleted_at=1",
+    "product_spu SET product_type='gift_box'", "product_spu SET title='泡袋'",
+    "product_sku SET status='inactive'", "product_sku SET deleted_at=1", "product_sku SET is_listed=0",
+])
+def test_invalid_blank_excluded(client, store, blanks, change):
+    store.conn.execute(f"UPDATE {change} WHERE id=401")
+    assert 401 not in [s["id"] for s in client.get(URL).json["data"][0]["skus"]]
+
+
+@pytest.mark.parametrize("style", ["center_seal", "side_seal"])
+@pytest.mark.parametrize("policy", ["strict", "none"])
+def test_blank_sale(client, store, blanks, sales_db, style, policy):
+    store.conn.execute("UPDATE product_sku SET inventory_policy=? WHERE id=401", (policy,))
+    small = client.get(URL).json["data"][0]
+    small["config"]["colors"] = [dict(name="水泥灰", hex="#888888", sku_id=401)]
+    body = dict(config=small["config"], bag_styles=small["bag_styles"])
+    assert client.put(URL+"/"+mp.SMALL, json=body).status_code == 200
+    order = dict(SMALL, color_name="水泥灰", bag_style=style)
+    quote = client.post(QUOTE, json=order).json["data"]
+    assert (quote["sku_id"], quote["is_stock_item"], quote["total_price"]) == (401, int(policy == "strict"), 125)
+    sales_db._get_sku_for_update.side_effect = lambda cur, i, **kw: dict(
+        store.conn.execute("SELECT * FROM product_sku WHERE id=?", (i,)).fetchone())
+    sales_db._sku_tracks_inventory.side_effect = NativeDBClient._sku_tracks_inventory
+    line = dict(making=order, buy_number=500, price=.25, product_id=401, making_total=125)
+    assert sales_db.create_sales_order(customer_id=1, warehouse_id=2, products=[line])["code"] == 0
+    assert tuple(store.conn.execute("SELECT sku_id,amount FROM sales_order_item").fetchone()) == (401, 125)
+    if policy == "strict":
+        args = sales_db._change_inventory.call_args.args
+        assert (args[1]["id"], args[4]) == (401, -500)
+    else:
+        sales_db._change_inventory.assert_not_called()
+
+
+@pytest.fixture
+def sales_db(store):
     store.conn.executescript("""
         CREATE TABLE party(id,name,is_monthly_customer,deleted_at);
         INSERT INTO party VALUES(1,'客户',0,NULL);
@@ -316,6 +371,11 @@ def test_mixed_sales_transaction(client, config, store, monkeypatch):
     db._sku_tracks_inventory.side_effect = lambda sku: sku["sku_no"] != "BOX"
     db._get_sku_for_update.side_effect = lambda cur, i, **kw: dict(unit_id=1, title="商品", sku_no={6:"SJ",99:"BOX"}[i])
     db.create_sales_order.side_effect = lambda **kw: NativeDBClient.create_sales_order(db, **kw)
+    return db
+
+
+def test_mixed_sales_transaction(client, config, store, monkeypatch, sales_db):
+    db = sales_db
     service = SalesService(db)
     monkeypatch.setattr(service, "price_preview", lambda **kw: dict(policy="off", price=50))
     monkeypatch.setattr(http_api, "get_sales_service", lambda: service)
