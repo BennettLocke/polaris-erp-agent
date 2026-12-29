@@ -6,7 +6,7 @@ import type { SalesFormLine } from "./types";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Toolbar } from "@/components/layout/toolbar";
-import { factoryColors, factoryPriceWarning, range, type Tier } from "../products/pouch-print";
+import { factoryColors, factoryPriceWarning, matchesBlank, range, type Tier } from "../products/pouch-print";
 import { Action, Choice, styles, money, type Style } from "../products/pouch-controls";
 import type { Project, UnitTierProject, PouchProject, SpecProject, ServiceSpec } from "../products/pouch-pricing";
 import "./making-quote.css";
@@ -56,7 +56,8 @@ function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormL
       <div><small>袋型</small>
         <Choice label="袋型" value={style || ""} items={available.map(s=>[s,styles[s]])} change={v=>{
           setStyle(v as Style);
-          if (small) select(Math.max(0,colors.findIndex(c=>!c.sku_id || project.skus.some(s=>s.id===c.sku_id && s.bag_style===v))));
+          if (small && !matchesBlank(project.skus,chosen?.sku_id,v))
+            select(Math.max(0,colors.findIndex(c=>matchesBlank(project.skus,c.sku_id,v))));
         }}/>
       </div>
       <div><small>{small ? "空白袋颜色" : "厂家专色"}　{custom ? "" : chosen?.stock_hint || chosen?.note}</small>
@@ -64,7 +65,7 @@ function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormL
           {!small && <Action variant={selection==="none" ? "default":"outline"} aria-pressed={selection==="none"}
             onClick={()=>select("none")}>无专色</Action>}
           {colors.map((c,i)=><Action key={i}
-          disabled={!!c.sku_id && !project.skus.some(s=>s.id===c.sku_id && s.bag_style===style)}
+          disabled={!matchesBlank(project.skus,c.sku_id,style)}
           variant={!custom && chosen===c ? "default":"outline"} aria-pressed={!custom && chosen===c}
           onClick={()=>select(i)}><i style={{background:c.hex}}/>{c.name}</Action>)}
           {!small && config.allow_custom_color && <Action variant={custom ? "default":"outline"} aria-pressed={custom}

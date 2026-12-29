@@ -16,7 +16,7 @@ type Options = {enabled:boolean;tiers:PriceTier[]};
 type PouchOptions = Options & {colors:Color[];safe_inset_mm?:number;allow_custom_color?:boolean};
 export type PouchProject = {code:"pouch_hotstamp_small"|"pouch_hotstamp_factory"|"pouch_uv"|"pouch_hotstamp_small_batch";
   category:"pouch"; allows_side:boolean; uses_store_blank_bag:boolean; supports_sides_pricing:boolean; craft_finish:"flat"|"uv_color"|"hotstamp_foil"; name:string; saved:boolean; bag_styles:Style[]; config:PouchOptions;
-  models:Partial<Record<Style,{asset_id:number}>>; skus:{id:number;sku_no:string;color:string;bag_style:Style}[]};
+  models:Partial<Record<Style,{asset_id:number}>>; skus:{id:number;sku_no:string;color:string;bag_style:Style|""}[]};
 export type UnitTierProject = {code:"tea_packing_machine"|"tea_packing_manual"|"label_print";name:string;saved:boolean;config:Options & {unit:string;note:string}};
 export type ServiceSpec = {code:string;name:string;unit_price:number};
 export type SpecProject = {code:"shrink_wrap"|"bag_uv";name:string;saved:boolean;config:{enabled:boolean;unit:string;note:string;specs:ServiceSpec[]}};
