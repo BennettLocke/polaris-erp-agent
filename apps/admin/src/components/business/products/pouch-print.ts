@@ -9,6 +9,10 @@ export type Config = {
   factory_print:Print & {min_qty:number; allow_custom_color:boolean};
 };
 
+export function matchesBlank(skus:{id:number;bag_style:string}[], id:number|null|undefined, style:string) {
+  return !id || skus.some(s=>s.id===id && (s.bag_style==="" || s.bag_style===style));
+}
+
 export function palette(config:Config, channel:Channel) {
   return config[channel].colors;
 }
