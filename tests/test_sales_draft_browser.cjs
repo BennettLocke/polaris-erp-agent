@@ -285,3 +285,59 @@ test("logout during price lookup also stops its fallback lookup and late draft e
     assert.equal(await saved(f.page), null);
   } finally { release?.(); await f.close(); }
 });
+
+test("label memory, tier reset and manual prices survive quantity changes and inline submission", async () => {
+  const f = await fixture({ seed: false });
+  const { page } = f;
+  const tiers = [{ min_qty: 1, max_qty: 19, unit_price: 5 }, { min_qty: 20, max_qty: null, unit_price: 4 }];
+  const reply = (route, data) => route.fulfill({ json: { code: 0, data } });
+  try {
+    await page.route("**/api/making/projects", route => reply(route, [
+      { code: "label_print", name: "标签", config: { enabled: true, unit: "张", tiers } }
+    ]));
+    await page.route("**/api/sales/price-preview?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      assert.equal(params.get("customer_id"), "1");
+      assert.equal(params.get("project_code"), "label_print");
+      return reply(route, { price: 3.5 });
+    });
+    await page.route("**/api/making/quote", route => {
+      const { qty, unit_price } = route.request().postDataJSON();
+      const tier = tiers[Number(qty >= 20)];
+      const price = unit_price ?? tier.unit_price;
+      return reply(route, { title: "标签", unit_price: price, total_price: price * qty, matched_tier: tier });
+    });
+    await page.getByText("散客", { exact: true }).first().waitFor();
+    await page.getByText("添加加工服务", { exact: true }).click();
+    const qty = page.getByLabel("标签数量");
+    const price = page.getByLabel("标签单价（元/张）");
+    await page.getByText(/已带入该客户上次成交价/).waitFor();
+    await qty.fill("25");
+    assert.equal(await price.inputValue(), "3.50");
+    await page.getByText("恢复阶梯价").click();
+    assert.equal(await price.inputValue(), "4.00");
+    await qty.fill("10");
+    assert.equal(await price.inputValue(), "5.00");
+    await price.fill("3.123");
+    assert.ok(await page.getByText("加入本单明细").isDisabled());
+    await price.fill("3.20");
+    await qty.fill("25");
+    await page.getByText("¥80.00", { exact: true }).waitFor();
+    await page.getByText("加入本单明细").click();
+    const inline = page.getByLabel("标签单价", { exact: true });
+    await inline.fill("3.123");
+    assert.ok(await page.getByRole("button", { name: "确认提交开单" }).isDisabled());
+    await inline.fill("0.01");
+    await lineTable(page).getByText("¥0.25").waitFor();
+    await inline.fill("3.60");
+    await lineTable(page).getByText("¥90.00").waitFor();
+    const submitted = page.waitForRequest("**/api/sales/add");
+    await page.getByRole("button", { name: "确认提交开单" }).click();
+    const [line] = (await submitted).postDataJSON().products;
+    assert.equal(line.price_source, "making");
+    assert.equal(line.product_id, 0);
+    assert.equal(line.price, 3.6);
+    assert.equal(line.making_total, 90);
+    assert.deepEqual(line.making, { project_code: "label_print", unit_price: 3.6, qty: 25, unit: "张", note: "" });
+  } finally { await f.close(); }
+});

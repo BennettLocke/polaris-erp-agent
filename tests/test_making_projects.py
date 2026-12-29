@@ -296,10 +296,10 @@ def test_mixed_sales_transaction(client, config, store, monkeypatch):
         INSERT INTO party VALUES(1,'客户',0,NULL);
         CREATE TABLE sales_order(id INTEGER PRIMARY KEY,sales_no,customer_id,customer_name_snapshot,status,
             pay_type,pay_status,total_quantity,goods_amount,receivable_amount,source,created_by_user_id,
-            sales_at,created_at,updated_at);
+            sales_at,created_at,updated_at,deleted_at);
         CREATE TABLE sales_order_item(id INTEGER PRIMARY KEY,sales_order_id,line_no,sku_id,sku_no_snapshot,
             title_snapshot,color_snapshot,warehouse_id,unit_id,quantity,unit_price,amount,price_source,
-            remember_price,note,created_at,cost_price_snapshot,price_reference_item_id);
+            remember_price,note,created_at,cost_price_snapshot,price_reference_item_id,project_code);
     """)
     execute = store.execute
 
@@ -423,6 +423,24 @@ def test_mixed_sales_transaction(client, config, store, monkeypatch):
     db._get_sku_for_update.assert_not_called()
     db.link_workflow_sales_order.assert_not_called()
     assert not any("workorder" in call[0] or "tea_order" in call[0] for call in db.mock_calls)
+    db.query.side_effect = lambda sql, args: store.conn.execute(sql.replace("%s", "?"), args).fetchall()
+    db.label_history_price.side_effect = lambda cid: NativeDBClient.label_history_price(db, cid)
+
+    def preview(cid):
+        url = f"/api/sales/price-preview?customer_id={cid}&project_code=label_print"
+        return client.get(url).json["data"]["price"]
+
+    assert preview(1) == 4 and preview(2) is None
+    label = payload["products"][1]
+    label["making"]["unit_price"] = 3.51
+    assert client.post("/api/sales/add", json=payload).status_code == 400
+    label.update(price=3.51, making_total=87.75)
+    result = client.post("/api/sales/add", json=payload)
+    assert result.status_code == 200 and preview(1) == 3.51
+    row = store.conn.execute("SELECT * FROM sales_order_item WHERE sales_order_id=? AND project_code=?",
+                             (result.json["data"]["sales_id"], mp.LABEL)).fetchone()
+    assert row["amount"] == 87.75 and row["unit_price"] == 3.51 and row["sku_id"] == 0
+    assert row["price_source"] == "making" and row["note"] == "圆形"
     outsourced = []
     for code in (mp.UV, mp.BATCH):
         cfg = next(p["config"] for p in client.get(URL).json["data"] if p["code"] == code)
@@ -546,3 +564,57 @@ def test_factory_color_prices(client, config):
         assert quote["title"] == f"定制泡袋（大批量烫金·{label}）"
         assert quote["total_price"] == price * 5000
         assert quote["sku_id"] == quote["is_stock_item"] == 0
+
+
+@pytest.mark.parametrize("price", [0, -1, 3.501, 1.00000001, True, None, "3.50", "NaN", [], {}])
+def test_invalid_label_price(client, price):
+    order = dict(project_code=mp.LABEL, qty=10, unit_price=price)
+    assert client.post(QUOTE, json=order).status_code == 400
+    with pytest.raises(ValueError):
+        mp.sales_line([], dict(making=order))
+
+
+def test_label_only_price_override(client):
+    order = dict(project_code=mp.LABEL, qty=25, unit_price=3.5)
+    data = client.post(QUOTE, json=order).json["data"]
+    assert (data["unit_price"], data["total_price"], data["matched_tier"]["unit_price"]) == (3.5, 87.5, 4)
+    for other in [SMALL, FACTORY, dict(project_code=mp.TEA_MACHINE, qty=10)]:
+        assert client.post(QUOTE, json=dict(other, unit_price=3.5)).status_code == 400
+
+
+def test_label_history_priority_and_isolation(store):
+    store.conn.executescript("""
+        CREATE TABLE sales_order(id INTEGER PRIMARY KEY,customer_id,status,deleted_at,sales_at);
+        CREATE TABLE sales_order_item(id INTEGER PRIMARY KEY,sales_order_id,sku_id,sku_no_snapshot,
+            title_snapshot,price_source,project_code,unit_price);
+    """)
+    db = MagicMock()
+    db.query.side_effect = lambda sql, args: store.conn.execute(sql.replace("%s", "?"), args).fetchall()
+
+    def sale(price, code=None, title="标签", sku="", customer=1, status="normal", deleted=None, date=1):
+        order = store.conn.execute("INSERT INTO sales_order VALUES(NULL,?,?,?,?)",
+                                   (customer, status, deleted, date)).lastrowid
+        store.conn.execute("INSERT INTO sales_order_item VALUES(NULL,?,?,?,?,?,?,?)",
+                           (order, 11 if sku else 0, sku, title, "manual" if sku else "making", code, price))
+
+    def history():
+        return NativeDBClient.label_history_price(db, 1)
+
+    for code in mp.PROJECTS:
+        if code != mp.LABEL:
+            sale(99, code)
+    sale(77, mp.LABEL, customer=2)
+    assert history() is None
+    sale(2, sku="SJ1518", title="曾用名")
+    assert history() == 2
+    sale(3, sku="OTHER", date=2)
+    assert history() == 3
+    sale(4)  # Before project_code was persisted.
+    assert history() == 4
+    sale(3.25, mp.LABEL)
+    sale(99, mp.LABEL, status="canceled")
+    sale(99, mp.LABEL, status="deleted")
+    sale(99, mp.LABEL, deleted=1)
+    sale(99, mp.BAG_UV)
+    sale(0, mp.LABEL)
+    assert history() == 3.25

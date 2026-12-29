@@ -9,3 +9,5 @@
 .pp-page.pp-manual { padding: 0; width: 100% }
 .pp-manual .pp-preview { border: 0; padding: 0 }
 .pp-ink-count .sj-button { border-radius: var(--sj-button-height-md) }
+.pp-label-price { display: flex; align-items: center; gap: 8px }
+.pp-label-price + small { margin: 6px 0 0; color: var(--sj-muted) }

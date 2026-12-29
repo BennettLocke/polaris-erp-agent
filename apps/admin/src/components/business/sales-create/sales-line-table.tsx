@@ -95,7 +95,12 @@ function SalesLineTable({ lines, warehouses, onUpdateLine, onRemoveLine }: LineT
             </div></TableCell><TableCell>{"unit" in line.making ? line.spec || "—" : <Swatch line={line}/>}</TableCell>
             <TableCell>{line.buy_number}</TableCell>
             <TableCell>{line.product_id ? warehouseName(warehouses.find(w=>Number(w.id)===line.warehouse_id)!) : <Badge variant="secondary">不扣库存</Badge>}</TableCell>
-            <TableCell>{money(line.price)}</TableCell><TableCell><strong>{money(line.making_total ?? 0)}</strong></TableCell>
+            <TableCell>{line.making.project_code === "label_print" ?
+              <div className="sales-create-price-field">
+                <Input aria-label="标签单价" type="number" min="0.01" step="0.01" value={line.price}
+                  onWheel={inputNoWheel} onChange={event=>onUpdateLine(index,"price",event.target.value)}/>
+                <span className="sales-create-price-hint">{!line.price ? "请填单价" : "unit_price" in line.making ? "自定义" : "阶梯价"}</span>
+              </div> : money(line.price)}</TableCell><TableCell><strong>{money(line.making_total ?? 0)}</strong></TableCell>
             <TableCell><Button variant="ghost" size="icon-sm" aria-label="移除加工服务行" onClick={()=>onRemoveLine(index)}><Trash2 size={14}/></Button></TableCell>
           </TableRow>;
           const stockItem = Number(line.is_stock_item ?? 1) === 1;

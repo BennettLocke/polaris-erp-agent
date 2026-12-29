@@ -6124,9 +6124,12 @@ def sales_price_preview():
     product_id = request.args.get("product_id", type=int)
     quantity = request.args.get("quantity", default=1, type=float)
     unit_id = request.args.get("unit_id", type=int)
-    if not customer_id or not product_id:
+    label = request.args.get("project_code") == "label_print"
+    if not customer_id or (not label and not product_id):
         return jsonify({"code": 400, "msg": "customer_id and product_id are required"}), 400
     try:
+        if label:
+            return jsonify(code=0, data=get_sales_service().label_price_preview(customer_id))
         data = get_sales_service().price_preview(
             customer_id=customer_id,
             product_id=product_id,

@@ -38,6 +38,7 @@ function makingProjectMeta(project: Project) {
 }
 
 function SalesProductSearch({
+  customerId,
   productKeyword,
   productResults,
   lineQty,
@@ -116,7 +117,7 @@ function SalesProductSearch({
           <DialogTitle>添加加工服务</DialogTitle>
           <MakingTabs projects={projects} selected={current} change={setSelected}/>
           {!projects.length && <span>{error || "暂无可用加工服务"}</span>}
-          {current && <MakingPage key={current.code} selected={current} onAdd={line => {
+          {current && <MakingPage key={current.code+"-"+customerId} customerId={customerId} selected={current} onAdd={line => {
             onAddMaking(line);
             close();
             if (keyword) onKeywordChange("");

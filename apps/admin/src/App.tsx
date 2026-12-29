@@ -1,4 +1,5 @@
 import { SidebarTrigger } from "./components/ui/sidebar";
+import { editLabelPrice, validLabelPrice } from "./components/business/sales-create/label-price";
 import { MakingPage } from "./components/business/products/pouch-pricing";
 ﻿import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -406,14 +407,15 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
   const totalQty = Array.from(quantities, ([unit,qty]) => salesQuantityText(qty) + " " + unit).join("、") || "0 件";
   const totalAmount = lines.reduce((sum, line) => sum + (line.making_total ?? toNumber(line.buy_number) * toNumber(line.price)), 0);
   const selectedCustomerName = customerDisplayName(selectedCustomer);
-  const canSubmit = Boolean(selectedCustomer?.id && lines.length && createTime && !submitting && !addingProduct && !needsSubmissionReview);
+  const invalidLabel = lines.some(line => line.making?.project_code === "label_print" && !validLabelPrice(String(line.price)));
+  const canSubmit = Boolean(selectedCustomer?.id && lines.length && !invalidLabel && createTime && !submitting && !addingProduct && !needsSubmissionReview);
   const disabledReason = !selectedCustomer?.id
     ? "请先选择客户"
     : !lines.length
       ? "请先加入商品明细"
       : !createTime
         ? "请选择开单时间"
-        : "";
+        : invalidLabel ? "标签单价必须为正数，最多两位小数" : "";
 
   useEffect(() => {
     const revision = draftSession.getRevision();
@@ -669,6 +671,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
         );
         if (lineIndex !== index && !samePriceGroup) return line;
         if (field === "price") {
+          if (line.making?.project_code === "label_print") return editLabelPrice(line, clean);
           return { ...line, price: clean, price_source: "manual_override", price_reference_item_id: null };
         }
         return { ...line, [field]: clean };
@@ -785,6 +788,10 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
     }
     if (!lines.length) {
       setError("请先加入商品明细");
+      return;
+    }
+    if (invalidLabel) {
+      setError("标签单价必须为正数，最多两位小数");
       return;
     }
     if (!createTime) {
@@ -1057,6 +1064,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
                 <h3>商品与加工服务明细</h3>
               </div>
               <SalesProductSearch
+                customerId={Number(selectedCustomer?.id) || undefined}
                 onAddMaking={line => setLines(prev => [...prev, {...line, warehouse_id: defaultWarehouseId || 2}])}
                 productKeyword={productKeyword}
                 productResults={productResults}

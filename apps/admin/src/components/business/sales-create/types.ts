@@ -1,4 +1,4 @@
-import type { UnitTierProject, SpecProject } from "../products/pouch-pricing";
+import type { UnitTierProject, SpecProject, PouchProject } from "../products/pouch-pricing";
 import type {
   CustomerItem,
   SalesOrderPayload,
@@ -9,7 +9,7 @@ import type {
 export type SalesFormLine = {
   swatch?: string;
   making?: {project_code:SpecProject["code"]; spec_code:string; spec_name:string; qty:number; unit:string; note:string}
-    | {project_code:UnitTierProject["code"]; qty:number; note:string; unit:string} | {project_code:string; bag_style:string; color_name:string; sides:number; color_count?:1|2|3; qty:number};
+    | {project_code:UnitTierProject["code"]; unit_price?:number; qty:number; note:string; unit:string} | {project_code:PouchProject["code"]; bag_style:string; color_name:string; sides:number; color_count?:1|2|3; qty:number};
   making_total?: number;
   product_id: number;
   spu_id?: number;
@@ -77,6 +77,7 @@ export type PaymentFieldsProps = {
 };
 
 export type ProductSearchProps = {
+  customerId?: number;
   onAddMaking: (line: SalesFormLine) => void;
   productKeyword: string;
   productResults: SalesProduct[];
