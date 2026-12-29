@@ -108,6 +108,11 @@ class StudioArchive(Archive):
                         title=title, boxLabel=product, color={"label": ""}, sku=body.get("sku", {}),
                         process=body.get("process", {}), note=note,
                         faces={k: "face_"+k for k in faces}, resources={})
+        group = body.get("publish_group_id", body.get("publishGroupId"))
+        if group is not None:
+            require(isinstance(group, str))
+            if group.strip():
+                manifest["publish_group_id"] = text(group, 128)
         if body.get("proof"):
             from .sharing import frozen_lighting
             if lighting := frozen_lighting(body["proof"]):

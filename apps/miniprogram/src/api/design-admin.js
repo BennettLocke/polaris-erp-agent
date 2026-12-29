@@ -67,19 +67,32 @@ export function createDesignAdmin({ api = defaultApi(), token = getAuthToken } =
           (versionId && data.manifest.versionId !== versionId)) throw designError('VERSION_UNAVAILABLE');
       return data;
     },
+    async batchDetail(members) {
+      const details = await Promise.all(members.map(member => client.detail(member)));
+      const styles = details.map(data => {
+        if (data.styles?.length !== 1) throw designError('VERSION_UNAVAILABLE');
+        return data.styles[0];
+      });
+      const orders = new Map(details.map(data => [data.manifest.versionId, data.order]));
+      return {
+        manifest: details[0].manifest, styles,
+        viewerFor: item => client.viewer({ order: orders.get(item.versionId), manifest: item }),
+      };
+    },
     async previewToken(orderId, versionId) {
       if (versionId !== undefined && versionId !== '' && !validId(versionId)) throw designError('INVALID_INPUT');
       const data = await request({ path: order(orderId) + '/preview-token', method: 'POST', data: versionId ? { versionId } : {} });
       if (!validPreviewToken(data?.token)) throw designError('RESOURCE_INVALID');
       return data;
     },
-    async createShare(orderId, { versionId, ttlSeconds, versionIds } = {}) {
+    async createShare(orderId, { versionId, ttlSeconds, versionIds, wholeBatch } = {}) {
       const body = {};
       if (versionId) body.versionId = versionId;
       if (ttlSeconds !== undefined) {
         if (!Number.isInteger(ttlSeconds) || ttlSeconds < 1 || ttlSeconds > 30 * 86400) throw designError('INVALID_INPUT');
         body.ttlSeconds = ttlSeconds;
       }
+      if (wholeBatch) body.wholeBatch = true;
       if (versionIds?.length) body.versionIds = versionIds;
       return request({ path: order(orderId) + '/shares', method: 'POST', data: body });
     },

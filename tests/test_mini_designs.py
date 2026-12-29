@@ -185,7 +185,7 @@ def test_link_isolation_and_revocation(env):
     body = dict(token=token, versionId=env.old["versionId"])
     response = c.post(RESOLVE, json=body, headers={"X-SJ-Client":"miniapp"})
     m = response.json["data"]["manifest"]
-    assert set(m) == set("schema title versionId versionNo publishedAt templateId designRevision render3d faces resources".split())
+    assert set(m) == set("schema title versionId versionNo publishedAt templateId designRevision render3d faces resources face_shas".split())
     assert m["title"] == "First" and "private" not in str(m) and token not in str(m)
     assert set(m["resources"]) == {"render3d", "face_front"}
     url = m["resources"]["face_front"]["url"]
@@ -308,3 +308,66 @@ def test_oss_projection_for_share_and_admin(env):
                  env.client.post(RESOLVE, json=dict(token=link["token"])).json["data"]):
         assert data["manifest"]["resources"]["face_front"]["url"] == url
         assert data["styles"][0]["items"][0]["face_urls"]["front"] == url
+
+
+def test_publish_batch_migration_search_and_pinned_share(env):
+    store = env.store
+    with store.connection(True) as c:
+        c.execute("DROP INDEX design_publish_group")
+        c.execute("ALTER TABLE design_order DROP COLUMN publish_group_id")
+    for _ in range(2):
+        store = StudioArchive(store.root)
+    with store.connection() as c:
+        assert c.execute("SELECT count(*) FROM design_order WHERE publish_group_id IS NULL").fetchone()[0] == 2
+        assert c.execute("PRAGMA index_info(design_publish_group)").fetchall()
+    image = store.stage("a", env.png, "image/png")["uploadId"]
+
+    def publish(n, customer, **kwargs):
+        body = dict(requestId=f"batch{n}", title=f"款式{n}", productCode=f"货号{n}", templateId="box",
+                    designRevision="rev", faces=dict(front=image, inner1=image, inner2=image, inner3=image),
+                    style_group_name=f"系列{n}", **kwargs)
+        return store.publish_studio("a", "designer", body, dict(customerId=customer, name=f"茶庄{customer}"))
+
+    a = publish(1, 7, publish_group_id="  first ")
+    b = publish(2, 7, publishGroupId="first")
+    publish(3, 8, publishGroupId="first")
+    publish(4, 7, publishGroupId="  ")
+
+    def page(keyword, **params):
+        return env.client.get(BASE, headers=ADMIN, query_string=dict(keyword=keyword, page_size=1, **params)).json["data"]
+
+    assert page("")["total"] == 5
+    assert page("茶庄7")["total"] == 2
+    for keyword in ("款式1", "系列2", "货号1", a["orderNo"], b["orderNo"]):
+        result = page(keyword)
+        assert result["total"] == 1
+        card, = result["items"]
+        assert card["publishGroupId"] == "first"
+        assert card["versionIds"] == [b["versionId"], a["versionId"]]
+        assert [m["orderId"] for m in card["members"]] == [b["orderId"], a["orderId"]]
+    url = BASE + "/" + b["orderId"]
+    detail = env.client.get(url, headers=ADMIN).json["data"]
+    hashes = detail["manifest"]["face_shas"]
+    assert hashes == detail["styles"][0]["items"][0]["face_shas"]
+    assert len(hashes) == 4 and set(hashes.values()) == {hashlib.sha256(env.png).hexdigest()}
+    assert env.client.post(url+"/shares", headers=ADMIN, json=dict(wholeBatch=True)).status_code == 409
+    share = env.client.post(url+"/shares", headers=ADMIN, json=dict(wholeBatch=True,
+        versionId=card["versionIds"][0], versionIds=card["versionIds"][1:])).json["data"]
+    styles = env.client.post(RESOLVE, json=dict(token=share["token"])).json["data"]["styles"]
+    assert [s["items"][0]["versionId"] for s in styles] == card["versionIds"]
+    assert styles[0]["items"][0]["face_shas"] == hashes
+
+
+def test_large_batch_share_requires_exact_membership(env):
+    image = env.store.stage("a", env.png, "image/png")["uploadId"]
+    for n in range(21):
+        env.store.publish_studio("a", "designer", dict(
+            requestId=f"bulk-{n}", productCode=f"sku-{n}", templateId="box", designRevision="rev",
+            faces=dict(front=image), publishGroupId="bulk"), dict(customerId=22, name="茶庄"))
+    card, = env.client.get(BASE+"?customer_id=22", headers=ADMIN).json["data"]["items"]
+    url = BASE+"/"+card["orderId"]+"/shares"
+    body = dict(versionId=card["versionId"], versionIds=card["versionIds"][1:])
+    assert env.client.post(url, headers=ADMIN, json=body).status_code == 400
+    link = env.client.post(url, headers=ADMIN, json=dict(body, wholeBatch=True)).json["data"]
+    result = env.client.post(RESOLVE, json=dict(token=link["token"])).json["data"]
+    assert [s["items"][0]["versionId"] for s in result["styles"]] == card["versionIds"]

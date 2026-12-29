@@ -98,8 +98,8 @@ def reply(data):
     return jsonify(code=0, msg="", data=data)
 
 
-def payload():
-    require(request.content_length and request.content_length <= 4096 and request.is_json, "请提交 JSON 对象")
+def payload(limit=4096):
+    require(request.content_length and request.content_length <= limit and request.is_json, "请提交 JSON 对象")
     body = request.get_json(silent=True)
     require(isinstance(body, dict), "请提交 JSON 对象")
     return body
@@ -111,7 +111,7 @@ def orders():
     args = request.args
     cid = number(args["customer_id"]) if "customer_id" in args else None
     return reply(store().listing(dict(customerId=cid, customer=args.get("customer"), status=args.get("status"),
-                                      keyword=args.get("keyword", ""), page=page, pageSize=size)))
+                                      keyword=args.get("keyword", ""), page=page, pageSize=size), grouped=True))
 
 
 @designs.get("/<oid>")
@@ -124,6 +124,8 @@ def detail(oid):
     # Do not issue Studio source credentials to a miniapp session.
     manifest = data["manifest"] = viewer_manifest(raw)
     manifest.pop("source", None)
+    if styles:
+        manifest["face_shas"] = styles[0]["items"][0]["face_shas"]
     sign(manifest, principal, until)
     data["styles"] = styles
     return reply(data)
@@ -147,7 +149,7 @@ def preview_token(oid):
 @designs.route("/<oid>/shares", methods=["GET", "POST"])
 def shares(oid):
     if request.method == "POST":
-        return reply(sharing.create(store(), actor(), oid, payload()))
+        return reply(sharing.create(store(), actor(), oid, payload(64 * 1024)))
     return reply(sharing.listing(store(), oid, *pagination()))
 
 

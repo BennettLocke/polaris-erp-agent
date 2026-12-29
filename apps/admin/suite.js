@@ -309,6 +309,10 @@ async function show(item) {
     }
     const prints = pouch && pouchMaps(meta.designAreas, maps, item.pouch_shared_side !== false);
     const closed = !pouch && (artwork || guides || maps.front || maps.back) && measureClosedBox(root);
+    if (closed?.cover) {
+      // Bind the same catalogue calibration as the solid lid before cloning its finish.
+      closed.cover = suiteMaterial(closed.cover, '顶盖', parser, item, guides);
+    }
     if (maps.backleft || maps.backright) {
       if (item.pouch_shared_side) maps.right = maps.left;
     }
