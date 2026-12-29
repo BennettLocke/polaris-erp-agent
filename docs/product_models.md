@@ -61,7 +61,9 @@ the same fields, but `version: 2` and `material_indices: number[]` replace
 `version: 1` and `material_index`. The array contains unique original GLB material
 indices, not runtime IDs. No database migration or historical rewrite is needed.
 
-The editor exposes square checkboxes, full-row selection, selected count,
+V3 box uploads initialize version 2 with `default_pose: "closed"` and declared material slots.
+
+For legacy assets the editor exposes square checkboxes, full-row selection, selected count,
 select-all and clear. All selected materials share the current SKU HEX.
 Deselection restores original colors without changing maps, physical properties,
 animation or camera state. Empty selections can be saved while retaining SKU

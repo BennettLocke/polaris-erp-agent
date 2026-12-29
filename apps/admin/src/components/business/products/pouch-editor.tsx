@@ -33,6 +33,8 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
   const shared=config?.pouch_shared_side!==false;
   const region=model?.designRegions?.find(r=>r.id===active);
   const safe=region && safeWindow(region);
+  // The export may already exclude the folded strip from both printable panels.
+  const fin=region?.id.startsWith("back") && !region.sealMarginsMm?.backSeam ? model?.fin?.width_mm : 0;
   const face=shared&&active==="right"?"left":active;
   const v3=model?.schemaVersion===3;
   const live=useRef(new Set<string>());
@@ -121,15 +123,18 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
       </div>
     </div>
     {v3 && region && safe && <div className="pouch-art">
-      <svg aria-label={region.name+"热封安全线"} viewBox={`0 0 ${region.widthMm} ${region.heightMm}`}>
-        <rect width="100%" height="100%" fill={color??"var(--sj-border)"}/>
-        {images[face] && <image href={images[face].src} width="100%" height="100%" preserveAspectRatio="none"/>}
+      <svg aria-label={region.name+"热封安全线"} viewBox={`${region.id==="backRight"?-(fin||0):0} 0 ${region.widthMm+(fin||0)} ${region.heightMm}`}>
+        <rect width={region.widthMm} height={region.heightMm} fill={color??"var(--sj-border)"}/>
+        {images[face] && <image href={images[face].src} width={region.widthMm} height={region.heightMm} preserveAspectRatio="none"/>}
+        {!!fin && <rect x={region.id==="backRight"?-fin:region.widthMm} width={fin} height={region.heightMm}
+          fill="var(--sj-border)" stroke="var(--sj-heading)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke"/>}
         <rect {...safe} fill="none" stroke="var(--sj-heading)" strokeWidth="2" vectorEffect="non-scaling-stroke"/>
         <rect {...safe} fill="none" stroke="var(--sj-surface)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke"/>
       </svg>
       <div>
         <strong>{region.name} · UV0</strong>
         <small>热封与背封安全线 · 可用 {Number(safe.width.toFixed(3))} × {Number(safe.height.toFixed(3))} mm</small>
+        {!!fin && <small>背封折边 {fin} mm · 已在画板外预留</small>}
         <label><Switch checked={shared} disabled={disabled} onCheckedChange={checked=>change(model,{...model.auto_config!,...config,pouch_shared_side:checked})}/>
           左右风琴{shared?"同图":"分图"}</label>
         <div className="pouch-color">

@@ -203,3 +203,54 @@ def test_series_route_checks_permissions_and_spu(monkeypatch):
         assert response.get_json()["data"] == {"colors": []}
         assert response.cache_control.no_store
         read.assert_called_once_with("cursor", 1)
+
+
+def test_exported_v3_node_zero_and_mixed_lining_survive_storage():
+    from src.engine.product_model_config import validate_config
+    from src.services.business import packaging_v3
+
+    doc = package()
+    doc["nodes"] = [dict(name="正面设计区域", extras=dict(guideOnly=True), mesh=1),
+                    dict(name="顶盖", mesh=0, children=[0])]
+    doc["meshes"].append(dict(primitives=[dict(attributes=dict(POSITION=0), material=5)]))
+    doc["scenes"][0]["nodes"] = [1]
+    meta = doc["asset"]["extras"]
+    meta.update(specKey="样品三两", designRegionVersion=3, insertCount=0, playOnce=True)
+    meta["paperFinish"].update(name="纤维面纸", base="#684943", finishOverrides=[6])
+    meta["designAreas"][0].update(node=0, name="正面设计区域", part="顶盖", guideOnly=True)
+    doc["materials"][1]["pbrMetallicRoughness"] = dict(baseColorFactor=[1, .5, 0, 1])
+    asset = dict(product_models.validate_model_bytes(glb(doc)), id=1)
+    restored = pouch.unpack(pouch.pack(asset["materials"], asset))[1]
+    assert restored["specKey"] == meta["specKey"] and restored["playOnce"] is True
+    assert restored["paperFinish"] == meta["paperFinish"]
+    assert restored["auto_design_regions"][0]["node"] == 0
+    config = packaging_v3.defaults(asset)
+    assert config["default_pose"] == "closed"
+    assert config["lining"]["color"] == "#FFBC00"
+    meta["paperFinish"]["liningMaterials"].append(3)
+    mixed = dict(product_models.validate_model_bytes(glb(doc)), id=1)
+    assert mixed["auto_lining_indices"] == [1, 3]
+    assert "lining" not in validate_config(packaging_v3.defaults(mixed), mixed, {})
+    meta["designAreas"][0]["materialIndex"] = 2
+    with pytest.raises(ValueError, match="实体材质"):
+        product_models.validate_model_bytes(glb(doc))
+    meta["designAreas"][0]["node"] = 12
+    with pytest.raises(ValueError, match="定位节点"):
+        product_models.validate_model_bytes(glb(doc))
+
+
+def test_exported_pouch_fin_excluded_from_flat_panels():
+    doc = package("pouch")
+    meta = doc["asset"]["extras"]
+    meta.update(flat_mm=[52, 110], size_mm=[52, 19.5297, 104.65], gusset_mm=20,
+                fin={"width_mm": 5, "back_layout_mm": [36, 5, 11]})
+    for area, width in zip(meta["designAreas"], [11, 52, 20, 20, 36]):
+        area.update(width_mm=width, heightMm=110, sealMargins_mm=dict(top=8.5, bottom=8, left=0, right=0))
+    asset = product_models.validate_model_bytes(glb(doc))
+    _, restored = pouch.unpack(pouch.pack(asset["materials"], asset))
+    assert restored["flat_mm"] == [52, 110] and restored["gusset_mm"] == 20
+    assert restored["fin"]["width_mm"] == 5
+    assert [r["widthMm"] for r in restored["designRegions"]] == [52, 36, 11, 20, 20]
+    meta["paperFinish"]["finishOverrides"] = [7]
+    with pytest.raises(ValueError, match="finishOverrides"):
+        product_models.validate_model_bytes(glb(doc))

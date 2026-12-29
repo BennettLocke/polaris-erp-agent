@@ -64,7 +64,7 @@ def metadata(seal_style="center_seal", regions=None):
 def pack(materials, meta):
     if isinstance(meta, dict) and meta.get("schemaVersion") == 3:
         from .packaging_v3 import FIELDS
-        return dict(materials=materials, packaging={key: meta[key] for key in FIELDS})
+        return dict(materials=materials, packaging={key: meta[key] for key in FIELDS if key in meta})
     if not isinstance(meta, dict) or meta.get("modelFamily") != "pouch":
         return materials
     info = metadata(meta.get("sealStyle") or meta.get("seal_style"), meta.get("designRegions"))

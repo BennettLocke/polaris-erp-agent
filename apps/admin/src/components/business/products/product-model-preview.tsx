@@ -162,7 +162,7 @@ export function ModelViewport({ model, config, activeColor, comparison, tools, c
       if (resourceFailed) throw new Error("模型内嵌资源读取失败，请重新导出 GLB 文件。");
       const modelColors = colorHelpers.createModelColorController(gltf.scene, gltf.parser.associations, gltf.parser.json);
       if (digest) comparison?.onOriginalColors?.({asset:digest, colors:modelColors.originalColors()});
-      const animation = helpers.createBoxAnimation(gltf.scene, gltf.animations);
+      const animation = helpers.createBoxAnimation(gltf.scene, gltf.animations, configRef.current?.default_pose);
       disposers.push(() => animation?.dispose());
       const geometry=await scan;
       if(cancelled)return;

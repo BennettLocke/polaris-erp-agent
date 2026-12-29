@@ -41,7 +41,6 @@ export async function preview(host: HTMLElement, model: ProductModelAsset, signa
       const index = gltf.parser.associations.get(mat)?.materials;
       if (index!=null && (slots.includes(index)||regions.some(r=>r.materialIndex===index)))
         film.set(mat,{index,color:mat.color.clone(),map:mat.map,vertexColors:mat.vertexColors});
-      if (index!=null && model.auto_lining_indices?.includes(index))mat.color.set(model.paperFinish?.base);
     }
   });
   if (slots.some(i=>![...film.values()].some(m=>m.index===i))) {resources.dispose();throw Error("未找到完整的外膜材质");}

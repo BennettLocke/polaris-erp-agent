@@ -702,13 +702,15 @@ export type ProductModelConfig = {
   lining?: { indices: number[]; color: string };
   default_sku_key: string | null;
   camera_direction: [number, number, number] | null;
-  default_pose: "open";
+  default_pose: "open" | "closed";
 } & ({ version: 1; material_index: number | null } | { version: 2; material_indices: number[] });
 
 export type ProductModelAsset = {
   schemaVersion?: number;
   packageType?: "box" | "pouch";
   auto_config?: ProductModelConfig;
+  fin?: {width_mm:number};
+  size_mm?: number[];
   auto_proof?: import("./components/business/products/workbench-layout").Settings;
   paperFinish?: {albedoMean?: number[]; base:string; fixedMaterials:number[]};
   auto_design_regions?: Array<{id:string;materialIndex:number}>;

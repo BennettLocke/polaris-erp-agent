@@ -1,6 +1,8 @@
 # 3D 包装交付契约 V3
 
-建模师交付贴图内嵌的 GLB 2.0，单文件最多 50 MiB。按米导出几何并应用缩放，尺寸字段统一用毫米。把契约写进 GLB JSON 块的 `asset.extras`。正面朝 `-Z`，`size_mm` 依次为宽、高、深。礼盒有动画时，起点开盒、终点闭盒。
+建模师交付贴图内嵌的 GLB 2.0，文件名为「款名_标准版.glb」，出厂上限 5,000,000 字节。网站保留 50 MiB 上传上限以兼容历史资产。按米导出几何并应用缩放，尺寸统一用毫米。把契约写进 GLB JSON 块的 `asset.extras`。正面朝 `-Z`，调光版 `size_mm` 依次为宽、前后深、高，泡袋另用 `flat_mm` 记录展开宽高和 `gusset_mm` 记录风琴宽度。实际印刷尺寸逐区读取。
+
+调光版 V3 礼盒默认闭合显示，动画末帧为闭盒、零秒为开盒，打开时反向播放一次并停住。交付时同时填写 `designRegionVersion: 3`、`specKey`、`insertCount` 和动画礼盒的 `playOnce: true`。小盒从 `inner1` 连续编号。
 
 ## 礼盒样例
 
@@ -9,9 +11,12 @@
   "schemaVersion": 3,
   "packageType": "box",
   "seriesKey": "喜悦",
-  "sealStyle": "center_seal",
   "frontAxis": "-Z",
   "size_mm": [55, 110, 36],
+  "specKey": "喜悦示例",
+  "insertCount": 0,
+  "designRegionVersion": 3,
+  "playOnce": true,
   "paperFinish": {
     "skuMaterials": [0, 1],
     "liningMaterials": [2],
@@ -31,10 +36,12 @@
       "height_mm": 110,
       "materialIndex": 0,
       "uvChannel": 0,
-      "sealMarginsMm": { "top": 8, "bottom": 8, "left": 4, "right": 4 },
+      "sealMarginsMm": { "top": 0, "bottom": 0, "left": 0, "right": 0 },
       "guideOnly": true,
-      "guideNode": "设计区域_正面",
-      "normalLocal": [0, 0, -1],
+      "node": 3,
+      "name": "正面设计区域",
+      "part": "顶盖",
+      "normalLocal": [0, 1, 0],
       "rightLocal": [1, 0, 0]
     }
   ]
@@ -42,9 +49,9 @@
 ```
 
 - `seriesKey` 填系列名，如喜悦、吉福、岩味或泡袋。实际校色按商品库的 `product_spu.series` 归组，导出文件无法改变商品归属。
-- 所有材质号都从 GLB 原始 `materials[0]` 开始计数。外纸或外膜填 `skuMaterials`，内衬填 `liningMaterials`，金属、装饰等固定材质填 `fixedMaterials`。三组互斥，第一组不能为空。`finishOverrides` 原样保留，未定义工艺用空数组。可选 `albedoMean` 是纸张底图线性 RGB 均值，各通道在 0 到 1 之间。`base` 是内衬初始色，省略时用白色。
+- 所有材质号都从 GLB 原始 `materials[0]` 开始计数。外纸或外膜填 `skuMaterials`，内衬填 `liningMaterials`，金属、装饰等固定材质填 `fixedMaterials`。三组互斥，第一组不能为空。`finishOverrides` 是外纸槽的无重复整数子集，未定义工艺用空数组。可选 `albedoMean` 是纸张底图线性 RGB 均值，各通道在 0 到 1 之间。`base` 是外纸或膜面基准 sRGB 色。内衬从自身线性 `baseColorFactor` 读取，颜色不统一时保留各槽原色。
 - 设计区可用 `id` 或 `regionKey`，宽高可用 `widthMm/heightMm` 或 `width_mm/height_mm`，安全边距可用 `sealMarginsMm` 或 `sealMargins_mm`。两个别名同时出现时值必须一致，接口统一返回两种写法。每区宽高均为 1 到 1000 mm。
-- 礼盒可省略 `sealStyle`。设计区采用 `planar`，支持 `front`、`back`、`inner1` 到 `inner12`、`panel1` 到 `panel999`，最多 24 区。用实体印刷面材质号和网格局部法线、向右轴确定朝向。两轴应正交，平面应能容纳画板。多个相近面共用材质时，把具名辅助面作为目标网格的子节点，填写 `guideNode`，并将辅助节点的 `extras.guideOnly` 置为真。辅助面中心用于定位，辅助面本身隐藏。
+- 礼盒可省略 `sealStyle`。设计区采用 `planar`，支持 `front`、`back`、`inner1` 到 `inner12`、`panel1` 到 `panel999`，最多 24 区。用实体印刷面材质号和网格局部法线、向右轴确定朝向。两轴应正交，平面应能容纳画板。多个相近面共用材质时，把具名辅助面作为目标网格的子节点，用整数 `node` 引用原始 GLB 节点下标（包括 0），`name` 和 `part` 分别记录辅助面与实体名称。旧式 `guideNode` 字符串名称仍可使用。将辅助节点的 `extras.guideOnly` 置为真。辅助面中心用于定位，辅助面本身隐藏。
 
 ## 泡袋样例
 
@@ -55,9 +62,14 @@
   "schemaVersion": 3,
   "packageType": "pouch",
   "seriesKey": "泡袋",
+  "specKey": "侧封示例",
+  "designRegionVersion": 3,
+  "insertCount": 0,
   "sealStyle": "side_seal",
   "frontAxis": "-Z",
-  "size_mm": [72, 178, 32],
+  "size_mm": [72, 32, 170],
+  "flat_mm": [72, 178],
+  "gusset_mm": 32,
   "paperFinish": {
     "skuMaterials": [6, 3, 2, 4, 1],
     "liningMaterials": [],
@@ -77,7 +89,7 @@
 ```
 
 - `center_seal` 表示中封，`side_seal` 表示侧封。五区各用独立实体材质槽，原始网格应有 `TEXCOORD_0`。每个画板按自身宽高铺满 UV0，按 glTF 贴图方向导出，避免翻转或镜像。
-- 边距均为非负毫米数，省略按零处理。`backSeam` 加在背面左区的右边、背面右区的左边。安全线只提示避让范围，画布仍覆盖整区。各方向扣除边距后须保留可用面积。
+- 边距均为非负毫米数，省略按零处理。`backSeam` 加在背面左区的右边、背面右区的左边。若展开画板已排除折边，单独提供 `fin.width_mm`，编辑器在背面画板外显示折边，不再缩减可用宽度。例如 11CM 侧封展开宽 52 mm，左区 36 mm、折边 5 mm、右区 11 mm。安全线只提示避让范围，画布仍覆盖整区。各方向扣除边距后须保留可用面积。
 - 默认 `pouch_shared_side=true`，右风琴使用左图。切换分图后分别使用左右图，缺右图时右侧保留膜面。后台试贴图片仅在本地预览，商品保存风琴模式，正式印稿和当次模式随设计工作台发布。分享页和小程序 3D 使用同一套分享渲染代码。
 - 缺少版本号或 v1/v2 沿用旧逻辑。旧泡袋继续按 `SPECS`、外膜槽 0 至 5 和辅助面识别。显式 V3 缺区、重槽、越界、无 UV0 或别名冲突会拒绝上传。
 

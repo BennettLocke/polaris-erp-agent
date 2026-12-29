@@ -50,11 +50,13 @@ function boxFace(part,helper,key,strict,managed=false){
 }
 
 function planarFaces(root, {meta, associations}) {
-  const faces = {}, meshes = [], guides = new Map();
+  const faces = {}, meshes = [], guides = new Map(), numbered = new Map();
   const names = new Set(meta.designAreas.map(a=>a.guideNode).filter(Boolean));
   root.updateWorldMatrix(true,true);
   root.traverse(node=>{
     const name=node.userData.name || node.name;
+    const index=associations.get(node)?.nodes;
+    if(index!=null)numbered.set(index,node);
     if(names.has(name) || node.userData.guideOnly) {
       node.visible=false;
       guides.set(name,node);
@@ -62,10 +64,13 @@ function planarFaces(root, {meta, associations}) {
   });
   for(const area of meta.designAreas) {
     const id=area.id??area.regionKey;
-    const guide=guides.get(area.guideNode);
+    // Repeated boxes share materials and geometry. The guide's parent identifies the instance.
+    const guide=area.node!=null ? numbered.get(area.node) : guides.get(area.guideNode);
+    if(area.node!=null && !guide?.isMesh)throw Error(id+' 未找到清单指定的定位面');
     const axis=new T.Vector3(...(area.normalLocal??[0,0,id==='back'?1:-1]));
     const right=new T.Vector3(...(area.rightLocal??[1,0,0]));
-    const candidates=meshes.filter(m=>associations.get(m.material)?.materials===area.materialIndex);
+    const candidates=meshes.filter(m=>(area.node==null || m===guide.parent) &&
+      associations.get(m.material)?.materials===area.materialIndex);
     const matches=candidates.flatMap(part=>{
       const frame=faceFrame(part.geometry,axis,right);
       if(!frame)return [];

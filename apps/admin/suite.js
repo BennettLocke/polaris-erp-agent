@@ -314,8 +314,11 @@ async function show(item) {
     }
     root.traverse(mesh => {
       if (hideGuide(mesh) || !mesh.isMesh) return;
+      const area = meta?.schemaVersion === 3 && meta.designAreas.find(a => a.node != null
+        ? a.node === parser.associations.get(mesh)?.nodes
+        : a.guideNode && a.guideNode === (mesh.userData.name || mesh.name));
       if (prints) {
-        if (mesh.userData.guideOnly || meta.designAreas.some(a => a.guideNode === (mesh.userData.name || mesh.name))) {
+        if (mesh.userData.guideOnly || area) {
           mesh.visible = false;
           return;
         }
@@ -328,7 +331,6 @@ async function show(item) {
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map(film) : film(mesh.material);
         return;
       }
-      const area = meta?.schemaVersion === 3 && meta.designAreas.find(a => a.guideNode === (mesh.userData.name || mesh.name));
       const region = (area?.id || area?.regionKey || mesh.userData.regionKey)?.toLowerCase() ||
         ({ 正面设计区域: 'front', 背面设计区域: 'back' })[mesh.name] ||
         (/^小盒子设计区域/.test(mesh.name) ? 'inner' + (mesh.name.slice(7) || '1') : '');

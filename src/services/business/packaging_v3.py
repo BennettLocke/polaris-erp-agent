@@ -1,9 +1,9 @@
 """Validated GLB asset.extras. Only contract fields enter the materials envelope."""
-import json
 import re
 
 FIELDS = ("schemaVersion", "packageType", "seriesKey", "sealStyle", "frontAxis",
-          "size_mm", "paperFinish", "designAreas")
+          "size_mm", "paperFinish", "designAreas", "designRegionVersion", "specKey", "insertCount",
+          "playOnce", "flat_mm", "gusset_mm", "fin", "liningBase")
 POUCH = dict(front="正面", backLeft="背面左侧", backRight="背面右侧", left="左侧风琴面", right="右侧风琴面")
 
 
@@ -24,6 +24,18 @@ def alias(raw, key, alternate, default=None):
     value = raw.get(key, raw.get(alternate, default))
     check(raw.get(alternate, value) == value, key)
     return value
+
+
+def lining_base(doc, indices):
+    # A shared override can represent only one color. Keep mixed linings on their GLB materials.
+    colors = set()
+    for index in indices:
+        pbr = doc["materials"][index].get("pbrMetallicRoughness", {})
+        rgb = pbr.get("baseColorFactor", [1, 1, 1, 1])[:3]
+        check(vector(rgb, 0, 1), "内衬底色")
+        colors.add("#" + "".join(f"{round(255 * (12.92*x if x <= .0031308 else 1.055*x**(1/2.4)-.055)):02X}"
+                                 for x in rgb))
+    return colors.pop() if len(colors) == 1 else None
 
 
 def parse(doc):
@@ -56,7 +68,11 @@ def parse(doc):
         finish[key] = indices
     check(finish["skuMaterials"], "skuMaterials")
     overrides = paper.get("finishOverrides", [])
-    check(isinstance(overrides, list) and len(json.dumps(overrides)) <= 16384, "finishOverrides")
+    check(isinstance(overrides, list) and all(slot(i) and i in finish["skuMaterials"] for i in overrides)
+          and len(set(overrides)) == len(overrides), "finishOverrides")
+    if "name" in paper:
+        check(isinstance(paper["name"], str) and len(paper["name"]) <= 128, "paperFinish.name")
+        finish["name"] = paper["name"]
     finish.update(finishOverrides=overrides, base=paper.get("base", "#ffffff"))
     check(isinstance(finish["base"], str) and re.fullmatch("#[a-fA-F0-9]{6}", finish["base"]), "base")
     if "albedoMean" in paper:
@@ -64,7 +80,30 @@ def parse(doc):
         finish["albedoMean"] = paper["albedoMean"]
     areas = raw.get("designAreas")
     check(isinstance(areas, list) and 1 <= len(areas) <= 24, "designAreas")
+    optional = {}
+    for field in ("designRegionVersion", "insertCount", "specKey", "playOnce", "flat_mm", "gusset_mm"):
+        if field in raw:
+            optional[field] = raw[field]
+    if "designRegionVersion" in optional:
+        check(type(raw["designRegionVersion"]) is int and raw["designRegionVersion"] == 3, "designRegionVersion")
+    if "insertCount" in optional:
+        check(type(raw["insertCount"]) is int and 0 <= raw["insertCount"] <= 12, "insertCount")
+    if "specKey" in optional:
+        check(isinstance(raw["specKey"], str) and 0 < len(raw["specKey"]) <= 128, "specKey")
+    if "playOnce" in optional:
+        check(type(raw["playOnce"]) is bool, "playOnce")
+    if "flat_mm" in optional:
+        check(isinstance(raw["flat_mm"], list) and len(raw["flat_mm"]) == 2
+              and all(number(v, .01) for v in raw["flat_mm"]), "flat_mm")
+    if "gusset_mm" in optional:
+        check(number(raw["gusset_mm"], .01), "gusset_mm")
+    if pouch and isinstance(raw.get("fin"), dict) and "width_mm" in raw["fin"]:
+        width = raw["fin"]["width_mm"]
+        check(number(width), "fin.width_mm")
+        optional["fin"] = dict(width_mm=width)
     regions = {}
+    guide_nodes = set()
+    parents = {child: parent for parent in doc.get("nodes", []) for child in parent.get("children", [])}
     for a in areas:
         check(isinstance(a, dict), "designAreas")
         key = alias(a, "id", "regionKey")
@@ -89,6 +128,22 @@ def parse(doc):
             x, y, z = region["normalLocal"]
             u, v, t = region["rightLocal"]
             check(any((y*t-z*v, z*u-x*t, x*v-y*u)), "normalLocal / rightLocal")
+        for field in ("name", "part"):
+            if field in a:
+                check(isinstance(a[field], str) and 0 < len(a[field]) <= 128, field)
+                region[field] = a[field]
+        if "node" in a:
+            node = a["node"]
+            check(type(node) is int and 0 <= node < len(doc.get("nodes", [])) and node not in guide_nodes,
+                  key + " 定位节点")
+            guide = doc["nodes"][node]
+            parent = parents.get(node, {})
+            check("mesh" in guide and isinstance(guide.get("extras"), dict) and guide["extras"].get("guideOnly") is True
+                  and "mesh" in parent and any(p.get("material") == a["materialIndex"]
+                                              for p in doc["meshes"][parent["mesh"]]["primitives"]),
+                  key + " 定位节点与实体材质")
+            guide_nodes.add(node)
+            region["node"] = node
         if "guideNode" in a:
             check(isinstance(a["guideNode"], str) and 0 < len(a["guideNode"]) <= 128, "guideNode")
             region["guideNode"] = a["guideNode"]
@@ -96,6 +151,9 @@ def parse(doc):
             check(type(a["guideOnly"]) is bool, "guideOnly")
             region["guideOnly"] = a["guideOnly"]
         regions[key] = region
+    if "insertCount" in optional:
+        check({k for k in regions if k.startswith("inner")} ==
+              {f"inner{i+1}" for i in range(raw["insertCount"])}, "insertCount / inner")
     if pouch:
         slots = {r["materialIndex"] for r in regions.values()}
         check(regions.keys() == POUCH.keys() and len(slots) == 5, "泡袋五区须使用独立材质")
@@ -108,14 +166,15 @@ def parse(doc):
                     mapped.add(part["material"])
         check(mapped == slots, "泡袋实体材质")
     return expand(dict(schemaVersion=3, packageType=kind, seriesKey=series.strip(), sealStyle=style,
-                       frontAxis="-Z", size_mm=raw["size_mm"], paperFinish=finish,
+                       frontAxis="-Z", size_mm=raw["size_mm"], paperFinish=finish, **optional,
+                       liningBase=lining_base(doc, finish["liningMaterials"]),
                        designAreas=[regions[k] for k in (POUCH if pouch else regions)]))
 
 
 def expand(meta):
     pouch = meta["packageType"] == "pouch"
     paper = meta["paperFinish"]
-    regions = [dict(a, name=POUCH[a["id"]] + "设计区域", insetMm=0, bleedMm=0)
+    regions = [dict(a, name=a.get("name", POUCH[a["id"]] + "设计区域"), insetMm=0, bleedMm=0)
                for a in meta["designAreas"]] if pouch else meta["designAreas"]
     result = dict(meta, modelFamily="pouch" if pouch else "gift_box",
                   auto_material_indices=paper["skuMaterials"], auto_lining_indices=paper["liningMaterials"],
@@ -127,9 +186,10 @@ def expand(meta):
 
 def defaults(asset):
     config = dict(version=2, asset_id=asset["id"], material_indices=asset["auto_material_indices"],
-                  sku_colors={}, default_sku_key=None, camera_direction=None, default_pose="open")
-    if asset["auto_lining_indices"]:
-        config.update(lining=dict(indices=asset["auto_lining_indices"], color=asset["paperFinish"]["base"].upper()))
+                  sku_colors={}, default_sku_key=None, camera_direction=None,
+                  default_pose="closed" if asset["packageType"] == "box" else "open")
+    if asset["auto_lining_indices"] and asset.get("liningBase"):
+        config.update(lining=dict(indices=asset["auto_lining_indices"], color=asset["liningBase"]))
     return config
 
 
@@ -138,7 +198,7 @@ def proof(asset, spu_id):
     for area in asset["auto_design_regions"]:
         key = area["id"]
         w, h = area["widthMm"], area["heightMm"]
-        label = {"front": "正面", "back": "背面"}.get(key, key)
+        label = area.get("name") or {"front": "正面", "back": "背面"}.get(key, key)
         target = dict(label=label, binding=dict(auto=key), pose="open" if key.startswith("inner") else "closed")
         surfaces.append(dict(id=key, target=target, outline=[[0, 0], [w, 0], [w, h], [0, h]], holes=[],
                              cut=dict(kind="rect", box=[0, 0, w, h], radius=0, points=[], holes=[])))

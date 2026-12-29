@@ -190,7 +190,8 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
         vector = [v / scale for v in vector]
         length = math.hypot(*vector)
         vector = [v / length for v in vector]
-    if config["default_pose"] != "open":
+    if config["default_pose"] != "open" and not (
+            asset.get("schemaVersion") == 3 and asset.get("packageType") == "box" and config["default_pose"] == "closed"):
         raise ValueError("model_config.default_pose must be open")
     values = {key: config[key] for key in required}
     if "pouch_shared_side" in config:
@@ -198,7 +199,7 @@ def validate_config(config: dict, asset: dict, sku_keys: dict[str, str]) -> dict
     if asset.get("schemaVersion") == 3 and (
             version != 2 or config["material_indices"] != asset["auto_material_indices"]
             or not isinstance(config.get("lining", {}), dict)
-            or config.get("lining", {}).get("indices", []) != asset["auto_lining_indices"]):
+            or ("lining" in config and config["lining"].get("indices") != asset["auto_lining_indices"])):
         raise ValueError("V3 材质绑定必须与模型声明一致")
     if version == 2:
         values.update(_material_colors(config, mapped, sku_keys))

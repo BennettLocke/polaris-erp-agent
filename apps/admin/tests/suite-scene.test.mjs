@@ -238,3 +238,29 @@ test('V3 shared and separate gussets use original material indices and independe
   assert.equal(film.map.flipY,false);
   assert.equal(film.map.channel,0);
 });
+
+test('V3 numeric guide nodes bind shared paper to each distinct parent, including node zero', async () => {
+  const {registerDesignManifest} = await import('../src/components/business/products/proof-geometry/guide-axes.js');
+  const {proofFaces} = await import('../src/components/business/products/proof-geometry/proof-material.js');
+  const scene = new T.Group();
+  const paper = new T.MeshStandardMaterial();
+  const associations = new Map([[paper, {materials: 4}]]);
+  const designAreas = ['inner1', 'inner2'].map((id, node) => {
+    const part = new T.Mesh(new T.BoxGeometry(.064, .085, .034), paper);
+    const guide = new T.Mesh(new T.PlaneGeometry(.064, .085));
+    part.name = id;
+    guide.userData.guideOnly = true;
+    part.position.x = node * .07;
+    part.add(guide);
+    scene.add(part);
+    associations.set(guide, {nodes: node});
+    return {id, node, materialIndex: 4, widthMm: 64, heightMm: 85, normalLocal: [0, 0, 1]};
+  });
+  const extras = {schemaVersion: 3, designRegionVersion: 3, packageType: 'box', designAreas};
+  registerDesignManifest({scene, parser: {associations, json: {asset: {extras}}}});
+  const faces = proofFaces(scene, true);
+  assert.equal(faces.inner1.part, scene.children[0]);
+  assert.equal(faces.inner2.part, scene.children[1]);
+  designAreas[0].node = 99;
+  assert.throws(() => proofFaces(scene, true), /定位面/);
+});
