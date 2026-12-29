@@ -38,7 +38,8 @@ test("production cards map to existing UV and tea endpoints and versioned bag ac
 async function loadCard() {
   const { readFileSync } = await import("node:fs");
   const vue = readFileSync(new URL("../src/components/sj-order-card/sj-order-card.vue", import.meta.url), "utf8");
-  const script = vue.split("<script>")[1].split("</script>")[0];
+  const script = vue.split("<script>")[1].split("</script>")[0]
+    .replace("../../utils/image.js", new URL("../src/utils/image.js", import.meta.url).href);
   const { default: card } = await import("data:text/javascript," + encodeURIComponent(script));
   return card;
 }
@@ -202,4 +203,37 @@ test("delivered UV cannot mark a customer order complete while printing continue
   const {workflows} = normalizeOrderFlow({workflows:[raw], workflow_total:31});
   assert.equal(filterWorkflowOrdersByStatus(workflows, 'done').length, 0);
   assert.equal(progressCard(workflows[0]).tracks[1].steps[1].current, true);
+});
+
+test("full-width artwork uses an OSS thumbnail and opens the unmodified original", async () => {
+  const { computed, methods } = await loadCard();
+  const original = "https://img.513sjbz.com/design.png?v=2#front";
+  const thumbnail = designImageUrl => computed.designThumbnail.call({ designImageUrl });
+  assert.equal(thumbnail(original), "https://img.513sjbz.com/design.png?v=2&x-oss-process=image/resize,w_800/quality,q_85/format,webp#front");
+  for (const url of [thumbnail(original), "https://img.513sjbz.com.evil.test/a.png",
+    "https://img.513sjbz.com/a.png?Signature=abc", "/static/art.png"]) {
+    assert.equal(thumbnail(url), url);
+  }
+  const calls = [];
+  const previous = globalThis.uni;
+  globalThis.uni = { previewImage: options => calls.push(options) };
+  try {
+    methods.previewDesign.call({designImageUrl: original});
+    methods.previewDesign.call({designImageUrl: ""});
+    assert.deepEqual(calls, [{urls:[original], current:original}]);
+  } finally {
+    globalThis.uni = previous;
+  }
+});
+
+test("only orders with artwork reserve a full-width aspectFit panel above the tracks", async () => {
+  const { readFileSync } = await import("node:fs");
+  const vue = readFileSync(new URL("../src/components/sj-order-card/sj-order-card.vue", import.meta.url), "utf8");
+  const { computed } = await loadCard();
+  for (const line of ["tea", "uv", "bag"]) {
+    const order = progressCard({line, id:1, phase:"waiting"}, true);
+    assert.equal(computed.designImageUrl.call({order}), "");
+  }
+  assert.match(vue, /v-if="designImageUrl" class="work-art" @tap.stop="previewDesign"[\s\S]*?:src="designThumbnail" mode="aspectFit"[\s\S]*?设计稿[\s\S]*?track in order.tracks/);
+  assert.match(vue, /\.work-art \{[^}]*width: 100%;[^}]*height: 320rpx;/);
 });

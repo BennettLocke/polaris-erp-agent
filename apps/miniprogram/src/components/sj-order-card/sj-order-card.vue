@@ -6,12 +6,13 @@
       <text v-if="priorityText" class="work-urgent">{{ priorityText }}</text>
       <text class="work-status" :class="order.overall_status || order.phase">{{ order.overall_status === 'done' ? '✓ ' : '' }}{{ order.overall_label || order.state }}</text>
     </view>
-    <view class="work-row">
-      <image v-if="designImageUrl" class="work-art" :src="designImageUrl" mode="aspectFit" />
-      <view class="work-info">
-        <text class="work-title">{{ productName }}</text>
-        <text class="work-meta">{{ workMeta }}</text>
-      </view>
+    <view class="work-info">
+      <text class="work-title">{{ productName }}</text>
+      <text class="work-meta">{{ workMeta }}</text>
+    </view>
+    <view v-if="designImageUrl" class="work-art" @tap.stop="previewDesign">
+      <image class="work-art-image" :src="designThumbnail" mode="aspectFit" lazy-load />
+      <text class="work-art-label">设计稿</text>
     </view>
     <view v-for="track in order.tracks" :key="track.key" class="work-row work-track">
       <view class="work-info">
@@ -90,6 +91,8 @@
 </template>
 
 <script>
+import { buildOssImageUrl } from "../../utils/image.js";
+
 function cleanText(value) {
   return String(value || "").trim();
 }
@@ -278,6 +281,11 @@ export default {
     createdTime() {
       return firstText(this.order.order_time_text, this.order.created_at, this.order.createdAt, this.order.date_text, this.order.updated_at);
     },
+    designThumbnail() {
+      const url = this.designImageUrl;
+      if (!/^https?:\/\/img\.513sjbz\.com\//i.test(url) || /[?&](?:signature|x-oss-signature)=/i.test(url)) return url;
+      return buildOssImageUrl(url, { width: 800, format: "webp" });
+    },
     designImageUrl() {
       return firstText(this.order.design_image, this.order.designImage, this.order.design_draft_url, this.order.draft_image, this.order.artwork_url, this.order.cover, this.order.image);
     },
@@ -338,6 +346,10 @@ export default {
     },
   },
   methods: {
+    previewDesign() {
+      const url = this.designImageUrl;
+      if (url) uni.previewImage({ urls: [url], current: url });
+    },
     handleAction(item) {
       if (item.disabled) return;
       if (item.event === "contact") this.$emit("contact");
@@ -387,7 +399,27 @@ export default {
 .work-title { font-weight: 700; font-size: var(--sj-font-lg-px); line-height: 23px; }
 .work-meta, .work-note, .work-hint { color: var(--sj-muted); }
 .work-note { overflow-wrap: anywhere; }
-.work-art { width: 44px; height: 44px; border-radius: var(--sj-radius-sm-px); }
+.work-art {
+  position: relative;
+  width: 100%;
+  height: 320rpx;
+  min-height: 156px;
+  max-height: 168px;
+  overflow: hidden;
+  border-radius: var(--sj-radius-md-px);
+  background: var(--sj-surface-subtle);
+}
+.work-art-image { display: block; width: 100%; height: 100%; }
+.work-art-label {
+  position: absolute;
+  top: var(--sj-space-sm-px);
+  left: var(--sj-space-sm-px);
+  padding: 2px 6px;
+  border-radius: var(--sj-radius-sm-px);
+  background: var(--sj-surface);
+  color: var(--sj-text-secondary);
+  opacity: 0.9;
+}
 .work-tag, .work-status {
   font-weight: 600;
   padding: 2px 7px;
