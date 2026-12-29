@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 
 from PIL import Image, ImageOps
 
-from .gift_vision import jpeg
+from .gift_vision import jpeg, reset_results
 from .listing_terms import cost_value, supplier_id, resolve_gift_supplier
 
 ROOT = Path(os.getenv("GIFT_IMPORT_DIR","var/gift-import")).resolve()
@@ -26,8 +26,26 @@ def categories(db):
     return db.query("SELECT id,name FROM product_category WHERE is_enabled=1 AND product_type='gift_box' ORDER BY sort_order,id")
 
 
+class InvalidTask(ValueError):
+    def __init__(self):
+        super().__init__("任务数据损坏，请移除后重新上传")
+
+
 def read_data(row):
-    return json.loads(row["data"]) if isinstance(row["data"],str) else row["data"]
+    try:
+        data = json.loads(row["data"]) if isinstance(row["data"], (str, bytes)) else row["data"]
+    except (ValueError, RecursionError):
+        raise InvalidTask() from None
+    if not isinstance(data, dict):
+        raise InvalidTask()
+    if row.get("status") != "published" or "photos" in data:
+        photos = data.get("photos")
+        if (not isinstance(photos, list) or not photos or not isinstance(data.get("settings"), dict)
+                or any(not isinstance(p, dict) or p.get("i") != i for i,p in enumerate(photos, 1))):
+            raise InvalidTask()
+    else:
+        data = dict(data, photos=[], settings={})
+    return data
 
 
 def normalize_settings(s):
@@ -196,7 +214,12 @@ def listing(db,owner):
     rows = db.query("SELECT id,revision,status,error,spu_id,data,DATE_FORMAT(expires_at,'%%m-%%d %%H:%%i') AS expires "
                     "FROM gift_import_task WHERE owner_id=%s AND expires_at>NOW() AND status!='removed' ORDER BY created_at DESC,batch_order,id",(owner,))
     from .gift_colors import enrich
-    tasks = [{**r, "data": read_data(r)} for r in rows]
+    tasks = []
+    for row in rows:
+        try:
+            tasks.append({**row, "data": read_data(row)})
+        except InvalidTask as exc:
+            tasks.append({**row, "error": str(exc), "data": dict(label="损坏的礼盒任务", photos=[], settings={})})
     enrich(db, tasks)
     for task in tasks:
         task["data"].pop("color_report", None)
@@ -229,10 +252,11 @@ def change(db,owner,body):
                 continue
             if row["revision"]!=item.get("revision") or row["status"] not in ("review","failed","queued"):
                 raise ValueError("任务状态已变化，请刷新核对")
-            data = read_data(row)
+            data = {} if action=="remove" else read_data(row)
             if action=="remove":
                 status = "removed"
             elif action=="retry":
+                reset_results(data)
                 data["settings"]["auto"] = False
                 status = "queued"
             else:

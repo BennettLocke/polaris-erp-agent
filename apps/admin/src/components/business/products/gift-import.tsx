@@ -1,3 +1,4 @@
+import { taskPoller, taskStatus, photoStatus } from "./gift-progress";
 import { PhotoPicker } from "./flat-panel";
 import { previewInk } from "./product-model-sampling";
 import { CostField, SupplierField, validCost, type Cost } from "./listing-cost";
@@ -11,13 +12,13 @@ import { ListingFileDrop, type LocalFile } from "./listing-file-drop";
 const api = "/api/product/gift-import";
 type Option = {id:number;name:string};
 type Options = {categories:Option[];suppliers:Option[];bindings?:Record<string,number>};
-type Photo = {i:number;name:string;w:number;h:number;state?:string;hint?:string;verified?:boolean;rect?:number[];check?:string;raw?:Record<string,string>};
+type Photo = {i:number;name:string;w:number;h:number;state?:string;error?:string;hint?:string;verified?:boolean;rect?:number[];check?:string;raw?:{颜色?:string;尺寸?:string;装箱?:string;框?:number[]}};
 type Row = {i:number;rect:number[];cost_price?:Cost;price:number;color:string};
 type Settings = {cost_price?:Cost;series:string;one_case:boolean;price:number;stock:boolean;listed:boolean;category:number;supplier:number;auto:boolean;cover:string};
 type Draft = Pick<Settings,"category"|"supplier"|"stock"|"listed"> & {one_case?:boolean;minimum?:number;title:string;pack:number;dims:number[];rows:Row[]};
 type MissingSku={skuId:string;colorName:string;imageUrl:string;candidateHex?:string|null;reason:string};
 type Summary={total:number;auto_count:number;revision:number;pending:boolean;missing_color_skus:MissingSku[]};
-type Task = {color_summary?:Summary;id:string;revision:number;status:string;expires:string;error?:string;spu_id?:number;data:{label:string;form?:Draft;photos:Photo[];notes?:string[];palette?:string[];settings:Settings}};
+type Task = {color_summary?:Summary;id:string;revision:number;status:string;expires:string;error?:string;spu_id?:number;data:{progress?:{done:number;total:number};label:string;form?:Draft;photos:Photo[];notes?:string[];palette?:string[];settings:Settings}};
 type Choice={imageUrl:string;colorName:string;value:string};
 type Change = {colorRevision?:number;colors?:Record<string,Choice>;id:string;revision:number;form?:Draft;confirm_missing?:boolean};
 const initial:Settings = {series:"",one_case:false,price:0,stock:true,listed:true,category:0,supplier:0,auto:false,cover:""};
@@ -26,7 +27,6 @@ function seriesName(input:string){
   while(name.startsWith("【") && name.endsWith("】"))name=name.slice(1,-1).trim();
   return name;
 }
-const states:Record<string,string>={queued:"等待识别",reading:"识别详情",checking:"方图复检",review:"待检查",failed:"识别失败",publishing:"入库中",published:"已入库"};
 const url=(id:string,i:number,kind="view")=>api+"/"+id+"/"+i+"/"+kind;
 const suggested=(p:Photo)=>{
   const n=Math.min(p.w,p.h);
@@ -204,7 +204,8 @@ function GiftColors({summary:s,busy,dirty,save}:{
 function Review({t,options,change,busy,dirty}:{t:Task;options:Options;change:(action:string,items:Change[])=>void;busy:boolean;dirty:(flag:boolean)=>void}){
   const [draft,set]=useState(t.data.form);
   const [crop,edit]=useState<number|null>(null);
-  const [original,view]=useState<Photo|null>(null);
+  const [viewed,view]=useState<Photo|null>(null);
+  const original=viewed && t.data.photos[viewed.i-1];
   const photos=t.data.photos;
   const can=t.status==="review" && !busy;
   function patch(v:Partial<Draft>){
@@ -220,9 +221,9 @@ function Review({t,options,change,busy,dirty}:{t:Task;options:Options;change:(ac
     change(action,[{id:t.id,revision:t.revision,form:draft && {...draft,supplier:fixedSupplier(draft,options)??draft.supplier},confirm_missing:!!missing.length}]);
   }
   const unused=photos.find(p=>!rows.some(r=>r.i===p.i))||photos[0];
-  const srcRow=crop===null?null:rows[crop]||{i:unused.i,rect:suggested(unused),color:unused.hint||"",cost_price:t.data.settings.cost_price,price:rows[0]?.price||t.data.settings.price};
+  const srcRow=crop===null||!unused?null:rows[crop]||{i:unused.i,rect:suggested(unused),color:unused.hint||"",cost_price:t.data.settings.cost_price,price:rows[0]?.price||t.data.settings.price};
   return <div className="gi-review">
-    <div className="gi-foot"><strong>{t.data.label}</strong><span>{states[t.status]}{t.spu_id?" · SPU "+t.spu_id:""} · {t.expires} 到期</span></div>
+    <div className="gi-foot"><strong>{t.data.label}</strong><span role="status">{taskStatus(t)}{t.spu_id?" · SPU "+t.spu_id:""} · {t.expires} 到期</span></div>
     {t.error&&<b role="alert">{t.error}</b>}
     {t.color_summary && <GiftColors key={t.color_summary.revision} summary={t.color_summary}
       busy={busy} dirty={dirty} save={colors=>change("colors",[{id:t.id,revision:t.revision,
@@ -259,11 +260,11 @@ function Review({t,options,change,busy,dirty}:{t:Task;options:Options;change:(ac
     </>}
     <strong>原始详情图 · {photos.length}</strong>
     <div className="gi-photos">{photos.map(p=><button key={p.i} onClick={()=>view(p)} title={p.name}>
-      <img loading="lazy" src={url(t.id,p.i,"thumb")} alt={p.name}/>{p.i} · {p.state||"待识别"} {p.hint}</button>)}</div>
+      <img loading="lazy" src={url(t.id,p.i,"thumb")} alt={p.name}/>{p.i} · {photoStatus(t.status,p)}</button>)}</div>
     {["review","failed","queued"].includes(t.status)&&<div className="gi-foot gi-sticky">
       <div className="gi-tools">
         <Button variant="outline" title="移除任务" disabled={busy} onClick={()=>{if(confirm("移除该任务及临时图片？"))act("remove")}}><Trash2/></Button>
-        {t.status!=="queued"&&<Button variant="outline" disabled={busy} onClick={()=>{if(confirm("重新识别将重置编辑，完成后需手动确认。"))act("retry")}}><RefreshCw/>重新识别</Button>}
+        {photos.length>0&&t.status!=="queued"&&<Button variant="outline" disabled={busy} onClick={()=>{if(confirm("重新识别将重置编辑，完成后需手动确认。"))act("retry")}}><RefreshCw/>重新识别</Button>}
       </div>
       {t.status==="review"&&<div className="gi-tools">
         <Button variant="outline" disabled={busy||rows.some(r=>!validCost(r.cost_price))} onClick={()=>act("save")}>保存草稿</Button>
@@ -272,7 +273,7 @@ function Review({t,options,change,busy,dirty}:{t:Task;options:Options;change:(ac
     </div>}
     {srcRow&&crop!==null&&<CropEditor id={t.id} row={srcRow} photos={photos} close={()=>edit(null)} save={v=>{update(crop,v);edit(null)}}/>}
     {original&&<Dialog open onOpenChange={v=>{if(!v)view(null)}}><DialogContent className="gi gi-original">
-      <DialogTitle>{original.name}</DialogTitle><DialogDescription>{[original.state,original.raw?.颜色,original.raw?.尺寸,original.raw?.装箱,original.check].filter(Boolean).join(" · ")}</DialogDescription>
+      <DialogTitle>{original.name}</DialogTitle><DialogDescription>{[photoStatus(t.status,original),original.raw?.尺寸,original.raw?.装箱,original.check].filter(Boolean).join(" · ")}</DialogDescription>
       <img src={url(t.id,original.i)} alt={original.name}/>
       <div className="gi-foot"><Button variant="outline" disabled={original.i<=1} onClick={()=>view(photos[original.i-2])}><ArrowLeft/></Button>
         {original.i} / {photos.length}<Button variant="outline" disabled={original.i>=photos.length} onClick={()=>view(photos[original.i])}><ArrowRight/></Button></div>
@@ -290,29 +291,26 @@ export function ListingDialog({mode,onManual,onBag,onClose,onRefresh}:Props){
   const [error,warn]=useState("");
   const [busy,lock]=useState(false);
   const [dirty,setDirty]=useState(false);
-  const generation=useRef(0);
+  const poller=useRef<ReturnType<typeof taskPoller>|null>(null);
+  const [pollError,setPollError]=useState("");
   const seen=useRef<Set<string>|null>(null);
   const current=tasks.find(t=>t.id===id)||tasks[0];
   const checked=selected.filter(c=>tasks.some(t=>t.id===c.id&&t.status==="review"&&c.revision===t.revision));
-  async function load(){
-    const seq=++generation.current;
-    try{
-      const result=await request<{tasks:Task[]}>(api);
-      if(seq!==generation.current)return;
+  useEffect(()=>{
+    if(screen==="picker")return;
+    void request<Options>(api+"/options").then(setOptions).catch(e=>warn(message(e)));
+    if(screen!=="tasks")return;
+    const polling=taskPoller(signal=>request<{tasks:Task[]}>(api,{signal}),result=>{
+      setPollError("");
       const done=result.tasks.filter(t=>t.status==="published"&&!t.color_summary?.pending).map(t=>t.id);
       if(seen.current && done.some(x=>!seen.current?.has(x)))onRefresh();
       seen.current=new Set(done);
       setTasks(result.tasks);
       select(old=>result.tasks.find(t=>t.id===old)?.id||result.tasks[0]?.id||"");
-    }catch(e){warn(message(e))}
-  }
-  useEffect(()=>{
-    if(screen==="picker")return;
-    void request<Options>(api+"/options").then(setOptions).catch(e=>warn(message(e)));
-    if(screen!=="tasks")return;
-    void load();
-    const timer=setInterval(()=>{if(!document.hidden)void load()},3500);
-    return ()=>{clearInterval(timer);generation.current++};
+    },e=>setPollError(message(e)));
+    poller.current=polling;
+    void polling.refresh();
+    return ()=>{polling.stop();poller.current=null;setPollError("")};
   },[screen]);
   function leave(){return !busy && (!dirty || confirm("当前修改未保存，放弃修改？"))}
   function close(){if(leave()){if(screen!=="picker")onRefresh();onClose()}}
@@ -324,7 +322,7 @@ export function ListingDialog({mode,onManual,onBag,onClose,onRefresh}:Props){
       setDirty(false);
       mark([]);
       if(upload){select(response.ids[0]);show("tasks")}
-      else await load();
+      else await poller.current?.refresh(true);
     }catch(e){warn(message(e))}finally{lock(false)}
   }
   function change(action:string,items:Change[]){
@@ -340,7 +338,7 @@ export function ListingDialog({mode,onManual,onBag,onClose,onRefresh}:Props){
     <DialogContent className={"gi gi-"+screen} onInteractOutside={e=>e.preventDefault()}>
       <DialogTitle>{screen==="picker"?adding?"添加商品":"上架任务":screen==="batch"?"自动上架礼盒":"礼盒上架任务"}</DialogTitle>
       <DialogDescription>{screen==="picker"?(adding?"选择上架方式":"选择任务类型"):"草稿保留 24 小时 · "+(screen==="batch"?"默认预览后确认":"共 "+tasks.length+" 款")}</DialogDescription>
-      {error&&<b role="alert">{error}</b>}
+      {(error||pollError)&&<b role="alert">{error||pollError}</b>}
       {screen==="picker"?<div className="gi-menu">
         {adding&&<button onClick={()=>{onClose();onManual()}}><Pencil/>手动上架<ChevronRight/></button>}
         <button onClick={()=>show(adding?"batch":"tasks")}><Gift/>{adding?"自动上架礼盒":"礼盒任务"}<ChevronRight/></button>
@@ -348,7 +346,7 @@ export function ListingDialog({mode,onManual,onBag,onClose,onRefresh}:Props){
       </div>:<>
         <div className="gi-tools"><Button variant="outline" disabled={busy} onClick={()=>{if(leave()){show("picker");warn("");setDirty(false)}}}><ArrowLeft/>返回</Button>
           <Button variant="outline" disabled={busy} onClick={()=>{if(leave()){setDirty(false);warn("");show(screen==="tasks"?"batch":"tasks")}}}>{screen==="tasks"?<Plus/>:<FolderOpen/>}{screen==="tasks"?"新建任务":"礼盒任务"}</Button>
-          {screen==="tasks"&&<Button variant="outline" title="刷新" onClick={()=>{warn("");void load()}}><RefreshCw/></Button>}
+          {screen==="tasks"&&<Button variant="outline" title="刷新" onClick={()=>{warn("");void poller.current?.refresh()}}><RefreshCw/></Button>}
         </div>
         {screen==="batch"?<Batch options={options} busy={busy} submit={body=>void perform(()=>requestForm(api,body),true)}/>:
         <div className="gi-layout">
@@ -357,8 +355,8 @@ export function ListingDialog({mode,onManual,onBag,onClose,onRefresh}:Props){
               !!t.data.palette?.some(c=>!t.data.form?.rows.some(r=>r.color.trim()===c))}
               checked={checked.some(c=>c.id===t.id)} onChange={e=>mark(e.target.checked?[...checked,{id:t.id,revision:t.revision}]:checked.filter(x=>x.id!==t.id))}/>
             <button onClick={()=>{if(t.id!==current?.id&&leave()){setDirty(false);warn("");select(t.id)}}}>
-              <img loading="lazy" src={url(t.id,t.data.form?.rows[0]?.i||1,"thumb")} alt=""/>
-              <span>{t.data.form?.title||t.data.label}<small>{t.color_summary?colorStatus(t.color_summary):states[t.status]+" · "+t.data.photos.length+" 张"}{t.error?" · 异常":t.data.notes?.length&&t.status==="review"?" · 需核对":""}</small></span>
+              {!!t.data.photos.length&&<img loading="lazy" src={url(t.id,t.data.form?.rows[0]?.i||1,"thumb")} alt=""/>}
+              <span>{t.data.form?.title||t.data.label}<small>{t.color_summary?colorStatus(t.color_summary):taskStatus(t)+" · "+t.data.photos.length+" 张"}{t.error?" · 异常":t.data.notes?.length&&t.status==="review"?" · 需核对":""}</small></span>
             </button></div>)}</div>
             <Button disabled={busy||dirty||!checked.length} onClick={()=>change("commit",checked)}>勾选入库（{checked.length}）</Button>
           </aside>
