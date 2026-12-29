@@ -106,7 +106,7 @@ def validate_layout(layout, boards, mode):
             if "auto" in binding:
                 token = binding["auto"]
                 check(len(binding) == 1 and isinstance(token, str)
-                      and re.fullmatch(r"front|back|inner(?:[1-9]|1[0-2])", token))
+                      and re.fullmatch(r"front|back|inner(?:[1-9]|1[0-2])|panel[1-9]\d{0,2}", token))
             else:
                 check(set(binding) == {"mesh", "triangle", "turn"})
                 check(all(type(v) is int and 0 <= v < 2**31 for v in binding.values())
@@ -302,6 +302,9 @@ def workbench(db, asset_id, body=None, actor=None):
                 or ("config" in changes and not isinstance(body["config"], dict))):
             raise ValueError("工作台保存内容不完整或包含其他商品字段")
 
+    from . import series_calibration
+    if writing and any(series_calibration.observations(body.get("config"))):
+        db._ensure_system_settings_tables()
     with db.transaction() as cur:
         # Match the SPU-first lock order of product saves and model replacements.
         if writing:
@@ -329,6 +332,7 @@ def workbench(db, asset_id, body=None, actor=None):
                 expected = db._save_product_model_config(
                     cur, spu, {"model_config": body["config"]}, {k: k for k in keys},
                     dict(row, model_asset_id=asset_id))
+                series_calibration.sync(cur, spu, expected, palette(row), actor)
             patch = {k: body[k] for k in changes - palette_fields}
             if patch:
                 settings(db, asset_id, dict(current, **patch), actor, cursor=cur, spu_id=spu)

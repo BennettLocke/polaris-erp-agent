@@ -312,12 +312,22 @@ def suite_colors(config, key=None):
     return result
 
 
+def packaging(row):
+    from src.services.business import model_proof, pouch
+    _, family = pouch.unpack(model_proof.decode(row.get("materials_json"), []))
+    if family.get("schemaVersion") != 3:
+        return {}
+    return pick(family, "schemaVersion packageType sealStyle designRegions size_mm frontAxis")
+
+
 def suite_model(db, raw, product):
     """Keep each live or archived asset together with its own selected SKU."""
     from src.services.business.model_proof import decode
     archived = suite_colors(product)
     if archived["material_indices"] is None:
         archived = suite_colors(raw)
+    if product.get("schemaVersion") == 3:
+        archived.update(pick(product, "schemaVersion packageType sealStyle designRegions size_mm frontAxis"))
     archived["glb_url"] = product.get("glb_url", "") if product.get("hasModel") else ""
     archived["base_color_hex"] = (product.get("base_color_hex") or raw.get("base_color_hex")
                                   or product.get("colorHex") or "#ffffff")
@@ -327,7 +337,7 @@ def suite_model(db, raw, product):
     sku = raw.get("sku") or {}
     key = str(sku.get("id") or sku.get("skuId") or "")
     by_id = re.fullmatch(r"[1-9][0-9]{0,17}", key)
-    rows = db.query(f"""SELECT a.url, b.model_config, s.id AS sku_id
+    rows = db.query(f"""SELECT a.url, b.model_config, s.id AS sku_id, a.materials_json
         FROM product_model_binding b JOIN product_model_asset a ON a.id=b.model_asset_id
         JOIN product_spu sp ON sp.id=b.spu_id JOIN product_sku s ON s.spu_id=sp.id
         WHERE b.spu_id=%s AND a.deleted_at IS NULL AND sp.deleted_at IS NULL AND sp.status='active'
@@ -339,9 +349,12 @@ def suite_model(db, raw, product):
     row = rows[0]
     config = decode(row["model_config"], {})
     colors = suite_colors(config, str(row["sku_id"])) if isinstance(config, dict) else {}
+    meta = packaging(row)
     if "base_color_hex" not in colors:
-        return archived
-    return dict(colors, glb_url=row["url"])
+        if not meta:
+            return archived
+        colors["base_color_hex"] = archived["base_color_hex"]
+    return dict(colors, glb_url=row["url"], **meta)
 
 
 def frozen_lighting(proof):
@@ -368,6 +381,8 @@ def build_styles(snapshots, sign_item, db=None):
         product = raw.get("productPreview") or {}
         model = suite_model(db, raw, product)
         lighting = frozen_lighting(raw.get("proof")) or frozen_lighting(product.get("proof"))
+        if model.get("schemaVersion") == 3:
+            lighting = None
         if not lighting and current is None:
             current = model_render.read(db)["current"] if db is not None else model_render.normalize(model_render.DEFAULT)
         group = raw.get("style_group_name") or ""

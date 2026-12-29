@@ -1050,6 +1050,22 @@ class NativeDBClient:
                 with self.cursor() as cursor:
                     cursor.execute(
                         """
+                        CREATE TABLE IF NOT EXISTS product_series_color_calibration (
+                            series_key VARCHAR(255) NOT NULL,
+                            color_name VARCHAR(128) NOT NULL,
+                            target_srgb CHAR(7) NOT NULL,
+                            source_spu_id BIGINT UNSIGNED NOT NULL,
+                            source_size_label VARCHAR(255) NOT NULL,
+                            source_image_url TEXT NOT NULL,
+                            sample_meta_json JSON NOT NULL,
+                            updated_at DATETIME NOT NULL,
+                            updated_by BIGINT UNSIGNED NOT NULL,
+                            PRIMARY KEY (series_key, color_name)
+                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+                        """
+                    )
+                    cursor.execute(
+                        """
                         CREATE TABLE IF NOT EXISTS system_setting (
                             setting_key VARCHAR(80) NOT NULL,
                             setting_value LONGTEXT NOT NULL,
@@ -2829,6 +2845,11 @@ class NativeDBClient:
         from src.services.business.pouch import unpack
         asset["materials"], family = unpack(materials)
         asset.update(family)
+        if family.get("schemaVersion") == 3:
+            from src.services.business import packaging_v3
+            asset["auto_config"] = packaging_v3.defaults(asset)
+            if family["packageType"] == "box":
+                asset["auto_proof"] = packaging_v3.proof(asset, 0)
         for field in ("created_at", "updated_at", "deleted_at", "storage_deleted_at"):
             if asset.get(field) is not None:
                 asset[field] = str(asset[field])
@@ -2848,7 +2869,7 @@ class NativeDBClient:
             raise ValueError("请先登录后再操作未绑定模型")
         return actor
 
-    def record_product_model_asset(self, metadata: dict, operator_user_id: Any) -> dict:
+    def record_product_model_asset(self, metadata: dict, operator_user_id: Any, *, bind_spu_id=None) -> dict:
         actor = self._product_model_operator(operator_user_id)
         byte_size = self._product_model_positive_id(metadata.get("byte_size"), "byte_size")
         animation_count = metadata.get("animation_count", 0)
@@ -2857,7 +2878,7 @@ class NativeDBClient:
         materials = metadata.get("materials", [])
         if not isinstance(materials, list):
             raise ValueError("模型材质数据必须为列表")
-        if metadata.get("modelFamily") == "pouch":
+        if metadata.get("modelFamily") == "pouch" or metadata.get("schemaVersion") == 3:
             from src.services.business.pouch import pack
             materials = pack(materials, metadata)
         values = []
@@ -2883,6 +2904,10 @@ class NativeDBClient:
             )
             cursor.execute("SELECT * FROM product_model_asset WHERE id=%s", (cursor.lastrowid,))
             asset = self._product_model_asset_dict(cursor.fetchone())
+            if bind_spu_id is not None:
+                spu_id = self._product_model_positive_id(bind_spu_id, "spu_id")
+                detached = self._save_product_model_binding(cursor, spu_id, asset["id"], actor)
+                asset.update(origin_spu_id=spu_id, bound_spu_id=spu_id, model_cleanup={"asset_ids": detached})
         return asset
 
     def product_model_asset(self, asset_id: int) -> dict | None:
@@ -3127,6 +3152,17 @@ class NativeDBClient:
             raise
         if old_id == asset_id:
             return []
+        model = self._product_model_asset_dict(asset)
+        if model.get("schemaVersion") == 3:
+            cursor.execute("UPDATE product_model_binding SET model_config=%s, updated_at=%s WHERE spu_id=%s",
+                           (_json_dumps(model["auto_config"]), now, spu_id))
+            if "auto_proof" in model:
+                # Revision zero also matches a staged editor saving an edited layout in this transaction.
+                cursor.execute("""INSERT INTO system_setting
+                    (setting_key,setting_value,note,updated_by_user_id,created_at,updated_at)
+                    VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE setting_key=VALUES(setting_key)""",
+                    ("proof_model_v1_" + str(asset_id), _json_dumps(dict(model["auto_proof"], spuId=spu_id)),
+                     "V3 默认设计区", operator_user_id, now, now))
         return self._tombstone_detached_product_model(cursor, spu_id, old_id, assets)
 
     def _tombstone_detached_product_model(self, cursor, spu_id: int, asset_id: int | None,
@@ -3147,6 +3183,9 @@ class NativeDBClient:
         return [asset_id]
 
     def save_product(self, payload: dict, *, operator_user_id: Any = None) -> dict:
+        from src.services.business.series_calibration import observations
+        if any(observations(payload.get("model_config"))):
+            self._ensure_system_settings_tables()  # DDL must precede the save transaction.
         for attempt in range(3):
             try:
                 return self._save_product_once(payload, operator_user_id=operator_user_id)
@@ -3486,7 +3525,10 @@ class NativeDBClient:
             if "flat_design" in payload:
                 from src.services.business import flat_design
                 flat_design.save(cursor, spu_id, payload["flat_design"], operator_user_id, sku_keys)
-            self._save_product_model_config(cursor, int(spu_id), payload, sku_keys, model_binding)
+            saved_config = self._save_product_model_config(cursor, int(spu_id), payload, sku_keys, model_binding)
+            if "model_config" in payload and saved_config:
+                from src.services.business.series_calibration import sync
+                sync(cursor, int(spu_id), saved_config, _json_loads(model_binding.get("model_config"), {}), operator_user_id)
             if "model_proof" in payload:
                 from src.services.business import model_proof, model_render
                 body = payload["model_proof"]

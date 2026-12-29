@@ -117,7 +117,7 @@ class StudioArchive(Archive):
         if "planned_unit" in body:
             manifest["planned_unit"] = unit or None
         for field, alias, default in (("bag_diff_sides", "bagDiffSides", False),
-                                      ("pouch_shared_side", "pouchSharedSide", True)):
+                                      ("pouch_shared_side", "pouchSharedSide", (product_preview or {}).get("pouch_shared_side", True))):
             manifest[field] = body.get(field, body.get(alias, default))
             require(type(manifest[field]) is bool)
         for field, alias in (("style_group_name", "styleGroupName"), ("product_kind", "productKind"),

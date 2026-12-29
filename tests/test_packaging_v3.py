@@ -1,0 +1,159 @@
+import io
+import json
+import sqlite3
+from unittest.mock import patch
+
+import pytest
+
+from src.channels import http_api
+from src.engine.native_db import NativeDBClient
+from src.services.business import model_proof, product_models, pouch, series_calibration
+from src.services.business.products import ProductService
+from tests.test_native_product_models import ModelConnection, ModelCursor
+from tests.test_product_models import document, glb
+
+
+def package(kind="box"):
+    doc = document()
+    keys = ["front"] if kind == "box" else ["backRight", "front", "left", "right", "backLeft"]
+    doc["materials"] = [{} for _ in range(8)]
+    doc["accessors"].append(dict(componentType=5126, count=3, type="VEC2", bufferView=0))
+    slots = [6, 2, 4, 0, 3][:len(keys)]
+    doc["meshes"][0]["primitives"] = [dict(attributes=dict(POSITION=0, TEXCOORD_0=1), material=i) for i in slots]
+    doc["asset"]["extras"] = dict(schemaVersion=3, packageType=kind, seriesKey="喜悦", frontAxis="-Z",
+        sealStyle="side_seal", size_mm=[72, 176, 41],
+        paperFinish=dict(skuMaterials=slots, liningMaterials=[1], fixedMaterials=[7],
+                         base="#f5f5f5", albedoMean=[.8, .9, 1], finishOverrides=[]),
+        designAreas=[dict(regionKey=key, width_mm=24.5+i, heightMm=176+i, materialIndex=slot,
+                          uvChannel=0, sealMargins_mm=dict(top=8, backSeam=2))
+                     for i, (key, slot) in enumerate(zip(keys, slots))])
+    return doc
+
+
+def test_dynamic_regions_and_legacy():
+    meta = product_models.validate_model_bytes(glb(package("pouch")))
+    regions = meta["designRegions"]
+    assert [r["id"] for r in regions] == ["front", "backLeft", "backRight", "left", "right"]
+    assert [r["materialIndex"] for r in regions] == [2, 3, 6, 4, 0]
+    assert regions[0]["widthMm"] == 25.5 and regions[0]["height_mm"] == 177
+    assert regions[0]["sealMarginsMm"]["backSeam"] == 2
+    assert pouch.unpack(pouch.pack(meta["materials"], meta))[1]["designRegions"] == regions
+    for version in [None, 1, 2]:
+        doc = document()
+        doc["asset"]["extras"] = dict(schemaVersion=version, designAreas=[])
+        assert "auto_config" not in product_models.validate_model_bytes(glb(doc))
+
+
+@pytest.mark.parametrize("bad", [dict(materialIndex=2), dict(materialIndex=12), dict(uvChannel=1),
+                                  dict(widthMm=0), dict(regionKey="side"), dict(heightMm=False)])
+def test_invalid_v3_does_not_fall_back(bad):
+    doc = package("pouch")
+    doc["asset"]["extras"]["designAreas"][0].update(bad)
+    with pytest.raises(ValueError):
+        product_models.validate_model_bytes(glb(doc))
+
+
+def test_invalid_v3_uv_and_guide_defaults():
+    doc = package("pouch")
+    del doc["meshes"][0]["primitives"][1]["attributes"]["TEXCOORD_0"]
+    with pytest.raises(ValueError, match="UV0"):
+        product_models.validate_model_bytes(glb(doc))
+    doc = package()
+    area = doc["asset"]["extras"]["designAreas"][0]
+    area.update(guideOnly=True, guideNode="设计区域_正面", normalLocal=[0, 0, -1], rightLocal=[1, 0, 0])
+    region, = product_models.validate_model_bytes(glb(doc))["auto_design_regions"]
+    assert region["guideNode"] == "设计区域_正面" and region["normalLocal"] == [0, 0, -1]
+
+
+@pytest.mark.parametrize("kind", ["box", "pouch"])
+def test_api_auto_bind_matches_staged(monkeypatch, tmp_path, kind):
+    db = object.__new__(NativeDBClient)
+    monkeypatch.setattr(http_api, "_current_web_user", lambda: {"id": 7})
+    monkeypatch.setattr(http_api, "_has_permission", lambda p: True)
+    monkeypatch.setattr(http_api, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr("src.channels.http_api.product_models.get_product_service", lambda: ProductService(db))
+    monkeypatch.setattr(product_models, "upload_model_file", lambda *a: dict(url="https://a/m.glb", path="m.glb"))
+    monkeypatch.setattr(product_models, "cleanup_model_object", lambda *a: True)
+    execute = ModelCursor.execute
+
+    def record(cur, sql, args=()):
+        if "INSERT INTO system_setting" in sql:
+            cur.connection.state[args[0]] = json.loads(args[1])
+            return
+        return execute(cur, sql, args)
+
+    monkeypatch.setattr(ModelCursor, "execute", record)
+    client = http_api.app.test_client()
+
+    def post(**args):
+        return client.post("/api/product/models/upload", data=dict(model=(io.BytesIO(glb(package(kind))), "v3.glb"), **args))
+
+    assert post(auto_bind="true").status_code == 400
+    states = []
+    for auto in ["false", "true"]:
+        conn = ModelConnection()
+        with patch.object(db, "_get_connection", return_value=conn):
+            asset = post(spu_id="10", auto_bind=auto).get_json()["data"]
+            if auto == "false":
+                assert not conn.state["bindings"]
+                with db.transaction() as cur:
+                    db._save_product_model_binding(cur, 10, asset["id"], 7)
+            assert conn.state["bindings"] == {10: 1}
+            config = json.loads(conn.state["configs"][10])
+            assert config == asset["auto_config"]
+            assert config["lining"]["indices"] == [1] and config["material_indices"] == asset["auto_material_indices"]
+            proof = conn.state.get("proof_model_v1_1")
+            if kind == "box":
+                assert proof["boards"] == [[24.5, 176]] and proof["spuId"] == 10
+                model_proof.validate_layout(proof["layout"], proof["boards"], proof["mode"])
+            states.append((config, proof))
+    assert states[0] == states[1]
+    conn = ModelConnection()
+    with patch.object(db, "_get_connection", return_value=conn):
+        assert post(spu_id="404", auto_bind="true").status_code == 400
+        assert not conn.state["assets"]
+
+
+def test_series_isolation_borrow_order_and_confirm():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+    CREATE TABLE product_spu(id,series,size_label,status DEFAULT 'active',deleted_at);
+    CREATE TABLE product_sku(id,spu_id,color,main_image_url,detail_image_urls,status DEFAULT 'active',is_listed DEFAULT 1,deleted_at);
+    CREATE TABLE product_media(id,spu_id,sku_id,url,media_type,is_active,sort_order);
+    CREATE TABLE product_series_color_calibration(series_key,color_name,target_srgb,source_spu_id,source_size_label,
+        source_image_url,sample_meta_json,updated_at,updated_by,PRIMARY KEY(series_key,color_name));
+    INSERT INTO product_spu(id,series,size_label) VALUES (1,' 喜悦 ','一两'),(2,'喜悦','三两'),(3,'喜悦','半斤'),(4,'岩味','大盒');
+    INSERT INTO product_sku(id,spu_id,color,main_image_url,detail_image_urls) VALUES
+        (10,1,'红',NULL,NULL),(11,1,'黑','unlisted',NULL),(12,2,'黑','black',NULL),
+        (13,2,'红','red',NULL),(14,3,'红','large','["detail"]'),(15,4,'红','wrong',NULL);
+    UPDATE product_sku SET is_listed=0 WHERE id=11;
+    INSERT INTO product_media VALUES(1,3,14,'media','color_image',1,1),(2,2,12,'black2','color_image',1,2);
+    """)
+
+    class Cursor:
+        def execute(self, sql, args):
+            self.c = conn.execute(sql.split("ON DUPLICATE")[0].replace("%s", "?"),
+                                  tuple(str(v) if hasattr(v, "isoformat") else v for v in args))
+
+        def fetchone(self):
+            return dict(self.c.fetchone())
+
+        def fetchall(self):
+            return list(map(dict, self.c.fetchall()))
+
+    cur = Cursor()
+    red, = series_calibration.read(cur, 1)["colors"]
+    assert [i["source_image_url"] for i in red["candidates"]] == ["large", "detail", "media", "red"]
+    origin = dict(red["candidates"][0], pose="closed", kind="borrowed", color_name="红")
+    sample = dict(state="review", source="photo", origin=origin, center=[500, 500], radius=70,
+                  lighting="aa112233", target="#A22020", value="#CB3232")
+    config = {"samples": {"10": {"closed": sample}}}
+    series_calibration.sync(cur, 1, config, {}, 7)
+    assert not series_calibration.read(cur, 1)["colors"][0]["calibration"]
+    sample["state"] = "confirmed"
+    series_calibration.sync(cur, 1, config, {}, 7)
+    black, red = series_calibration.read(cur, 2)["colors"]
+    assert black["calibration"] is None and not black["candidates"]
+    assert red["calibration"]["target_srgb"] == sample["target"] and not red["candidates"]
+    assert red["calibration"]["source_size_label"] == "半斤"
