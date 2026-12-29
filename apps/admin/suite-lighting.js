@@ -3,6 +3,23 @@ import defaults from '../../src/services/business/model_render_default.json' wit
 import { setupLights } from './src/components/business/products/global-lights.js';
 import { createStudioEnvironment } from './src/components/business/products/studio-render.ts';
 
+function alignedSettings(settings, modelYawRad = 0) {
+  if (!modelYawRad) return settings;
+  const offset = T.MathUtils.radToDeg(modelYawRad);
+  const rotate = angle => T.MathUtils.euclideanModulo(angle + offset + 180, 360) - 180;
+  const { view, lights, reflection } = settings;
+  // OrbitControls measures yaw from +Z towards +X. Rotate the initial camera
+  // and follow anchors too, so the relative yaw used by setupLights is unchanged.
+  return {
+    ...settings,
+    view: { ...view, front: rotate(view.front) },
+    lights: lights.map(light => ({
+      ...light, azimuth: rotate(light.azimuth), anchorYaw: rotate(light.anchorYaw),
+    })),
+    reflection: { ...reflection, yaw: rotate(reflection.yaw), anchorYaw: rotate(reflection.anchorYaw) },
+  };
+}
+
 export function suiteLighting(scene, renderer, pmrem = new T.PMREMGenerator(renderer)) {
   renderer.toneMapping = T.ACESFilmicToneMapping;
   const fill = new T.HemisphereLight();
@@ -10,7 +27,7 @@ export function suiteLighting(scene, renderer, pmrem = new T.PMREMGenerator(rend
   let lights, environment, key;
   return {
     apply(profile) {
-      const s = profile?.settings ?? defaults.settings;
+      const s = alignedSettings(profile?.settings ?? defaults.settings, profile?.modelYawRad);
       const { type, sigma } = s.environment;
       if (key !== type + sigma) {
         const room = createStudioEnvironment(type);
