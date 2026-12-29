@@ -175,9 +175,10 @@ def validate_bag(bag):
         check(number(extra[axis], 2, 100 if axis == "height" else 60) and
               number(dims[axis], extra[axis] + 1, 1000))
     edges = bag["margins"]
-    check(isinstance(edges, list) and len(edges) == 4 and all(number(n, 0, 1000) for n in edges))
+    check(isinstance(edges, list) and len(edges) == 4 and all(
+        type(n) in (float, int) and 0 <= n <= 1000 and abs(n - round(n, 3)) < 1e-8 for n in edges))
     top, right, bottom, left = edges
-    check(dims["width"] - left - right >= 1 and dims["height"] - top - bottom >= 1)
+    check(round(dims["width"] - left - right, 8) >= 1 and round(dims["height"] - top - bottom, 8) >= 1)
     strap, finish = bag["strap"], bag["finish"]
     check(isinstance(strap, dict) and set(strap) == {"type", "width", "length", "color", "metal"})
     check(strap["type"] in ("inside", "cord") and number(strap["width"], 12, 45) and

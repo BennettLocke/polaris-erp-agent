@@ -1,3 +1,4 @@
+import { designMargins } from "./workbench-layout";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { WandSparkles, Pipette, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { analyzer } from "./model-analysis";
@@ -92,6 +93,8 @@ export function FlatPanel({ faces, automatic, reset, change, disabled, colors, s
 }) {
   const [selected, select] = useState("");
   const current = faces.find(f => f.id === selected) ?? faces[0];
+  const inset = current?.id==="bagFront" || current?.id==="bagBack" ? 50 : 15;
+  const [y,x] = designMargins(current?.width??0,current?.height??0,inset);
 
   const [picker,setPicker] = useState(false);
   const [active, setActive] = useState("");
@@ -193,7 +196,7 @@ export function FlatPanel({ faces, automatic, reset, change, disabled, colors, s
             <Input disabled={disabled} aria-label="面位名称" maxLength={32} value={face.name}
               onChange={e => update({ name: e.target.value })} />
             {(["width", "height"] as const).map(axis => <Input key={axis} type="number" disabled={disabled}
-              min={4} max={100000} step={0.01} aria-label={face.name + (axis === "width" ? "宽度" : "高度")}
+              min={1} max={100000} step={0.01} aria-label={face.name + (axis === "width" ? "宽度" : "高度")}
               value={face[axis] || ""} onChange={e => update({ [axis]: Number(e.target.value) })} />)}
             <Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={"删除" + face.name}
               title={"删除" + face.name} onClick={() => change(faces.filter(f => f !== face))}><Trash2 /></Button>
@@ -202,15 +205,15 @@ export function FlatPanel({ faces, automatic, reset, change, disabled, colors, s
       </div>}
       {current && <figure className="flat-preview">
         <figcaption>{current.name} <span>{current.width} × {current.height} mm</span></figcaption>
-        {current.width > 3 && current.height > 3 ? <svg key={current.id} viewBox={`0 0 ${current.width} ${current.height}`}
+        {current.width >= 1 && current.height >= 1 ? <svg key={current.id} viewBox={`0 0 ${current.width} ${current.height}`}
           role="img" aria-label="整面尺寸与安全留边">
           <rect width="100%" height="100%" stroke="var(--sj-ring)" fill={fill ?? "var(--sj-surface)"} vectorEffect="non-scaling-stroke" />
-          <rect x="1.5" y="1.5" width={current.width - 3} height={current.height - 3}
+          <rect x={x} y={y} width={current.width - 2*x} height={current.height - 2*y}
             fill="none" stroke={ink} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
           {fill && <text x="50%" y="50%" textAnchor="middle" dominantBaseline="central" fill={ink}
             fontSize={Math.min(current.width/10, current.height/6)}>{fill}</text>}
-        </svg> : <span>宽高至少为 4 mm</span>}
-        <small>四边内留 1.5 mm</small>
+        </svg> : <span>宽高至少为 1 mm</span>}
+        <small>左右 {x} mm · 上下 {y} mm</small>
       </figure>}
     </CardContent>}
   </Card>;

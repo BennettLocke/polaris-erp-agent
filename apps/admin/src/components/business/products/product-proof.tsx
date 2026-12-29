@@ -12,7 +12,7 @@ import {sameBoard} from "./proof-geometry/proof-material.js";
 import {ModelViewport} from "./product-model-preview";
 import type {Comparison} from "./product-model-compare";
 import {Boundary,Edges,startView} from "./workbench-boundary";
-import {bounds,clip,defaultCut,initialCut,layout,matchesSheet,type Face,type Cut,type Settings,type Pattern} from "./workbench-layout";
+import {bounds,clip,boxCut,defaultCut,initialCut,layout,matchesSheet,type Face,type Cut,type Settings,type Pattern} from "./workbench-layout";
 import type {Scan} from "./workbench-scene";
 import type {Changes} from "./workbench-save";
 
@@ -156,7 +156,7 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
         const {extra,strap,finish,margins,body}=bag;
         const dimensions=bagDimensions(scan.box,extra);
         const [top,right,bottom,left]=margins;
-        if(dimensions.width-left-right<1 || dimensions.height-top-bottom<1)
+        if(+(dimensions.width-left-right).toFixed(8)<1 || +(dimensions.height-top-bottom).toFixed(8)<1)
           throw Error("请减少提袋留白，至少保留 1 mm 设计区域");
         patch.bag={version:1,dimensions,extra,strap,finish,margins,
           ...(finish.mode==="custom"?{body:body??cover}:{})};
@@ -257,6 +257,10 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
             {tab===2&&<>{mode}
               {mapped&&<div className="wb-row"><Button variant="outline" onClick={()=>go(3)}><Layers/>画板映射</Button>
                 <span>画板 {own.findIndex(f=>f.key===links[index])+1} · {links.filter(l=>l===links[index]).length} 面联动</span></div>}
+              <div className="wb-row"><small>各面默认 1.5 cm</small>
+                <Button type="button" variant="outline" className="whitespace-nowrap shrink-0"
+                  onClick={()=>update({cuts:faces.map((f,i)=>({...boxCut(f),holes:draft.cuts[i].holes}))})}>按默认留边重算</Button>
+              </div>
               <Edges key={face.key} face={face} cut={cut} change={change} mask={mask}/>
               <Button onClick={()=>go(4)} disabled={!mask}><View/>检查贴合</Button></>}
             {tab===4&&<><div className="wb-faces">{patterns.map(([key,label])=><button type="button" key={key} aria-pressed={pattern===key} onClick={()=>test(key)}>{label}</button>)}</div>

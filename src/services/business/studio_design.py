@@ -57,7 +57,7 @@ def default_bag(size):
     if min(w, h) < 4 or height < 1 or max(w, h, d) > 1000:
         return None
     return dict(version=1, dimensions=dict(width=w, height=h, depth=d),
-                extra=dict(width=15, height=30, depth=10), margins=[flat_design.INSET]*4,
+                extra=dict(width=15, height=30, depth=10), margins=flat_design.default_margins(w, h, flat_design.BAG_INSET),
                 finish=dict(mode="cover", roughness=.79, metalness=0),
                 strap=dict(type="inside", width=20, length=default_length(w, h, d),
                            color="#442808", metal="#000000"))
@@ -69,7 +69,7 @@ def bag_fields(bag):
     strap = bag["strap"]
     half = min(73, w*.21) if strap["type"] == "cord" else min(90, w*.247)
     return dict(bag, unit="mm", strapRuleVersion=1,
-                outline=rectangle(l, t, round(w-r, 2), round(h-b, 2)),
+                outline=rectangle(l, t, round(w-r, 3), round(h-b, 3)),
                 strap=dict(strap, spacing=strap.get("spacing", round(2*half, 6))))
 
 
@@ -108,8 +108,7 @@ def layout_fields(item, size, cleared):
     for i, (name, (w, h)) in enumerate(zip(ids, boards)):
         sheet = "inner1" if i >= 2 and item["mode"] == "shared" else name
         if not item["boards"]:
-            l = r = min(flat_design.INSET, (w-1)/2)
-            t = b = min(flat_design.INSET, (h-1)/2)
+            t, r, b, l = flat_design.default_margins(w, h)
         else:
             t, r, b, l = item["margins"] if not i else [0]*4
         outline = rectangle(l, t, round(w-r, 3), round(h-b, 3))

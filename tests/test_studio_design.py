@@ -97,11 +97,11 @@ def test_saved_geometry_removals_and_same_second_changes(store):
 
 def test_defaults_and_legacy(store):
     item = read(store)
-    assert item["layout"]["surfaces"][0]["outline"] == [[1.5,1.5],[278.5,1.5],[278.5,203.5],[1.5,203.5]]
+    assert item["layout"]["surfaces"][0]["outline"] == [[15,15],[265,15],[265,190],[15,190]]
     assert item["layout"]["boardBasis"] == "full"
     assert item["bag"] == dict(version=1, unit="mm", strapRuleVersion=1,
         dimensions=dict(width=295, height=235, depth=56), extra=dict(width=15, height=30, depth=10),
-        margins=[1.5]*4, outline=[[1.5,1.5],[293.5,1.5],[293.5,233.5],[1.5,233.5]],
+        margins=[50]*4, outline=[[50,50],[245,50],[245,185],[50,185]],
         finish=dict(mode="cover", roughness=.79, metalness=0),
         strap=dict(type="inside", width=20, length=416, spacing=145.73, color="#442808", metal="#000000"))
     model_proof.settings(store, 3, dict(model_proof.state(dict(id=3, sha256="a"*64, spu_id=9)),
@@ -120,7 +120,7 @@ def test_unknown_geometry_and_dimension_updates(store):
     store.conn.execute("UPDATE product_spu SET length_mm=NULL")
     missing = read(store)
     assert "layout" not in missing and "bag" not in missing
-    assert missing["defaultInsetMm"] == 1.5
+    assert missing["defaultInsetMm"] == 15
 
 
 def test_replacement_history_includes_tombstones_only_for_same_spu(store):
@@ -154,9 +154,9 @@ def test_flat_boards_survive_model_attachment_and_clear(store):
     assert flat["model_url"] == flat["url"] == "" and flat["assetId"] is None
     assert flat["legacyKeys"] == [] and flat["templateId"] == "spu:9"
     assert flat["boards"] == [[281.25, 205], [90, 60]]
-    assert flat["margins"] == [1.5]*4 and flat["defaultInsetMm"] == 1.5
+    assert flat["margins"] == [15]*4 and flat["defaultInsetMm"] == 15
     assert "bleed" not in str(flat).lower()
-    assert flat["layout"]["surfaces"][1]["cut"]["box"] == [1.5, 1.5, 87, 57]
+    assert flat["layout"]["surfaces"][1]["cut"]["box"] == [15, 15, 60, 30]
     assert not model_proof.catalog(store)["items"]
     store.conn.execute("INSERT INTO product_model_binding VALUES(3,9,NULL,NULL)")
     store.conn.execute("UPDATE product_model_asset SET url='new.glb'")
@@ -183,8 +183,8 @@ def test_small_box_by_title(store, label):
         return
     assert ids == ["front", "back", "inner1", "bagFront", "bagBack"]
     assert item["designFaces"][2] == dict(id="inner1", name="小盒正面", width=64, height=150)
-    assert item["layout"]["surfaces"][2]["cut"]["box"] == [1.5, 1.5, 61, 147]
-    assert item["margins"] == [1.5]*4
+    assert item["layout"]["surfaces"][2]["cut"]["box"] == [15, 15, 34, 120]
+    assert item["margins"] == [15]*4
     assert "bleed" not in str(item).lower()
 
 
@@ -208,7 +208,7 @@ def test_automatic_flat_without_depth(store):
     item = read(store)
     assert [f["id"] for f in item["designFaces"]] == ["front", "back", "bagFront", "bagBack"]
     assert item["boards"] == [[360, 230]]*2 + [[375, 260]]*2
-    assert item["layout"]["surfaces"][0]["cut"]["box"] == [1.5, 1.5, 357, 227]
+    assert item["layout"]["surfaces"][0]["cut"]["box"] == [15, 15, 330, 200]
     assert "bleed" not in str(item).lower()
     store.conn.execute("UPDATE product_spu SET width_mm=NULL")
     assert not model_proof.catalog(store, workspace=True)["items"]
@@ -248,7 +248,7 @@ def test_product_info_tracks_dimensions_until_custom_save():
 def test_flat_face_validation():
     from src.services.business.flat_design import normalize
     face = dict(id="front", name="正面", width=80, height=40)
-    for bad in [[face, face], [dict(face, width=3)], [dict(face, height=True)], [dict(face, id="../x")]]:
+    for bad in [[face, face], [dict(face, width=.99)], [dict(face, height=True)], [dict(face, id="../x")]]:
         with pytest.raises(ValueError):
             normalize(bad)
 
