@@ -1,3 +1,4 @@
+import json
 from unittest.mock import MagicMock
 from decimal import Decimal
 
@@ -6,6 +7,7 @@ import pytest
 from src.channels import http_api
 from src.services.business.sales import SalesService
 from tests.test_pouch_config import store, client, config
+from tests.test_studio import client as studio_client, login
 from src.services.business import making_projects as mp, model_proof
 from src.engine.native_db import NativeDBClient
 
@@ -276,7 +278,9 @@ def test_side_seal_model_auto_binding(client, config, store):
     items = client.get(URL).get_json()["data"]
     small = items[0]
     assert small["models"]["center_seal"]["asset_id"] == 3
-    assert small["models"]["side_seal"] == dict(asset_id=13, spu_id=19, url="https://oss.example/side.glb")
+    assert small["models"]["side_seal"] == dict(asset_id=13, spu_id=19, url="https://oss.example/side.glb",
+        model_asset_id=13, style_code="side_seal", seal_style="side_seal", label="15CM 侧封泡袋",
+        sku_ids=[16], sku_colors={"16": "#29594C"})
     sku_styles = {s["id"]: s["bag_style"] for s in small["skus"]}
     assert sku_styles[6] == "center_seal" and sku_styles[16] == "side_seal"
 
@@ -288,6 +292,114 @@ def test_side_seal_model_auto_binding(client, config, store):
     )
     items_by_title = client.get(URL).get_json()["data"]
     assert items_by_title[0]["models"]["side_seal"]["asset_id"] == 13
+
+
+def add_model(store, spu, seal, title):
+    from src.services.business import pouch, product_models
+    from tests.test_packaging_v3 import package, glb
+
+    doc = package("pouch")
+    doc["asset"]["extras"]["sealStyle"] = seal
+    meta = product_models.validate_model_bytes(glb(doc))
+    asset, sku = spu + 100, spu + 200
+    store.conn.execute("INSERT INTO product_spu(id,title,status,product_type) VALUES(?,?,'active','bag')", (spu, title))
+    store.conn.execute("INSERT INTO product_sku(id,spu_id,sku_no,color) VALUES(?,?,?,'湖蓝')", (sku, spu, f"S{sku}"))
+    store.conn.execute("INSERT INTO product_model_asset(id,sha256,byte_size,url,materials_json) VALUES(?,?,200,?,?)",
+                       (asset, "b"*64, f"https://example.org/{asset}.glb", json.dumps(pouch.pack(meta["materials"], meta))))
+    store.conn.execute("INSERT INTO product_model_binding(spu_id,model_asset_id,model_config) VALUES(?,?,?)",
+                       (spu, asset, json.dumps(dict(sku_colors={str(sku): "#1133aa", "9999": "#FFFFFF"}))))
+
+
+def test_dynamic_models_settings_and_quotes(client, store, config):
+    old = dict(bag_styles=["center_seal", "side_seal"], safe_inset_mm=6, colors=[], allow_custom_color=True)
+    store.conn.execute("INSERT INTO system_setting(setting_key,setting_value) VALUES(?,?)",
+                       (mp.PREFIX+"pouch_common", json.dumps(old)))
+    add_model(store, 19, "side_seal", "15CM 侧封泡袋")
+    add_model(store, 29, "center_seal", "18CM 中封泡袋")
+    add_model(store, 39, "quad_seal", "四边封泡袋")
+    add_model(store, 49, "side_seal", "未上架")
+    store.conn.execute("UPDATE product_sku SET is_listed=0 WHERE spu_id=49")
+    projects = model_proof.catalog(store, workspace=True)["makingProjects"]
+    assert projects == client.get(URL).json["data"]
+    assert not store.conn.execute("SELECT * FROM system_setting_log").fetchall()
+    styles = ["center_seal", "side_seal", "pouch_spu_29", "pouch_spu_39"]
+    for p in projects:
+        if p["code"] not in mp.POUCH_FINISH:
+            continue
+        assert p["bag_styles"] == styles and set(p["models"]) == set(styles)
+        assert p["config"]["safe_inset_mm"] == 6
+        assert p["models"]["center_seal"]["spu_id"] == 9
+        assert p["models"]["pouch_spu_29"]["seal_style"] == "center_seal"
+        model = p["models"]["pouch_spu_39"]
+        assert model == dict(style_code="pouch_spu_39", seal_style="quad_seal", label="四边封泡袋",
+                             model_asset_id=139, asset_id=139, spu_id=39, url="https://example.org/139.glb",
+                             sku_ids=[239], sku_colors={"239":"#1133AA"})
+        assert {s["id"]: s["spu_id"] for s in p["skus"]} == {6:9, 219:19, 229:29, 239:39}
+    assert client.get("/api/pouch/config/39").json["data"]["seal_style"] == "quad_seal"
+    body = dict(config=projects[0]["config"], bag_styles=styles[:-1])
+    body["config"]["colors"].append(dict(name="湖蓝", hex="#1133AA", sku_id=229))
+    assert client.put(URL+"/"+mp.SMALL, json=body).status_code == 200
+    assert client.put(URL+"/"+mp.SMALL, json=dict(body, bag_styles=["pouch_spu_49"])).status_code == 400
+    order = dict(SMALL, bag_style="pouch_spu_29", color_name="湖蓝")
+    assert client.post(QUOTE, json=order).json["data"]["bag_style"] == "18CM 中封泡袋"
+    assert client.post(QUOTE, json=dict(order, bag_style="center_seal")).status_code == 400
+    add_model(store, 59, "quad_seal", "大号四边封")
+    store.conn.execute("UPDATE product_model_asset SET id=999 WHERE id=129")
+    store.conn.execute("UPDATE product_model_binding SET model_asset_id=999 WHERE spu_id=29")
+    updated = client.get(URL).json["data"][0]
+    assert updated["bag_styles"] == styles[:-1] + ["pouch_spu_59"]
+    assert updated["models"]["pouch_spu_29"]["model_asset_id"] == 999
+    store.conn.execute("UPDATE product_sku SET is_listed=0 WHERE id=229")
+    assert "pouch_spu_29" not in client.get(URL).json["data"][0]["bag_styles"]
+    assert client.post(QUOTE, json=order).status_code == 400
+
+
+def test_delisting_original_skus_does_not_reassign_duplicate_style(client, store, config):
+    add_model(store, 29, "center_seal", "15CM 中封泡袋加厚款")
+    assert client.get(URL).json["data"][0]["models"]["pouch_spu_29"]["spu_id"] == 29
+    store.conn.execute("UPDATE product_sku SET is_listed=0 WHERE spu_id=9")
+    models = client.get(URL).json["data"][0]["models"]
+    assert list(models) == ["pouch_spu_29"]
+
+
+def test_studio_products_with_seventeen_blank_colors(client, config, store, studio_client, monkeypatch):
+    add_model(store, 19, "side_seal", "15CM 侧封泡袋")
+    add_model(store, 39, "quad_seal", "四边封泡袋")
+    colors = []
+    for i in range(17):
+        spu, sku, color = 400+i, 500+i, f"纯色{i}"
+        store.conn.execute("INSERT INTO product_spu(id,title,status,product_type) VALUES(?,?,'active',?)",
+                           (spu, "纯色泡袋-"+color, "bag" if i else "bubble_bag"))
+        store.conn.execute("INSERT INTO product_sku(id,spu_id,sku_no,color) VALUES(?,?,?,?)",
+                           (sku, spu, f"SJ{sku}", color))
+        colors.append(dict(name=color, hex=f"#{i:06X}", sku_id=sku, stock_hint=""))
+    small = client.get(URL).json["data"][0]
+    body = dict(config=dict(small["config"], colors=colors), bag_styles=small["bag_styles"])
+    assert client.put(URL+"/"+mp.SMALL, json=body).status_code == 200
+    # Keep Studio's real auth and thumbnail queries, using the model fixture for the catalog.
+    _, post = studio_client
+    catalog = model_proof.catalog
+    monkeypatch.setattr(model_proof, "catalog", lambda db, *, workspace: catalog(store, workspace=workspace))
+    data = post("products", login(post).json["data"]["access"]).json["data"]
+    assert data["profile"] == {} and data["renderRevision"] == 1
+    assert {item["spuId"] for item in data["items"]} == {9, 19, 39}
+    assert data["makingProjects"] == client.get(URL).json["data"]
+    pouches = {p["code"]: p for p in data["makingProjects"] if p.get("category") == "pouch"}
+    assert {code:p["name"] for code,p in pouches.items()} == {
+        mp.SMALL:"店里烫金", mp.UV:"UV泡袋", mp.BATCH:"小批量烫金", mp.FACTORY:"大批量烫金"}
+    for code, project in pouches.items():
+        assert project["models"]["pouch_spu_39"]["sku_colors"] == {"239":"#1133AA"}
+        assert project["craft_finish"] == mp.POUCH_FINISH[code]
+        assert project["allows_side"] == (code != mp.SMALL)
+        assert project["uses_store_blank_bag"] == (code == mp.SMALL)
+        assert project["supports_sides_pricing"] == (code in (mp.SMALL, mp.BATCH))
+        assert project["config"]["safe_inset_mm"] == 5
+        if code != mp.SMALL:
+            assert project["config"]["colors"] == config["factory_print"]["colors"]
+    saved = pouches[mp.SMALL]
+    assert saved["config"]["colors"] == colors
+    assert [(s["spu_id"], s["id"], s["color"]) for s in saved["skus"] if not s["bag_style"]] == [
+        (400+i, 500+i, f"纯色{i}") for i in range(17)]
 
 
 @pytest.fixture

@@ -38,7 +38,13 @@ test("factory quotes require a positive price for the selected ink count", () =>
   assert.match(factoryPriceWarning({...legacy, triple_color_price:.72}, double), /双色/);
 });
 
-import {matchesBlank} from "../apps/admin/src/components/business/products/pouch-print.ts";
+import {matchesBlank, styleLabels} from "../apps/admin/src/components/business/products/pouch-print.ts";
+
+test("settings keep both historical choices and show all bound models including disabled styles", () => {
+  const labels = styleLabels({pouch_spu_29:{label:"18CM 中封泡袋"},pouch_spu_39:{label:"四边封泡袋"}});
+  assert.deepEqual(labels, {center_seal:"15CM 中封泡袋",side_seal:"15CM 侧封泡袋",
+    pouch_spu_29:"18CM 中封泡袋",pouch_spu_39:"四边封泡袋"});
+});
 
 test("generic blanks work for both seals while model bindings stay specific", () => {
   const skus = [{id:401, bag_style:""}, {id:6, bag_style:"center_seal"}];
@@ -47,4 +53,11 @@ test("generic blanks work for both seals while model bindings stay specific", ()
     assert.equal(matchesBlank(skus, 6, style), style === "center_seal");
     assert.equal(matchesBlank(skus, 999, style), false);
   }
+});
+
+test("six pouch choices retain historical keys and model dimensions independently of object key order", () => {
+  const models = Object.fromEntries(["side_seal_13cm_wide","center_seal_13cm_wide","side_seal_11cm","center_seal_11cm"]
+    .map((key,i)=>[key,{label:"model "+i,dimensions_mm:[52,20,i<2?130:110],seal_style:key.split("_")[0]+"_seal"}]));
+  assert.deepEqual(Object.keys(styleLabels(models)),["center_seal","side_seal","center_seal_11cm","side_seal_11cm",
+    "center_seal_13cm_wide","side_seal_13cm_wide"]);
 });

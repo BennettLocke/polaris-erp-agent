@@ -32,7 +32,7 @@ const MAKING_STYLE_LABELS: Record<string, string> = {
 function makingProjectMeta(project: Project) {
   if (!("bag_styles" in project)) return "按" + project.config.unit + "计价";
   const styles = (project.bag_styles || [])
-    .map((style) => MAKING_STYLE_LABELS[style] || style)
+    .map((style) => MAKING_STYLE_LABELS[style] || project.models[style]?.label || style)
     .filter(Boolean);
   return styles.length ? `${styles.join(" / ")} · 实时试算报价` : "按工艺与数量实时报价";
 }

@@ -12,7 +12,19 @@ export default defineConfig({
   },
   build: {
     outDir: "../../src/channels/http_api/admin_dist",
-    rollupOptions: { input: ["index.html", "suite.html"] },
+    rollupOptions: {
+      input: ["index.html", "suite.html"],
+      output: {
+        manualChunks(id) {
+          if (/\/components\/business\/(products|settings)\/index\.ts$/.test(id)) return "catalog";
+          if (!id.includes("/node_modules/")) return;
+          if (id.endsWith("/three/build/three.core.js")) return "three-core";
+          if (id.includes("/three/")) return;
+          if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id)) return "react";
+          return "vendor";
+        }
+      }
+    },
     emptyOutDir: true
   },
   server: {

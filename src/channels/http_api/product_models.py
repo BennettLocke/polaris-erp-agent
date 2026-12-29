@@ -171,7 +171,8 @@ def register_product_model_routes(app):
             _vision_slots.release()
 
     @app.route("/api/product/models/upload", methods=["POST"])
-    def product_model_upload_api():
+    @app.post("/api/making/pouches/<style>/model")
+    def product_model_upload_api(style=None):
         actor, error = actor_or_error()
         if error:
             return error
@@ -181,6 +182,11 @@ def register_product_model_routes(app):
                 not (spu.isascii() and spu.isdigit() and len(spu) <= 18 and int(spu) > 0)):
             return jsonify(code=400, msg="自动绑定需要有效的 spu_id 和 auto_bind"), 400
         binding = {"bind_spu_id": int(spu)} if auto in ("1", "true") else {}
+        if style is not None:
+            from src.services.business import making_pouches
+            expected = request.form.get("expected_asset_id", type=int)
+            if binding or style not in making_pouches.SPECS or not expected:
+                return jsonify(code=400, msg="请选择有效的泡袋及当前模型版本"), 400
         file = request.files.get("model")
         if file is None:
             return jsonify({"code": 400, "msg": "请选择 GLB 模型文件"}), 400
@@ -205,13 +211,22 @@ def register_product_model_routes(app):
                         target.write(chunk)
                 data = PreparedModel(path, max_bytes=http_api.MAX_MODEL_UPLOAD_BYTES)
                 metadata = data.metadata
+                if style is not None:
+                    making_pouches.validate(style, metadata)
                 result = upload_model_file(data, filename)
                 del data
                 if not isinstance(result, dict) or result.get("error") or not result.get("url") or not result.get("path"):
                     raise RuntimeError("模型 OSS 上传未返回完整结果")
                 uploaded_key = result["path"]
                 metadata.update({"url": result["url"], "oss_key": uploaded_key, "file_name": filename[:255]})
-                asset = get_product_service().record_model_asset(metadata, operator_user_id=actor, **binding)
+                if style is not None:
+                    with get_product_service().db.transaction() as cur:
+                        asset_id = making_pouches.bind(cur, style, metadata, actor, apply=True, expected=expected)
+                        if not asset_id:
+                            raise ValueError("该模型与当前版本相同")
+                    asset = dict(id=asset_id)
+                else:
+                    asset = get_product_service().record_model_asset(metadata, operator_user_id=actor, **binding)
                 if not isinstance(asset, dict) or not asset.get("id"):
                     raise RuntimeError("模型资产未成功保存")
                 registered_asset = asset

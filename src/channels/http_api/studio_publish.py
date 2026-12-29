@@ -151,6 +151,35 @@ def download(store, actor, vid, rid):
 
 def product_preview(db, body):
     """Snapshot public product data only. Never trust client-supplied image addresses."""
+    template = str(body.get("templateId"))
+    if template.startswith("pouch:"):
+        from src.services.business import making_pouches, making_projects
+        from design_orders.sharing import packaging
+        style = template.removeprefix("pouch:")
+        with db.transaction() as cur:
+            rows = making_pouches.load(cur)
+            row = rows.get(style)
+            require(row, "泡袋模板已变更，请重新选择")
+            # Publishing artwork without a quote is valid. When supplied, use the order calculator.
+            process = body.get("process", {})
+            if isinstance(process, dict) and "making" in process:
+                payload = process["making"]
+                require(isinstance(payload, dict) and payload.get("bag_style") == style
+                        and isinstance(payload.get("project_code"), str), "报价与泡袋模板不匹配")
+                projects = making_projects.projects(cur, service_rows=rows)
+                order = making_projects.selection(payload)
+                require(order.project_code in making_projects.POUCH_FINISH, "请选择泡袋加工服务")
+                quote = making_projects.calculate(projects, order)
+                total = quote["total_price"]
+                supplied = process.get("making_total", total)
+                require(total is not None and type(supplied) in (int, float) and supplied == total
+                        and body.get("planned_quantity", order.qty) == order.qty, "泡袋数量或价格已变化，请重新试算")
+        base = body.get("base_color_hex") or body.get("baseColorHex") or row["paperFinish"]["base"]
+        require(isinstance(base, str) and re.fullmatch("#[a-fA-F0-9]{6}", base), "泡袋底色无效")
+        return dict(title=row["title"], dimensions=list(making_pouches.SPECS[style].dimensions),
+                    hasModel=True, glb_url=row["url"], material_indices=row["model_config"]["material_indices"],
+                    colorHex=base, base_color_hex=base, pouch_shared_side=False,
+                    names={a["id"]: a["name"] for a in row["designRegions"]}, **packaging(row))
     match = re.fullmatch(r"spu:([1-9][0-9]{0,17})", str(body.get("templateId")))
     if not match:
         return None

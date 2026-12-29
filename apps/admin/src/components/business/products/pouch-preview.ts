@@ -12,7 +12,7 @@ import type { ProductModelAsset } from "@/types";
 export type Artwork=Record<string,HTMLImageElement>;
 export type Paint=(hex:string|undefined,images:Artwork,shared:boolean)=>void;
 
-export async function preview(host: HTMLElement, model: ProductModelAsset, signal: AbortSignal) {
+export async function preview(host: HTMLElement, model: ProductModelAsset, signal: AbortSignal, indices?: number[]) {
   const dev = (import.meta as ImportMeta & {env:{DEV:boolean}}).env.DEV;
   const source = modelFetchRequest(model.url, location.href, dev);
   const [response,profile] = await Promise.all([
@@ -24,7 +24,7 @@ export async function preview(host: HTMLElement, model: ProductModelAsset, signa
   const doc=validateEmbeddedGlb(bytes) as Parameters<typeof inspectPouch>[0];
   const regions=inspectPouch(doc);
   const v3=model.schemaVersion===3;
-  const slots=model.auto_material_indices??filmSlots;
+  const slots=indices??model.auto_material_indices??filmSlots;
   const manager = new THREE.LoadingManager().setURLModifier(embeddedResourceUrl);
   const gltf = await new GLTFLoader(manager).setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes, "");
   const root = gltf.scene;

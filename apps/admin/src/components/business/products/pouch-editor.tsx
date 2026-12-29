@@ -14,12 +14,13 @@ type Props = {
   model:ProductModelAsset | null;
   config:ProductModelConfig | null;
   colors:{key:string; name:string}[];
+  servicePreview?:boolean;
   disabled:boolean;
   busy:(value:boolean) => void;
   change:(asset:ProductModelAsset | null, config:ProductModelConfig | null) => void;
 };
 
-export function PouchEditor({model, config, colors, disabled, busy, change}:Props) {
+export function PouchEditor({model, config, colors, disabled, busy, change, servicePreview}:Props) {
   const host = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
@@ -37,6 +38,8 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
   const fin=region?.id.startsWith("back") && !region.sealMarginsMm?.backSeam ? model?.fin?.width_mm : 0;
   const face=shared&&active==="right"?"left":active;
   const v3=model?.schemaVersion===3;
+  const indices=config?.version===2 ? config.material_indices : model?.auto_material_indices ?? filmSlots;
+  const slotKey=indices.join("、");
   const live=useRef(new Set<string>());
   useEffect(()=>{
     const urls=new Set(Object.values(images).map(img=>img.src));
@@ -62,11 +65,11 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
     if (!url || !host.current || !model) return;
     const element = host.current;
     const controller = new AbortController();
-    import("./pouch-preview").then(m => m.preview(element, model, controller.signal)).then(fn => {
+    import("./pouch-preview").then(m => m.preview(element, model, controller.signal, indices)).then(fn => {
       if (!controller.signal.aborted) setPaint(() => fn);
     }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [url]);
+  }, [url,slotKey]);
   useEffect(() => { paint?.(color,images,shared); }, [paint, color,images,shared]);
 
   function bind(asset:ProductModelAsset, sku_colors = {...config?.sku_colors}) {
@@ -95,24 +98,24 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
   }
 
   return <section className="pouch-editor">
-    <header>
+    {!servicePreview && <header>
       <div><h3>定制泡袋 3D 模型</h3><small>{spec.subtitle}</small></div>
       <input hidden ref={input} type="file" accept=".glb" onChange={e => {
         const file = e.target.files?.[0]; e.target.value = ""; if (file) void upload(file);
       }}/>
       <Button type="button" className="whitespace-nowrap shrink-0" disabled={disabled} onClick={() => input.current?.click()}><Upload/>{model ? "更换模型" : "上传 GLB"}</Button>
       {model && <Button type="button" className="whitespace-nowrap shrink-0" disabled={disabled} variant="outline" onClick={() => change(null, null)}>解除绑定</Button>}
-    </header>
+    </header>}
     {error && <p role="alert">{error}</p>}
     <div className="pouch-grid">
-      <div className="pouch-view" ref={host}>{!paint && <span>{url ? "正在加载模型…" : "上传模型后可旋转预览"}</span>}</div>
+      <div className="pouch-view" ref={host}>{!paint && !error && <span>{url ? "正在加载模型…" : "上传模型后可旋转预览"}</span>}</div>
       <div>
         <strong>{url ? model?.file_name : "模型要求"}</strong>
         <small>五个设计区域（宽 × 高，mm）</small>
         {spec.rows.map(({id, name, size}) => <div className="pouch-region" key={id}>{v3?<Button type="button" size="sm" className="whitespace-nowrap shrink-0" variant={id===active?"secondary":"ghost"}
           aria-pressed={id===active} onClick={()=>setActive(id)}>{name} · #{model.designRegions?.find(r=>r.id===id)?.materialIndex}</Button>:<span>{name}</span>}<b>{size}</b></div>)}
         {model && url && key && <div className="pouch-color">
-          <small>外膜联动换色 · 材质槽 {(model.auto_material_indices??filmSlots).join("、")}</small>
+          <small>外膜联动换色 · 材质槽 {slotKey}</small>
           <Select value={key} onValueChange={select}><SelectTrigger aria-label="泡袋规格"><SelectValue/></SelectTrigger>
             <SelectContent>{colors.map(c=><SelectItem key={c.key} value={c.key}>{c.name}</SelectItem>)}</SelectContent>
           </Select>
@@ -144,7 +147,8 @@ export function PouchEditor({model, config, colors, disabled, busy, change}:Prop
           <Button type="button" variant="outline" className="whitespace-nowrap shrink-0" onClick={()=>artwork.current?.click()}><ImagePlus/>试贴图片</Button>
           {images[face] && <Button type="button" variant="ghost" className="whitespace-nowrap shrink-0" onClick={()=>setImages(({[face]:_,...rest})=>rest)}><X/>移除</Button>}
         </div>
-        <small>试贴仅在本地预览。保存商品会记录风琴同图设置，正式印稿由设计工作台发布。</small>
+        <small>{servicePreview ? "拖动模型可旋转查看。试贴与换色仅在本次预览中生效。" :
+          "试贴仅在本地预览。保存商品会记录风琴同图设置，正式印稿由设计工作台发布。"}</small>
       </div>
     </div>}
   </section>;

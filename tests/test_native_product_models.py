@@ -650,6 +650,16 @@ class NativeProductModelsTest(unittest.TestCase):
         self.assertEqual(self.connection.state["bindings"], {10: first["id"]})
         self.assertIsNone(self.connection.state["assets"][second["id"]]["origin_spu_id"])
 
+    def test_service_pouches_are_neither_pending_uploads_nor_product_assets(self):
+        asset = self.record()
+        row = self.connection.state["assets"][asset["id"]]
+        row["materials_json"] = '{"making_style":"center_seal","materials":[]}'
+        with self.assertRaisesRegex(ValueError, "加工服务泡袋"):
+            self.client.delete_pending_product_model_asset(asset["id"], 7)
+        with self.assertRaisesRegex(ValueError, "加工服务泡袋"):
+            self.save(asset["id"])
+        self.assertIsNone(self.connection.state["assets"][asset["id"]]["deleted_at"])
+
     def test_pending_delete_claim_commits_tombstone_before_returning_oss_key(self):
         asset = self.record()
         claimed = self.client.delete_pending_product_model_asset(asset["id"], 7)

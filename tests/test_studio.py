@@ -92,7 +92,8 @@ def test_products(client, monkeypatch):
     def catalog(store, *, workspace=False):
         assert workspace
         calls.append(store)
-        return dict(items=[entry, dict(entry, layout={"version": 4})], profile={}, renderRevision=7)
+        return dict(items=[entry, dict(entry, layout={"version": 4})], profile={}, renderRevision=7,
+                    makingProjects=[dict(code="pouch_uv", models={})], internalOnly=True)
 
     monkeypatch.setattr(model_proof, "catalog", catalog)
     session = login(post).json["data"]
@@ -101,7 +102,8 @@ def test_products(client, monkeypatch):
     assert post("products", key, device="b"*32).status_code == 401
     assert post("products", session["refresh"]).status_code == 401
     assert post("products", key).json["data"] == dict(
-        items=[dict(entry, category="半斤礼盒", thumbnail="https://img.513sjbz.com/box.jpg?x-oss-process=image/resize,m_lfit,w_112,h_112/format,jpg")], profile={}, renderRevision=7)
+        items=[dict(entry, category="半斤礼盒", thumbnail="https://img.513sjbz.com/box.jpg?x-oss-process=image/resize,m_lfit,w_112,h_112/format,jpg")], profile={}, renderRevision=7,
+        makingProjects=[dict(code="pouch_uv", models={})])
     assert post("auth/logout", key).status_code == 200
     assert post("products", key).status_code == 401
     assert calls == [db]
