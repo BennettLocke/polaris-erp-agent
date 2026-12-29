@@ -5,6 +5,7 @@
     "sync:tokens": "node scripts/ops/sync_tokens.mjs",
     "check:tokens": "node scripts/ops/sync_tokens.mjs --check",
     "check:ui-colors": "node scripts/ops/check_ui_colors.mjs",
+    "ui:snap": "node scripts/ops/ui_snap.mjs",
     "test:ui-ops": "node --test scripts/ops/tests/*.test.mjs"
   }
 }
