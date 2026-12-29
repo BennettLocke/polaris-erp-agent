@@ -49,7 +49,8 @@ export async function preview(host: HTMLElement, model: ProductModelAsset, signa
   host.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const lighting=suiteLighting(scene,renderer);
-  if(v3)root.rotateY(Math.PI);
+  const modelYawRad = v3 ? Math.PI : 0;
+  if (modelYawRad) root.rotateY(modelYawRad);
   const bounds = new THREE.Box3().setFromObject(root);
   root.position.sub(bounds.getCenter(new THREE.Vector3()));
   scene.add(root);
@@ -78,7 +79,7 @@ export async function preview(host: HTMLElement, model: ProductModelAsset, signa
     renderer.dispose();
     renderer.domElement.remove();
   }, {once:true});
-  lighting.apply(profile.current);
+  lighting.apply({ ...profile.current, modelYawRad });
   observer.observe(host);
   return (hex:string|undefined,images:Artwork,shared:boolean) => {
     const active=new Set(Object.values(images));
