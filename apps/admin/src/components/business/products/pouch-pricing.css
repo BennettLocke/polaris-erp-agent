@@ -24,6 +24,7 @@
 .pp-settings fieldset { padding-top: 16px }
 .pp-settings :is(section + section,section section) { margin-top: 16px; border-top: 1px solid var(--sj-border); padding-top: 16px }
 .pp-settings section > .pp-row { margin-top: 14px; gap: 24px }
+.pp-settings .pp-row label { max-width: 100%; overflow-wrap: anywhere }
 .pp-page label .sj-input { width: 84px }
 .pp-page table { border-collapse: collapse; width: 100%; text-align: left }
 .pp-page :is(th,td) { padding: 5px 0; border-bottom: 1px solid var(--sj-border); vertical-align: middle }

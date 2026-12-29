@@ -38,7 +38,13 @@ test("factory quotes require a positive price for the selected ink count", () =>
   assert.match(factoryPriceWarning({...legacy, triple_color_price:.72}, double), /双色/);
 });
 
-import {matchesBlank} from "../apps/admin/src/components/business/products/pouch-print.ts";
+import {matchesBlank, styleLabels} from "../apps/admin/src/components/business/products/pouch-print.ts";
+
+test("settings keep both historical choices and show all bound models including disabled styles", () => {
+  const labels = styleLabels({pouch_spu_29:{label:"18CM 中封泡袋"},pouch_spu_39:{label:"四边封泡袋"}});
+  assert.deepEqual(labels, {center_seal:"15CM 中封泡袋",side_seal:"15CM 侧封泡袋",
+    pouch_spu_29:"18CM 中封泡袋",pouch_spu_39:"四边封泡袋"});
+});
 
 test("generic blanks work for both seals while model bindings stay specific", () => {
   const skus = [{id:401, bag_style:""}, {id:6, bag_style:"center_seal"}];

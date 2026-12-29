@@ -5,6 +5,7 @@ FIELDS = ("schemaVersion", "packageType", "seriesKey", "sealStyle", "frontAxis",
           "size_mm", "paperFinish", "designAreas", "designRegionVersion", "specKey", "insertCount",
           "playOnce", "flat_mm", "gusset_mm", "fin", "liningBase")
 POUCH = dict(front="正面", backLeft="背面左侧", backRight="背面右侧", left="左侧风琴面", right="右侧风琴面")
+SEAL_CODE = r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
 
 
 def check(condition, field):
@@ -47,7 +48,10 @@ def parse(doc):
     check(kind in ("box", "pouch"), "packageType")
     pouch = kind == "pouch"
     style = raw.get("sealStyle")
-    check(style in ("center_seal", "side_seal") or (not pouch and style is None), "sealStyle")
+    if pouch:
+        check(isinstance(style, str) and re.fullmatch(SEAL_CODE, style), "sealStyle")
+    else:
+        check(style in (None, "center_seal", "side_seal"), "sealStyle")
     series = raw.get("seriesKey")
     check(isinstance(series, str) and 0 < len(series.strip()) <= 128, "seriesKey")
     check(raw.get("frontAxis") == "-Z" and vector(raw.get("size_mm"), .01, 10000), "frontAxis / size_mm")

@@ -4,10 +4,16 @@ export type Tier = { min_qty:number; max_qty:number|null; single_side_price?:num
   unit_price?:number; double_color_price?:number; triple_color_price?:number; plate_fee?:number };
 type Print = { enabled:boolean; colors:Color[]; tiers:Tier[] };
 export type Config = {
-  seal_style:"center_seal"|"side_seal";
+  seal_style:string;
   small_machine:Print & {safe_inset_mm:number};
   factory_print:Print & {min_qty:number; allow_custom_color:boolean};
 };
+
+export function styleLabels(models:Record<string,{label?:string}>) {
+  const labels:Record<string,string> = {center_seal:"15CM 中封泡袋",side_seal:"15CM 侧封泡袋"};
+  for (const [code,model] of Object.entries(models)) labels[code] = model.label || labels[code] || code;
+  return labels;
+}
 
 export function matchesBlank(skus:{id:number;bag_style:string}[], id:number|null|undefined, style:string) {
   return !id || skus.some(s=>s.id===id && (s.bag_style==="" || s.bag_style===style));

@@ -182,7 +182,8 @@ def desktop(**params):
                 image = (detail.get("image") or "").split("?", 1)[0]
                 if image.startswith("https://img.513sjbz.com/"):
                     item["thumbnail"] = image + "?x-oss-process=image/resize,m_lfit,w_112,h_112/format,jpg"
-        return reply(items=items, profile=data["profile"], renderRevision=data["renderRevision"])
+        return reply(items=items, profile=data["profile"], renderRevision=data["renderRevision"],
+                     makingProjects=data["makingProjects"])
     if route == "version":
         return reply(version=VERSION, channel="internal", editor="0.27.0")
     if route == "devices":

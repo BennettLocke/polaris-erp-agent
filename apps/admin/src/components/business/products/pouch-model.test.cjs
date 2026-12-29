@@ -88,6 +88,14 @@ test('describePouchModel dynamically renders center_seal, side_seal, and unbound
   assert.equal(sideFromRegions.rows.find(r => r.id === 'backRight').size, '11 × 150');
 });
 
+test('V3 custom seals retain their code and declared dimensions', () => {
+  const spec = describePouchModel({modelFamily:'pouch',schemaVersion:3,sealStyle:'quad_seal',
+    designRegions:[{id:'front',name:'正面',widthMm:67,heightMm:181}]});
+  assert.equal(spec.sealStyle, 'quad_seal');
+  assert.match(spec.subtitle, /quad_seal/);
+  assert.equal(spec.rows[0].size, '67 × 181');
+});
+
 test('V5 GLB full-film dimensions', {skip:!process.env.POUCH_GLB}, async () => {
   const faces = await checkPouchFile(new File([fs.readFileSync(process.env.POUCH_GLB)], 'v5.glb'));
   assert.deepEqual(faces.map(r => r.widthMm), [55,22.5,27.5,25,25]);

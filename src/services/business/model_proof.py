@@ -357,7 +357,7 @@ def catalog(db, *, workspace=False):
         (SELECT pc.setting_value FROM system_setting pc
          WHERE pc.setting_key=CONCAT('pouch_config_v1_',sp.id)) AS pouch_value,
         ss.updated_at AS proof_updated, a.created_at AS asset_created,
-        sp.product_type,sp.length_mm,sp.width_mm,sp.height_mm,sp.updated_at AS product_updated,
+        sp.product_type,sp.size_label,sp.length_mm,sp.width_mm,sp.height_mm,sp.updated_at AS product_updated,
         (SELECT JSON_ARRAYAGG(old.id) FROM product_model_asset old
          WHERE old.origin_spu_id=b.spu_id AND old.id<>a.id) AS previous_ids"""
     rows = db.query(SELECT + ",ss.setting_value" + fields + SOURCE + join +
@@ -365,11 +365,11 @@ def catalog(db, *, workspace=False):
                     ACTIVE + "AND sp.status='active' ORDER BY sp.title,a.id", (PREFIX,))
     if workspace:
         by_spu = {}
-        pouches = set()
+        pouches = {}
         for row in rows:
             _, family = pouch.unpack(decode(row["materials_json"], []))
             if family["modelFamily"] == "pouch":
-                pouches.add(row["spu_id"])
+                pouches[row["spu_id"]] = row
             elif row.get("product_type") in ("bag", "bubble_bag"):
                 continue
             by_spu[row["spu_id"]] = row
@@ -427,5 +427,5 @@ def catalog(db, *, workspace=False):
     if workspace:
         from . import making_projects
         with db.transaction() as cur:
-            result["makingProjects"] = making_projects.projects(cur)
+            result["makingProjects"] = making_projects.projects(cur, pouch_rows=pouches.values())
     return result
