@@ -118,7 +118,7 @@
 import { getMiniInventoryList } from '../../api/inventory';
 import { completeWorkflowOrderAction, getOrderFlow, saveWorkflowOrder } from '../../api/orders';
 import SjInventoryCard from '../../components/sj-inventory-card/sj-inventory-card.vue';
-import { jobView, lines, actionRequest, productionFilters, productionLines } from './queue.js';
+import { progressCard, actionRequest, productionFilters, productionLines } from './queue.js';
 import { request } from '../../api/request';
 import SjOrderPage from '../../components/sj-order-page/sj-order-page.vue';
 import { getAuthState, refreshCurrentUser, setAuthSession } from '../../stores/auth';
@@ -180,7 +180,6 @@ export default {
     return {
       workCenter: null,
       line: 'all',
-      filteredLegacyBags: false,
       page: 1,
       more: false,
       sequence: 0,
@@ -223,6 +222,7 @@ export default {
       return productionLines(this.workCenter?.scopes);
     },
     statusOptions() {
+      if (this.customerMode) return productionFilters('all').filter(item => item.value !== 'urgent');
       return this.workCenter ? productionFilters(this.line) : undefined;
     },
     orderRole() {
@@ -321,7 +321,7 @@ export default {
           if (center.user) setAuthSession({ user: center.user });
           this.workCenter = productionCenter(center);
           if (this.workCenter) {
-            this.activeStatus = 'waiting';
+            this.activeStatus = 'all';
             const scopes = this.workCenter.scopes;
             if (scopes.length === 1) this.line = scopes[0];
             else if (!scopes.includes(this.line)) this.line = 'all';
@@ -372,7 +372,7 @@ export default {
       }
       this.activeMode = 'orders';
       this.keyword = stored;
-      this.activeStatus = this.workCenter ? 'waiting' : 'all';
+      this.activeStatus = 'all';
       return this.reload();
     },
     async syncOrdersForPermission() {
@@ -407,7 +407,7 @@ export default {
     changeLine(line) {
       if (!this.workCenter || (line !== 'all' && !this.workCenter.scopes.includes(line))) return;
       this.line = line;
-      this.activeStatus = 'waiting';
+      this.activeStatus = 'all';
       return this.reload();
     },
     loadMore() {
@@ -443,23 +443,12 @@ export default {
       this.loading = page === 1;
       const {line, keyword, activeStatus: phase} = this;
       try {
-        // Older servers mix bag jobs into all. Skip bag-only pages without hiding later UV/tea jobs.
-        let current = page;
-        let result, rows;
-        if (page === 1) this.filteredLegacyBags = false;
-        do {
-          result = await request('/api/mini/workorders/summary', {data:{line, keyword, phase, page: current}});
-          if (this.sequence !== sequence) return;
-          rows = line === 'all' ? result.items.filter(row => row.line !== 'bag') : result.items;
-          if (rows.length !== result.items.length) this.filteredLegacyBags = true;
-          // Bound automatic retries. Further pages remain available through 加载更多.
-          if (rows.length || !result.more || !result.items.length || current >= page + 4) break;
-          current++;
-        } while (true);
-        const jobs = rows.map(row => ({...jobView(row), lineLabel:line === 'all' ? lines[row.line] : ''}));
+        const result = await request('/api/mini/workorders/summary', {data:{line, keyword, phase, page}});
+        if (this.sequence !== sequence) return;
+        const jobs = result.items.map(row => progressCard(row, true));
         this.workflows = page === 1 ? jobs : this.workflows.concat(jobs);
-        this.total = this.filteredLegacyBags ? this.workflows.length : (result.total ?? this.workflows.length);
-        this.page = current;
+        this.total = result.total ?? this.workflows.length;
+        this.page = page;
         this.more = result.more;
       } catch (error) {
         if (this.sequence !== sequence) return;
@@ -493,9 +482,11 @@ export default {
         }, this.permissions.canEdit);
         if (version !== this.loadVersion || sequence !== this.sequence) return;
         const sourceWorkflows = data.workflows || data.workflow_orders || data.list || [];
-        const matches = filterWorkflowOrdersByStatus(sourceWorkflows, this.activeStatus);
+        const matches = this.customerMode
+          ? sourceWorkflows.map(row => row.lines?.length ? progressCard(row) : row)
+          : filterWorkflowOrdersByStatus(sourceWorkflows, this.activeStatus);
         this.workflows = sortWorkflowOrdersByProgress(page === 1 ? matches : this.workflows.concat(matches));
-        this.total = this.workflows.length;
+        this.total = data.workflow_total ?? this.workflows.length;
         this.page = page;
         this.more = page * 30 < Number(data.workflow_total || 0);
       } catch (error) {
@@ -528,7 +519,7 @@ export default {
         await this.reloadInventory();
       } else if (nextMode === 'orders') {
         if (this.workCenter) {
-          this.activeStatus = 'waiting';
+          this.activeStatus = 'all';
           return this.reload();
         }
         await this.syncOrdersForPermission();
@@ -571,6 +562,13 @@ export default {
       return this.reload();
     },
     handleOrderTap(order) {
+      if (order.line === 'tea' && order.fields) {
+        return uni.showModal({
+          title: '包茶工单',
+          content: order.fields.map(field => field.label + '  ' + field.value).join('\n'),
+          showCancel: false,
+        });
+      }
       const image = getDesignImage(order);
       if (!image) {
         uni.showToast({ title: '暂无设计稿', icon: 'none' });
@@ -693,7 +691,7 @@ export default {
 }
 .orderflow-page {
   min-height: 100vh;
-  background: #f4f4f5;
+  background: var(--sj-page);
 }
 
 .orderflow-inventory,

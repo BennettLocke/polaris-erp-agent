@@ -1,6 +1,7 @@
 """Exercise scoped Flask routes against a disposable database."""
 import re
 import sqlite3
+import json
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock
@@ -24,6 +25,7 @@ class Store:
         db = self.db = sqlite3.connect(":memory:")
         db.row_factory = lambda c, r: dict(zip([d[0] for d in c.description], r))
         db.create_function("CONCAT_WS", -1, lambda sep, *args: sep.join(str(x) for x in args if x is not None))
+        db.create_function("JSON_LENGTH", 1, lambda value: len(json.loads(value)) if value else None)
         db.create_function("JSON_UNQUOTE", 1, lambda value: value)
         sql = (Path(__file__).parents[1] / "database/schema/024_bag_print_workorders.sql").read_text(encoding="utf8")
         sql = sql.replace("BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT", "INTEGER PRIMARY KEY AUTOINCREMENT")
@@ -117,8 +119,8 @@ def test_combined_queue(session, role):
     user["role"] = role
     db.db.executescript("""
     CREATE TABLE workflow_order(id,workflow_no,created_at,status,is_made,is_delivered,remark,deleted_at,
-       customer_name_snapshot,goods_name_snapshot,color_snapshot,quantity,order_image_urls,is_screen_print);
-    INSERT INTO workflow_order VALUES(1,'W1','2026','pending',0,0,'【加急】',NULL,'客户','礼盒','红',12,'[]',1);
+       customer_name_snapshot,goods_name_snapshot,color_snapshot,quantity,order_image_urls,is_screen_print,updated_at);
+    INSERT INTO workflow_order VALUES(1,'W1','2026','pending',0,0,'【加急】',NULL,'客户','礼盒','红',12,'[]',1,'2026');
     CREATE TABLE tea_packing_order(id,order_no,created_at,status,revision,search_text,details);
     INSERT INTO tea_packing_order VALUES(1,'T1','2026','received',1,'甲茶',
       '{"customer":{"name":"甲"},"tea":"茶","total":3,"total_unit":"斤","grams":8,"note":""}');
@@ -126,19 +128,22 @@ def test_combined_queue(session, role):
     bag.change(db,None,dict(customer_name="甲",bag_spec="盒",qty=3),1,"create")
     path = "/api/mini/workorders/summary?phase=all&line="
     result = client.get(path + "all").json["data"]
-    assert [r["line"] for r in result["items"]] == ["uv", "tea"]
-    assert result["total"] == 2
+    assert [r["line"] for r in result["items"]] == ["uv", "bag", "tea"]
+    assert result["total"] == 3
+    assert result["items"][0]["lines"][1]["phase"] == "missing"
+    assert result["items"][1]["standalone"]
+    assert result["items"][2]["phase"] == "waiting"
     assert dict(line="bag", pending=1, urgent=0) in result["counts"]
     bags = client.get(path + "bag").json["data"]
     assert bags["total"] == 1 and [r["line"] for r in bags["items"]] == ["bag"]
-    assert bag.summary(db, ["uv", "tea", "bag"], {"keyword": "TD-"})["total"] == 0
+    assert bag.summary(db, ["uv", "tea", "bag"], {"keyword": "TD-"})["total"] == 1
     assert bag.summary(db, ["uv", "tea", "bag"], {"line": "bag", "page": 2})["total"] == 1
     assert bag.summary(db, ["uv", "tea", "bag"], {"phase": "done"})["total"] == 0
     assert result["items"][0]["order_no"] == "W1"
     db.db.execute("UPDATE workflow_order SET status='completed', is_delivered=1")
     waiting = client.get("/api/mini/workorders/summary?line=all&phase=waiting").json["data"]
-    assert waiting["total"] == 1 and [r["line"] for r in waiting["items"]] == ["tea"]
-    assert client.get(path + "all").json["data"]["total"] == 2
+    assert waiting["total"] == 2 and [r["line"] for r in waiting["items"]] == ["bag", "tea"]
+    assert client.get(path + "all").json["data"]["total"] == 3
     assert client.get("/api/mini/workorders/summary?line=bag&phase=waiting").json["data"]["total"] == 1
     db.db.execute("UPDATE workflow_order SET status='pending', is_delivered=0")
     db.db.execute("UPDATE workflow_order SET workflow_no=?, quantity=?", ("WF" + "a"*64, "10.000"))
@@ -347,6 +352,74 @@ def test_screen_direct_done_and_legacy_pending(session):
         response = client.post("/api/bag-print-orders/1/action", json=dict(action=action, revision=revision))
         expected = {"complete": "done", "withdraw": "waiting", "start": "printing"}[action]
         assert response.json["data"]["status"] == expected
-        data = client.get(path).json["data"]
+        data = client.get(path.replace("waiting", "printing") if action == "start" else path).json["data"]
         assert data["total"] == len(data["items"]) == int(action != "complete")
         assert sum(r["pending"] for r in data["counts"]) == data["total"]
+
+
+def test_dual_progress_before_pagination_and_customer_projection(session, monkeypatch):
+    from src.engine.native_db import NativeDBClient
+
+    client, user, db = session
+    db.db.executescript("""
+        CREATE TABLE workflow_order(id,workflow_no,created_at,status,is_made,is_delivered,remark,deleted_at,
+            customer_name_snapshot,goods_name_snapshot,color_snapshot,quantity,order_image_urls,is_screen_print,
+            updated_at,customer_id,created_by_user_id,sales_order_id,customer_phone_snapshot);
+        CREATE TABLE auth_user(id,display_name,username);
+        CREATE TABLE sales_order(id,sales_no);
+        INSERT INTO auth_user VALUES(9,'secret','secret');
+    """)
+    for i in range(1, 24):
+        db.db.execute("""INSERT INTO workflow_order VALUES(?,?,'2026-01-01','completed',1,1,'secret',NULL,
+            '客户','礼盒','红',12,'[]',?,'2026-01-02',55,9,NULL,'secret')""", (i, str(i), int(i <= 2)))
+    db.db.execute("UPDATE workflow_order SET order_image_urls=? WHERE id=1",
+                  (json.dumps([{"url": "https://example.com/demo.png", "operator": "secret"}]),))
+    bag.change(db, None, dict(customer_name="甲", bag_spec="专用袋", qty=3), 1, "create")
+    db.db.execute("UPDATE bag_print_workorders SET source_workflow_order_id=1,status='printing'")
+    scopes = ["uv", "bag"]
+    partial = bag.summary(db, scopes, {"phase": "partial"})
+    assert partial["total"] == 2
+    missing, linked = partial["items"]
+    assert missing["overall_summary"] == "礼盒已好，提袋待核"
+    assert linked["overall_summary"] == "礼盒已好，提袋印刷中"
+    assert linked["lines"][1]["revision"] == 1
+    assert bag.summary(db, scopes, {"keyword": "专用袋"})["total"] == 1
+    done = bag.summary(db, scopes, {"phase": "done", "page": 2})
+    assert done["total"] == 21 and len(done["items"]) == 1
+    assert len(done["items"][0]["lines"]) == 1
+
+    user.update(role="customer", linked_party_id=55)
+    monkeypatch.setattr(http, "_db_workflow_orders", lambda *a, **kw: NativeDBClient.workflow_orders(db, *a, **kw))
+    monkeypatch.setattr(http, "_db_sales_cards", lambda *a, **kw: ([dict(id=2, created_by_name="secret")], 1))
+    headers = {"X-SJ-Client": "miniapp", "X-SJ-Token": "test"}
+    response = client.get("/api/mini/orderflow/list?status=partial&page_size=1&page=2", headers=headers)
+    assert b"secret" not in response.data
+    data = response.json["data"]
+    assert data["workflow_total"] == 2
+    card = data["workflows"][0]
+    assert card["order_images"] == ["https://example.com/demo.png"]
+    assert card["overall_status"] == "partial" and card["order_type"] == 0
+    assert card["lines"][1]["phase"] == "printing"
+    assert set(card["lines"][1]) == {"id", "line", "status", "phase", "updated_at"}
+    bag.change(db, 1, {"revision": 1, "action": "complete"}, 1, "advance")
+    assert bag.summary(db, scopes, {"phase": "done"})["total"] == 22
+    finished = client.get("/api/mini/orderflow/list?overall_status=done&page_size=1&page=22", headers=headers).json["data"]
+    assert finished["workflow_total"] == 22
+    assert finished["workflows"][0]["overall_label"] == "整单已完成"
+    db.db.execute("UPDATE workflow_order SET status='pending',is_made=0,is_delivered=0 WHERE id=1")
+    assert bag.summary(db, scopes, {"keyword": "专用袋"})["items"][0]["overall_summary"] == "提袋已好，礼盒制作中"
+
+
+@pytest.mark.parametrize("status, phase", [("received", "waiting"), ("waiting", "printing"), ("done", "done")])
+def test_tea_queue_retains_phase_revision_and_materials(session, status, phase):
+    client, user, db = session
+    user["role"] = "tea_staff"
+    db.db.execute("CREATE TABLE tea_packing_order(id,order_no,created_at,status,revision,search_text,details)")
+    details = dict(customer={"name": "茶庄"}, tea="白茶", total=3, total_unit="斤", grams=8,
+                   note="", bag={"note": "自带"}, box={"sku": {"name": "双罐盒"}})
+    db.db.execute("INSERT INTO tea_packing_order VALUES(1,'BC1','2026',?,7,'白茶',?)", (status, json.dumps(details)))
+    for line in ("all", "tea"):
+        response = client.get(f"/api/mini/workorders/summary?line={line}&phase={phase}")
+        item, = response.json["data"]["items"]
+        assert (item["line"], item["phase"], item["revision"]) == ("tea", phase, 7)
+        assert (item["bag_name"], item["box_name"], item["qty"]) == ("自带", "双罐盒", "3斤")

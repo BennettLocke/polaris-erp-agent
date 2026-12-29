@@ -121,6 +121,8 @@ function inferStatusKeyFromText(value) {
 }
 
 function canonicalWorkflowStatusKey(raw = {}) {
+  if (raw.overall_status === 'done') return 'done';
+  if (raw.overall_status) return raw.lines?.[0]?.phase === 'printing' ? 'pending_delivery' : 'pending_make';
   const rawKey = normalizeStatusKey(firstText(raw.status_key, raw.status?.key, raw.flow_status, raw.state, raw.order_status, raw.status));
   if (['done', 'completed', 'delivered', 'canceled', 'deleted'].includes(rawKey)) return rawKey;
 

@@ -7739,7 +7739,20 @@ class NativeDBClient:
         if urgent:
             where.append("(wo.remark LIKE %s OR wo.remark LIKE %s)")
             params.extend(["【加急】%", "[加急]%"])
-        if status_filter in self._order_stages:
+        join, extra = "", ""
+        if customer_id and status_filter.startswith("mini_"):
+            from .orderflow import BAG_JOIN, OVERALL_PHASE, PROGRESS_FIELDS, progress
+            join, extra = BAG_JOIN, ", " + PROGRESS_FIELDS
+            where.append("wo.status NOT IN ('canceled','deleted')")
+            phase = status_filter[5:]
+            filters = {
+                "all": "1=1", "done": f"({OVERALL_PHASE})='done'",
+                "partial": f"({OVERALL_PHASE})='partial'", "active": f"({OVERALL_PHASE})<>'done'",
+                "pending_make": f"({OVERALL_PHASE})<>'done' AND (wo.is_made<>1 OR wo.is_delivered=1 OR wo.status='completed')",
+                "pending_delivery": "wo.is_made=1 AND wo.is_delivered<>1 AND wo.status<>'completed'",
+            }
+            where.append(filters.get(phase, filters["active"]))
+        elif status_filter in self._order_stages:
             where.append(self._order_stages[status_filter])
         elif status_filter == "unmade":
             where.append("wo.is_made <> 1")
@@ -7755,11 +7768,11 @@ class NativeDBClient:
             where.append("(CAST(wo.id AS CHAR) LIKE %s OR wo.workflow_no LIKE %s OR wo.customer_name_snapshot LIKE %s OR wo.customer_phone_snapshot LIKE %s OR wo.goods_name_snapshot LIKE %s OR wo.color_snapshot LIKE %s)")
             params.extend([like, like, like, like, like, like])
         where_sql = " AND ".join(where)
-        total_rows = self.query(f"SELECT COUNT(*) AS total FROM workflow_order wo WHERE {where_sql}", params)
+        total_rows = self.query(f"SELECT COUNT(*) AS total FROM workflow_order wo {join} WHERE {where_sql}", params)
         rows = self.query(
             f"""
-            SELECT wo.*, so.sales_no, wu.display_name AS created_by_name, wu.username AS created_by_username
-            FROM workflow_order wo
+            SELECT wo.*, so.sales_no, wu.display_name AS created_by_name, wu.username AS created_by_username {extra}
+            FROM workflow_order wo {join}
             LEFT JOIN sales_order so ON so.id = wo.sales_order_id
             LEFT JOIN auth_user wu ON wu.id=wo.created_by_user_id
             WHERE {where_sql}
@@ -7796,6 +7809,13 @@ class NativeDBClient:
                 "created_by_user_id": row.get("created_by_user_id"),
                 "created_by_name": row.get("created_by_name") or row.get("created_by_username") or "",
             })
+            if join:
+                card = cards[-1]
+                card.update(progress(row))
+                card["order_type"] = int(card["overall_status"] == "done")
+                card["status_text"] = card["overall_label"]
+                if not card["order_type"]:
+                    card["complete_time_text"] = ""
         return cards, int(total_rows[0].get("total") or 0) if total_rows else 0
 
     def uv_reminder_summary(

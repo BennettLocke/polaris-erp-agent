@@ -189,7 +189,7 @@ describe('miniapp order page', () => {
     assert.match(orderComponent, /position:\s*absolute/);
     assert.match(orderComponent, /placeholder-class="sj-order-page__placeholder"/);
     assert.match(orderComponent, /width:\s*24rpx/);
-    assert.match(orderComponent, /border:\s*3rpx solid #a1a1aa/);
+    assert.match(orderComponent, /border:\s*3rpx solid var\(--sj-text-faint\)/);
     assert.match(orderComponent, /font-size:\s*24rpx/);
     assert.match(pagesJson, /"path":\s*"pages\/orderflow\/index"[\s\S]*"navigationStyle":\s*"custom"/);
     assert.doesNotMatch(orderComponent, /sj-order-page__search-action/);
