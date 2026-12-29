@@ -74,7 +74,7 @@ export function BagPanel({ scan, cover, value, change }: {
     <div className="wb-row"><strong>正反面设计区域</strong>
       {w>=1 && h>=1 ? <small>{w} × {h} mm</small> : <small className="form-error">请减少留白</small>}
     </div>
-    <div className="wb-row"><small>默认 5 cm · 单位 mm</small>
+    <div className="wb-row"><small>默认 50 mm</small>
       <Button type="button" variant="outline" className="whitespace-nowrap shrink-0"
         onClick={()=>change({...value,margins:designMargins(dims.width,dims.height,50)})}>按默认留边重算</Button>
     </div>

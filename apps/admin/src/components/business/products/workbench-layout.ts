@@ -47,12 +47,16 @@ export function initialCut(face:Face,settings:Settings,index:number):Cut{
     return defaultCut(face,index===0?settings.margins:undefined);
   return boxCut(face);
 }
-export function designMargins(width:number,height:number,inset:15|50){
+export function faceInset(key:string){
+  if(["bag","bagFront","bagBack"].includes(key))return 50;
+  return key.startsWith("inner")?1.5:2;
+}
+export function designMargins(width:number,height:number,inset:1.5|2|50){
   const [x,y]=[width,height].map(dim=>round(Math.min(inset,Math.max(0,(dim-1)/2))));
   return [y,x,y,x];
 }
 export function boxCut(face:Face):Cut{
-  const inset=defaultCut(face,designMargins(face.board[0],face.board[1],15));
+  const inset=defaultCut(face,designMargins(face.board[0],face.board[1],faceInset(face.key)));
   // An irregular outline can split into disconnected pieces when inset.
   try{clip(face,inset);return inset;}catch{return defaultCut(face);}
 }

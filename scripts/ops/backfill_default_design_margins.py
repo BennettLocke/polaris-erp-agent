@@ -12,20 +12,32 @@ if __package__ in (None, ""):
 from src.services.business import flat_design, model_proof, pouch, studio_design
 
 
+MAIN = (0, 1.5, 15, flat_design.INSET)
+INNER = (0, 15, flat_design.INNER_INSET)
+BAG = (0, 1.5, 3, flat_design.BAG_INSET)
+DEFAULTS = {flat_design.INSET: MAIN, flat_design.INNER_INSET: INNER, flat_design.BAG_INSET: BAG}
+
+
 def uniform(edges, allowed):
     return (isinstance(edges, list) and len(edges) == 4
             and all(type(n) in (float, int) and n == edges[0] for n in edges)
             and edges[0] in allowed)
 
 
+def matches_edges(edges, w, h, allowed):
+    return (uniform(edges, allowed) or
+            (all(type(n) in (int, float) for n in edges)
+             and any(edges == flat_design.default_margins(w, h, d) for d in allowed)))
+
+
 def box_changes(item):
     boards = item["boards"]
     if not boards:
-        return [] if not item.get("layout") and uniform(item["margins"], (0, 1.5)) else None
+        return [] if not item.get("layout") and uniform(item["margins"], MAIN) else None
     layout = item.get("layout")
     legacy = "layout" not in item
     if legacy:
-        if not uniform(item["margins"], (0, 1.5)):
+        if not matches_edges(item["margins"], *boards[0], MAIN):
             return None
         # Legacy fields only apply to the first face. Materialize all faces.
         layout = studio_design.layout_fields(item, None, [])
@@ -37,23 +49,30 @@ def box_changes(item):
     if len(layout["surfaces"]) != len(boards):
         return None
     changes = []
-    previous_inset = None
+    candidates = {}
     for face, (w, h) in zip(layout["surfaces"], boards):
         cut = face["cut"]
         if (face["id"].startswith("panel") or face.get("holes") or cut.get("holes")
                 or cut.get("points") or cut["kind"] not in ("auto", "rect")):
             return None
         old = cut["box"]
-        x, y, width, height = old
-        if not uniform([x, y, round(w-x-width, 8), round(h-y-height, 8)], (0, 1.5)):
+        x, y = old[:2]
+        key = face["id"]
+        target = flat_design.face_inset(key)
+        allowed = DEFAULTS[target]
+        if not all(type(n) in (int, float) for n in old):
             return None
-        if not legacy and previous_inset is not None and x != previous_inset:
+        # Same-role faces must agree on a default even when their dimensions clamp differently.
+        matches = {d for d in allowed if old == flat_design.inset_rectangle(w, h, d)}
+        if not legacy:
+            matches &= candidates.get(target, matches)
+            candidates[target] = matches
+        if not matches:
             return None
-        previous_inset = x
         corners = studio_design.rectangle(x, y, round(w-x, 3), round(h-y, 3))
         if sorted(face["outline"]) != sorted(corners):
             return None
-        new = flat_design.inset_rectangle(w, h)
+        new = flat_design.inset_rectangle(w, h, target)
         if new != old:
             cut.update(kind="rect", box=new)
             x, y = new[:2]
@@ -75,10 +94,12 @@ def plan(row):
     draft = deepcopy(current)
     changes = box_changes(draft)
     bag = draft.get("bag")
-    if changes is None or (bag and not uniform(bag["margins"], (1.5,))):
+    if changes is None:
         return "手调或非旧默认", None, []
     if bag:
         dims = bag["dimensions"]
+        if not matches_edges(bag["margins"], dims["width"], dims["height"], BAG):
+            return "手调或非旧默认", None, []
         edges = flat_design.default_margins(dims["width"], dims["height"], flat_design.BAG_INSET)
         if edges != bag["margins"]:
             changes.append(("提袋", bag["margins"], edges))

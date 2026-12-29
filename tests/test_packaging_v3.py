@@ -105,7 +105,7 @@ def test_api_auto_bind_matches_staged(monkeypatch, tmp_path, kind):
             proof = conn.state.get("proof_model_v1_1")
             if kind == "box":
                 assert proof["boards"] == [[24.5, 176]] and proof["spuId"] == 10
-                assert proof["layout"]["surfaces"][0]["cut"]["box"] == [11.75, 15, 1, 146]
+                assert proof["layout"]["surfaces"][0]["cut"]["box"] == [2, 2, 20.5, 172]
                 model_proof.validate_layout(proof["layout"], proof["boards"], proof["mode"])
             states.append((config, proof))
     assert states[0] == states[1]

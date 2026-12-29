@@ -4,8 +4,15 @@ import json
 import re
 
 PREFIX = "flat_design_v1_"
-INSET = 15
+INSET = 2
+INNER_INSET = 1.5
 BAG_INSET = 50
+
+
+def face_inset(key):
+    if key in ("bag", "bagFront", "bagBack"):
+        return BAG_INSET
+    return INNER_INSET if key.startswith("inner") else INSET
 
 
 def default_margins(width, height, inset=INSET):
@@ -118,19 +125,20 @@ def save(cursor, spu, draft, actor, sku_keys=None):
         (key, old, value, actor, now))
 
 
-def project(item, draft, rectangle, *, inset=INSET):
+def project(item, draft, rectangle, *, inset=None):
     faces = draft["faces"] if draft.get("automatic") else normalize(draft["faces"])
     boards, surfaces, sheets, placements = [], [], [], []
     for face in faces:
         key, w, h = face["id"], face["width"], face["height"]
         boards.append([w, h])
         sheets.append(dict(id=key, size=[w, h]))
-        d = BAG_INSET if inset and key in ("bagFront", "bagBack") else inset
+        d = face_inset(key) if inset is None else inset
         x, y, width, height = inset_rectangle(w, h, d)
         cut = dict(kind="rect", box=[x, y, width, height], radius=0, points=[], holes=[])
         surfaces.append(dict(id=key, outline=rectangle(x, y, round(x+width, 3), round(y+height, 3)), holes=[], cut=cut))
         placements.append(dict(face=key, sheet=key, matrix=[1, 0, 0, 1, 0, 0]))
-    item.update(boards=boards, margins=default_margins(*boards[0], inset) if boards else [0]*4, mode="individual", designFaces=faces,
+    first = surfaces[0]["cut"]["box"][:2] if surfaces else [0, 0]
+    item.update(boards=boards, margins=first[::-1]*2, mode="individual", designFaces=faces,
                 layout=dict(version=2, boardBasis="full", surfaces=surfaces, sheets=sheets,
                             placements=placements, clearedSurfaceIds=draft.get("removed", []),
                             designAreaCleared=False))

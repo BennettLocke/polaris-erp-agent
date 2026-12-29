@@ -13,12 +13,14 @@ function face(key,w,h){
   return {key,board:[w,h],outline:layout.rectangle([0,0,w,h])};
 }
 
-test("new front, back and inner boards inset 15 mm and keep tiny boards valid",()=>{
+test("new front, back and inner boards use face defaults and keep tiny boards valid",()=>{
   for(const [i,key] of ["front","back","inner1","inner2"].entries()){
     const f=face(key,80,100);
-    assert.deepEqual(layout.initialCut(f,fresh,i).box,[15,15,50,70]);
+    const expected=i<2?[2,2,76,96]:[1.5,1.5,77,97];
+    assert.deepEqual(layout.initialCut(f,fresh,i).box,expected);
+    assert.deepEqual(layout.boxCut(f).box,expected);
   }
-  assert.deepEqual(layout.initialCut(face("inner1",5,7),fresh,2).box,[2,3,1,1]);
+  assert.deepEqual(layout.initialCut(face("inner1",2,3),fresh,2).box,[.5,1,1,1]);
 });
 
 test("saved cuts and legacy zero or custom margins take precedence",()=>{
@@ -79,6 +81,9 @@ test("flat boards generate in mm and only matching faces beyond 1 mm are propose
 });
 
 test("tote defaults clamp each axis independently and leave one millimetre",()=>{
+  for(const id of ["bag","bagFront","bagBack"])
+    assert.deepEqual(layout.boxCut(face(id,295,235)).box,[50,50,195,135]);
+  assert.deepEqual(layout.boxCut(face("inner1",64,150)).box,[1.5,1.5,61,147]);
   assert.deepEqual(layout.designMargins(295,235,50),[50,50,50,50]);
   assert.deepEqual(layout.designMargins(90,100,50),[49.5,44.5,49.5,44.5]);
   assert.deepEqual(layout.designMargins(1,110,50),[50,0,50,0]);

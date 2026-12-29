@@ -12,7 +12,7 @@ import {sameBoard} from "./proof-geometry/proof-material.js";
 import {ModelViewport} from "./product-model-preview";
 import type {Comparison} from "./product-model-compare";
 import {Boundary,Edges,startView} from "./workbench-boundary";
-import {bounds,clip,boxCut,defaultCut,initialCut,layout,matchesSheet,type Face,type Cut,type Settings,type Pattern} from "./workbench-layout";
+import {bounds,clip,faceInset,boxCut,defaultCut,initialCut,layout,matchesSheet,type Face,type Cut,type Settings,type Pattern} from "./workbench-layout";
 import type {Scan} from "./workbench-scene";
 import type {Changes} from "./workbench-save";
 
@@ -257,7 +257,7 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
             {tab===2&&<>{mode}
               {mapped&&<div className="wb-row"><Button variant="outline" onClick={()=>go(3)}><Layers/>画板映射</Button>
                 <span>画板 {own.findIndex(f=>f.key===links[index])+1} · {links.filter(l=>l===links[index]).length} 面联动</span></div>}
-              <div className="wb-row"><small>各面默认 1.5 cm</small>
+              <div className="wb-row"><small>{face.key.startsWith("inner")?"小盒":"主盒"}默认 {faceInset(face.key)} mm</small>
                 <Button type="button" variant="outline" className="whitespace-nowrap shrink-0"
                   onClick={()=>update({cuts:faces.map((f,i)=>({...boxCut(f),holes:draft.cuts[i].holes}))})}>按默认留边重算</Button>
               </div>
