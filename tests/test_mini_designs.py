@@ -145,6 +145,28 @@ def test_live_auth_and_filters(env):
     assert c.get(env.path, headers=ADMIN).status_code == 401
 
 
+def test_keyword_matches_style_group_and_customer_id_with_legacy_filters(env):
+    image = env.store.stage("a", env.png, "image/png")["uploadId"]
+    data = dict(requestId="search", productCode="P", templateId="box", designRevision="rev",
+                faces={"front": image}, style_group_name="云涧岩茶系列", title="限定款")
+    order = env.store.publish_studio("a", "designer", data, dict(customerId=7, name="茶舍"))
+
+    def matches(keyword, **filters):
+        result = env.client.get(BASE, headers=ADMIN, query_string=dict(keyword=keyword, **filters))
+        return {item["orderId"] for item in result.json["data"]["items"]}
+
+    target = {order["orderId"]}
+    assert matches("涧岩") == target
+    assert order["orderId"] in matches(" 7 ")
+    assert matches("  " + "7".zfill(18) + "  ") == target
+    for invalid in ("7".zfill(19), "+7", "７", "7茶"):
+        assert not matches(invalid)
+    assert matches("涧岩", customer="茶舍", customer_id=7) == target
+    assert not matches("涧岩", customer="茶")
+    assert not matches("涧岩", customer_id=10)
+    assert not matches("7", status="disabled")
+
+
 def test_link_isolation_and_revocation(env):
     c, path = env.client, env.path+"/shares"
     assert c.post(path, headers=ADMIN, json={"versionId":env.old["versionId"]}).status_code == 404

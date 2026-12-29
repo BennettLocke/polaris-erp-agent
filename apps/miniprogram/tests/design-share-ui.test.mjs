@@ -6,7 +6,6 @@ import { PNG } from 'pngjs';
 import {
   canManageDesigns,
   createDesignAdmin,
-  customerFilter,
   formatTime,
   listQuery,
   shareRow,
@@ -92,19 +91,22 @@ test('formal admin access works independent of demo/staff build and rejects non-
   assert.match(myPage, /设计单管理/);
 });
 
-test('admin filter query maps numeric customer IDs, exact snapshot names, status and keyword', () => {
-  assert.deepEqual(customerFilter(''), {});
-  assert.deepEqual(customerFilter(' 1024 '), { customer_id: '1024' });
-  assert.deepEqual(customerFilter('0012'), { customer: '0012' });
-  assert.deepEqual(customerFilter('云涧茶舍'), { customer: '云涧茶舍' });
+test('design list uses a single keyword input and retains clear and status controls', () => {
+  const page = readFileSync(new URL('../src/pages/design/index.vue', import.meta.url), 'utf8');
+  const filters = page.split('<view class="filters">')[1].split('</template>')[0];
+  assert.equal(filters.match(/<input\b/g)?.length, 1);
+  assert.match(filters, /<input v-model="query"[^>]*placeholder="搜索客户名、款式、礼盒或单号"/);
+  assert.match(filters, /aria-label="清空搜索" @tap="query = ''"/);
+  assert.match(filters, /@tap="status = tab.id"/);
+});
+
+test('admin search keeps numeric and text keywords alongside status and pagination', () => {
   assert.deepEqual(
-    listQuery({ keyword: '  岩茶 ', status: 'published', customer: '10', page: 2, pageSize: 50 }),
-    { customer_id: '10', status: 'published', keyword: '岩茶', page: 2, page_size: 50 },
+    listQuery({ keyword: '  岩茶 ', status: 'published', page: 2, pageSize: 50 }),
+    { status: 'published', keyword: '岩茶', page: 2, page_size: 50 },
   );
-  assert.deepEqual(
-    listQuery({ keyword: '', status: 'all', customer: '丹霞茶业' }),
-    { customer: '丹霞茶业', page: 1, page_size: 20 },
-  );
+  assert.deepEqual(listQuery({ keyword: ' 0012 ' }), { keyword: '0012', page: 1, page_size: 20 });
+  assert.deepEqual(listQuery({ keyword: '  ' }), { page: 1, page_size: 20 });
   assert.equal(formatTime(1797710400), '2026-12-20 04:00');
   assert.equal(formatTime('2026-12-21T07:31:14.440638+00:00'), '2026-12-21 15:31');
 });
@@ -162,7 +164,7 @@ test('admin client sends Bearer session, manages versions and shares, and refres
   });
 
   const admin = createDesignAdmin({ api, token: () => 'mini-session-token' });
-  const list = await admin.list({ customer: '10', status: 'published', keyword: '山岚' });
+  const list = await admin.list({ status: 'published', keyword: '山岚' });
   assert.equal(list.total, 1);
   assert.equal(calls[0].header.Authorization, 'Bearer mini-session-token');
   assert.equal(calls[0].header['X-SJ-Client'], 'miniapp');

@@ -381,9 +381,14 @@ class Archive:
             filters.append("o.status=?")
             params.append(body["status"])
         if keyword:
-            cols = ["number","customer","designer","title","internal_name","product_code","box_label","color_label"]
-            filters.append("("+ " OR ".join("instr(lower("+k+"),lower(?))" for k in cols)+")")
-            params.extend([keyword]*len(cols))
+            cols = ["number", "customer", "designer", "title", "internal_name", "product_code",
+                    "box_label", "color_label", "json_extract(v.manifest, '$.style_group_name')"]
+            matches = [f"instr(lower({col}),lower(?))" for col in cols]
+            params.extend([keyword] * len(cols))
+            if re.fullmatch(r"[0-9]{1,18}", keyword):
+                matches.append("o.customer_id = ?")
+                params.append(int(keyword))
+            filters.append("(" + " OR ".join(matches) + ")")
         if body.get("customerId") is not None:
             require(type(body["customerId"]) is int and 0 < body["customerId"] < 2**63)
             filters.append("o.customer_id=?")

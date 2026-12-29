@@ -19,15 +19,8 @@ export function canManageDesigns(token, user) {
     .some(role => ['admin', 'designer'].includes(String(role || '').trim().toLowerCase()));
 }
 
-/** A numeric value filters by customer ID; any other text is an exact snapshot name (legacy orders). */
-export function customerFilter(text) {
-  const value = String(text || '').trim();
-  if (!value) return {};
-  return /^[1-9]\d{0,17}$/.test(value) ? { customer_id: value } : { customer: value.slice(0, 255) };
-}
-
-export function listQuery({ keyword = '', status = 'all', customer = '', page = 1, pageSize = 20 } = {}) {
-  return { ...customerFilter(customer), ...(status && status !== 'all' ? { status } : {}),
+export function listQuery({ keyword = '', status = 'all', page = 1, pageSize = 20 } = {}) {
+  return { ...(status && status !== 'all' ? { status } : {}),
     ...(keyword.trim() ? { keyword: keyword.trim().slice(0, 100) } : {}), page, page_size: pageSize };
 }
 

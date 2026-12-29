@@ -13,12 +13,8 @@
       <view class="filters">
         <view class="search">
           <view class="lens"></view>
-          <input v-model="query" class="keyword" placeholder="搜索设计单号、标题或礼盒" confirm-type="search" @confirm="search" />
+          <input v-model="query" class="keyword" placeholder="搜索客户名、款式、礼盒或单号" confirm-type="search" @confirm="search" />
           <button v-if="query" class="clear" aria-label="清空搜索" @tap="query = ''">×</button>
-        </view>
-        <view v-if="!staff" class="search customer">
-          <input v-model="customer" class="keyword" placeholder="按客户筛选：客户 ID 或完整客户名" confirm-type="search" @confirm="search" />
-          <button v-if="customer" class="clear" aria-label="清空客户" @tap="customer = ''">×</button>
         </view>
         <view class="tabs">
           <button v-for="tab in tabs" :key="tab.id" class="tab" :class="{ active: status === tab.id }"
@@ -124,7 +120,7 @@ import { previewPath, shareCard } from '../../api/design-share.js';
 
 export default {
   data() {
-    return { bundleIds: [], allowed: false, orders: [], current: '', query: '', customer: '', status: 'all', days: 7,
+    return { bundleIds: [], allowed: false, orders: [], current: '', query: '', status: 'all', days: 7,
       staff: staffBuild(), connected: false, busy: false, error: '', page: 0, total: 0, designerIndex: 0,
       designers: ['全部设计师'], history: [], historyMessage: '', latest: '', pickedVersion: '',
       shares: [], shareTotal: 0, sharePage: 0, shareMessage: '', shareBusy: false,
@@ -140,7 +136,6 @@ export default {
   },
   watch: {
     query() { this.deferSearch(350); },
-    customer() { this.deferSearch(350); },
     status() { this.deferSearch(0); },
   },
   created() {
@@ -203,7 +198,7 @@ export default {
       this.admin = null;
       this.tokens.clear();
       Object.assign(this, { orders: [], current: '', history: [], designers: ['全部设计师'], designerIndex: 0,
-        total: 0, query: '', customer: '', status: 'all', error: '', busy: false, shares: [], shareTotal: 0 });
+        total: 0, query: '', status: 'all', error: '', busy: false, shares: [], shareTotal: 0 });
     },
     failure(err) {
       if (this.staff && !staffSession()) this.disconnect();
@@ -240,7 +235,7 @@ export default {
         const designer = this.staff && this.designerIndex ? this.designers[this.designerIndex] : '';
         const data = this.staff
           ? await client.list({ keyword: this.query.trim(), status: this.status, page, designer })
-          : await client.list({ keyword: this.query, status: this.status, customer: this.customer, page });
+          : await client.list({ keyword: this.query, status: this.status, page });
         if (this.requestId !== id) return;
         if (!Array.isArray(data.items) || !data.items.every(o => validId(o.orderId) && validId(o.versionId))) throw Error();
         if (this.staff) {
@@ -386,7 +381,6 @@ export default {
 .filters{background:var(--sj-surface);position:sticky;top:0;padding:12px 16px 0;z-index:1}
 .search,.tabs,.summary,.row,.line,.actions,.option{display:flex;align-items:center}
 .search{background:var(--sj-surface-subtle);border-radius:7px;height:42px;padding:0 0 0 15px;gap:12px}
-.customer{margin-top:8px}
 .lens{width:12px;height:12px;border:1.5px solid var(--sj-muted);border-radius:50%;position:relative}
 .lens::after{content:"";position:absolute;width:6px;height:1.5px;background:var(--sj-muted);bottom:-2px;right:-4px;transform:rotate(45deg)}
 .keyword{flex:1;font-size:14px}
