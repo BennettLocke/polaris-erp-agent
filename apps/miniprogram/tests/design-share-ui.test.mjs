@@ -455,11 +455,11 @@ test('confirmation is scoped to the pinned share and reflected in the admin list
     assert.ok(req.url.endsWith('/api/mini/design-share/confirm'));
     assert.equal(req.method, 'POST');
     assert.equal(req.header.Authorization, undefined);
-    assert.deepEqual(req.data, { token:TOKEN, versionId:'v1' });
-    return ok({ versionId:'v1', confirmedAt:123 });
+    assert.deepEqual(req.data, { token:TOKEN, versionId:'v1', termsVersion:'v1' });
+    return ok({ versionId:'v1', confirmedAt:123, termsVersion:'v1' });
   });
   const viewer = createShareViewer(TOKEN, { api });
-  const result = await viewer.confirm('v1');
+  const result = await viewer.confirm('v1', 'v1');
   assert.equal(shareRow(result).confirmedAt,123);
   viewer.close();
 });

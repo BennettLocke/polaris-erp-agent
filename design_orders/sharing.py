@@ -86,7 +86,8 @@ def revoke(store, actor, oid, sid):
     return dict(shareId=sid, status="revoked", revokedAt=when)
 
 
-def confirm(store, token, version):
+def confirm(store, token, version, terms_version=None):
+    require(terms_version in (None, "v1"), "请重新打开并核对定稿条款")
     sid, _, manifest = resolve(store, token=token)
     require(manifest.get("schema") != "studio-v1" or manifest["faces"], "缺少完整平面预览图，无法确认定稿")
     require(version == manifest["versionId"], "请重新打开对应版本", "VERSION_CONFLICT", 409)
@@ -97,9 +98,12 @@ def confirm(store, token, version):
                            AND s.expires_at>? AND o.status='published'""", (sid, version, now)).fetchone()
         require(row, "分享已失效", "SHARE_DISABLED", 410)
         members(c, sid)
-        c.execute("INSERT OR IGNORE INTO design_share_confirmation VALUES(?,?)", (sid, now))
-        stamp = c.execute("SELECT confirmed_at FROM design_share_confirmation WHERE share_id=?", (sid,)).fetchone()[0]
-    return dict(versionId=version, confirmedAt=stamp)
+        c.execute("""INSERT INTO design_share_confirmation
+                     (share_id, confirmed_at, terms_version, terms_accepted) VALUES(?,?,?,?)
+                     ON CONFLICT(share_id) DO NOTHING""", (sid, now, terms_version, int(terms_version is not None)))
+        receipt = c.execute("""SELECT confirmed_at, terms_version FROM design_share_confirmation
+                               WHERE share_id=?""", (sid,)).fetchone()
+    return dict(versionId=version, confirmedAt=receipt["confirmed_at"], termsVersion=receipt["terms_version"])
 
 
 def members(c, sid):
@@ -121,8 +125,9 @@ def resolve(store, *, token=None, sid=None, bundle=None, version=None):
     with store.connection() as c:
         c.execute("BEGIN")
         row = c.execute("""SELECT s.id,s.revoked_at,s.expires_at,o.status,v.manifest,
-                           (SELECT confirmed_at FROM design_share_confirmation WHERE share_id=s.id) AS confirmed
+                           r.confirmed_at AS confirmed, r.terms_version
                            FROM design_share s JOIN design_order o ON o.id=s.order_id
+                           LEFT JOIN design_share_confirmation r ON r.share_id=s.id
                            JOIN design_version v ON v.order_id=o.id AND v.id=s.issued_version
                            WHERE s.scope='link' AND """+clause, (value,)).fetchone()
         extra = members(c, row["id"]) if row and not row["revoked_at"] and row["expires_at"] > time.time() else []
@@ -138,7 +143,7 @@ def resolve(store, *, token=None, sid=None, bundle=None, version=None):
     resource(selected)
     manifest = preview(selected)
     if row["confirmed"]:
-        manifest["confirmedAt"] = row["confirmed"]
+        manifest.update(confirmedAt=row["confirmed"], termsVersion=row["terms_version"])
     return row["id"], row["expires_at"], manifest
 
 
@@ -182,7 +187,9 @@ def _face_order(key):
 
 def preview(m):
     """Project both metadata and allowed downloads from the same immutable snapshot."""
-    out = pick(m, "title versionId versionNo publishedAt")
+    out = pick(m, "title versionId versionNo publishedAt planned_quantity planned_unit product_kind dimensions")
+    if "dimensions" in (m.get("productPreview") or {}):
+        out["dimensions"] = m["productPreview"]["dimensions"]
     allowed = {}
     if m.get("schema") == "studio-v1":
         resource(m.get("faces"))

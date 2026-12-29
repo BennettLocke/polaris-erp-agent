@@ -38,9 +38,9 @@ export function createShareViewer(token, { api = defaultApi() } = {}) {
     get active() { return !closed; },
     close() { closed = true; for (const t of tasks) t?.abort?.(); tasks.clear(); },
     resolve,
-    confirm(versionId) {
+    confirm(versionId, termsVersion) {
       if (!validShareToken(token)) throw designError('SHARE_NOT_FOUND', 404);
-      return request({ path: '/api/mini/design-share/confirm', method: 'POST', data: { token, versionId } });
+      return request({ path: '/api/mini/design-share/confirm', method: 'POST', data: { token, versionId, termsVersion } });
     },
     viewer(data) {
       return {
