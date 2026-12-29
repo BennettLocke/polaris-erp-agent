@@ -19,7 +19,7 @@
       <view v-if="tiles.length" class="card">
         <view class="head">{{ filter === 'bag' ? '提袋' : '礼盒与配套设计' }}</view>
         <view class="grid">
-          <view v-for="(f,i) in tiles" :key="i" class="tile" @tap="zoom([f])">
+          <view v-for="f in tiles" :key="f.version + f.key" class="tile" @tap="zoom([f])">
             <image class="art" :src="f.src" mode="aspectFit" />
             <view>{{ f.name }}</view>
           </view>

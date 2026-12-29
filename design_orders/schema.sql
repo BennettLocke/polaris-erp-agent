@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS design_order (
   number TEXT NOT NULL UNIQUE,
   customer TEXT NOT NULL,
   customer_id INTEGER CHECK(customer_id > 0),
+  publish_group_id TEXT,
   owner TEXT NOT NULL,
   current_version TEXT NOT NULL,
   updated_at TEXT NOT NULL,

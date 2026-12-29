@@ -61,14 +61,24 @@ export function suiteArtworkMaterial(mesh, map, closed) {
     map = map.clone();
     map.channel = 1;
   }
-  paper.color.set(0xffffff);
+  // Ink coverage affects colour only. The sheet itself always stays opaque.
   paper.map = map;
+  paper.onBeforeCompile = compositeInk;
   paper.vertexColors = paper.wireframe = false;
-  paper.transparent = true;
+  paper.transparent = false;
+  paper.depthWrite = true;
+  paper.opacity = 1;
   paper.side = T.DoubleSide;
   paper.polygonOffset = true;
   paper.polygonOffsetFactor = paper.polygonOffsetUnits = -2;
   return paper;
+}
+
+function compositeInk(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+    vec4 ink = texture2D(map, vMapUv);
+    diffuseColor.rgb = mix(diffuseColor.rgb, ink.rgb, ink.a);
+  `);
 }
 
 export function createSuiteBag(item, closed, sweep, artwork) {
@@ -90,12 +100,7 @@ export function createSuiteBag(item, closed, sweep, artwork) {
     map.flipY = true;
     map.needsUpdate = true;
     material.map = map;
-    material.onBeforeCompile = shader => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
-        vec4 ink = texture2D(map, vMapUv);
-        diffuseColor.rgb = mix(diffuseColor.rgb, ink.rgb, ink.a);
-      `);
-    };
+    material.onBeforeCompile = compositeInk;
     group.getObjectByName(name).material = material;
   }
 

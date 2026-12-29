@@ -23,7 +23,7 @@ export function suiteStyle(style) {
       renders.push({ version: item.versionId, title: item.productPreview?.title || item.title });
     const kind = item.packageType || item.product_kind || '';
     const pouch = pouchProduct(item);
-    const bag = {}, parts = {};
+    const bag = {}, parts = {}, innerByHash = new Map();
     for (const [key, id] of Object.entries(item.faces)) {
       const k = clean(key);
       const face = { id, key, version: item.versionId, hash: item.resources[id].sha256, ratio: item.resources[id].width / item.resources[id].height,
@@ -44,6 +44,19 @@ export function suiteStyle(style) {
         face.type = 'box';
         face.name ||= ({ front: '主盒正面', back: '主盒背面', lid: '盒盖', top: '顶面', bottom: '底面',
           left: '左侧', right: '右侧', inner: '内衬' })[k] || (/small|inner/.test(k) ? '小盒' + k.replace(/[^0-9]/g, '') : '礼盒 · ' + key);
+        if (/^inner[123]$/.test(k)) {
+          const hash = item.face_shas?.[key]?.trim() || face.hash?.trim();
+          if (hash) {
+            const shared = innerByHash.get(hash);
+            if (shared) {
+              shared.count++;
+              shared.name = '小盒（×' + shared.count + ' 共用）';
+              continue;
+            }
+            face.count = 1;
+            innerByHash.set(hash, face);
+          }
+        }
         tiles.push(face);
       }
     }

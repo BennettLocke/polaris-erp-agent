@@ -26,7 +26,15 @@ def create(store, actor, oid, body):
                      created_by,request_id,created_at,expires_at) VALUES(?,?,?,?,'link',?,?,?,?)""",
                   (sid, oid, vid, digest(token), actor, opaque(), now, now+ttl))
         members = body.get("versionIds", [])
-        require(isinstance(members, list) and len(members) <= 19)
+        require(isinstance(members, list))
+        if body.get("wholeBatch") is True:
+            require(order["publish_group_id"] and order["customer_id"])
+            current = [r[0] for r in c.execute("""SELECT current_version FROM design_order
+                WHERE customer_id=? AND publish_group_id=? ORDER BY updated_at DESC,id""",
+                (order["customer_id"], order["publish_group_id"]))]
+            require([vid, *members] == current, "批次已更新，请刷新后重试", "VERSION_CONFLICT", 409)
+        else:
+            require(len(members) <= 19)
         if members:
             require(order["customer_id"] and all(isinstance(v, str) for v in members))
             require(len(set([vid, *members])) == len(members)+1)
@@ -234,6 +242,8 @@ def preview(m):
         resource(spec and spec["mime"] == mime and re.fullmatch("[0-9a-f]{64}", spec["sha256"])
                  and spec["sha256"] != (m.get("source") or {}).get("sha256"))
         resources[rid] = pick(spec, "mime sha256 bytes width height")
+    if "faces" in out:
+        out["face_shas"] = {key: resources[rid]["sha256"] for key, rid in out["faces"].items()}
     return out
 
 

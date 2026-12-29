@@ -175,6 +175,7 @@ export default {
     this.measureNav();
     const entry = previewEntry(params, getCurrentPages());
     this.managed = !!entry.managed;
+    this.members = entry.members;
     this.mode = previewMode(params, this.managed, staffBuild());
     if (this.mode === 'admin') this.client = createDesignAdmin();
     if (this.mode === 'share') this.client = createShareViewer(params.s);
@@ -216,7 +217,7 @@ export default {
       const tab = normalizeSuiteTab(payload?.tab);
       if (!tab) return;
       this.suiteTab = tab;
-      if (Number.isInteger(payload?.style) && payload.style >= 0) this.suiteStyleIndex = payload.style;
+      if (!this.members && Number.isInteger(payload?.style) && payload.style >= 0) this.suiteStyleIndex = payload.style;
     },
     message(e) { return this.mode === 'staff' ? staffMessage(e) : designMessage(e); },
     async source() {
@@ -227,6 +228,7 @@ export default {
         return { manifest: data.manifest, styles: data.styles, viewer: client, viewerFor: () => client, history: data.history || [] };
       }
       if (this.mode === 'admin') {
+        if (this.members) return this.client.batchDetail(this.members);
         const data = await this.client.detail({ orderId: this.params.orderId, versionId: this.params.versionId || undefined });
         return {
           manifest: data.manifest,
@@ -266,7 +268,11 @@ export default {
         if (this.openingModel) return;
         this.openingModel = true;
         try {
-          const { token } = await this.client.previewToken(this.params.orderId, this.versionId);
+          const member = this.members?.[style];
+          const { token } = member
+            ? await this.client.previewToken(member.orderId, member.versionId)
+            : await this.client.previewToken(this.params.orderId, this.versionId);
+          if (member) style = 0;
           uni.navigateTo({ url: '/pages/design/model?p=' + encodeURIComponent(token) + '&style=' + style });
         } catch (e) {
           uni.showToast({ title: this.message(e), icon: 'none' });
@@ -280,6 +286,7 @@ export default {
     async loadStyle(index) {
       const id = this.generation;
       const style = this.styles[index];
+      if (this.members) this.proof = this.suiteFiles.get(this.members[index].versionId).proof;
       const faces = [...style.tiles, ...style.pouches.flatMap(p => p.columns.flatMap(c => c.images))];
       try {
         await Promise.all(faces.map(async f => {
