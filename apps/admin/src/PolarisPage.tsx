@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Monitor, History, Link2, Pause, Play, RefreshCw, ShieldCheck } from "lucide-react";
 import { PurchaseContent } from "./PurchasePage";
 import "./polaris.css";
@@ -403,6 +403,7 @@ const sections = [
   { id: 0, hash: "#purchase", label: "消息队列" },
   { id: 5, hash: "#uv", label: "UV 定时提醒" },
   { id: 9, hash: "#bag-silkscreen", label: "提袋丝印定时提醒" },
+  { id: 10, hash: "#qianniu-print", label: "千牛清单" },
   { id: 6, hash: "#devices", label: "设备与规则" },
   { id: 8, hash: "#knowledge", label: "知识库" },
 ] as const;
@@ -416,6 +417,16 @@ export function PolarisPage({ visible = true }: { visible?: boolean } = {}) {
   const [seen, setSeen] = useState(tab === 8);
   const [busy, setBusy] = useState(false);
   const knowledge = tab === 8;
+  const navigation = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navigation.current;
+    const active = nav?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    if (!visible || !nav || !active || nav.scrollWidth <= nav.clientWidth) return;
+    const { left, right } = nav.getBoundingClientRect();
+    const rect = active.getBoundingClientRect();
+    if (rect.left < left) nav.scrollLeft += rect.left - left;
+    if (rect.right > right) nav.scrollLeft += rect.right - right;
+  }, [tab, visible]);
   function show(id: number) {
     if (busy) return;
     setTab(id);
@@ -438,7 +449,7 @@ export function PolarisPage({ visible = true }: { visible?: boolean } = {}) {
   }, []);
   return (
     <div className="pl-shell">
-      <nav className="pk-navigation sj-tabs-list" aria-label="北极星管理">
+      <nav ref={navigation} className="pk-navigation sj-tabs-list" aria-label="北极星管理">
         {sections.map((s) => (
           <button
             key={s.id}
