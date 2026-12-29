@@ -91,7 +91,7 @@ test("edits survive navigation and refresh without late defaults overriding them
   try {
     const { page } = f;
     await lineTable(page).nth(1).waitFor();
-    await page.getByPlaceholder("搜索礼盒、现货或制作项目").fill("墨香");
+    await page.getByPlaceholder("搜索礼盒、现货或加工服务").fill("墨香");
     const qty = lineTable(page).first().getByRole("spinbutton").first();
     await qty.fill("");
     assert.equal((await saved(page)).draft.lines[0].buy_number, 24);
@@ -106,7 +106,7 @@ test("edits survive navigation and refresh without late defaults overriding them
     await lineTable(page).nth(1).waitFor();
     await page.getByText("自己店里", { exact: true }).first().waitFor();
     assert.deepEqual((await saved(page)).draft, before);
-    assert.equal(await page.getByPlaceholder("搜索礼盒、现货或制作项目").inputValue(), "墨香");
+    assert.equal(await page.getByPlaceholder("搜索礼盒、现货或加工服务").inputValue(), "墨香");
     assert.equal(f.state.salesRequests, 0);
     assert.equal(f.state.purchases, 0);
     const dir = path.resolve(__dirname, "../.tmp/sales-draft");
@@ -192,7 +192,7 @@ test("blocked session storage still retains edited items across navigation", asy
   const f = await fixture({ seed: false, blocked: true });
   try {
     await f.page.getByRole("status").filter({ hasText: "刷新后可能丢失" }).waitFor();
-    await f.page.getByPlaceholder("搜索礼盒、现货或制作项目").fill("喜悦");
+    await f.page.getByPlaceholder("搜索礼盒、现货或加工服务").fill("喜悦");
     await f.page.getByRole("button", { name: "搜索商品", exact: true }).click();
     await f.page.locator(".sales-create-variant").first().click();
     await lineTable(f.page).first().waitFor();

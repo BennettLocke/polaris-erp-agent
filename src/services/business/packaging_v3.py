@@ -1,6 +1,8 @@
 """Validated GLB asset.extras. Only contract fields enter the materials envelope."""
 import re
 
+from .flat_design import inset_rectangle
+
 FIELDS = ("schemaVersion", "packageType", "seriesKey", "sealStyle", "frontAxis",
           "size_mm", "paperFinish", "designAreas", "designRegionVersion", "specKey", "insertCount",
           "playOnce", "flat_mm", "gusset_mm", "fin", "liningBase")
@@ -200,8 +202,12 @@ def proof(asset, spu_id):
         w, h = area["widthMm"], area["heightMm"]
         label = area.get("name") or {"front": "正面", "back": "背面"}.get(key, key)
         target = dict(label=label, binding=dict(auto=key), pose="open" if key.startswith("inner") else "closed")
-        surfaces.append(dict(id=key, target=target, outline=[[0, 0], [w, 0], [w, h], [0, h]], holes=[],
-                             cut=dict(kind="rect", box=[0, 0, w, h], radius=0, points=[], holes=[])))
+        box = inset_rectangle(w, h) if asset.get("packageType") == "box" else [0, 0, w, h]
+        x, y, width, height = box
+        right, bottom = round(x+width, 3), round(y+height, 3)
+        outline = [[x, y], [right, y], [right, bottom], [x, bottom]]
+        surfaces.append(dict(id=key, target=target, outline=outline, holes=[],
+                             cut=dict(kind="rect", box=box, radius=0, points=[], holes=[])))
         sheets.append(dict(id=key, size=[w, h]))
         placements.append(dict(face=key, sheet=key, matrix=[1, 0, 0, 1, 0, 0]))
     return dict(assetId=asset["id"], sha256=asset["sha256"], spuId=spu_id, revision=0, enabled=False,

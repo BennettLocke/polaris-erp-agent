@@ -3,7 +3,7 @@ import type { FlatFace } from "@/types";
 const mm = (n:number) => Math.round(n*100)/100;
 export function defaults(cm:string[], ...labels:(string | undefined)[]):FlatFace[] {
   const [w,h] = cm.slice(0, 2).map(n=>mm(Number(n)*10));
-  if (![w,h].every(n=>n>0 && n<=100000)) return [];
+  if (![w,h].every(n=>n>=1 && n<=100000)) return [];
   return [
     {id:"front",name:"主盒正面",width:w,height:h},
     {id:"back",name:"主盒背面",width:w,height:h},
@@ -17,7 +17,7 @@ export function defaults(cm:string[], ...labels:(string | undefined)[]):FlatFace
 export function calibration(faces:FlatFace[], measured:Record<string,number[]>) {
   return faces.map(face=>{
     const board = measured[face.id];
-    if (!board || !board.every(n=>Number.isFinite(n)&&n>=4&&n<=100000)) return face;
+    if (!board || !board.every(n=>Number.isFinite(n)&&n>=1&&n<=100000)) return face;
     const [width,height] = board.map(mm);
     return Math.max(Math.abs(face.width-width),Math.abs(face.height-height)) > 1
       ? {...face,width,height} : face;

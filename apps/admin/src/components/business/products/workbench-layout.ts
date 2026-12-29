@@ -45,9 +45,14 @@ export function initialCut(face:Face,settings:Settings,index:number):Cut{
   // Legacy boards can intentionally have zero margins. Only their front used margins.
   if(settings.layout||settings.boards.length||settings.margins.some(Number))
     return defaultCut(face,index===0?settings.margins:undefined);
-  const [w,h]=face.board;
-  const x=Math.min(1.5,Math.max(0,(w-1)/2)),y=Math.min(1.5,Math.max(0,(h-1)/2));
-  const inset=defaultCut(face,[y,x,y,x]);
+  return boxCut(face);
+}
+export function designMargins(width:number,height:number,inset:15|50){
+  const [x,y]=[width,height].map(dim=>round(Math.min(inset,Math.max(0,(dim-1)/2))));
+  return [y,x,y,x];
+}
+export function boxCut(face:Face):Cut{
+  const inset=defaultCut(face,designMargins(face.board[0],face.board[1],15));
   // An irregular outline can split into disconnected pieces when inset.
   try{clip(face,inset);return inset;}catch{return defaultCut(face);}
 }

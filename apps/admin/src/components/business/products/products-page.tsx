@@ -1597,8 +1597,8 @@ function ProductEditorDialog({
       problem("请完整填写长、宽、高（厘米），或全部留空");
       return;
     }
-    if (!pouch && !isBag && flatChanged && flat.faces.some(f=>!f.name.trim() || ![f.width,f.height].every(n=>n>=4 && n<=100000 && +n.toFixed(2)===n))) {
-      problem("请检查 2D 面位名称及尺寸（4 至 100000 mm，最多两位小数）");return;
+    if (!pouch && !isBag && flatChanged && flat.faces.some(f=>!f.name.trim() || ![f.width,f.height].every(n=>n>=1 && n<=100000 && +n.toFixed(2)===n))) {
+      problem("请检查 2D 面位名称及尺寸（1 至 100000 mm，最多两位小数）");return;
     }
     if (!isProductModelConfigValid(work?.config??modelConfig)) {
       problem("请完善模型颜色的 HEX 值并选择换色材质");

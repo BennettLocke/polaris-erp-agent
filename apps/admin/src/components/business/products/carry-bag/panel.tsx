@@ -1,3 +1,4 @@
+import { designMargins } from "../workbench-layout";
 import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Scan } from "../workbench-scene";
@@ -5,9 +6,10 @@ import { BAG_ALLOWANCE, STRAP, defaultStrap, bagDimensions, type BagSettings } f
 import "./panel.css";
 
 export function defaultBag(box?: Scan["box"]): BagSettings {
+  const dims=box && bagDimensions(box);
   return {
     view: "both", strap: box ? defaultStrap(bagDimensions(box)) : STRAP,
-    extra: BAG_ALLOWANCE, margins:[1.5,1.5,1.5,1.5],
+    extra: BAG_ALLOWANCE, margins:dims?designMargins(dims.width,dims.height,50):[50,50,50,50],
     finish: { mode: "cover", roughness: .79, metalness: 0 }
   };
 }
@@ -42,7 +44,15 @@ export function BagPanel({ scan, cover, value, change }: {
   if (!scan) return <span>识别闭盒尺寸中…</span>;
   if (!scan.box) return <span>无法识别闭盒尺寸，暂不可生成提袋。</span>;
   const { extra, strap, finish, view } = value;
-  const dims = bagDimensions(scan.box, extra);
+  const box=scan.box;
+  const dims = bagDimensions(box, extra);
+  function resize(key:keyof BagSettings["extra"],n:number){
+    const extra={...value.extra,[key]:n};
+    const next=bagDimensions(box,extra);
+    const defaults=designMargins(dims.width,dims.height,50);
+    const followsDefault=value.margins.every((v,i)=>v===defaults[i]);
+    change({...value,extra,margins:followsDefault?designMargins(next.width,next.height,50):value.margins});
+  }
   const [top,right,bottom,left]=value.margins;
   const w=+(dims.width-right-left).toFixed(2), h=+(dims.height-top-bottom).toFixed(2);
   const custom = finish.mode === "custom" || !scan.hasCover;
@@ -63,6 +73,10 @@ export function BagPanel({ scan, cover, value, change }: {
     <div className="wb-row"><small>闭盒</small><small>{[scan.box.length,scan.box.width,scan.box.height].join(" × ")} mm</small></div>
     <div className="wb-row"><strong>正反面设计区域</strong>
       {w>=1 && h>=1 ? <small>{w} × {h} mm</small> : <small className="form-error">请减少留白</small>}
+    </div>
+    <div className="wb-row"><small>默认 5 cm · 单位 mm</small>
+      <Button type="button" variant="outline" className="whitespace-nowrap shrink-0"
+        onClick={()=>change({...value,margins:designMargins(dims.width,dims.height,50)})}>按默认留边重算</Button>
     </div>
     <div className="wb-bag-edges">
       {["上","右","下","左"].map((label,i)=><label key={label}>{label}
@@ -100,7 +114,7 @@ export function BagPanel({ scan, cover, value, change }: {
     {swatch(inside ? "铆钉" : "扣眼", strap.metal, metal => handles({ metal }))}
     <details><summary>预留空间</summary>
       {([["width","袋宽增加",60],["height","袋高增加",100],["depth","侧宽增加",60]] as const).map(([key,label,max]) =>
-        <div key={key}>{slider(label, extra[key], 2, max, n => change({ ...value, extra: { ...extra, [key]: n } }))}</div>)}
+        <div key={key}>{slider(label, extra[key], 2, max, n => resize(key,n))}</div>)}
     </details>
     <div className="wb-row"><small>四边留白 · mm</small>
       <Button type="button" size="sm" variant="outline" onClick={() => change({ ...defaultBag(scan.box), view })}><RotateCcw/>恢复默认</Button>

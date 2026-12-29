@@ -4,7 +4,19 @@ import json
 import re
 
 PREFIX = "flat_design_v1_"
-INSET = 1.5
+INSET = 15
+BAG_INSET = 50
+
+
+def default_margins(width, height, inset=INSET):
+    x, y = (round(min(inset, max(0, (dim - 1) / 2)), 3) for dim in (width, height))
+    return [y, x, y, x]
+
+
+def inset_rectangle(width, height, inset=INSET):
+    y, x, _, _ = default_margins(width, height, inset)
+    return [x, y, max(1, round(width - 2*x, 3)), max(1, round(height - 2*y, 3))]
+
 
 # Product specifications are stored in SKU color. The layout belongs to the SPU.
 SMALL_BOX_SPEC_SQL = """EXISTS (SELECT 1 FROM product_sku variant
@@ -20,7 +32,7 @@ def resolve(row, saved=None, has_model=False):
     if saved.get("faces") or has_model or row.get("product_type") != "gift_box":
         return saved or None
     w, h = (float(row.get(k) or 0) for k in ("length_mm", "width_mm"))
-    if not (w > 0 and h > 0):
+    if min(w, h) < 1:
         return saved or None
     faces = [dict(id="front", name="主盒正面", width=w, height=h),
              dict(id="back", name="主盒背面", width=w, height=h)]
@@ -47,8 +59,8 @@ def normalize(faces):
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 32:
             raise ValueError("请填写面位名称")
         w, h = face.get("width"), face.get("height")
-        if not all(type(n) in (int, float) and 4 <= n <= 100000 and round(n, 2) == n for n in (w, h)):
-            raise ValueError("面位尺寸应为 4 至 100000 mm，最多两位小数")
+        if not all(type(n) in (int, float) and 1 <= n <= 100000 and round(n, 2) == n for n in (w, h)):
+            raise ValueError("面位尺寸应为 1 至 100000 mm，最多两位小数")
         result[key] = dict(id=key, name=name.strip(), width=w, height=h)
     return list(result.values())
 
@@ -109,17 +121,16 @@ def save(cursor, spu, draft, actor, sku_keys=None):
 def project(item, draft, rectangle, *, inset=INSET):
     faces = draft["faces"] if draft.get("automatic") else normalize(draft["faces"])
     boards, surfaces, sheets, placements = [], [], [], []
-    d = inset
     for face in faces:
         key, w, h = face["id"], face["width"], face["height"]
         boards.append([w, h])
         sheets.append(dict(id=key, size=[w, h]))
-        # Very small legacy dimensions cannot accommodate a full safety inset.
-        x, y = (d if w > 2*d else 0), (d if h > 2*d else 0)
-        cut = dict(kind="rect", box=[x, y, round(w-2*x, 2), round(h-2*y, 2)], radius=0, points=[], holes=[])
-        surfaces.append(dict(id=key, outline=rectangle(x, y, round(w-x, 2), round(h-y, 2)), holes=[], cut=cut))
+        d = BAG_INSET if inset and key in ("bagFront", "bagBack") else inset
+        x, y, width, height = inset_rectangle(w, h, d)
+        cut = dict(kind="rect", box=[x, y, width, height], radius=0, points=[], holes=[])
+        surfaces.append(dict(id=key, outline=rectangle(x, y, round(x+width, 3), round(y+height, 3)), holes=[], cut=cut))
         placements.append(dict(face=key, sheet=key, matrix=[1, 0, 0, 1, 0, 0]))
-    item.update(boards=boards, margins=[d]*4, mode="individual", designFaces=faces,
+    item.update(boards=boards, margins=default_margins(*boards[0], inset) if boards else [0]*4, mode="individual", designFaces=faces,
                 layout=dict(version=2, boardBasis="full", surfaces=surfaces, sheets=sheets,
                             placements=placements, clearedSurfaceIds=draft.get("removed", []),
                             designAreaCleared=False))
