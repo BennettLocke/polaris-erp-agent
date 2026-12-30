@@ -468,6 +468,7 @@ function InventoryToolbar({
   onReset,
   onRefresh,
   onAction,
+  onGiftPurchase,
   canAdjustInventory,
   canTransferInventory,
   canStocktakeInventory
@@ -487,6 +488,7 @@ function InventoryToolbar({
   onReset: () => void;
   onRefresh: () => void;
   onAction: (mode: InventoryActionMode) => void;
+  onGiftPurchase?: () => void;
   canAdjustInventory: boolean;
   canTransferInventory: boolean;
   canStocktakeInventory: boolean;
@@ -507,6 +509,9 @@ function InventoryToolbar({
           <Button type="button" variant="outline" size="sm" disabled={loading} onClick={onRefresh}>
             <RefreshCw data-icon="inline-start" /> 刷新
           </Button>
+          {onGiftPurchase && <Button className="whitespace-nowrap shrink-0" size="sm" onClick={onGiftPurchase}>
+            <PackagePlus data-icon="inline-start" /> 礼盒进货
+          </Button>}
           <Button type="button" variant="outline" size="sm" disabled={!canAdjustInventory} onClick={() => onAction("purchase")}>
             <PackagePlus data-icon="inline-start" /> 进货
           </Button>
@@ -1271,7 +1276,7 @@ function InventoryActionDialog({
   useEffect(() => {
     if (!action) return;
     const row = action.row || null;
-    const defaultWarehouseId = String(row?.warehouse_id || warehouseOptions[0]?.id || 2);
+    const defaultWarehouseId = mode === "purchase" ? "2" : String(row?.warehouse_id || warehouseOptions[0]?.id || 2);
     const nextEnterWarehouse = String(warehouseOptions.find((warehouse) => String(warehouse.id) !== defaultWarehouseId)?.id || defaultWarehouseId);
     const nextLookupKeyword = row ? inventoryActionLookupKeyword(row) : "";
     setSelectedRow(row);
@@ -1460,7 +1465,7 @@ function InventoryActionDialog({
                     className="inventory-action-result-button"
                     onClick={() => {
                       setSelectedRow(row);
-                      setWarehouseId(String(row.warehouse_id || warehouseId));
+                      if (mode !== "purchase") setWarehouseId(String(row.warehouse_id || warehouseId));
                       setOutWarehouseId(String(row.warehouse_id || outWarehouseId));
                     }}
                   >
@@ -1640,7 +1645,7 @@ function InventoryPager({
   );
 }
 
-export function InventoryPage({ currentUser }: { currentUser?: AuthUser } = {}) {
+export function InventoryPage({ currentUser, onGiftPurchase }: { currentUser?: AuthUser; onGiftPurchase?: () => void } = {}) {
   const queryClient = useQueryClient();
   const pageSizeReadyRef = useRef(false);
   const [keyword, setKeyword] = useState("");
@@ -1827,6 +1832,7 @@ export function InventoryPage({ currentUser }: { currentUser?: AuthUser } = {}) 
     <Card className="inventory-page data-panel">
       <CardHeader className="inventory-page-header">
         <InventoryToolbar
+          onGiftPurchase={onGiftPurchase}
           keyword={keyword}
           warehouseId={warehouseId}
           warehouses={warehouses}

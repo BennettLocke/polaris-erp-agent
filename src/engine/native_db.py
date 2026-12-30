@@ -8589,8 +8589,32 @@ class NativeDBClient:
 
     # ---- inventory writes ----
 
+    _gift_schema_ready = False
+    _gift_schema_lock = threading.Lock()
+
+    def ensure_gift_purchase_schema(self):
+        """Run the deployer's idempotent migration outside the inventory transaction."""
+        from pathlib import Path
+        from scripts.ops.deploy_database_schema import split_sql
+
+        with self._gift_schema_lock:
+            if self._gift_schema_ready:
+                return
+            migration = Path(__file__).resolve().parents[2] / "database/schema/026_gift_purchases.sql"
+            with self.cursor() as cur:
+                cur.execute("SELECT GET_LOCK('sjagent_gift_schema_026',30) AS acquired")
+                if not cur.fetchone()["acquired"]:
+                    raise DBError("进货表升级中，请稍后重试")
+                try:
+                    for sql in split_sql(migration.read_text(encoding="utf-8")):
+                        cur.execute(sql)
+                    self._gift_schema_ready = True
+                finally:
+                    cur.execute("SELECT RELEASE_LOCK('sjagent_gift_schema_026')")
+
     def _ledger_no(self, prefix: str) -> str:
-        return f"{prefix}{datetime.now().strftime('%Y%m%d%H%M%S')}{int(time.time() * 1000) % 1000:03d}"
+        base = f"{prefix}{datetime.now().strftime('%Y%m%d%H%M%S')}{int(time.time() * 1000) % 1000:03d}"
+        return f"{base}-{uuid.uuid4().hex[:12]}" if prefix in ("IN", "LG") else base
 
     def _db_enabled_flag(self, value: Any, *, default: bool = True) -> bool:
         if value in (None, ""):
@@ -8738,7 +8762,7 @@ class NativeDBClient:
                 if not sku_id:
                     raise DBError("入库商品不存在")
                 sku = self._get_sku_for_update(cursor, sku_id)
-                unit_id = int(item.get("unit_id") or sku.get("unit_id") or 1)
+                unit_id = int(sku["unit_id"])
                 qty = Decimal(str(item.get("buy_number") or item.get("quantity") or item.get("number") or 0))
                 if qty <= 0:
                     raise DBError("入库数量必须大于0")

@@ -4241,7 +4241,6 @@ def inventory_purchase_api():
             warehouse_id=warehouse_id,
             products=[{
                 "product_id": int(product_id),
-                "unit_id": int(body.get("unit_id") or 1),
                 "buy_number": quantity,
             }],
             note=(body.get("note") or f"小程序进货{f'（{color}）' if color else ''}").strip(),
@@ -5703,6 +5702,9 @@ from .gift_import import register_gift_import_routes
 register_gift_import_routes(app)
 from .supplier_accounts import register_supplier_accounts
 register_supplier_accounts(app)
+
+from .gift_purchases import register_gift_purchases
+register_gift_purchases(app)
 
 from .tea_packing import register_tea_packing
 register_tea_packing(app)
