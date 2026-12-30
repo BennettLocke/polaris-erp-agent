@@ -9,12 +9,15 @@ export type Config = {
   factory_print:Print & {min_qty:number; allow_custom_color:boolean};
 };
 
-export function styleLabels(models:Record<string,{label?:string;dimensions_mm?:number[];seal_style?:string}>) {
-  const labels:Record<string,string> = {center_seal:"15CM 中封泡袋",side_seal:"15CM 侧封泡袋"};
+export function styleLabels(models:Record<string,{label?:string;dimensions_mm?:number[];seal_style?:string;sort_order?:number}>) {
+  const legacy:Record<string,string> = {center_seal:"15CM 中封泡袋",side_seal:"15CM 侧封泡袋"};
+  const labels:Record<string,string> = Object.values(models).some(m=>m.sort_order!=null) ? {} : {...legacy};
   const entries = Object.entries(models).sort(([,a],[,b]) =>
+    (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity) ||
     (a.dimensions_mm?.[2] ?? Infinity) - (b.dimensions_mm?.[2] ?? Infinity)
     || (a.dimensions_mm && b.dimensions_mm ? String(a.seal_style).localeCompare(String(b.seal_style)) : 0));
-  for (const [code,model] of entries) labels[code] = model.label || labels[code] || code;
+  for (const [code,model] of entries) labels[code] = model.label || legacy[code] || code;
+  for (const [code,label] of Object.entries(legacy)) labels[code] ??= label;
   return labels;
 }
 

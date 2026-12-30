@@ -23,7 +23,7 @@ def setup_assets(db):
     """)
 
 
-def sample(spec, base="#971729"):
+def sample_doc(spec, base="#971729"):
     doc = package("pouch")
     raw = doc["asset"]["extras"]
     w, d, h = spec.dimensions
@@ -34,7 +34,11 @@ def sample(spec, base="#971729"):
         for k, x, i in zip(["front","backLeft","backRight","left","right"], [w,*spec.back,d,d], slots)]
     doc["meshes"][0]["primitives"] = [dict(attributes=dict(POSITION=0,TEXCOORD_0=1),material=i)
                                          for i in [*slots,4,5]]
-    return glb(doc)
+    return doc
+
+
+def sample(spec, base="#971729"):
+    return glb(sample_doc(spec, base))
 
 
 @pytest.fixture

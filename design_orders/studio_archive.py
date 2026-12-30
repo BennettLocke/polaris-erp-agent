@@ -150,6 +150,8 @@ class StudioArchive(Archive):
             resources = manifest["resources"]
             if product_preview:
                 manifest["productPreview"] = product_preview
+                if product_preview.get("bag_style"):
+                    manifest.update(spuId=product_preview["spuId"], bag_style=product_preview["bag_style"])
             if body.get("render3d"):
                 manifest["render3d"] = "render3d"
                 resources["render3d"] = self.resolve(c, actor, body["render3d"], "image/png")

@@ -187,7 +187,7 @@ class TeaSelection(pc.Record):
 
 
 class Settings(pc.Record):
-    bag_styles: list[str] = Field(min_length=1)
+    bag_styles: list[str]
     config: dict
 
 
@@ -326,7 +326,7 @@ def projects(cur, save=None, actor=None, lock=False, *, pouch_rows=None, service
 
     models, skus, defaults = pouch_catalog(cur, pouch_rows)
     if service_rows is None:
-        service_rows = making_pouches.load(cur)
+        service_rows = making_pouches.load(cur, lock=bool(lock or save))
     models.update({s: making_pouches.model(s, row) for s, row in service_rows.items()})
 
     def read_setting(code):
@@ -390,6 +390,10 @@ def projects(cur, save=None, actor=None, lock=False, *, pouch_rows=None, service
     enabled = [s for s in shared["bag_styles"] if s in STYLES or s in models]
     new_styles = dynamic - set(enabled) - disabled
     enabled.extend(s for s in models if s in new_styles)
+    # Bound templates own their availability and ordering. Keep product-only legacy
+    # choices under the original common settings, including unbound 15 cm keys.
+    enabled = ([s for s, row in service_rows.items() if row["template"]["enabled"]]
+               + [s for s in enabled if s not in service_rows])
     result = []
     for code, (name, _) in PROJECTS.items():
         old = records[code]
@@ -459,7 +463,8 @@ def calculate(items, order, draft=None):
                     matched_spec=spec.model_dump(), unit=cfg.unit, unit_price=spec.unit_price,
                     total_price=float(amount(spec.unit_price, order.qty)), note=order.note,
                     sku_id=None, is_stock_item=0)
-    if code in POUCH_FINISH and order.bag_style not in data["bag_styles"]:
+    if code in POUCH_FINISH and (order.bag_style not in data["bag_styles"]
+                                 or order.bag_style not in project["bag_styles"]):
         raise ValueError("此项目未启用该袋型")
     tiers = data["config"]["tiers"]
     tier = next((t for t in reversed(tiers) if order.qty >= t["min_qty"]), None)
@@ -503,7 +508,7 @@ def calculate(items, order, draft=None):
     if order.color_name:
         parts.append(order.color_name)
     title = f"定制泡袋（{'·'.join(parts)}）"
-    label = STYLES.get(order.bag_style) or project["models"][order.bag_style]["label"]
+    label = project["models"].get(order.bag_style, {}).get("label") or STYLES[order.bag_style]
     return dict(result, title=title, color_name=order.color_name, bag_style=label,
                 sku_id=sku if small else 0,
                 is_stock_item=blank["is_stock_item"] if blank else 0)

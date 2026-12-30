@@ -11,5 +11,5 @@
 .pp-ink-count .sj-button { border-radius: var(--sj-button-height-md) }
 .pp-label-price { display: flex; align-items: center; gap: 8px }
 .pp-label-price + small { margin: 6px 0 0; color: var(--sj-muted) }
-.pp-style-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 8px }
+.pp-style-options { display: flex; flex-wrap: wrap; gap: 8px }
 .sale-project-dialog .pp-preview:has(.pp-style-options) { gap: 12px }

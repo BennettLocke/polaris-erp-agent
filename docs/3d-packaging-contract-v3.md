@@ -127,3 +127,21 @@ curl --fail-with-body -b "$COOKIE_JAR" \
 ## 泡袋联调验收
 
 在空白泡袋商品的「定制泡袋 3D 模型」上传 GLB，逐区核对尺寸、材质号和热封、背封安全线。给五面分别试贴带方向标记的不同图片，往返切换同图和分图，检查原右图能恢复。保存并在设计工作台发布测试稿，打开 3D 分享页和小程序设计分享的「3D立体」，旋转检查五面、左右方向和灯光。用 `python -m pytest -q tests/test_packaging_v3.py` 可离线回归上传、绑定和系列隔离。
+
+## 加工服务泡袋模板
+
+在「加工服务 → 泡袋」的公共配置中新增、编辑、排序或停用模板。四种工艺共用同一列表。上传后先检查五面、安全区和 3D 预览，保存时再写入模型资产。封口代码沿用 V3 的 `sealStyle`，可以自定义。尺寸按宽、侧、高填写，须与 GLB 的展开尺寸一致。更换模型会保留旧资产，已发布的订单继续使用归档快照。
+
+加工服务要求 `paperFinish.skuMaterials` 和实体网格都覆盖外膜槽 0 至 5。五个印刷区域各用独立的 UV0 材质，右侧可使用槽 7。换色只联动 0 至 5。上面的商品示例使用非连续材质号，作为加工服务模板交付前须补齐外膜槽。
+
+| 管理接口 | 请求及结果 |
+| --- | --- |
+| `GET /api/making/pouches` | 按顺序返回全部模板，包含已停用和待绑定的种子模板。 |
+| `POST /api/making/pouches/inspect` | 表单上传 `model` 文件，返回封口、尺寸、默认膜色、五面、边距和联动材质槽。预检不写入对象存储。 |
+| `POST /api/making/pouches` | 表单字段 `model` 和 JSON 字符串 `template`。名称 `label` 必填，另可提供 `seal_style`、`dimensions_mm`、`default_color` 和 `enabled`。 |
+| `POST /api/making/pouches/<bag_style>` | JSON 局部更新，例如 `{"enabled":false}`。更换模型用新增表单格式，并在 `template` 中传入当前 `expected_asset_id`。 |
+| `POST /api/making/pouches/sort` | JSON 字段 `styles` 包含全部 `bag_style`，按新顺序排列。 |
+
+首次读取在 `system_setting.making_pouch_templates_v1` 初始化六个原标识并承接原启停设置。模板按 `bag_style` 索引，资产和前序资产继续由 `making_pouch_model_v1_<bag_style>` 绑定。备份恢复时应一并保留设置、`product_model_asset` 和关联的 GLB。新建时事务锁定模板配置，递增 `next_spu_id` 并生成 `pouch_<spu_id>`。停用保留编号，不提供物理删除入口。
+
+Studio 继续使用 `templateId=pouch:<bag_style>` 和数值 `spuId`。新建选项按 `makingProjects[].bag_styles` 顺序读取，`models` 是包含停用项的元数据索引。模板模型额外提供 `bag_style`、`enabled`、`sort_order` 和 `linkedMaterialIndices`。发布时可附带 `spuId`，服务端按模板校验并写入归档，历史分享从快照读取。

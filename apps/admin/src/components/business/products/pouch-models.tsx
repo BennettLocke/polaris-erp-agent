@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
-import { Box, Replace } from "lucide-react";
-import { requestForm } from "@/api";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { useEffect, useState } from "react";
+import { ArrowDown, ArrowUp, Box, Pencil, Plus } from "lucide-react";
+import { request } from "@/api";
+import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
+import { TemplateDialog, templatesUrl, type Template } from "./pouch-template-dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import type { ProductModelAsset, ProductModelConfig } from "@/types";
@@ -29,70 +30,77 @@ function Preview({model}:{model:Standard}) {
   </DialogContent>;
 }
 
-export function PouchModels({models, available, toggle, refresh, busy}:{
+export function PouchModels({models, available, toggle, refresh, busy, dirty}:{
   models:Record<string,ServiceModel>; available:string[]; toggle:(s:string,checked:boolean)=>void;
-  refresh:()=>Promise<void>; busy:(v:boolean)=>void
+  refresh:()=>Promise<void>; busy:(v:boolean)=>void; dirty:boolean
 }) {
-  const [preview, setPreview]=useState<Standard>();
-  const [target, setTarget]=useState<Standard>();
-  const [choice, setChoice]=useState<File>();
-  const [status, setStatus]=useState("");
-  const file=useRef<HTMLInputElement>(null);
-  async function replace(model:Standard, glb:File) {
-    if (glb.size>50*1024*1024 || !glb.name.toLowerCase().endsWith(".glb")) {
-      setStatus("请选择 50 MB 以内的 GLB 文件");return;
-    }
-    const form=new FormData();
-    form.set("model",glb);
-    form.set("expected_asset_id",String(model.asset_id));
-    busy(true);setStatus("正在校验并替换模型…");
+  const [preview,setPreview]=useState<Standard>();
+  const [editing,setEditing]=useState<Template|null>();
+  const [rows,setRows]=useState<Template[]>([]);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    const controller=new AbortController();
+    request<Template[]>(templatesUrl,{signal:controller.signal}).then(setRows)
+      .catch(e=>{if(!controller.signal.aborted)setError(e.message);});
+    return ()=>controller.abort();
+  },[]);
+  async function reload() {
+    setRows(await request<Template[]>(templatesUrl));
+    await refresh();
+  }
+  async function update(key:string,body:object) {
+    busy(true);setError("");
     try {
-      await requestForm("/api/making/pouches/"+model.style_code+"/model",form);
-      await refresh();
-      setStatus(model.label+"已更新");
-    } catch(e) {setStatus((e as Error).message);}
+      await request(templatesUrl+"/"+key,{method:"POST",body:JSON.stringify(body)});
+      await reload();
+    } catch(e) {setError((e as Error).message);}
     finally {busy(false);}
   }
+  function move(from:number,to:number) {
+    const styles=rows.map(r=>r.bag_style);
+    [styles[from],styles[to]]=[styles[to],styles[from]];
+    void update("sort",{styles});
+  }
+  const legacy=Object.entries(styleLabels(models)).filter(([key])=>!rows.some(r=>r.bag_style===key && r.model_asset_id));
   return <>
-    <input hidden ref={file} type="file" accept=".glb" onChange={e=>{
-      const glb=e.target.files?.[0];e.target.value="";
-      setChoice(glb);
-    }}/>
-    <AlertDialog open={!!choice} onOpenChange={open=>{if(!open)setChoice(undefined);}}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>替换{target?.label}模型</AlertDialogTitle>
-          <AlertDialogDescription className="pp-replace-description">
-            {choice?.name} 通过规格和五面校验后立即生效。已发布的设计保留原模型。
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel className="whitespace-nowrap shrink-0">取消</AlertDialogCancel>
-          <AlertDialogAction className="whitespace-nowrap shrink-0" onClick={()=>{
-            if(target && choice)void replace(target,choice);
-          }}>确认替换</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-    {status && <p role="status">{status}</p>}
+    <div className="pp-template-bar">
+      <small>{dirty ? "请先保存当前工艺配置，再修改模板" : "模板变更立即生效，停用后历史订单仍可查看"}</small>
+      <Action variant="outline" disabled={dirty} onClick={()=>setEditing(null)}><Plus/>新增泡袋模板</Action>
+    </div>
+    {error && <p role="alert">{error}</p>}
     <div className="pp-models">
-      {Object.entries(styleLabels(models)).map(([key,label])=>{
+      {rows.map((row,i)=>{
+        const key=row.bag_style;
         const model=models[key];
         return <div className="pp-model-row" key={key}>
-          <label><Checkbox checked={available.includes(key)} onCheckedChange={v=>toggle(key,v===true)}/>{label}</label>
-          {model?.dimensions_mm ? <>
-            <span>{model.dimensions_mm.join(" × ")} mm</span>
-            <small>{key===model.seal_style ? "兼容旧键 "+key : "独立袋型"}</small>
-            <a href={model.url} target="_blank" rel="noreferrer" title={model.file_name}>
-              <i style={{backgroundColor:model.default_color}}/>GLB #{model.asset_id}</a>
-            <div className="pp-row">
-              <Action variant="outline" onClick={()=>setPreview(model)}><Box/>3D 预览</Action>
-              <Action variant="ghost" onClick={()=>{setTarget(model);file.current?.click();}}><Replace/>替换</Action>
-            </div>
-          </> : <small>{model ? "历史模型 #"+model.asset_id : "待挂载模型"}</small>}
+          <div className="pp-row">
+            <Action size="icon-sm" variant="ghost" aria-label={"上移"+row.label} disabled={dirty || !i} onClick={()=>move(i,i-1)}><ArrowUp/></Action>
+            <Action size="icon-sm" variant="ghost" aria-label={"下移"+row.label} disabled={dirty || i===rows.length-1} onClick={()=>move(i,i+1)}><ArrowDown/></Action>
+          </div>
+          <strong>{row.label}</strong>
+          <small>{row.dimensions_mm.join(" × ")} mm</small>
+          {row.model_asset_id ? <a href={row.url} target="_blank" rel="noreferrer">
+            <i style={{backgroundColor:row.default_color}}/>五面 · GLB #{row.model_asset_id}</a> : <small>待绑定 GLB</small>}
+          <div className="pp-row">
+            <Badge variant={row.enabled?"secondary":"outline"}>{row.enabled?"已启用":"已停用"}</Badge>
+            <Switch checked={row.enabled} aria-label={"启用"+row.label} disabled={dirty || !row.model_asset_id}
+              onCheckedChange={enabled=>update(key,{enabled})}/>
+          </div>
+          <div className="pp-row">
+            {model?.dimensions_mm && <Action variant="ghost" onClick={()=>setPreview(model)}><Box/>3D 预览</Action>}
+            <Action variant="outline" disabled={dirty} onClick={()=>setEditing(row)}><Pencil/>编辑</Action>
+          </div>
         </div>;
       })}
     </div>
+    {!!rows.length && !!legacy.length && <div className="pp-row">
+      <small>历史袋型</small>
+      {legacy.map(([key,label])=><label key={key}><Checkbox checked={available.includes(key)}
+        onCheckedChange={v=>toggle(key,v===true)}/>{label}</label>)}
+    </div>}
+    <Dialog open={editing!==undefined} onOpenChange={open=>{if(!open)setEditing(undefined);}}>
+      {editing!==undefined && <TemplateDialog initial={editing ?? undefined} close={()=>setEditing(undefined)} saved={reload}/>}
+    </Dialog>
     <Dialog open={!!preview} onOpenChange={open=>{if(!open)setPreview(undefined);}}>
       {preview && <Preview model={preview}/>}
     </Dialog>

@@ -60,7 +60,36 @@
 .pp-settings .pp-factory th:last-child { width: 44px; text-align: center }
 .pp-settings .pp-factory td:first-child { width: auto }
 
-.pp-replace-description { overflow-wrap: anywhere }
+.pp-template-bar { display: flex; gap: 12px; justify-content: space-between; align-items: center; margin-top: 12px }
+.pp-model-row strong { font-weight: 500; overflow-wrap: anywhere }
+.pp-model-row .pp-row { gap: 4px }
+.pp-template-dialog.sj-dialog-content { width: min(920px, 96vw); max-height: 94dvh; color: var(--sj-foreground); font-size: 14px }
+.pp-template-grid { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: 24px }
+.pp-template-grid fieldset { display: grid; gap: 14px; border: none; min-width: 0; margin: 0; padding: 0 }
+.pp-template-grid :is(label,.pp-template-pair > div) { display: grid; gap: 6px; min-width: 0 }
+.pp-template-grid :is(.sj-input,.sj-select-trigger) { min-width: 0; width: 100% }
+.pp-template-pair { display: flex; gap: 12px }
+.pp-template-pair > * { flex: 1 }
+.pp-template-dialog :is(.pp-template-color,.pp-template-upload,.pp-template-status,.sj-dialog-footer label,.pp-template-preview > span) {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.pp-template-dialog .pp-template-color input { width: 36px; padding: 2px; cursor: pointer }
+.pp-template-dialog .sj-dialog-footer label { margin-right: auto }
+.pp-template-dialog [role=alert] { color: var(--sj-danger) }
+.pp-template-dialog :is(small,th) { font-size: 13px; font-weight: 400; color: var(--sj-muted); overflow-wrap: anywhere }
+.pp-template-upload small { flex: 1; min-width: 96px }
+.pp-template-status .sj-badge { margin-left: auto }
+.pp-template-dialog table { border-collapse: collapse; font-variant-numeric: tabular-nums; text-align: left }
+.pp-template-dialog :is(th,td) { padding: 7px 0; border-bottom: 1px solid var(--sj-border) }
+.pp-template-dialog :is(th,td):last-child { text-align: right }
+.pp-template-preview { display: grid; grid-template-rows: auto 1fr auto; padding: 16px; border: 1px solid var(--sj-border); border-radius: 10px }
+.pp-template-preview small { text-align: center; align-self: center }
+.pp-template-canvas { position: relative; min-height: 300px }
+.pp-template-canvas canvas { position: absolute; inset: 0 }
+@media (max-width: 760px) {
+  .pp-template-grid { grid-template-columns: minmax(0,1fr) }
+  .pp-template-dialog table { font-size: 12px }
+}
 .pp-models { margin-top: 8px }
 .pp-settings:has(.pp-models) { padding-block: 8px }
 .pp-settings:has(.pp-models) fieldset > section + section { padding-top: 8px; margin-top: 8px }
@@ -68,7 +97,7 @@
 .pp-settings:has(.pp-models) fieldset { padding-top: 8px }
 .pp-model-row {
   display: grid; gap: 8px; align-items: center; padding-block: 4px;
-  grid-template-columns: 1.25fr 1fr 1.25fr 1fr auto;
+  grid-template-columns: auto 1.3fr 1.1fr 1fr auto auto;
   border-bottom: 1px solid var(--sj-border);
 }
 .pp-model-row:last-child { border-bottom: none }
