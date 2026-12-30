@@ -39,7 +39,7 @@ def _today_ts() -> str:
         from zoneinfo import ZoneInfo
 
         now = datetime.now(ZoneInfo("Asia/Shanghai"))
-    except Exception:
+    except (ImportError, KeyError):
         now = datetime.now(timezone(timedelta(hours=8)))
     return now.strftime("%Y-%m-%d 10:30:00")
 
@@ -204,7 +204,7 @@ class ContextAwareMockLLM:
         return AIMessage(content=f"已收到：{user_text}")
 
 
-@pytest.mark.parametrize("transport", ["http", "wecom"])
+@pytest.mark.parametrize("transport", ["http", "wecom", "wecom_single"])
 def test_boss_multiturn_true_agent_regression(catalogue, monkeypatch, transport):
     """End-to-end boss scenario over BOTH HTTP inbound and WeCom Bot with zero regex shortcuts."""
     mock_llm = ContextAwareMockLLM()
@@ -219,21 +219,23 @@ def test_boss_multiturn_true_agent_regression(catalogue, monkeypatch, transport)
             resp = api.app.test_client().post(
                 "/api/channel/inbound",
                 headers={"X-SJ-Agent-Token": "fixture"},
-                json=dict(
-                    channel="wecom_desktop",
-                    policy="external_admin",
-                    chat_id="boss_group",
-                    sender_id="boss_user",
-                    sender_name="老板",
-                    content=text,
-                ),
+                json={
+                    "channel": "wecom_desktop",
+                    "policy": "external_admin",
+                    "chat_id": "boss_group",
+                    "sender_id": "boss_user",
+                    "sender_name": "老板",
+                    "content": text,
+                },
             )
             assert resp.status_code == 200
             data = resp.json
             assert data["ok"] and not data["denied"]
             return data["reply"]
     else:
-        monkeypatch.setattr(bot, "groups", lambda *args: {"authorized": True})
+        direct = transport == "wecom_single"
+        monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", "boss_user" if direct else "")
+        monkeypatch.setattr(bot, "groups", lambda *args: {"authorized": not direct})
         monkeypatch.setattr(bot, "FAST_QUERY_SECONDS", 5)
         client = Mock(bot_id="robot", command=AsyncMock())
         adapter = bot.Bot(client, agent)
@@ -248,11 +250,12 @@ def test_boss_multiturn_true_agent_regression(catalogue, monkeypatch, transport)
                     "headers": {"req_id": f"req_{seq['n']}"},
                     "body": {
                         "from": {"userid": "boss_user"},
-                        "chattype": "group",
-                        "chatid": "boss_group",
+                        "aibotid": "robot",
+                        "chattype": "single" if direct else "group",
+                        **({} if direct else {"chatid": "boss_group"}),
                         "msgtype": "text",
                         "msgid": f"msg_{seq['n']}",
-                        "text": {"content": f"@北极星 {text}"},
+                        "text": {"content": text if direct else f"@北极星 {text}"},
                     },
                 })
             )
@@ -399,14 +402,14 @@ def test_dual_layer_blocks_all_write_tools_even_when_llm_hallucinates(catalogue,
         resp = api.app.test_client().post(
             "/api/channel/inbound",
             headers={"X-SJ-Agent-Token": "fixture"},
-            json=dict(
-                channel="wecom_desktop",
-                policy="external_admin",
-                chat_id="g_sec",
-                sender_id=f"u_{wtool}",
-                sender_name="测试",
-                content=f"执行 {wtool}",
-            ),
+            json={
+                "channel": "wecom_desktop",
+                "policy": "external_admin",
+                "chat_id": "g_sec",
+                "sender_id": f"u_{wtool}",
+                "sender_name": "测试",
+                "content": f"执行 {wtool}",
+            },
         ).json
         assert resp["denied"] is True
         assert resp["reason"] == "policy_denied"
@@ -501,26 +504,26 @@ def test_concurrent_multigroup_multiuser_zero_crosstalk(catalogue, monkeypatch):
         r1 = client.post(
             "/api/channel/inbound",
             headers={"X-SJ-Agent-Token": "fixture"},
-            json=dict(
-                channel="wecom_desktop",
-                policy="external_admin",
-                chat_id=chat_id,
-                sender_id=sender_id,
-                sender_name=sender_id,
-                content=f"首轮:{product}",
-            ),
+            json={
+                "channel": "wecom_desktop",
+                "policy": "external_admin",
+                "chat_id": chat_id,
+                "sender_id": sender_id,
+                "sender_name": sender_id,
+                "content": f"首轮:{product}",
+            },
         ).json
         r2 = client.post(
             "/api/channel/inbound",
             headers={"X-SJ-Agent-Token": "fixture"},
-            json=dict(
-                channel="wecom_desktop",
-                policy="external_admin",
-                chat_id=chat_id,
-                sender_id=sender_id,
-                sender_name=sender_id,
-                content="追问:颜色",
-            ),
+            json={
+                "channel": "wecom_desktop",
+                "policy": "external_admin",
+                "chat_id": chat_id,
+                "sender_id": sender_id,
+                "sender_name": sender_id,
+                "content": "追问:颜色",
+            },
         ).json
         assert r1["ok"] and r2["ok"]
         assert expected_yellow_sku in r2["reply"]
