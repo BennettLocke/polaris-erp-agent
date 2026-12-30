@@ -27,6 +27,12 @@ _PRIVATE = re.compile(
     r"cost|purchaseprice|buyprice|floorprice|bottomprice|amount|balance|phone|mobile|address",
     re.I,
 )
+_STATUS = {
+    "draft": "草稿", "confirmed": "已确认", "pending": "待处理", "completed": "已完成",
+    "canceled": "已取消", "received": "已接单", "waiting": "等待加工", "printing": "印刷中",
+    "done": "已完成", "printed": "已打印", "published": "已发布", "disabled": "已停用",
+    "active": "正常",
+}
 
 
 def sensitive(text: str) -> bool:
@@ -39,10 +45,12 @@ def sensitive(text: str) -> bool:
 def spoken(text):
     text = unicodedata.normalize("NFKC", text)
     text = re.sub(r"(?s)(?:\x60{3}|~~~).*?(?:\x60{3}|~~~|$)", "", text)
+    text = re.sub(r"(?im)^[#* ]*Wiki 文档:\s*[^\n]*\.md\s*$", "", text)
     text = re.sub(r"(?m)^\s*[-:| ]{3,}$|^\s*[-+>]\s+", "", text)
     text = re.sub(r"[*#_\x60~<>\[\]【】]", "", text)
     text = re.sub(r"元\s*/\s*(\w+)", r"元每\1", text)
     text = re.sub(r" *[|·/,]+ *", "，", text)
+    text = re.sub(r"(?<=，)([a-z]+)(?=，|$)", lambda m: _STATUS.get(m[1], m[1]), text)
     text = "。".join(part.strip(" ，。") for part in text.splitlines() if part.strip(" ，。"))
     text = re.sub(r"\s+", " ", text).strip()
     if len(text) > 100:
@@ -146,6 +154,16 @@ def _designs(keyword):
         """, (f"%{keyword}%", f"%{keyword}%", keyword))]
 
 
+def _field(key, value):
+    if key in ("is_delivered", "is_made"):
+        return ("已" if value else "未") + ("交付" if key == "is_delivered" else "制作")
+    if key == "print_status" and value == "none":
+        return "未打单"
+    if key.endswith("status"):
+        value = _STATUS.get(value, value)
+    return f"{_LABELS[key]} {value}"
+
+
 def records(db, kind, keyword=""):
     if not isinstance(keyword, str) or len(keyword) > 80 or kind not in KINDS:
         return "请核对查询条件。"
@@ -164,5 +182,5 @@ def records(db, kind, keyword=""):
             second = int(keyword) if keyword.isdecimal() and len(keyword) < 19 else -1
         rows = db.query(_RECORDS[kind] + " LIMIT 10", (like, second))
     safe = project_readonly_rows(rows, _LABELS)
-    return "\n".join("，".join(f"{_LABELS[k]} {v}" for k, v in row.items() if v is not None)
+    return "\n".join("，".join(_field(k, v) for k, v in row.items() if v is not None)
                      for row in safe) or "没有找到匹配记录。"

@@ -78,7 +78,7 @@ def store(tmp_path, monkeypatch):
             '2026-03-01','内部备注',NULL);
         INSERT INTO stock_document VALUES (1,'PO123','confirmed','2026-03-02',2,'purchase_in','req');
         INSERT INTO stock_document_item VALUES (1,'吉福',46,1,1,673.43);
-        INSERT INTO tea_packing_order VALUES (1,'TEA123','queued','2026-02-02','');
+        INSERT INTO tea_packing_order VALUES (1,'TEA123','received','2026-02-02','');
         INSERT INTO bag_print_workorders VALUES (1,'BAG123','waiting','2026-02-02',82,'客户全名');
         PRAGMA query_only=ON;
     """)
@@ -149,7 +149,8 @@ class Remote:
         assert result["isError"] is denied and not self.script
         text = result["content"][0]["text"]
         assert 0 < len(text) <= 100
-        assert all(word not in text for word in [*PRIVATE, "*", "#", "|", "~", "noise"])
+        assert all(word not in text for word in [*PRIVATE, "*", "#", "|", "~", "noise",
+                                                 ".md", "confirmed", "pending", "交付标记", "制作标记"])
         return text
 
 
@@ -213,7 +214,7 @@ def test_roundtrip(remote, mode, store, caplog):
     assert "UV123" in remote.call(1, "UV工单", ("query_workflow_orders", {}))
     for kind, question, expected in [
         ("gift_purchase", "最近礼盒进货", "46"), ("purchase", "最近进货", "PO123"),
-        ("pending_shipping", "待发货", "UV123"), ("shipping", "发货进度", "UV123"),
+        ("pending_shipping", "待发货", "未交付"), ("shipping", "发货进度", "UV123"),
         ("unprinted", "未打单", "SO123"), ("tea", "包茶进度", "TEA123"), ("bag", "丝印进度", "BAG123"),
         ("customer", "客户5的订单", "SO123"), ("design", "客户5的设计稿", "DS42"),
     ]:
