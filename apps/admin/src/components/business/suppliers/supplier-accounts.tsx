@@ -17,6 +17,7 @@ import {
 import { SupplierEdit, type Edit } from "./supplier-edit";
 import { SupplierStatement } from "./supplier-statement";
 import { SupplierBalances } from "./supplier-balances";
+import { GiftUndo } from "../inventory/gift-undo";
 import "./suppliers.css";
 
 const tabs = ["月度对账", "欠款与结款", "进货明细", "商品与厂家"] as const;
@@ -46,7 +47,7 @@ function ProductCosts({ product: p }: { product: Product }) {
 }
 const rowKey = (r: Line | Product) => ("spu" in r ? productKey(r) : String(r.id));
 
-export function SupplierAccounts() {
+export function SupplierAccounts({ canPurchase = false }: { canPurchase?: boolean }) {
   const cache = useQueryClient();
   const [month, setMonth] = useState(() => monthOf(new Date()));
   const [data, setData] = useState<Accounts>();
@@ -317,7 +318,7 @@ export function SupplierAccounts() {
               </button>
             </div>
           )}
-          <div className={monthly ? "sa-scroll sa-month" : "sa-scroll"}>
+          <div className={monthly ? "sa-scroll sa-month" : catalog ? "sa-scroll" : "sa-scroll sa-month sa-receipts"}>
             <table>
               {monthly ? (
                 <>
@@ -444,12 +445,12 @@ export function SupplierAccounts() {
                           {r.confirmed_at}
                           <small>{r.doc_no}</small>
                         </td>
-                        <td>{name(r.supplier)}</td>
+                        <td data-label="供货商">{name(r.supplier)}</td>
                         <td>
                           <strong>{r.title}</strong> {r.color}
                           <small>{r.note}</small>
                         </td>
-                        <td>
+                        <td data-label="数量">
                           {number(r.quantity)}
                           {r.unit}
                           {Number(r.case_pack) > 0 && (
@@ -459,14 +460,14 @@ export function SupplierAccounts() {
                             </small>
                           )}
                         </td>
-                        <td>
+                        <td data-label="进货价">
                           {r.unit_cost
                             ? money(r.unit_cost)
                             : r.suggested_price
                               ? (r.price_source === "cost" ? "成本 " : "原单 ") + money(r.suggested_price)
                               : "—"}
                         </td>
-                        <td>
+                        <td data-label="金额">
                           {r.state === "posted" ? money(r.amount) : "—"}
                         </td>
                         <td>
@@ -480,6 +481,13 @@ export function SupplierAccounts() {
                         </td>
                         <td>
                           <div className="sa-tools">
+                            {canPurchase && r.can_undo && (
+                              <GiftUndo id={r.document_id} number={r.doc_no} onDone={(msg) => {
+                                reset();
+                                notice(msg);
+                                reload((n) => n + 1);
+                              }} />
+                            )}
                             {r.state !== "excluded" && (
                               <Button
                                 size="sm"

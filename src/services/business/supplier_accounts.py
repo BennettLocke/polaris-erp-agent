@@ -105,7 +105,7 @@ def _catalog(cur):
 
 # A receipt is counted once per line, across warehouses. Stocktakes, transfers and
 # reversal ledgers are not receipt documents. Cancelled receipts drop out on read.
-_LINES = """SELECT i.id,i.sku_id,i.unit_id,i.quantity,i.unit_cost AS source_cost,
+_LINES = """SELECT d.id AS document_id,i.id,i.sku_id,i.unit_id,i.quantity,i.unit_cost AS source_cost,
     i.title_snapshot AS title,i.sku_no_snapshot AS sku_no,s.spu_id,s.color AS current_color,
     d.doc_no,d.doc_type,d.confirmed_at,d.related_party_id,d.note,d.warehouse_id,
     u.name AS unit,w.name AS warehouse,COALESCE(a.display_name,a.username) AS operator,
@@ -143,7 +143,7 @@ def _sync(cur, boundary, suppliers, products):
         # The historical flag records provenance only. Use the same checks on every sync.
         if supplier not in active or row["related_party_id"] not in (None, 0, supplier):
             supplier = None
-        if row["doc_type"] == "other_enter" and not re.fullmatch(r"IN\d{17}", row["doc_no"]):
+        if row["doc_type"] == "other_enter" and not re.fullmatch(r"IN\d{17}(?:-[0-9a-f]{12})?", row["doc_no"]):
             supplier = None
         ready = bool(supplier and cost)
         amount = _amount(row["quantity"], cost) if ready else None
@@ -232,6 +232,7 @@ def _decorate(lines, products):
             p.get("conflict") or (r["related_party_id"] and r["related_party_id"] != r["supplier"])
         )
         r["series"] = p.get("series")
+        r["can_undo"] = r["doc_type"] == "purchase_in" and r["doc_no"].startswith("GP-")
         r["confirmed_at"] = str(r["confirmed_at"])
     return lines
 

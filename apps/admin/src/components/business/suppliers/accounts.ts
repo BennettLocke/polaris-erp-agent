@@ -28,6 +28,8 @@ export type Line = Summary & {
   sku_id: number;
   spu_id: number;
   doc_no: string;
+  document_id: number;
+  can_undo: boolean;
   confirmed_at: string;
   sku_no: string;
   supplier: number | null;

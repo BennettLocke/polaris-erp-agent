@@ -9,6 +9,7 @@ import {
   MonitorCog,
   BarChart3,
   Boxes,
+  PackagePlus,
   ClipboardList,
   Factory,
   Home,
@@ -26,6 +27,7 @@ import {
 import { DataPage } from "./components/business/data";
 import { CasesPage } from "./components/business/cases/cases-page";
 import { SupplierAccounts } from "./components/business/suppliers/supplier-accounts";
+import { GiftPurchasePage } from "./components/business/inventory/gift-purchase-page";
 import { InventoryPage } from "./components/business/inventory";
 import { OrdersPage } from "./components/business/orders";
 import { ProductsPage } from "./components/business/products";
@@ -124,7 +126,7 @@ import type {
 
 const PolarisPage = lazy(async () => ({ default: (await import("./PolarisPage")).PolarisPage }));
 
-type RouteKey = "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "making" | "products" | "media" | "miniapp-images" | "inventory" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
+type RouteKey = "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "making" | "products" | "media" | "miniapp-images" | "inventory" | "gift-purchases" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
 
 const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?: string }> = [
   { key: "dashboard", label: "工作台", icon: Home },
@@ -135,6 +137,7 @@ const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?:
   { key: "making", label: "加工服务", icon: Factory },
   { key: "products", label: "商品", icon: Package },
   { key: "inventory", label: "库存", icon: Boxes },
+  { key: "gift-purchases", label: "礼盒进货", icon: PackagePlus },
   { key: "orders", label: "订单", icon: ClipboardList },
   { key: "cases", label: "案例", icon: Images },
   { key: "suppliers", label: "供货商", icon: Factory },
@@ -144,7 +147,7 @@ const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?:
 
 const navGroups: Array<AppNavGroup<RouteKey>> = [
   { label: "主业务", items: navItems.filter((item) => ["dashboard", "sales-new", "sales", "data", "customers"].includes(item.key)) },
-  { label: "资产", items: navItems.filter((item) => ["products", "making", "inventory", "orders", "cases", "suppliers"].includes(item.key)) },
+  { label: "资产", items: navItems.filter((item) => ["products", "making", "inventory", "gift-purchases", "orders", "cases", "suppliers"].includes(item.key)) },
   { label: "系统", items: navItems.filter((item) => ["settings","polaris"].includes(item.key)) }
 ];
 
@@ -159,6 +162,7 @@ const pageMap: Record<RouteKey, { title: string; desc: string; status: string }>
   products: { title: "商品", desc: "维护商品 SPU、SKU、颜色、件规、价格、上下架和图片绑定。", status: "已接入" },
   media: { title: "图片资产", desc: "在设置页集中维护图片上传、裁切、绑定、删除和小程序图片。", status: "已整合到设置" },
   "miniapp-images": { title: "小程序图片", desc: "维护首页、分类和底部导航使用的图片地址。", status: "已接入" },
+  "gift-purchases": { title: "礼盒进货", desc: "按厂家拆单入库并登记月账。", status: "已接入" },
   inventory: { title: "库存", desc: "查看库存总览、明细、流水、出入库、盘点和调拨。", status: "已接入" },
   orders: { title: "订单", desc: "跟进客户订单、制作、发货和完成状态。", status: "已接入基础版" },
   cases: { title: "案例", desc: "按分类查找和维护案例图片。", status: "已接入" },
@@ -1568,11 +1572,13 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
   const [salesVisited, setSalesVisited] = useState(() => !specialist && routeFromLocation() === "sales-new");
   const { submitting } = useSyncExternalStore(salesDraftSession.subscribe, salesDraftSession.getSnapshot);
   const managePolaris = user.is_admin === 1 || user.role === "admin";
+  const canPurchase = hasPermission(user, "调库存") && hasPermission(user, "供货商对账");
   const allowedNavGroups = useMemo(() => navGroups
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => (!specialist || item.key === "orders") && (item.key !== "polaris" || managePolaris)
         && (item.key !== "settings" || hasPermission(user, "设置"))
+        && (item.key !== "gift-purchases" || canPurchase)
         && (item.key !== "suppliers" || hasPermission(user, "供货商对账")))
     }))
     .filter((group) => group.items.length > 0), [user]);
@@ -1591,6 +1597,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
   useEffect(() => {
     if ((route === "polaris" && !managePolaris) ||
         (route === "settings" && !hasPermission(user, "设置")) ||
+        (route === "gift-purchases" && !canPurchase) ||
         (route === "suppliers" && !hasPermission(user, "供货商对账"))) {
       setRoute("dashboard");
       window.history.replaceState({}, "", "/admin");
@@ -1666,13 +1673,15 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
       ) : route === "products" ? (
         <ProductsPage printAccount={hasPermission(user, "打印") ? Number(user.native_user_id || user.id) : undefined} />
       ) : route === "inventory" ? (
-        <InventoryPage currentUser={user} />
+        <InventoryPage currentUser={user} onGiftPurchase={canPurchase ? () => navigate("gift-purchases") : undefined} />
+      ) : route === "gift-purchases" && canPurchase ? (
+        <GiftPurchasePage key={user.id} canEdit={hasPermission(user, "设置")} />
       ) : route === "orders" ? (
         <OrdersPage user={user} />
       ) : route === "cases" ? (
         <CasesPage />
       ) : route === "suppliers" && hasPermission(user, "供货商对账") ? (
-        <SupplierAccounts key={user.id} />
+        <SupplierAccounts key={user.id} canPurchase={canPurchase} />
       ) : (
         <PlaceholderPage route={route} />
       )}

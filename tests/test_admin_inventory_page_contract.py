@@ -191,7 +191,10 @@ class AdminInventoryPageContractTest(unittest.TestCase):
         style_source = (ROOT / "apps" / "admin" / "src" / "styles.css").read_text(encoding="utf-8")
 
         self.assertIn('from "./components/business/inventory"', app_source)
-        self.assertIn("<InventoryPage currentUser={user} />", app_source)
+        self.assertIn('<InventoryPage currentUser={user} onGiftPurchase={canPurchase ? () => navigate("gift-purchases") : undefined} />', app_source)
+        self.assertIn('onClick={onGiftPurchase}', inventory_source)
+        self.assertIn('const defaultWarehouseId = mode === "purchase" ? "2"', inventory_source)
+        self.assertIn('if (mode !== "purchase") setWarehouseId(String(row.warehouse_id || warehouseId))', inventory_source)
         self.assertIn('export { InventoryPage } from "./inventory-page"', inventory_index)
 
         for type_name in [
