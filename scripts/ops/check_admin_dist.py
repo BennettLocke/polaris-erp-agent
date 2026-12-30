@@ -57,9 +57,10 @@ def verify_admin_dist(root: str | Path | None = None) -> dict:
         result["missing"].append("no /admin/assets references found in index.html")
         return result
 
-    suite = admin_dist / "suite.html"
-    if suite.is_file():
-        assets.extend(extract_admin_asset_paths(suite.read_text(encoding="utf-8")))
+    pages = (index_path, admin_dist / "suite.html", admin_dist / "design-share.html")
+    for page in pages[1:]:
+        if page.is_file():
+            assets.extend(extract_admin_asset_paths(page.read_text(encoding="utf-8")))
     pending = assets.copy()
     seen = set()
     while pending:
@@ -89,7 +90,7 @@ def verify_admin_dist(root: str | Path | None = None) -> dict:
     result["orphans"] = sorted(
         file.relative_to(admin_dist).as_posix()
         for file in admin_dist.rglob("*")
-        if file.is_file() and file not in (index_path, suite) and file.relative_to(admin_dist).as_posix() not in referenced
+        if file.is_file() and file not in pages and file.relative_to(admin_dist).as_posix() not in referenced
     )
     if result["missing"] or result["empty"] or result["orphans"]:
         result["code"] = 1

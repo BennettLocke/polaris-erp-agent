@@ -110,8 +110,16 @@ def orders():
     page, size = pagination()
     args = request.args
     cid = number(args["customer_id"]) if "customer_id" in args else None
-    return reply(store().listing(dict(customerId=cid, customer=args.get("customer"), status=args.get("status"),
-                                      keyword=args.get("keyword", ""), page=page, pageSize=size), grouped=True))
+    archive_store = store()
+    data = archive_store.listing(dict(customerId=cid, customer=args.get("customer"), status=args.get("status"),
+                                      keyword=args.get("keyword", ""), page=page, pageSize=size), grouped=True)
+    with archive_store.connection() as c:
+        for card in data["items"]:
+            versions = card.get("versionIds") or [card["versionId"]]
+            rows = c.execute("""SELECT v.manifest FROM json_each(?) ids
+                                JOIN design_version v ON v.id=ids.value ORDER BY ids.key""", (json.dumps(versions),))
+            card["coverUrl"] = sharing.cover_url(c, (json.loads(row[0]) for row in rows))
+    return reply(data)
 
 
 @designs.get("/<oid>")
@@ -190,12 +198,15 @@ def resolve():
         styles = sharing.build_styles([raw], lambda item: sign_preview(item, until), get_settings_service().db)
         return _resolve_reply(manifest=manifest, expiresAt=until, styles=styles, internalPreview=True)
     snapshots = []
-    sid, expiry, manifest = sharing.resolve(store(), token=body.get("token"), bundle=snapshots)
+    archive_store = store()
+    sid, expiry, manifest = sharing.resolve(archive_store, token=body.get("token"), bundle=snapshots)
     until = min(expiry, int(time.time())+600)
     sign(manifest, sid, until, public=True)
     styles = sharing.build_styles(snapshots, lambda item: sign(item, sid, until, public=True),
                                   get_settings_service().db, confirmed=bool(manifest.get("confirmedAt")))
-    return _resolve_reply(manifest=manifest, expiresAt=expiry, styles=styles)
+    with archive_store.connection() as c:
+        cover = sharing.cover_url(c, snapshots)
+    return _resolve_reply(manifest=manifest, expiresAt=expiry, styles=styles, coverUrl=cover)
 
 
 def signature(principal, vid, rid, until, public):

@@ -33,7 +33,7 @@ export function formatTime(value) {
 /** Display row for one share. Plain tokens are only kept in memory (tokens) right after creation. */
 export function shareRow(item, { versions = {}, tokens, now = Date.now() } = {}) {
   const status = item.status === 'active' && Number(item.expiresAt) * 1000 <= now ? 'expired' : item.status;
-  return { shareId: item.shareId, versionId: item.versionId, versionNo: versions[item.versionId] || '',
+  return { shareId: item.shareId, coverUrl: item.coverUrl, versionId: item.versionId, versionNo: versions[item.versionId] || '',
     ...(item.confirmedAt ? { confirmedAt: item.confirmedAt } : {}),
     status, statusText: SHARE_STATUS[status] || '未知', expires: formatTime(item.expiresAt),
     created: formatTime(item.createdAt), revoked: formatTime(item.revokedAt),

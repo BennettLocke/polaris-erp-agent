@@ -13,6 +13,7 @@ class HttpSmokeContractTests(unittest.TestCase):
             dist = Path(tmp) / "src/channels/http_api/admin_dist"
             (dist / "assets").mkdir(parents=True)
             (dist / "index.html").write_text('<div id="root"></div><script src="/admin/assets/test.js"></script>')
+            (dist / "design-share.html").write_text('<div id="root"></div>')
             (dist / "assets/test.js").write_text("console.log(1)")
             with patch("src.channels.http_api.ADMIN_DIST_DIR", dist), patch("scripts.ops.smoke_http_routes.ROOT", Path(tmp)):
                 result = run_smoke_tests()
@@ -23,6 +24,7 @@ class HttpSmokeContractTests(unittest.TestCase):
         self.assertIn("root_redirects_admin", checked)
         self.assertIn("admin_shell", checked)
         self.assertIn("admin_login_shell", checked)
+        self.assertIn("design_share_shell", checked)
         self.assertIn("admin_assets", checked)
         self.assertIn("web_auth_me_unauthorized", checked)
 

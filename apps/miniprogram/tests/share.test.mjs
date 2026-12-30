@@ -33,16 +33,18 @@ describe('miniapp sharing', () => {
     for (const pagePath of pagePaths) {
       const page = read(`src/${pagePath}.vue`);
       if (pagePath === 'pages/design/index' || pagePath === 'pages/design/preview' || pagePath === 'pages/design/model') {
-        assert.match(page, /uni\.hideShareMenu\(\)/);
         assert.doesNotMatch(page, /enablePageShare|onShareTimeline/);
-        if (pagePath === 'pages/design/index') {
+        assert.match(page, /setDesignMenu\(false\)/);
+        if (pagePath !== 'pages/design/model') {
           assert.match(page, /open-type="share"/);
-          assert.match(page, /onShareAppMessage\(event\)/);
+          assert.match(page, /onShareAppMessage\((?:event)?\)/);
           assert.match(page, /shareCard\(/);
           const shareHelper = read('src/api/design-share.js');
           assert.match(shareHelper, /path:\s*previewPath\(token\)/);
           assert.match(shareHelper, /path:\s*previewPath\('invalid'\)/);
-        } else assert.doesNotMatch(page, /onShareAppMessage|open-type="share"/);
+        } else {
+          assert.doesNotMatch(page, /onShareAppMessage|open-type="share"/);
+        }
         continue;
       }
       assert.match(page, /enablePageShare\(\)/, `${pagePath} should show the share menu`);

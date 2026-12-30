@@ -414,7 +414,18 @@ async function show(item) {
   }
 }
 
-async function start() {
+async function resolvePreview() {
+  // The read-only web gallery sends the already-resolved style, never a credential.
+  if (rawToken === 'embed' && window.parent !== window) {
+    return new Promise(resolve => {
+      function receive(event) {
+        if (event.origin !== location.origin || event.source !== window.parent || !event.data?.styles) return;
+        window.removeEventListener('message', receive);
+        resolve(event.data);
+      }
+      window.addEventListener('message', receive);
+    });
+  }
   const payload = internalPreview ? { previewToken: token } : { token };
   const res = await fetch('/api/mini/design-share/resolve', { method: 'POST', credentials: 'omit',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -422,14 +433,18 @@ async function start() {
   if (!res.ok || body.code !== 0 || !body.data?.styles?.[styleIndex]) {
     throw new Error(body.msg || '');
   }
-  const { data } = body;
+  return body.data;
+}
+
+async function start() {
+  const data = await resolvePreview();
   confirmed = Boolean(data.manifest?.confirmedAt);
   const style = data.styles[styleIndex];
   const models = style.items.filter(m => m.has_3d_model);
   if (!models.length) throw new Error('');
   setup();
   buildControls();
-  buildTabs(style);
+  if (rawToken !== 'embed') buildTabs(style);
   buildTopbar(style, models);
   function checkExpiry() {
     const delay = data.expiresAt * 1000 - Date.now();

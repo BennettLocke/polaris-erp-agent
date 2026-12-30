@@ -1,7 +1,14 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer"><title>3D立体预览</title>
-<script src="https://res.wx.qq.com/open/js/jweixin-1.6.0.js"></script>
+<script>
+if (location.hash === '#embed') document.documentElement.classList.add('embedded');
+else {
+  const sdk = document.createElement('script');
+  sdk.src = 'https://res.wx.qq.com/open/js/jweixin-1.6.0.js';
+  document.head.append(sdk);
+}
+</script>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#f4f4f5;color:#18181b;font:14px system-ui,-apple-system,sans-serif}
@@ -33,6 +40,11 @@ output{position:absolute;inset:45% 5% auto;text-align:center;color:#52525b;font-
 .tabs .tab.on{background:#18181b;color:#fff}
 .tabs .tab svg{width:22px;height:22px;flex:none}
 .tabs .tab span{white-space:nowrap}
+.embedded body,.embedded main,.embedded .topbar{background:white;color:inherit}
+.embedded body{padding:10px 0 calc(90px + env(safe-area-inset-bottom))}
+.embedded .tabs,.embedded .topbar:has(.topbar-title){display:none}
+.embedded .topbar-pill{color:inherit}
+.embedded .topbar-pill.selected{background:black;color:white}
 </style></head><body>
 <header class="topbar"><span class="topbar-title">3D立体预览</span></header>
 <main><div class="viewport"></div><output>正在准备模型…</output>

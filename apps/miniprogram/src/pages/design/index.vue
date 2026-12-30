@@ -133,7 +133,7 @@ import { staffBuild, connectStaff, staffSession, staffMessage, staffPublishedTim
 import { temporaryFiles, checkPng } from '../../utils/design-snapshot.js';
 import { DESIGN_STATUS_TABS, SHARE_TTL_DAYS, canManageDesigns, createDesignAdmin, formatTime, shareRow } from '../../api/design-admin.js';
 import { designMessage } from '../../api/design-api.js';
-import { previewPath, shareCard } from '../../api/design-share.js';
+import { liveShare, setDesignMenu, shareCard, shareLink } from '../../api/design-share.js';
 
 export default {
   data() {
@@ -150,10 +150,17 @@ export default {
         ...m, key: m.orderId, version: m.versionNo,
       })) : [o]).filter(o => o.customerId === id && o.key !== this.current && o.status === 'published') : [];
     },
+    menuShare() {
+      if (!this.allowed || this.staff || !this.selected || this.shareBusy) return;
+      const scope = JSON.stringify([this.pickedVersion, ...this.bundleIds]);
+      return this.shares.find(s => s.forwardable && this.tokens.get(s.shareId)?.scope === scope
+        && liveShare(s, this.tokens.get(s.shareId)?.token));
+    },
     selected() { return this.orders.find(o => o.key === this.current); },
     pickedNo() { return this.history.find(v => v.versionId === this.pickedVersion)?.versionNo || ''; },
   },
   watch: {
+    menuShare(share) { if (this.shown) setDesignMenu(!!share); },
     query() { this.deferSearch(350); },
     status() { this.deferSearch(0); },
   },
@@ -162,9 +169,12 @@ export default {
     this.tokens = new Map();
   },
   onLoad() {
-    if (typeof uni.hideShareMenu === 'function') uni.hideShareMenu();
+    setDesignMenu(false);
   },
+  onHide() { this.shown = false; },
   onShow() {
+    this.shown = true;
+    setDesignMenu(!!this.menuShare);
     if (this.staff) {
       this.allowed = true;
       if (this.connected && !staffSession()) this.disconnect();
@@ -188,9 +198,10 @@ export default {
   },
   onReachBottom() { if (!this.error) this.more(); },
   onShareAppMessage(event) {
-    const id = event?.target?.dataset?.shareId;
-    const share = this.shares.find(s => s.shareId === id);
-    return shareCard({ title: this.selected?.title, token: this.allowed && !this.staff ? this.tokens.get(id) : '', share });
+    const share = event?.from === 'menu' ? this.menuShare
+      : this.shares.find(s => s.shareId === event?.target?.dataset?.shareId);
+    const token = this.allowed && !this.staff && this.selected && this.tokens.get(share?.shareId)?.token;
+    return shareCard({ title: this.selected?.title, token, share });
   },
   methods: {
     client() { return this.staff ? staffSession() : this.admin; },
@@ -269,7 +280,7 @@ export default {
           code: o.productCode || o.boxLabel, client: (o.customer?.name || (typeof o.customer === 'string' ? o.customer : '')).trim(), designer: o.designer?.name || o.designer,
           batch: !this.staff && o.members?.length > 1, spec: size(o), versionIds: o.versionIds,
           members: o.members?.map(m => ({ ...m, spec: size(m) ? ' · ' + size(m) : '' })),
-          shareable: o.members?.every(m => m.status === 'published'), status: o.status, cover: '', failed: false })));
+          shareable: o.members?.every(m => m.status === 'published'), status: o.status, cover: this.staff ? '' : o.coverUrl, failed: false })));
         if (this.staff) await this.thumbnails(client, data.items, id);
       } catch (e) { if (this.requestId === id) this.failure(e); }
       finally { if (this.requestId === id) this.busy = false; }
@@ -333,6 +344,9 @@ export default {
       try {
         const data = await client.listShares(key, { page });
         if (this.current !== key) return;
+        for (const item of data.items || []) {
+          if (item.status !== 'active') this.tokens.delete(item.shareId);
+        }
         const rows = (data.items || []).filter(s => validId(s.shareId))
           .map(s => shareRow(s, { versions: this.versionNumbers(), tokens: this.tokens }));
         this.shares = page === 1 ? rows : [...this.shares, ...rows.filter(r => !this.shares.some(s => s.shareId === r.shareId))];
@@ -354,14 +368,19 @@ export default {
       await this.createShare();
       if (this.current === order.key) this.loadShares(1);
     },
+    remember(share, versions) {
+      this.tokens.set(share.shareId, { ...share, scope: JSON.stringify(versions) });
+    },
     async createShare() {
       const key = this.current, versionId = this.pickedVersion;
       if (!this.admin || !key || !versionId || this.shareBusy) return;
+      const versionIds = [...this.bundleIds];
       this.shareBusy = true;
       try {
-        const share = await this.admin.createShare(key, { versionId, versionIds: this.bundleIds,
+        const share = await this.admin.createShare(key, { versionId, versionIds,
           wholeBatch: this.selected.batch, ttlSeconds: this.days * 86400 });
-        this.tokens.set(share.shareId, share.token);
+        if (!this.admin?.active) return;
+        this.remember(share, [versionId, ...versionIds]);
         if (this.current !== key) return;
         this.shares = [shareRow(share, { versions: this.versionNumbers(), tokens: this.tokens }),
           ...this.shares.filter(s => s.shareId !== share.shareId)];
@@ -387,9 +406,9 @@ export default {
         } });
     },
     liveToken(share) {
-      const token = this.tokens.get(share.shareId);
+      const token = this.tokens.get(share.shareId)?.token;
       if (!token) return '';
-      if (share.status !== 'active' || Number(share.expiresAt) * 1000 <= Date.now()) {
+      if (!liveShare(share, token)) {
         uni.showToast({ title: '该分享已失效，请重新生成', icon: 'none' });
         return '';
       }
@@ -397,7 +416,7 @@ export default {
     },
     copy(share) {
       const token = this.liveToken(share);
-      if (token) uni.setClipboardData({ data: previewPath(token) });
+      if (token) uni.setClipboardData({ data: shareLink(token) });
     },
     visit(share) {
       const token = this.liveToken(share);
@@ -407,6 +426,17 @@ export default {
     open(order, versionId) {
       if (!this.ready()) return;
       openManagedPreview({ navigateTo: options => uni.navigateTo(options) }, { [this.staff ? 'staff' : 'admin']: '1', orderId: order.key, versionId,
+        grants: {
+          find: vid => {
+            const scope = JSON.stringify(order.batch ? order.versionIds : [vid]);
+            return [...this.tokens.values()].reverse().find(g => g.scope === scope && liveShare(g, g.token));
+          },
+          remember: share => {
+            if (!this.admin?.active) return;
+            this.remember(share, order.batch ? order.versionIds : [share.versionId]);
+            if (this.current === order.key) this.loadShares(1);
+          },
+        },
         members: order.batch ? order.members.map(({ orderId, versionId }) => ({ orderId, versionId })) : undefined });
     },
   },

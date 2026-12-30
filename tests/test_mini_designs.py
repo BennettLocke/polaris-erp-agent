@@ -371,3 +371,55 @@ def test_large_batch_share_requires_exact_membership(env):
     link = env.client.post(url, headers=ADMIN, json=dict(body, wholeBatch=True)).json["data"]
     result = env.client.post(RESOLVE, json=dict(token=link["token"])).json["data"]
     assert [s["items"][0]["versionId"] for s in result["styles"]] == card["versionIds"]
+
+
+def test_share_ignores_unrelated_employee_cookie(env, monkeypatch):
+    link = env.client.post(env.path + "/shares", headers=ADMIN, json={}).json["data"]
+    monkeypatch.setattr(api, "_current_web_user", lambda: {"id": 9, "role": "tea_staff"})
+    response = env.client.post(RESOLVE, json={"token": link["token"]})
+    assert response.status_code == 200
+    assert env.client.get(response.json["data"]["manifest"]["resources"]["face_front"]["url"]).status_code == 200
+    assert env.client.get(BASE).status_code == 401
+
+
+def test_cover_uses_only_public_faces_and_pinned_grants(env):
+    from design_orders import storage
+    client = env.client
+    path = env.path + "/shares"
+    first = client.post(path, headers=ADMIN, json={}).json["data"]
+    assert not first["coverUrl"]  # Signed local files must never be shared as a permanent cover.
+    spec = env.store.snapshot(first["versionId"])["manifest"]["resources"]["face_front"]
+    url = storage.DOMAIN + "/design_archive/" + "a"*32 + "/" + spec["sha256"] + ".png"
+    with env.store.connection(True) as c:
+        storage.register(c, spec, url)
+    link = client.post(path, headers=ADMIN, json={}).json["data"]
+    cover = link["coverUrl"]
+    assert cover.startswith(url + "?x-oss-process=image/resize,m_pad,w_500,h_400,")
+    assert cover.endswith("/format,jpg")
+    assert client.get(path, headers=ADMIN).json["data"]["items"][0]["coverUrl"] == cover
+    assert client.post(RESOLVE, json={"token": link["token"]}).json["data"]["coverUrl"] == cover
+    rows = client.get(BASE, headers=ADMIN).json["data"]["items"]
+    assert next(row for row in rows if row["versionId"] == link["versionId"])["coverUrl"] == cover
+
+
+def test_anonymous_share_shell(env, monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "ADMIN_DIST_DIR", tmp_path)
+    (tmp_path / "design-share.html").write_text("public preview")
+    response = env.client.get("/design-share")
+    assert response.data == b"public preview"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+    assert response.cache_control.no_store
+
+
+def test_cover_skips_plates_and_falls_through_to_next_member(env):
+    from design_orders import storage
+    from design_orders.sharing import cover_url
+    spec = env.store.snapshot(env.first["versionId"])["manifest"]["resources"]["face_front"]
+    url = storage.DOMAIN + "/design_archive/" + "b"*32 + "/" + spec["sha256"] + ".png"
+    plate = dict(schema="studio-v1", faces={"front-art": "face_front-art"}, resources={"face_front-art": spec})
+    valid = dict(schema="studio-v1", faces={"front": "face_front"}, resources={"face_front": spec})
+    with env.store.connection(True) as c:
+        storage.register(c, spec, url)
+        assert cover_url(c, [plate]) == ""
+        assert cover_url(c, [dict(valid, source=spec)]) == ""
+        assert cover_url(c, [plate, valid]).startswith(url + "?")
