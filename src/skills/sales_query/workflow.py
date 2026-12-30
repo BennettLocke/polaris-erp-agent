@@ -11,6 +11,10 @@ logger = get_logger("sjagent.skills.sales_query")
 class SalesQueryWorkflow(BaseWorkflow):
     """Query recent sales orders and sales order details."""
 
+    skill_title = "销售单查询"
+    skill_description = "按客户、日期或单号查询近期销售单列表与账单明细。"
+    skill_access = "readonly"
+
     def __init__(self):
         self.caller = get_tool_caller()
 

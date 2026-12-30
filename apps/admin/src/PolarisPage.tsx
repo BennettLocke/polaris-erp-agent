@@ -1,6 +1,38 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Monitor, History, Link2, Pause, Play, RefreshCw, ShieldCheck } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  BookOpen,
+  Cpu,
+  Globe,
+  History,
+  Link2,
+  Lock,
+  Monitor,
+  Pause,
+  Play,
+  Radio,
+  RefreshCw,
+  ScrollText,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import { PurchaseContent } from "./PurchasePage";
+import { AuditLogPanel } from "./components/business/polaris/audit-log-panel";
+import { BrainCapabilitiesPanel } from "./components/business/polaris/brain-capabilities-panel";
+import { ChannelsOverviewPanel } from "./components/business/polaris/channels-overview-panel";
+import { ControlsUsagePanel } from "./components/business/polaris/controls-usage-panel";
+import {
+  fetchConsoleAudit,
+  fetchConsoleCapabilities,
+  fetchConsoleControls,
+  fetchConsoleOverview,
+  updateConsoleControl,
+  type ConsoleAuditData,
+  type ConsoleCapabilitiesData,
+  type ConsoleControlItem,
+  type ConsoleOverviewData,
+  type ConsoleUsageData,
+} from "./components/business/polaris/types";
+import "./components/business/polaris/polaris-console.css";
 import "./polaris.css";
 import "./knowledge.css";
 
@@ -399,87 +431,439 @@ function DevicePanel({
 }
 
 const KnowledgePage = lazy(() => import("./KnowledgePage"));
-const sections = [
-  { id: 0, hash: "#purchase", label: "消息队列" },
-  { id: 5, hash: "#uv", label: "UV 定时提醒" },
-  { id: 9, hash: "#bag-silkscreen", label: "提袋丝印定时提醒" },
-  { id: 10, hash: "#qianniu-print", label: "千牛清单" },
-  { id: 6, hash: "#devices", label: "设备与规则" },
-  { id: 8, hash: "#knowledge", label: "知识库" },
-] as const;
 
-function currentSection() {
-  return sections.find((section) => section.hash === location.hash)?.id ?? 0;
+type PrimarySection = "channels" | "brain" | "audit" | "controls";
+type ChannelSubTab = "overview" | "purchase" | "uv" | "bag-silkscreen" | "qianniu-print" | "devices";
+type BrainSubTab = "capabilities" | "knowledge";
+
+type RouteState = {
+  section: PrimarySection;
+  channelSub: ChannelSubTab;
+  brainSub: BrainSubTab;
+  purchaseTab: number;
+};
+
+const CHANNEL_SUB_TABS: Array<{ key: ChannelSubTab; hash: string; label: string; purchaseTab?: number }> = [
+  { key: "overview", hash: "#channels", label: "接入总览" },
+  { key: "purchase", hash: "#purchase", label: "消息队列", purchaseTab: 0 },
+  { key: "uv", hash: "#uv", label: "UV 定时提醒", purchaseTab: 5 },
+  { key: "bag-silkscreen", hash: "#bag-silkscreen", label: "提袋丝印提醒", purchaseTab: 9 },
+  { key: "qianniu-print", hash: "#qianniu-print", label: "千牛清单", purchaseTab: 10 },
+  { key: "devices", hash: "#devices", label: "B 机设备与规则", purchaseTab: 6 },
+];
+
+const BRAIN_SUB_TABS: Array<{ key: BrainSubTab; hash: string; label: string }> = [
+  { key: "capabilities", hash: "#brain", label: "工具与权限矩阵" },
+  { key: "knowledge", hash: "#knowledge", label: "知识库" },
+];
+
+function parseHashRoute(): RouteState {
+  const hash = location.hash || "";
+  if (hash === "#purchase") {
+    return { section: "channels", channelSub: "purchase", brainSub: "capabilities", purchaseTab: 0 };
+  }
+  if (hash === "#uv") {
+    return { section: "channels", channelSub: "uv", brainSub: "capabilities", purchaseTab: 5 };
+  }
+  if (hash === "#bag-silkscreen") {
+    return { section: "channels", channelSub: "bag-silkscreen", brainSub: "capabilities", purchaseTab: 9 };
+  }
+  if (hash === "#qianniu-print") {
+    return { section: "channels", channelSub: "qianniu-print", brainSub: "capabilities", purchaseTab: 10 };
+  }
+  if (hash === "#devices") {
+    return { section: "channels", channelSub: "devices", brainSub: "capabilities", purchaseTab: 6 };
+  }
+  if (hash === "#knowledge") {
+    return { section: "brain", channelSub: "overview", brainSub: "knowledge", purchaseTab: 0 };
+  }
+  if (hash === "#brain") {
+    return { section: "brain", channelSub: "overview", brainSub: "capabilities", purchaseTab: 0 };
+  }
+  if (hash === "#audit") {
+    return { section: "audit", channelSub: "overview", brainSub: "capabilities", purchaseTab: 0 };
+  }
+  if (hash === "#controls") {
+    return { section: "controls", channelSub: "overview", brainSub: "capabilities", purchaseTab: 0 };
+  }
+  return { section: "channels", channelSub: "overview", brainSub: "capabilities", purchaseTab: 0 };
+}
+
+function hashForRoute(next: RouteState): string {
+  if (next.section === "brain") {
+    return next.brainSub === "knowledge" ? "#knowledge" : "#brain";
+  }
+  if (next.section === "audit") return "#audit";
+  if (next.section === "controls") return "#controls";
+  return CHANNEL_SUB_TABS.find((item) => item.key === next.channelSub)?.hash ?? "#channels";
 }
 
 export function PolarisPage({ visible = true }: { visible?: boolean } = {}) {
-  const [tab, setTab] = useState<number>(currentSection);
-  const [seen, setSeen] = useState(tab === 8);
+  const [route, setRoute] = useState<RouteState>(parseHashRoute);
+  const [knowledgeMounted, setKnowledgeMounted] = useState(() => parseHashRoute().brainSub === "knowledge");
+  const [purchaseMounted, setPurchaseMounted] = useState(() => parseHashRoute().channelSub !== "overview");
   const [busy, setBusy] = useState(false);
-  const knowledge = tab === 8;
-  const navigation = useRef<HTMLElement>(null);
+
+  const [overview, setOverview] = useState<ConsoleOverviewData | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState("");
+
+  const [capabilities, setCapabilities] = useState<ConsoleCapabilitiesData | null>(null);
+  const [capabilitiesLoading, setCapabilitiesLoading] = useState(false);
+  const [capabilitiesError, setCapabilitiesError] = useState("");
+
+  const [auditData, setAuditData] = useState<ConsoleAuditData | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState("");
+  const [auditChannel, setAuditChannel] = useState("all");
+  const [auditStatus, setAuditStatus] = useState("all");
+
+  const [controls, setControls] = useState<ConsoleControlItem[]>([]);
+  const [usage, setUsage] = useState<ConsoleUsageData | null>(null);
+  const [controlsLoading, setControlsLoading] = useState(false);
+  const [controlsSaving, setControlsSaving] = useState(false);
+  const [controlsError, setControlsError] = useState("");
+
+  const navigation = useRef<HTMLDivElement>(null);
+
+  const loadOverview = useCallback(async () => {
+    setOverviewLoading(true);
+    try {
+      const data = await fetchConsoleOverview();
+      setOverview(data);
+      setControls(data.controls);
+      setUsage(data.usage);
+      setOverviewError("");
+    } catch (e) {
+      setOverviewError(e instanceof Error ? e.message : "读取总控台总览失败");
+    } finally {
+      setOverviewLoading(false);
+    }
+  }, []);
+
+  const loadCapabilities = useCallback(async () => {
+    setCapabilitiesLoading(true);
+    try {
+      const data = await fetchConsoleCapabilities();
+      setCapabilities(data);
+      setCapabilitiesError("");
+    } catch (e) {
+      setCapabilitiesError(e instanceof Error ? e.message : "读取大脑能力与权限失败");
+    } finally {
+      setCapabilitiesLoading(false);
+    }
+  }, []);
+
+  const loadAudit = useCallback(async (ch: string, st: string) => {
+    setAuditLoading(true);
+    try {
+      const data = await fetchConsoleAudit({ channel: ch, status: st, limit: 60 });
+      setAuditData(data);
+      setAuditError("");
+    } catch (e) {
+      setAuditError(e instanceof Error ? e.message : "读取对话审计日志失败");
+    } finally {
+      setAuditLoading(false);
+    }
+  }, []);
+
+  const loadControls = useCallback(async () => {
+    setControlsLoading(true);
+    try {
+      const data = await fetchConsoleControls();
+      setControls(data.controls);
+      setUsage(data.usage);
+      setControlsError("");
+    } catch (e) {
+      setControlsError(e instanceof Error ? e.message : "读取急停状态与用量失败");
+    } finally {
+      setControlsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    const nav = navigation.current;
-    const active = nav?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
-    if (!visible || !nav || !active || nav.scrollWidth <= nav.clientWidth) return;
-    const { left, right } = nav.getBoundingClientRect();
-    const rect = active.getBoundingClientRect();
-    if (rect.left < left) nav.scrollLeft += rect.left - left;
-    if (rect.right > right) nav.scrollLeft += rect.right - right;
-  }, [tab, visible]);
-  function show(id: number) {
-    if (busy) return;
-    setTab(id);
-    if (id === 8) setSeen(true);
-    const section = sections.find((s) => s.id === id) ?? sections[0];
-    window.history.replaceState(
-      window.history.state,
-      "",
-      location.pathname + location.search + section.hash
-    );
-  }
+    if (!visible) return;
+    void loadOverview();
+  }, [visible, loadOverview]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (route.section === "brain" && !capabilities && !capabilitiesLoading) {
+      void loadCapabilities();
+    }
+  }, [visible, route.section, capabilities, capabilitiesLoading, loadCapabilities]);
+
+  useEffect(() => {
+    if (!visible || route.section !== "audit") return;
+    void loadAudit(auditChannel, auditStatus);
+  }, [visible, route.section, auditChannel, auditStatus, loadAudit]);
+
+  useEffect(() => {
+    if (!visible || route.section !== "controls") return;
+    void loadControls();
+  }, [visible, route.section, loadControls]);
+
+  const commitRoute = useCallback(
+    (next: RouteState) => {
+      if (busy) return;
+      setRoute(next);
+      if (next.section === "brain" && next.brainSub === "knowledge") setKnowledgeMounted(true);
+      if (next.section === "channels" && next.channelSub !== "overview") setPurchaseMounted(true);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        location.pathname + location.search + hashForRoute(next)
+      );
+    },
+    [busy]
+  );
+
   useEffect(() => {
     function followHash() {
-      const id = currentSection();
-      if (id === 8) setSeen(true);
-      setTab(id);
+      const next = parseHashRoute();
+      if (next.section === "brain" && next.brainSub === "knowledge") setKnowledgeMounted(true);
+      if (next.section === "channels" && next.channelSub !== "overview") setPurchaseMounted(true);
+      setRoute(next);
     }
     window.addEventListener("hashchange", followHash);
     return () => window.removeEventListener("hashchange", followHash);
   }, []);
+
+  function selectPrimary(section: PrimarySection) {
+    commitRoute({
+      ...route,
+      section,
+    });
+  }
+
+  function selectChannelSub(sub: ChannelSubTab) {
+    const matched = CHANNEL_SUB_TABS.find((item) => item.key === sub);
+    commitRoute({
+      ...route,
+      section: "channels",
+      channelSub: sub,
+      purchaseTab: matched?.purchaseTab ?? route.purchaseTab,
+    });
+  }
+
+  function selectBrainSub(sub: BrainSubTab) {
+    commitRoute({
+      ...route,
+      section: "brain",
+      brainSub: sub,
+    });
+  }
+
+  function handlePurchaseView(tabId: number) {
+    const matched = CHANNEL_SUB_TABS.find((item) => item.purchaseTab === tabId);
+    commitRoute({
+      ...route,
+      section: "channels",
+      channelSub: matched ? matched.key : "purchase",
+      purchaseTab: tabId,
+    });
+  }
+
+  async function handleToggleControl(channel: ConsoleControlItem["channel"], nextPaused: boolean) {
+    setControlsSaving(true);
+    setControlsError("");
+    try {
+      const updated = await updateConsoleControl({ channel, paused: nextPaused });
+      setControls(updated.controls);
+      setUsage(updated.usage);
+      void loadOverview();
+    } catch (e) {
+      setControlsError(e instanceof Error ? e.message : "更新急停状态失败");
+    } finally {
+      setControlsSaving(false);
+    }
+  }
+
+  const anyPaused = controls.some((c) => c.paused);
+  const showingPurchase = route.section === "channels" && route.channelSub !== "overview";
+  const showingKnowledge = route.section === "brain" && route.brainSub === "knowledge";
+
+  const primaryTabs: Array<{ key: PrimarySection; label: string; icon: typeof Radio; dot?: boolean }> = [
+    { key: "channels", label: "渠道与终端", icon: Radio },
+    { key: "brain", label: "大脑能力与权限", icon: Cpu },
+    { key: "audit", label: "对话回放与审计", icon: ScrollText },
+    { key: "controls", label: "急停与用量", icon: ShieldAlert, dot: anyPaused },
+  ];
+
   return (
-    <div className="pl-shell">
-      <nav ref={navigation} className="pk-navigation sj-tabs-list" aria-label="北极星管理">
-        {sections.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            className="sj-tabs-trigger"
-            data-state={tab === s.id ? "active" : "inactive"}
-            disabled={busy}
-            aria-pressed={tab === s.id}
-            onClick={() => show(s.id)}
-          >
-            {s.label}
-          </button>
-        ))}
-      </nav>
-      <div hidden={knowledge}>
-        <PurchaseContent
-          visible={visible && !knowledge}
-          tab={tab}
-          view={show}
-          setBusy={setBusy}
-          management={(notify) => <DeviceManagement notify={notify} />}
-        />
+    <div className="pac-shell">
+      <div className="pac-nav-bar">
+        <div ref={navigation} role="navigation" className="pac-primary-tabs" aria-label="北极星智能体板块">
+          {primaryTabs.map((item) => {
+            const Icon = item.icon;
+            const active = route.section === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className="pac-tab-btn"
+                data-state={active ? "active" : "inactive"}
+                aria-pressed={active}
+                disabled={busy}
+                onClick={() => selectPrimary(item.key)}
+              >
+                <Icon size={15} />
+                <span>{item.label}</span>
+                {item.dot ? <span className="pac-tab-dot" aria-label="存在急停通道" /> : null}
+              </button>
+            );
+          })}
+        </div>
       </div>
-      {seen && (
-        <div hidden={!knowledge} className="pl-knowledge">
+
+      {/* Section 1: 渠道与终端（总览 + 自动化任务） */}
+      {route.section === "channels" ? (
+        <div className="pac-subnav" role="navigation" aria-label="渠道与终端子页">
+          {CHANNEL_SUB_TABS.map((sub) => {
+            const active = route.channelSub === sub.key;
+            return (
+              <button
+                key={sub.key}
+                type="button"
+                className="pac-subtab-btn"
+                data-state={active ? "active" : "inactive"}
+                aria-pressed={active}
+                disabled={busy}
+                onClick={() => selectChannelSub(sub.key)}
+              >
+                {sub.label}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {route.section === "channels" && route.channelSub === "overview" ? (
+        <ChannelsOverviewPanel
+          overview={overview}
+          loading={overviewLoading}
+          error={overviewError}
+          onRefresh={() => void loadOverview()}
+          onOpenSubTab={(sub) => selectChannelSub(sub)}
+          onOpenControls={() => selectPrimary("controls")}
+        />
+      ) : null}
+
+      {purchaseMounted ? (
+        <div hidden={!showingPurchase} className="pl-shell">
+          <PurchaseContent
+            visible={visible && showingPurchase}
+            tab={route.purchaseTab}
+            view={handlePurchaseView}
+            setBusy={setBusy}
+            management={(notify) => <DeviceManagement notify={notify} />}
+          />
+        </div>
+      ) : null}
+
+      {/* Section 2: 大脑能力与权限 */}
+      {route.section === "brain" ? (
+        <>
+          <div className="pac-subnav" role="navigation" aria-label="大脑能力与知识库子页">
+            {BRAIN_SUB_TABS.map((sub) => {
+              const active = route.brainSub === sub.key;
+              return (
+                <button
+                  key={sub.key}
+                  type="button"
+                  className="pac-subtab-btn"
+                  data-state={active ? "active" : "inactive"}
+                  aria-pressed={active}
+                  disabled={busy}
+                  onClick={() => selectBrainSub(sub.key)}
+                >
+                  {sub.key === "knowledge" ? <BookOpen size={14} /> : null}
+                  {sub.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {route.brainSub === "capabilities" ? (
+            <BrainCapabilitiesPanel
+              data={capabilities}
+              loading={capabilitiesLoading}
+              error={capabilitiesError}
+              onRefresh={() => void loadCapabilities()}
+            />
+          ) : (
+            <div className="pac-boundary-grid">
+              <div className="pac-boundary-box">
+                <h4>
+                  <Lock size={14} />
+                  内部资料边界（仅内部通道可读）
+                </h4>
+                <p>
+                  私有 Markdown Wiki（
+                  {capabilities?.knowledge_boundaries.internal_wiki_readable
+                    ? "已挂载可读"
+                    : capabilities?.knowledge_boundaries.internal_wiki_configured
+                      ? "已配置路径"
+                      : "未挂载"}
+                  ）及下方标记为「内部 / 草稿」的卡片，仅对网站主脑与{" "}
+                  <span className="pac-mono">
+                    {(capabilities?.knowledge_boundaries.internal_policies || ["internal_readonly", "mcp_readonly"]).join(" / ")}
+                  </span>{" "}
+                  策略开放。
+                </p>
+              </div>
+              <div className="pac-boundary-box">
+                <h4>
+                  <Globe size={14} />
+                  外部公开知识边界（对外客服隔离）
+                </h4>
+                <p>
+                  对外客户与千牛客服策略（
+                  <span className="pac-mono">
+                    {(capabilities?.knowledge_boundaries.public_only_policies || ["external_customer", "qianniu_cs"]).join(" / ")}
+                  </span>
+                  ）仅可检索已审核发布的公开知识卡片，物理隔离内部库存、售价、订单与财务信息。
+                </p>
+              </div>
+            </div>
+          )}
+        </>
+      ) : null}
+
+      {knowledgeMounted ? (
+        <div hidden={!showingKnowledge} className="pl-knowledge">
           <Suspense fallback={<p className="pl-loading">正在加载知识库…</p>}>
-            <KnowledgePage visible={visible && knowledge} />
+            <KnowledgePage visible={visible && showingKnowledge} />
           </Suspense>
         </div>
-      )}
+      ) : null}
+
+      {/* Section 3: 对话回放与审计 */}
+      {route.section === "audit" ? (
+        <AuditLogPanel
+          data={auditData}
+          loading={auditLoading}
+          error={auditError}
+          channel={auditChannel}
+          status={auditStatus}
+          onChannelChange={(ch) => setAuditChannel(ch)}
+          onStatusChange={(st) => setAuditStatus(st)}
+          onRefresh={() => void loadAudit(auditChannel, auditStatus)}
+        />
+      ) : null}
+
+      {/* Section 4: 急停开关与极简用量看板 */}
+      {route.section === "controls" ? (
+        <ControlsUsagePanel
+          controls={controls}
+          usage={usage}
+          loading={controlsLoading}
+          saving={controlsSaving}
+          error={controlsError}
+          onToggle={handleToggleControl}
+          onRefresh={() => void loadControls()}
+        />
+      ) : null}
     </div>
   );
 }

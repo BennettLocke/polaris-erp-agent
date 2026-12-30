@@ -14,6 +14,10 @@ logger = get_logger("sjagent.skills.transfer")
 class TransferWorkflow(BaseWorkflow):
     """仓库调拨"""
 
+    skill_title = "仓库调拨"
+    skill_description = "在店里与百鑫仓库之间发起库存调拨，确认后更新双仓库存。"
+    skill_access = "controlled_write"
+
     def __init__(self):
         self.caller = get_tool_caller()
         self.product_matcher = ProductMatcher(self.caller)

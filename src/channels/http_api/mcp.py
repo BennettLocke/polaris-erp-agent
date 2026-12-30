@@ -11,6 +11,7 @@ import time
 
 from flask import Response, jsonify, request
 
+from src.core.agent_console import is_channel_paused, record_audit_event
 from src.core.channel_policy import MCP
 from src.core.session import SessionManager, session_operation_lock
 from src.utils import get_logger, redact_credentials
@@ -64,10 +65,24 @@ def _call(agent, sid, owner, params, rpc_id):
         return _error(503, -32603, "Service unavailable", rpc_id)
     start = time.monotonic()
     result = agent.run_channel(redact_credentials(query.strip()), session_id=sid, user_id=owner, channel_policy=MCP)
+    elapsed_ms = int((time.monotonic() - start) * 1000)
     logger.info(
         f"channel=mcp user={owner} tool={name} denied={result.denied} "
         f"reads={len(result.tools_called)} blocked={len(result.blocked_tools)} "
-        f"elapsed_ms={int((time.monotonic() - start) * 1000)}"
+        f"elapsed_ms={elapsed_ms}"
+    )
+    record_audit_event(
+        channel="mcp",
+        sub_channel=name,
+        policy=MCP,
+        actor_id=f"{owner}:{sid}",
+        question=query.strip(),
+        reply=result.reply,
+        tools_called=result.tools_called,
+        blocked_tools=result.blocked_tools,
+        denied=result.denied,
+        reason=result.reason,
+        elapsed_ms=elapsed_ms,
     )
     return _result(rpc_id, {"content": [{"type": "text", "text": redact_credentials(result.reply)}],
                             "isError": result.denied or result.reason == "error"})
@@ -174,6 +189,27 @@ def _handle(get_agent):
     owner = os.getenv("POLARIS_MCP_USER", "").strip()
     if not re.fullmatch(r"[\w.-]{1,64}", owner) or supplied in owner:
         owner = "mcp_owner"
+    if is_channel_paused("mcp"):
+        body = request.get_json(silent=True) if request.method == "POST" else None
+        rpc_id = body.get("id") if isinstance(body, dict) and type(body.get("id")) in (str, int) else None
+        method = str(body.get("method") or request.method) if isinstance(body, dict) else request.method
+        params = body.get("params") if isinstance(body, dict) and isinstance(body.get("params"), dict) else {}
+        tool_name = str(params.get("name") or method)
+        args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        query_preview = str(args.get("query") or method)
+        record_audit_event(
+            channel="mcp",
+            sub_channel=tool_name,
+            policy=MCP,
+            actor_id=owner,
+            question=query_preview,
+            reply="远程 MCP 通道已由管理员急停暂停。",
+            denied=True,
+            status="blocked",
+            reason="kill_switch",
+            elapsed_ms=0,
+        )
+        return _error(503, -32001, "MCP channel paused by administrator", rpc_id)
     try:
         return _dispatch(get_agent, key, owner)
     except Exception:

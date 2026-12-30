@@ -92,6 +92,10 @@ def parse_bag_upload_options(bag_type, price, is_listed) -> dict:
 class BagUploadWorkflow(BaseWorkflow):
     """上传泡袋新品的分步流程。"""
 
+    skill_title = "泡袋新品上传"
+    skill_description = "按功能开关启用的泡袋新品分步入库与引导流程。"
+    skill_access = "controlled_write"
+
     def __init__(self, product_service=None):
         self._product_service = product_service
 

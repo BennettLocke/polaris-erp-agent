@@ -161,6 +161,12 @@ def query_prices(db, query):
 
 
 class ProductPriceWorkflow(BaseWorkflow):
+    """查询在售商品标准售价与计价单位。"""
+
+    skill_title = "标准售价查询"
+    skill_description = "按品名、系列、规格、颜色或编码查询在售商品标准售价与计价单位。"
+    skill_access = "readonly"
+
     def execute(self, user_input, params=None):
         from src.core.tools.caller import get_tool_caller
 

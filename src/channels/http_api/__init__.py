@@ -52,6 +52,7 @@ from src.utils import get_logger
 from .studio import studio as studio_api
 from .mini_designs import designs, public_preview
 from .mcp import register_mcp
+from .agent_console import register_agent_console
 
 logger = get_logger("sjagent.http_api")
 
@@ -569,6 +570,12 @@ app.register_blueprint(studio_api)
 app.register_blueprint(designs)
 app.register_blueprint(public_preview)
 register_mcp(app, lambda: _agent)
+register_agent_console(
+    app,
+    lambda: _agent,
+    lambda: _current_web_user(),
+    lambda: _current_web_user_is_admin(),
+)
 
 
 _UV_REMINDER_PATH = "/api/workflow/orders/uv-reminder-summary"
@@ -994,6 +1001,7 @@ def _agent_read_unauthorized_response():
 
 @app.post("/api/channel/inbound")
 def channel_inbound():
+    from src.core.agent_console import is_channel_paused, record_audit_event
     from src.core.channel_policy import MCP, POLICIES, is_denied_reply
 
     start = time.monotonic()
@@ -1014,24 +1022,72 @@ def channel_inbound():
         return jsonify(ok=False, error="invalid_channel_or_policy"), 400
     if channel == "qianniu_desktop" and policy != "qianniu_cs":
         return jsonify(ok=False, error="invalid_channel_or_policy"), 400
-    if _agent is None:
-        return jsonify(ok=False, error="agent_unavailable"), 503
 
     def digest(key):
         return hashlib.sha256(body[key].encode()).hexdigest()[:12]
 
     sid = f"ch_{channel}_{digest('chat_id')}_{digest('sender_id')}"
+    clean_content = body["content"].strip()
+    if is_channel_paused("external_inbound"):
+        paused_reply = "当前对外自动通道已由管理员紧急暂停。"
+        elapsed_ms = int((time.monotonic() - start) * 1000)
+        record_audit_event(
+            channel="external_inbound",
+            sub_channel=channel,
+            policy=policy,
+            actor_id=sid,
+            question=clean_content,
+            reply=paused_reply,
+            denied=True,
+            status="blocked",
+            reason="kill_switch",
+            elapsed_ms=elapsed_ms,
+        )
+        return jsonify(
+            ok=False,
+            error="channel_paused",
+            reply=paused_reply,
+            channel=channel,
+            policy=policy,
+            denied=True,
+            reason="kill_switch",
+            elapsed_ms=elapsed_ms,
+        ), 503
+    if _agent is None:
+        return jsonify(ok=False, error="agent_unavailable"), 503
+
+    tools_called = ()
+    blocked_tools = ()
+    reason = ""
     with session_operation_lock(sid):
         if hasattr(_agent, "run_channel"):
-            result = _agent.run_channel(body["content"].strip(), session_id=sid, channel_policy=policy)
+            result = _agent.run_channel(clean_content, session_id=sid, channel_policy=policy)
             reply = result.reply
             denied = result.denied
+            tools_called = result.tools_called
+            blocked_tools = result.blocked_tools
+            reason = result.reason or ("policy_denied" if denied else "")
         else:
-            reply = _agent.run(body["content"].strip(), session_id=sid, channel_policy=policy)
+            reply = _agent.run(clean_content, session_id=sid, channel_policy=policy)
             denied = is_denied_reply(reply)
+            reason = "policy_denied" if denied else ""
+    elapsed_ms = int((time.monotonic() - start) * 1000)
+    record_audit_event(
+        channel="external_inbound",
+        sub_channel=channel,
+        policy=policy,
+        actor_id=sid,
+        question=clean_content,
+        reply=reply,
+        tools_called=tools_called,
+        blocked_tools=blocked_tools,
+        denied=denied,
+        reason=reason,
+        elapsed_ms=elapsed_ms,
+    )
     return jsonify(ok=True, reply=reply, channel=channel, policy=policy, denied=denied,
                    reason="policy_denied" if denied else "",
-                   elapsed_ms=int((time.monotonic() - start) * 1000))
+                   elapsed_ms=elapsed_ms)
 
 
 def _shanghai_today_str() -> str:
@@ -2827,6 +2883,9 @@ def chat():
     if not message:
         return jsonify({"code": 400, "msg": "message is required"}), 400
 
+    from src.core.agent_console import record_audit_event
+
+    started = time.monotonic()
     try:
 
         response = _agent.run(
@@ -2835,6 +2894,15 @@ def chat():
             session_id=session_id,
         )
         response_text = str(response or "")
+        record_audit_event(
+            channel="web_chat",
+            sub_channel="web_chat",
+            policy="web_skill_engine",
+            actor_id=f"{user_id}:{session_id}",
+            question=message,
+            reply=response_text,
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+        )
         inventory_lookup = _inventory_lookup_from_agent_response(
             response_text,
             keyword=_normalize_inventory_keyword(message),
@@ -2850,6 +2918,17 @@ def chat():
             }
         })
     except Exception as e:
+        record_audit_event(
+            channel="web_chat",
+            sub_channel="web_chat",
+            policy="web_skill_engine",
+            actor_id=f"{user_id}:{session_id}",
+            question=message,
+            reply="",
+            status="error",
+            reason="error",
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+        )
         logger.error(f"Agent 调用异常: {e}")
         return jsonify({"code": 500, "msg": str(e)}), 500
 
@@ -2948,12 +3027,24 @@ def chat_stream():
         return jsonify({"code": 400, "msg": "message is required"}), 400
 
     def generate():
+        from src.core.agent_console import record_audit_event
+
+        started = time.monotonic()
         try:
 
             response = _agent.run(
                 user_input=message,
                 user_id=user_id,
                 session_id=session_id,
+            )
+            record_audit_event(
+                channel="web_chat",
+                sub_channel="web_stream",
+                policy="web_skill_engine",
+                actor_id=f"{user_id}:{session_id}",
+                question=message,
+                reply=str(response or ""),
+                elapsed_ms=int((time.monotonic() - started) * 1000),
             )
             # 分 token 发送（按自然段落分割，避免单字碎片）
             for line in response.split("\n"):
@@ -2964,6 +3055,17 @@ def chat_stream():
                 yield f"data: {json.dumps({'type': 'token', 'text': token_text}, ensure_ascii=False)}\n\n"
             yield f"data: {json.dumps({'type': 'done', 'session_id': session_id}, ensure_ascii=False)}\n\n"
         except Exception as e:
+            record_audit_event(
+                channel="web_chat",
+                sub_channel="web_stream",
+                policy="web_skill_engine",
+                actor_id=f"{user_id}:{session_id}",
+                question=message,
+                reply="",
+                status="error",
+                reason="error",
+                elapsed_ms=int((time.monotonic() - started) * 1000),
+            )
             logger.error(f"Agent 流式调用异常: {e}")
             yield f"data: {json.dumps({'type': 'error', 'text': str(e)}, ensure_ascii=False)}\n\n"
 

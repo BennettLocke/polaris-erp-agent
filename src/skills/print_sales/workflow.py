@@ -12,6 +12,10 @@ logger = get_logger("sjagent.skills.print_sales")
 class PrintSalesWorkflow(BaseWorkflow):
     """Create print tasks for explicit sales IDs or a customer's latest order."""
 
+    skill_title = "销售单打印"
+    skill_description = "按指定销售单号或客户最近一单下发打印任务。"
+    skill_access = "controlled_write"
+
     def __init__(self):
         self.caller = get_tool_caller()
 

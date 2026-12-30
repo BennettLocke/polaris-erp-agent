@@ -22,6 +22,7 @@ logs/
 apps/admin/*.log
 .tmp/
 data/sessions/
+data/agent_console/
 data/uploads/
 data/generated/
 exports/
