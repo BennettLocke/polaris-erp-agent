@@ -84,3 +84,37 @@ test("开单仍显示销售价和已加入，允许再次点选并保留加工�
   click(card);
   expect(selected).toEqual([1]);
 });
+
+test("最近进货默认折叠，行和按钮可切换，撤销对话框独立于明细", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  const items = Array.from({ length: 13 }, (_, i) => ({
+    title: i < 6 ? "【好茶】半斤" : "【好茶】三小盒", color: "色" + i,
+    quantity: "18", unit_cost: "15", posted: "270", stock: "18",
+  }));
+  const receipt = { id: 1, doc_no: "GP-1", status: "confirmed", items, total_amount: "3510", total_quantity: "234" };
+  client.setQueryData(["gift-purchases"], {
+    warehouses: [], suppliers: [], products: [], recent: [receipt, {
+      ...receipt, id: 2, doc_no: "GP-2", status: "cancelled", cancel_reason: "重复录入",
+      items: [{ ...items[0], posted: "0" }],
+    }],
+  });
+  act(() => root.render(<QueryClientProvider client={client}><GiftPurchasePage canEdit /></QueryClientProvider>));
+  const [first, cancelled] = all(".gp-recent");
+  const toggle = first.querySelector("[aria-expanded]");
+  expect(first.textContent).toContain("【好茶】半斤（6色）、【好茶】三小盒（7色）共 13 款");
+  expect(find(".gp-receipt table")).toBeNull();
+  click(first);
+  expect(all(".gp-receipt tbody tr")).toHaveLength(13);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  click(toggle);
+  expect(find(".gp-receipt table")).toBeNull();
+  click(toggle);
+  click(first);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  click(cancelled);
+  expect(cancelled.textContent).toContain("重复录入");
+  expect(find(".gp-cancelled tbody").textContent).toContain("¥0.00");
+  click(all(".gp-recent button").find(b => b.textContent === "撤销"));
+  expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+});

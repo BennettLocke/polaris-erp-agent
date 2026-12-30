@@ -11,3 +11,18 @@ export function subtotal(quantity: string, cost: string) {
   const [whole, fraction = ""] = cost.split(".");
   return Number((BigInt(whole + fraction.padEnd(4, "0")) * BigInt(quantity) + 50n) / 100n);
 }
+
+// Receipt snapshots store the style and color separately. Keep the first-seen order.
+export function receiptSummary(items: readonly { title: string; color: string }[]) {
+  const styles = new Map<string, Set<string>>();
+  for (const { title, color } of items) {
+    const colors = styles.get(title) ?? new Set<string>();
+    if (color) colors.add(color);
+    styles.set(title, colors);
+  }
+  const groups = [...styles].slice(0, 2).map(([title, colors]) => {
+    if (!colors.size) return title;
+    return items.length <= 2 ? title + " " + [...colors].join("、") : title + "（" + colors.size + "色）";
+  });
+  return groups.join("、") + (styles.size > groups.length ? "等" : "");
+}
