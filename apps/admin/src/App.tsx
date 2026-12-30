@@ -44,6 +44,7 @@ import {
   SalesSummaryCard,
   type SalesFormLine
 } from "./components/business/sales-create";
+import { salesNoteFields } from "./components/business/sales-note";
 import { createSalesDraftSession, type SalesDraft, type SalesDraftSession } from "./components/business/sales-create/sales-draft-state";
 import {
   SalesDeleteDialog,
@@ -694,6 +695,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
     return {
       customer_id: Number(selectedCustomer?.id || 0),
       customer_name: selectedCustomerName,
+      ...salesNoteFields(draft.note ?? ""),
       warehouse_id: defaultWarehouseId || Number(lines[0]?.warehouse_id || 2),
       create_time: `${createTime.replace("T", " ")}:00`,
       pay_status: payStatus,
@@ -1388,7 +1390,7 @@ function SalesPage({ onCreate }: { onCreate: () => void }) {
       setNotice(
         result.changed_count > 0
           ? `销售单价格已更新，应收金额 ¥${result.receivable_amount}`
-          : "销售单价格没有变化"
+          : payload.note !== undefined ? "销售单备注已保存" : "销售单价格没有变化"
       );
       queryClient.invalidateQueries({ queryKey: queryKeys.sales.root });
       queryClient.invalidateQueries({ queryKey: queryKeys.customers.root });

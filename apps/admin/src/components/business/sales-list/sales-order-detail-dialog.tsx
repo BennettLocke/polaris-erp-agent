@@ -32,6 +32,7 @@ import {
   TableRow
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { orderNote, salesNoteFields } from "../sales-note";
 import type { SalesDetail, SalesPaymentUpdatePayload, SalesPriceUpdatePayload, SalesProduct } from "@/types";
 import { displayDate, money, payText, salesAmount, salesOrderId, salesQuantity, stockRuleText } from "./utils";
 import type { SalesOrderDetailDialogProps } from "./types";
@@ -228,7 +229,7 @@ function SalesPriceEditDialog({ order, open, busy, onOpenChange, onSave }: Sales
       if (itemId) nextPrices[itemId] = priceNumber(product.price).toFixed(2);
     });
     setPrices(nextPrices);
-    setNote("");
+    setNote(orderNote(order));
     setLocalError("");
   }, [order, open]);
 
@@ -251,6 +252,7 @@ function SalesPriceEditDialog({ order, open, busy, onOpenChange, onSave }: Sales
     for (const product of products) {
       const itemId = Number(product.item_id || 0);
       const value = String(prices[itemId] ?? "").trim();
+      if (value === priceNumber(product.price).toFixed(2)) continue;
       if (!itemId) {
         setLocalError("销售明细信息不完整，请刷新后重试");
         return;
@@ -264,7 +266,10 @@ function SalesPriceEditDialog({ order, open, busy, onOpenChange, onSave }: Sales
     setLocalError("");
     setSaving(true);
     try {
-      await onSave({ items: payloadItems, note: note.trim() });
+      const changes = salesNoteFields(note, orderNote(order));
+      if (payloadItems.length || changes.note !== undefined) {
+        await onSave({ items: payloadItems, ...changes });
+      }
       onOpenChange(false);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "销售单价格保存失败");
@@ -287,7 +292,7 @@ function SalesPriceEditDialog({ order, open, busy, onOpenChange, onSave }: Sales
         <DialogHeader>
           <DialogTitle>编辑销售价格</DialogTitle>
           <DialogDescription>
-            只修改商品单价。数量不可修改，商品、颜色、仓库和库存流水均保持不变。
+            可修改商品单价和整单备注。数量不可修改，商品、颜色、仓库和库存流水均保持不变。
           </DialogDescription>
         </DialogHeader>
 
@@ -339,13 +344,13 @@ function SalesPriceEditDialog({ order, open, busy, onOpenChange, onSave }: Sales
           </div>
 
           <Field>
-            <FieldLabel>修改备注</FieldLabel>
+            <FieldLabel>整单备注（随销售单打印）</FieldLabel>
             <Textarea
               rows={3}
               value={note}
               disabled={disabled}
               onChange={(event) => setNote(event.target.value)}
-              placeholder="例如：客户议价、录入价格修正"
+              placeholder="可单独保存备注，留空保存可清除原备注"
             />
           </Field>
 
@@ -361,7 +366,7 @@ function SalesPriceEditDialog({ order, open, busy, onOpenChange, onSave }: Sales
             取消
           </Button>
           <Button type="button" disabled={disabled || products.length === 0} onClick={() => void handleSave()}>
-            {disabled ? "保存中" : "保存价格"}
+            {disabled ? "保存中" : "保存修改"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -441,7 +446,7 @@ function SalesOrderDetailDialog({
                   <div className="sales-detail-section-header">
                     <div>
                       <strong>销售商品</strong>
-                      <span>{order.price_editable === false ? order.price_edit_block_reason : "只允许修改单价，数量和库存不会变化。"}</span>
+                      <span>{order.price_editable === false ? order.price_edit_block_reason : "可修改单价和整单备注，数量和库存不会变化。"}</span>
                     </div>
                     <Button
                       variant="outline"
@@ -482,6 +487,7 @@ function SalesOrderDetailDialog({
                       </TableBody>
                     </Table>
                   </div>
+                  {order.note && <div className="whitespace-pre-wrap break-all">备注：{order.note}</div>}
                 </TabsContent>
                 <TabsContent value="payment">
                   <section className="sales-payment-panel">
@@ -510,7 +516,7 @@ function SalesOrderDetailDialog({
                     <div><span>删除人</span><strong>{order.deleted_by_name || "-"}</strong></div>
                     <div><span>删除时间</span><strong>{displayDate(order.deleted_at)}</strong></div>
                     <div className="full"><span>删除说明</span><strong>{order.delete_reason || "库存和余额回滚由服务层处理"}</strong></div>
-                    <div className="full"><span>收款备注</span><strong>{order.note || "-"}</strong></div>
+                    <div className="full"><span>整单备注</span><strong>{order.note || "-"}</strong></div>
                   </div>
                   {order.price_change_logs?.length ? (
                     <div className="sales-price-log-list">

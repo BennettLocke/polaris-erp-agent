@@ -377,7 +377,7 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
       setNotice(
         result.changed_count > 0
           ? `销售单价格已更新，应收金额 ¥${result.receivable_amount}`
-          : "销售单价格没有变化"
+          : payload.note !== undefined ? "销售单备注已保存" : "销售单价格没有变化"
       );
       setDetail(await api.salesDetail(id));
       await loadDetail(period, month, selected, salesPage, salesPayStatus);

@@ -463,7 +463,7 @@ def sales_db(store):
         INSERT INTO party VALUES(1,'客户',0,NULL);
         CREATE TABLE sales_order(id INTEGER PRIMARY KEY,sales_no,customer_id,customer_name_snapshot,status,
             pay_type,pay_status,total_quantity,goods_amount,receivable_amount,source,created_by_user_id,
-            sales_at,created_at,updated_at,deleted_at);
+            sales_at,created_at,updated_at,note,deleted_at);
         CREATE TABLE sales_order_item(id INTEGER PRIMARY KEY,sales_order_id,line_no,sku_id,sku_no_snapshot,
             title_snapshot,color_snapshot,warehouse_id,unit_id,quantity,unit_price,amount,price_source,
             remember_price,note,created_at,cost_price_snapshot,price_reference_item_id,project_code);

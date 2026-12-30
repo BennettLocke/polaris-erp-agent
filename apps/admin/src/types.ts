@@ -969,6 +969,7 @@ export type CustomerPriceHistoryItem = {
 
 export type SalesOrderPayload = {
   customer_id: number;
+  note?: string;
   customer_name?: string;
   warehouse_id: number;
   create_time: string;
