@@ -10,7 +10,9 @@ from src.core.product_name import normalize_half_jin_aliases, normalize_small_bo
 from src.skills.base import BaseWorkflow
 
 LIMIT = 12
-_FIELDS = ("spu_id", "title", "size_label", "bag_type", "tea_type", "material_type", "color", "sku_no", "retail_price", "unit_name")
+SKU_LIMIT = 120
+_SPEC_FIELDS = ("size_label", "bag_type", "tea_type", "material_type")
+_FIELDS = ("spu_id", "title", *_SPEC_FIELDS, "color", "sku_no", "retail_price", "unit_name")
 _FROM = """
     FROM product_spu p JOIN product_sku s ON s.spu_id = p.id
     LEFT JOIN product_unit u ON u.id = s.unit_id
@@ -81,7 +83,7 @@ def lookup(db, query):
                CASE WHEN LOWER(s.sku_no)=%s THEN 0 WHEN {exact} THEN 1 ELSE 2 END AS code_rank
         {_FROM} AND ({exact} OR ({" AND ".join(clauses)}))
         ORDER BY code_rank, CASE WHEN LOWER(p.title)=%s THEN 0 ELSE 1 END, p.id, s.id
-        LIMIT {LIMIT + 1}
+        LIMIT {SKU_LIMIT + 1}
     """, [query.lower(), *codes, *codes, *params, query.lower()])
     if rows:
         best = rows[0].get("code_rank")
@@ -102,30 +104,51 @@ def lookup(db, query):
     return [], [r["title"] for r in near]
 
 
+def _selling_price(row):
+    value = row["retail_price"]
+    return (Decimal(str(value)) if value is not None else None), row["unit_name"]
+
+
+def _price_lines(rows):
+    groups = {}
+    for row in rows:
+        key = (row["spu_id"], *(row[field] for field in _SPEC_FIELDS))
+        groups.setdefault(key, []).append(row)
+
+    for (_, *specs), variants in groups.items():
+        first = variants[0]
+        title = first["title"]
+        label = " / ".join([title, *dict.fromkeys(s for s in specs if s and s not in title)])
+        value, unit = _selling_price(first)
+        if (len(variants) > 1 and unit and value is not None and value > 0
+                and all(_selling_price(row) == (value, unit) for row in variants[1:])):
+            yield f"{label}：{value:.2f} 元/{unit}"
+            continue
+
+        for row in variants:
+            value, unit = _selling_price(row)
+            if not unit:
+                price = "计价单位缺失，暂无法提供售价"
+            elif value is None or value <= 0:
+                price = f"售价未设置（按{unit}计）"
+            else:
+                price = f"{value:.2f} 元/{unit}"
+            detail = " / ".join(filter(None, (row["color"], row["sku_no"], price)))
+            yield f"{label}：{detail}"
+
+
 def format_prices(rows, candidates):
     if not rows:
         text = "未在商品库查到对应商品。"
         if candidates:
             text += "\n相近在售商品（请确认）：" + "、".join(candidates)
         return text
-    lines = ["标准售价"]
-    previous = None
-    for row in rows[:LIMIT]:
-        if previous != row["spu_id"]:
-            lines.append(row["title"])
-            previous = row["spu_id"]
-        specs = (row[key] for key in ("size_label", "bag_type", "tea_type", "material_type", "color", "sku_no"))
-        variant = " / ".join(dict.fromkeys(filter(None, specs)))
-        unit, value = row["unit_name"], row["retail_price"]
-        if not unit:
-            price = "计价单位缺失，暂无法提供售价"
-        elif value is None or Decimal(str(value)) <= 0:
-            price = f"售价未设置（按{unit}计）"
-        else:
-            price = f"{Decimal(str(value)):.2f} 元/{unit}"
-        lines.append(f"  {variant} / {price}")
-    if len(rows) > LIMIT:
+    items = list(_price_lines(rows))
+    lines = ["标准售价", *items[:LIMIT]]
+    if len(items) > LIMIT:
         lines.append(f"仅显示前 {LIMIT} 款，请缩小关键词或补充规格、颜色。")
+    elif len(rows) > SKU_LIMIT:
+        lines.append("匹配商品较多，结果可能不完整，请缩小关键词或补充规格、颜色。")
     return "\n".join(lines)
 
 
