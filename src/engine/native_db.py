@@ -25,6 +25,7 @@ import pymysql
 from pymysql.cursors import DictCursor
 
 from src.engine.exceptions import DBError
+from src.engine.orderflow import literal_like
 from src.engine.product_model_config import project_config, validate_config
 from src.utils import get_logger
 
@@ -7784,9 +7785,10 @@ class NativeDBClient:
             where.append("wo.customer_id=%s")
             params.append(int(customer_id))
         if keyword:
-            like = f"%{keyword}%"
-            where.append("(CAST(wo.id AS CHAR) LIKE %s OR wo.workflow_no LIKE %s OR wo.customer_name_snapshot LIKE %s OR wo.customer_phone_snapshot LIKE %s OR wo.goods_name_snapshot LIKE %s OR wo.color_snapshot LIKE %s)")
-            params.extend([like, like, like, like, like, like])
+            fields = ("CAST(wo.id AS CHAR)", "wo.workflow_no", "wo.customer_name_snapshot",
+                      "wo.customer_phone_snapshot", "wo.goods_name_snapshot", "wo.color_snapshot")
+            where.append("(" + " OR ".join(f"{field} LIKE %s ESCAPE '='" for field in fields) + ")")
+            params.extend([literal_like(keyword)] * len(fields))
         where_sql = " AND ".join(where)
         total_rows = self.query(f"SELECT COUNT(*) AS total FROM workflow_order wo {join} WHERE {where_sql}", params)
         rows = self.query(

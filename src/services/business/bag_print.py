@@ -6,8 +6,8 @@ import re
 from datetime import datetime, timezone, timedelta
 from urllib.parse import urlsplit
 
-from src.engine.orderflow import BAG_JOIN, OVERALL_PHASE, PROGRESS_FIELDS, progress
-from .tea_packing import Conflict, like, decode
+from src.engine.orderflow import BAG_JOIN, OVERALL_PHASE, PROGRESS_FIELDS, literal_like, progress
+from .tea_packing import Conflict, decode, normalize
 
 FIELDS = dict(customer_name=120, customer_phone=40, bag_spec=200, bag_size=80,
               color_name=80, color_hex=7, craft=200, plate_no=80, artwork_url=2048, note=1000)
@@ -169,7 +169,7 @@ def list_orders(db, args):
     where, params = " WHERE 1=1", []
     if q:
         where += " AND CONCAT_WS(' ',order_no,customer_name,customer_phone,bag_spec,bag_size,color_name,craft,plate_no,note) LIKE %s ESCAPE '='"
-        params.append(like(q))
+        params.append(literal_like(q))
     counts = dict.fromkeys(STEPS, 0)
     counts["urgent"] = 0
     for row in db.query("SELECT status, COUNT(*) n, SUM(urgent) u FROM bag_print_workorders"+where+" GROUP BY status", params):
@@ -246,16 +246,25 @@ def summary(db, scopes, args):
         sql, params = [], []
         for key in keys:
             query = LINES[key]
-            search = fields[key]
+            groups = [fields[key]]
             if combine and key == "uv":
                 query = MERGED_UV
-                search = ",".join("wo." + field for field in fields["uv"].split(","))
-                search += "," + ",".join("bp." + field for field in fields["bag"].split(","))
+                # UV and bag tables can have different collations. Compare each
+                # independently to avoid a mixed-collation CONCAT_WS (MariaDB 1267).
+                groups = [",".join("wo." + field for field in fields["uv"].split(",")),
+                          ",".join("bp." + field for field in fields["bag"].split(","))]
             elif combine and key == "bag":
                 query += " AND source_workflow_order_id IS NULL"
             if keyword:
-                query += f" AND CONCAT_WS(' ',{search}) LIKE %s ESCAPE '='"
-                params.append(like(keyword))
+                matches = [f"CONCAT_WS(' ',{group}) LIKE %s ESCAPE '='" for group in groups]
+                params.extend([literal_like(keyword)] * len(groups))
+                # Tea search_text stores normalized names, unlike the raw order number.
+                if key == "tea":
+                    normalized = normalize(keyword)
+                    if normalized and normalized != keyword:
+                        matches.append("search_text LIKE %s ESCAPE '='")
+                        params.append(literal_like(normalized))
+                query += " AND (" + " OR ".join(matches) + ")"
             sql.append(query)
         return " UNION ALL ".join(sql), params
 

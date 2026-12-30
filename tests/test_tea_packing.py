@@ -119,6 +119,7 @@ def test_lookup(store):
     assert len(results("customer", "139")) == 1
     assert len(results("customer", "")) == 1
     assert not results("bag", "%")
+    assert not results("bag", "【")
     assert results("bag", "肉桂")[0]["image"] == "/sample.png"
     assert results("bag", "SJ1804")[0]["tea"] == "水仙"
     assert results("bag", "SJ1805")[0]["hints"] == ["大红袍"]
@@ -372,3 +373,9 @@ def test_app(store, monkeypatch):
     )
     assert client.get(photo).status_code == 403
     assert client.get(path).status_code == 403
+
+
+def test_order_search_does_not_match_everything_when_normalized_to_empty(store):
+    tea.save(store, draft(), actor, {})
+    for term in ("【", "】", "%", "_", "=", "'", "\\"):
+        assert tea.list_orders(store, {"q": term})["total"] == 0
