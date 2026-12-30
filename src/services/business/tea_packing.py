@@ -8,6 +8,7 @@ from decimal import Decimal
 from pymysql.err import IntegrityError
 
 from src.core.product_name import normalize_small_box_aliases
+from src.engine.orderflow import literal_like
 from src.engine.native_db import (
     _normalize_asset_category_name,
     _normalize_public_image_url,
@@ -165,10 +166,6 @@ def base_sql(kind):
     raise ValueError("未知的材料类型")
 
 
-def like(value):
-    return "%" + value.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%"
-
-
 def normalize(value):
     return normalize_small_box_aliases(re.sub(r"[【】\s]", "", value))
 
@@ -198,7 +195,7 @@ def lookup(db, params):
         haystack = f"REPLACE({haystack},'{old}','{new}')"
     for token in text(params.get("q"), 80, "搜索词").split(maxsplit=5):
         sql += f" AND {haystack} LIKE %s ESCAPE '='"
-        args.append(like(normalize(token)))
+        args.append(literal_like(normalize(token) or token))
     sql += (
         " ORDER BY id DESC" if customer else " ORDER BY s.is_listed DESC,p.id DESC,s.id"
     )
@@ -342,7 +339,7 @@ def list_orders(db, params):
         clauses.append(
             "(order_no LIKE %s ESCAPE '=' OR search_text LIKE %s ESCAPE '=')"
         )
-        args.extend([like(word), like(normalize(word))])
+        args.extend([literal_like(word), literal_like(normalize(word) or word)])
     where = " WHERE " + (" AND ".join(clauses) or "1=1")
     states = {
         "active": ("received", "waiting"),
