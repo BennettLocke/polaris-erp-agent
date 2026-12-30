@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Check, History, PackagePlus, RefreshCw, Search, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, History, PackagePlus, RefreshCw, Search, X } from "lucide-react";
 import { request } from "@/api";
 import { queryKeys } from "@/lib/admin-query";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { ProductSearchInput, ProductVariantButton } from "../sales-create/sales-
 import { resolveColorSwatchHex } from "../sales-create/utils";
 import { money, number } from "../suppliers/accounts";
 import { giftRoot, GiftUndo } from "./gift-undo";
-import { validQty, validCost, subtotal, unpack } from "./gift-math";
+import { receiptSummary, validQty, validCost, subtotal, unpack } from "./gift-math";
 import "./gift-purchases.css";
 
 type Option = { id: number; name: string };
@@ -27,7 +27,7 @@ type Line = {
 };
 type Receipt = {
   id: number; doc_no: string; warehouse: string; supplier: string; status: string; date: string;
-  total_quantity: string; total_amount: string; cancel_reason: string;
+  total_quantity: string; total_amount: string; cancel_reason: string | null;
   items: { title: string; color: string; quantity: string; unit_cost: string; stock: string | null; posted: string }[];
 };
 type Overview = { warehouses: Option[]; suppliers: Option[]; products: SKU[]; recent: Receipt[] };
@@ -256,16 +256,56 @@ export function GiftPurchasePage({ canEdit }: { canEdit: boolean }) {
     {message && <strong role="status">{message}</strong>}
     <div className="gp-section"><h2><History />最近进货记录</h2><span>最近 30 单</span></div>
     {!recent.length && <div className="gp-empty">暂无进货记录</div>}
-    {recent.map(d => <div key={d.id} className="gp-recent">
-      <div><strong>{d.date}</strong><span>{d.doc_no}</span></div>
-      <div><strong>{d.supplier}</strong><span>{d.warehouse}</span></div>
-      <div>{d.items.map((item, index) => <span key={index}>{item.title} {item.color} · {number(item.quantity)} × {money(item.unit_cost)}
-        <span>{item.stock == null ? "不跟踪库存" : "当前库存 " + number(item.stock) + " 套"} · 计入月账 {money(item.posted)}</span>
-      </span>)}</div>
-      <div><strong>{money(d.total_amount)}</strong><span>共 {number(d.total_quantity)} 套</span></div>
-      {d.status === "confirmed" ? <div className="gp-actions">已入账
-        <GiftUndo id={d.id} number={d.doc_no} onDone={msg => { notice(msg); void refetch(); }} />
-      </div> : <div>已撤销<span>{d.cancel_reason}</span></div>}
-    </div>)}
+    {recent.map(d => <RecentReceipt key={d.id} receipt={d} onDone={msg => { notice(msg); void refetch(); }} />)}
   </section>;
+}
+
+function RecentReceipt({ receipt, onDone }: { receipt: Receipt; onDone: (message: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const cancelled = receipt.status !== "confirmed";
+  const reason = cancelled ? receipt.cancel_reason : null;
+  const detailsId = "gp-details-" + receipt.id;
+  const toggle = () => setExpanded(open => !open);
+
+  return <article className={cancelled ? "gp-receipt gp-cancelled" : "gp-receipt"}>
+    <div className="gp-recent" onClick={toggle}>
+      <div>{receipt.date}<small>{receipt.doc_no}</small></div>
+      <div>{receipt.supplier}<small>{receipt.warehouse}</small></div>
+      <div className="gp-sum">
+        <strong>{money(cancelled ? 0 : receipt.total_amount)}</strong>
+        <small>{cancelled ? "原单" : "共"} {number(receipt.total_quantity)} 套</small>
+      </div>
+      <div className="gp-breakdown">
+        <div className="gp-summary">{receiptSummary(receipt.items)}<small>共 {receipt.items.length} 款</small></div>
+        <div className="gp-actions">
+          <div>{cancelled ? "已撤销" : "已入账"}
+            {reason && <small title={reason}>{reason.slice(0, 6)}{reason.length > 6 && "…"}</small>}
+          </div>
+          <Button className={button} size="sm" variant="ghost" aria-expanded={expanded}
+            aria-controls={expanded ? detailsId : undefined} onClick={event => { event.stopPropagation(); toggle(); }}>
+            {expanded ? <>收起 <ChevronUp /></> : <>明细 ({receipt.items.length}) <ChevronDown /></>}
+          </Button>
+          {!cancelled && <div onClick={event => event.stopPropagation()}>
+            <GiftUndo id={receipt.id} number={receipt.doc_no} onDone={onDone} />
+          </div>}
+        </div>
+      </div>
+    </div>
+    {expanded && <div id={detailsId}>
+      <small className="gp-mobile-label">{receipt.doc_no}</small>
+      {reason && <p>撤销原因 · {reason}</p>}
+      <table aria-label={receipt.doc_no + " 进货明细"}>
+        <thead><tr>
+          <th>礼盒款式</th><th>颜色</th><th>入库数量 × 进货单价</th><th>计入月账</th><th>当前库存</th>
+        </tr></thead>
+        <tbody>{receipt.items.map((item, index) => <tr key={index}>
+          <td>{item.title}</td>
+          <td><span className="gp-dot" style={{ backgroundColor: resolveColorSwatchHex(item.color) }} />{item.color}</td>
+          <td>{number(item.quantity)} 套 <span>× {money(item.unit_cost)}</span></td>
+          <td><span className="gp-mobile-label">计入月账 </span>{money(item.posted)}</td>
+          <td>{item.stock == null ? "不跟踪库存" : <><span className="gp-mobile-label">当前库存 </span>{number(item.stock)} 套</>}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+  </article>;
 }

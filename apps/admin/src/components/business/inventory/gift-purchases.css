@@ -86,13 +86,7 @@
 .gp-total > span { margin-right: auto; }
 .gp-total strong { font-size: 18px; }
 .gp-page .gp-total button { min-height: 38px; }
-.gp-recent {
-  grid-template-columns: 1fr .8fr 1.5fr .7fr auto;
-  align-items: center;
-  padding: 14px 0;
-  border-top: 1px solid var(--sj-border);
-}
-.gp-recent > div > span, .gp-product span, .gp-empty, .gp-section > span, .gp-total > span {
+.gp-product span, .gp-empty, .gp-section > span, .gp-total > span {
   display: block;
   color: var(--sj-muted);
   font-size: 13px;
@@ -104,8 +98,6 @@
   .gp-supplier, .gp-cost { grid-column: span 2; }
   .gp-amount { grid-column: 3 / -1; }
   .gp-remove { position: absolute; right: 0; top: 12px; }
-  .gp-recent { grid-template-columns: 1fr 1fr; gap: 8px; }
-  .gp-recent > div:nth-child(3) { grid-column: 1 / -1; }
 }
 @container (max-width: 590px) {
   .gp-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
@@ -120,10 +112,7 @@
   .gp-total .sj-button { width: 100%; }
   .gp-total strong { font-size: 16px; }
   .gp-page .sj-date-picker-trigger { padding: 4px 6px; gap: 4px; }
-  .gp-recent { grid-template-columns: 1.25fr 1fr; }
-  .gp-actions { flex-wrap: wrap; }
 }
-.gp-recent > div > span > span { display: block; color: var(--sj-foreground); }
 @media (max-width: 720px) {
   .content:has(> .gp-page) .topbar, .content:has(> .sa-page) .topbar {
     flex-direction: row;
@@ -179,4 +168,89 @@
 @container (max-width: 590px) {
   .gp-search article { grid-template-columns: 1fr; }
   .gp-search-bar input { font-size: 16px; }
+}
+
+.gp-receipt {
+  background: var(--sj-page);
+  color: var(--sj-heading);
+  text-align: left;
+  border-top: 1px solid var(--sj-border);
+}
+.gp-recent {
+  grid-template-columns: 190px minmax(90px, 1fr) minmax(0, 3fr) minmax(105px, 1fr) 242px;
+  align-items: center;
+  padding: 12px 0;
+  cursor: pointer;
+  line-height: 1.55;
+}
+.gp-recent small {
+  display: block;
+  font-size: 12px;
+  color: var(--sj-muted);
+}
+.gp-breakdown { display: contents; }
+.gp-actions { justify-content: flex-end; }
+.gp-actions > button { min-width: 96px; }
+.gp-sum { grid-area: 1 / 4; text-align: right; }
+.gp-sum strong { font-size: 16px; }
+.gp-receipt table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.gp-receipt :is(th, td) {
+  text-align: left;
+  padding: 8px 0;
+  border-top: 1px solid var(--sj-border);
+  color: inherit;
+  font-weight: 400;
+}
+.gp-receipt :is(th, td):nth-child(n+3) { text-align: right; }
+.gp-receipt th, .gp-receipt td:last-child, .gp-receipt td span, .gp-cancelled {
+  color: var(--sj-muted);
+  font-size: 13px;
+}
+.gp-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--sj-border);
+  margin-right: 6px;
+}
+.gp-mobile-label { display: none; }
+@container (max-width: 960px) {
+  .gp-recent { grid-template-columns: 190px 1fr auto; gap: 8px 12px; }
+  .gp-sum { grid-area: auto; }
+  .gp-breakdown {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .gp-summary { text-wrap: balance; word-break: keep-all; }
+}
+@container (max-width: 630px) {
+  .gp-recent { grid-template-columns: auto 1fr minmax(0, 35%); gap: 6px 12px; font-size: 13px; }
+  .gp-recent > div:first-child small { display: none; }
+  .gp-summary { font-size: 12px; }
+  .gp-actions { gap: 4px; font-size: 12px; flex-shrink: 0; }
+  .gp-actions .sj-button { min-width: 0; padding: 0 5px; gap: 3px; font-size: 12px; }
+  .gp-receipt table, .gp-receipt tbody { display: block; }
+  .gp-receipt thead { display: none; }
+  .gp-receipt tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    border-top: 1px solid var(--sj-border);
+    padding: 8px 0;
+    gap: 2px 6px;
+  }
+  .gp-receipt td { padding: 0; border: 0; }
+  .gp-receipt td:nth-child(2) { grid-column: 1; }
+  .gp-receipt td:nth-child(3) { grid-area: 1 / 2; }
+  .gp-receipt td:nth-child(4) { grid-area: 2 / 2 / 4; font-weight: 600; }
+  .gp-receipt td:last-child { text-align: left; }
+  .gp-mobile-label { display: inline; font-weight: 400; color: var(--sj-muted); }
 }
