@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { request } from "@/api";
 import { MakingTabs, MakingPage, type Project } from "../products/pouch-pricing";
 import { groupProjects } from "../products/making-groups";
@@ -35,6 +35,31 @@ function makingProjectMeta(project: Project) {
     .map((style) => project.models[style]?.label || MAKING_STYLE_LABELS[style] || style)
     .filter(Boolean);
   return styles.length ? `${styles.join(" / ")} · 实时试算报价` : "按工艺与数量实时报价";
+}
+
+export function ProductSearchInput({ value, placeholder, label, onChange, onSearch }: {
+  value: string; placeholder: string; label?: string; onChange: (value: string) => void; onSearch: () => void;
+}) {
+  return <Input value={value} aria-label={label} placeholder={placeholder}
+    onChange={event => onChange(event.target.value)}
+    onKeyDown={event => { if (event.key === "Enter") onSearch(); }} />;
+}
+
+export function ProductVariantButton({
+  spec, swatch, selected, price, disabled, onSelect, selectedLabel = "已加入", children
+}: {
+  spec: string; swatch: string; selected: boolean; price?: string; disabled?: boolean;
+  onSelect: () => void; selectedLabel?: string; children?: ReactNode;
+}) {
+  return <Button type="button" variant={selected ? "secondary" : "outline"} size="xs"
+    className={cn("sales-create-variant whitespace-nowrap shrink-0", selected && "is-selected")}
+    disabled={disabled} onClick={onSelect}>
+    <i className="sales-create-variant-dot" style={{ backgroundColor: swatch }} aria-hidden="true" />
+    <span className="sales-create-variant-name">{spec}</span>
+    {price && <span className="sales-create-variant-price">{price}</span>}
+    {selected && <span className="sales-create-variant-added">{selectedLabel}</span>}
+    {children}
+  </Button>;
 }
 
 function SalesProductSearch({
@@ -90,14 +115,8 @@ function SalesProductSearch({
   return (
     <div className="sales-create-product">
       <div className="sales-create-product-search">
-        <Input
-          value={productKeyword}
-          placeholder="搜索礼盒、现货或加工服务"
-          onChange={(event) => { close(); onKeywordChange(event.target.value); }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") onSearchProducts();
-          }}
-        />
+        <ProductSearchInput value={productKeyword} placeholder="搜索礼盒、现货或加工服务"
+          onChange={value => { close(); onKeywordChange(value); }} onSearch={onSearchProducts} />
         <SalesNumberInput
           ariaLabel="加入数量"
           value={lineQty}
@@ -231,28 +250,13 @@ function SalesProductSearch({
                     const alreadyAdded = addedSet.has(variantId);
 
                     return (
-                      <Button
-                        type="button"
-                        variant={alreadyAdded ? "secondary" : "outline"}
-                        size="xs"
-                        className={cn("sales-create-variant", alreadyAdded && "is-selected")}
+                      <ProductVariantButton
                         key={`${product.id || product.product_id}-${variantId}-${spec}`}
+                        spec={spec} swatch={swatchHex} selected={alreadyAdded}
+                        price={priceDiff ? money(variantPrice) : undefined}
                         disabled={loading === `line-${variantId}`}
-                        onClick={() => onAddLine(product, variant)}
-                      >
-                        <i
-                          className="sales-create-variant-dot"
-                          style={{ backgroundColor: swatchHex }}
-                          aria-hidden="true"
-                        />
-                        <span className="sales-create-variant-name">{spec}</span>
-                        {priceDiff ? (
-                          <span className="sales-create-variant-price">{money(variantPrice)}</span>
-                        ) : null}
-                        {alreadyAdded ? (
-                          <span className="sales-create-variant-added">已加入</span>
-                        ) : null}
-                      </Button>
+                        onSelect={() => onAddLine(product, variant)}
+                      />
                     );
                   })}
                 </div>

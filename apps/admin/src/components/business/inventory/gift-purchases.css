@@ -46,7 +46,7 @@
 .gp-field > span { line-height: 20px; }
 .gp-field strong, .gp-product strong { color: var(--sj-heading); font-size: 15px; }
 .gp-page b { color: var(--sj-danger-foreground); font-size: 13px; }
-.gp-page .gp-search > svg {
+.gp-page .gp-search-bar > svg {
   color: var(--sj-muted);
   position: absolute;
   left: 12px;
@@ -54,7 +54,6 @@
   pointer-events: none;
 }
 .gp-page .gp-search input { height: 40px; padding-left: 38px; }
-.gp-page .gp-search .sj-combobox-item :is(strong, span) { white-space: normal; overflow: visible; }
 .gp-page :is(.sj-select-trigger, .sj-date-picker-trigger) {
   height: auto;
   min-height: var(--sj-input-height);
@@ -133,4 +132,51 @@
     gap: 8px;
     margin-bottom: 12px;
   }
+}
+.gp-search-bar { position: relative; display: flex; align-items: center; gap: 6px; }
+.gp-search-bar input { min-width: 0; flex: 1; }
+.gp-search article {
+  display: grid;
+  grid-template-columns: minmax(145px, 18%) 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--sj-border);
+}
+.gp-search .sales-create-variant-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.gp-search .sales-create-variant {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  text-align: left;
+  gap: 5px;
+  height: auto;
+  padding: 10px;
+  background: var(--sj-page);
+  color: var(--sj-foreground);
+  line-height: 1.4;
+  font-size: 13px;
+}
+.gp-search .sales-create-variant:is(:hover, .is-selected) {
+  opacity: 1;
+  background: var(--sj-page);
+  border-color: var(--sj-foreground);
+}
+.gp-search .sales-create-variant-dot { width: 9px; height: 9px; border-radius: 50%; }
+.gp-search .sales-create-variant-added {
+  background: var(--sj-foreground);
+  color: var(--sj-page);
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.gp-search .sales-create-variant-name, .gp-search .gp-detail { white-space: normal; overflow-wrap: anywhere; }
+.gp-search .gp-detail { grid-column: 1 / -1; color: var(--sj-text-secondary); font-size: 12px; }
+@container (max-width: 590px) {
+  .gp-search article { grid-template-columns: 1fr; }
+  .gp-search-bar input { font-size: 16px; }
 }

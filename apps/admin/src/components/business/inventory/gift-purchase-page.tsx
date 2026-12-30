@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
+import { ProductSearchInput, ProductVariantButton } from "../sales-create/sales-product-search";
+import { resolveColorSwatchHex } from "../sales-create/utils";
 import { money, number } from "../suppliers/accounts";
 import { giftRoot, GiftUndo } from "./gift-undo";
 import { validQty, validCost, subtotal, unpack } from "./gift-math";
@@ -17,7 +18,7 @@ import "./gift-purchases.css";
 
 type Option = { id: number; name: string };
 type SKU = {
-  id: number; sku_no: string; title: string; size_label: string; color: string; unit: string;
+  id: number; spu_id: number; sku_no: string; title: string; size_label: string; color: string; unit: string;
   cost_price: string | null; supplier_id: number | null; pack: string; stock: string; inventory_policy: string;
 };
 type Line = {
@@ -37,6 +38,52 @@ const summary = (p: SKU) => [p.title, p.size_label, p.color].filter(Boolean).joi
 const stock = (p: SKU) => p.inventory_policy === "none" ? "不跟踪库存" : "百鑫库存 " + number(p.stock) + p.unit;
 const pack = (p: SKU) => Number(p.pack) > 0 ? number(p.pack) + p.unit + "/件" : "未设件规";
 const button = "whitespace-nowrap shrink-0";
+
+function GiftSearch({ products, selected, add }: {
+  products: SKU[]; selected: Set<number>; add: (product: SKU) => void;
+}) {
+  const [query, search] = useState("");
+  const [open, setOpen] = useState(false);
+  const terms = query.trim().toLowerCase().split(/\s+/);
+  const groups = new Map<number, SKU[]>();
+  if (open && query.trim()) {
+    for (const p of products) {
+      const text = (summary(p) + " " + p.sku_no).toLowerCase();
+      if (!terms.every(term => text.includes(term))) continue;
+      const group = groups.get(p.spu_id);
+      if (group) group.push(p);
+      else groups.set(p.spu_id, [p]);
+    }
+  }
+
+  return <div className="gp-search" onKeyDown={event => {
+    if (event.key === "Escape") setOpen(false);
+  }}>
+    <div className="gp-search-bar">
+      <Search size={17} />
+      <ProductSearchInput value={query} label="搜索礼盒" placeholder="搜索礼盒名称、规格、颜色或编号"
+        onChange={value => { search(value); setOpen(true); }} onSearch={() => setOpen(true)} />
+      {query && <Button className={button} variant="ghost" size="icon-sm" aria-label="清空搜索"
+        onClick={() => search("")}><X /></Button>}
+      {query.trim() && <Button className={button} variant="outline" aria-expanded={open}
+        onClick={() => setOpen(!open)}>{open ? "收起" : "展开"}</Button>}
+    </div>
+    {open && query.trim() && <div className="sales-create-product-results" aria-label="礼盒搜索结果">
+      {!groups.size && <div className="gp-empty">没有匹配的在售礼盒</div>}
+      {Array.from(groups, ([id, variants]) => <article key={id}>
+        <strong>{variants[0].title} {variants[0].size_label}</strong>
+        <div className="sales-create-variant-list">
+          {variants.map(p => <ProductVariantButton key={p.id} spec={p.color || "默认颜色"}
+            swatch={resolveColorSwatchHex(p.color)} selected={selected.has(p.id)} selectedLabel="已选"
+            disabled={selected.has(p.id)} onSelect={() => add(p)}
+            price={Number(p.cost_price) > 0 ? "进货价 " + money(p.cost_price) : "缺进货价"}>
+            <span className="gp-detail">{p.sku_no} · {stock(p)} · {pack(p)}</span>
+          </ProductVariantButton>)}
+        </div>
+      </article>)}
+    </div>}
+  </div>;
+}
 
 function Choice({ label, items, value, onChange }: {
   label: string; items: Option[]; value: string; onChange: (value: string) => void;
@@ -109,7 +156,6 @@ export function GiftPurchasePage({ canEdit }: { canEdit: boolean }) {
   const [warehouse, setWarehouse] = useState("2");
   const [date, setDate] = useState(today);
   const [note, setNote] = useState("");
-  const [query, search] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
   const [message, notice] = useState("");
   const [failure, warn] = useState("");
@@ -120,9 +166,6 @@ export function GiftPurchasePage({ canEdit }: { canEdit: boolean }) {
   const { products, suppliers, warehouses, recent } = data;
   const selection = new Map(products.map(p => [p.id, p]));
   const selected = new Set(lines.map(r => r.id));
-  const needle = query.trim().toLowerCase().split(/\s+/);
-  const matches = products.filter(p => !selected.has(p.id) &&
-    needle.every(term => (summary(p) + " " + p.sku_no).toLowerCase().includes(term))).slice(0, 50);
   const total = lines.reduce((sum, r) => sum + subtotal(r.quantity, r.price), 0);
   const quantity = lines.reduce((sum, r) => sum + (validQty(r.quantity) ? Number(r.quantity) : 0), 0);
   const count = new Set(lines.map(r => r.supplier).filter(Boolean)).size;
@@ -131,9 +174,14 @@ export function GiftPurchasePage({ canEdit }: { canEdit: boolean }) {
   const enabled = warehouses.some(w => String(w.id) === warehouse);
 
   function add(p: SKU) {
-    setLines(prev => [...prev, { id: p.id, quantity: "1", cases: "", price: Number(p.cost_price) > 0 ? String(Number(p.cost_price)) : "",
-      supplier: String(p.supplier_id || ""), saveCost: false, saveSupplier: false }]);
-    search("");
+    setLines(prev => {
+      if (prev.some(line => line.id === p.id)) return prev;
+      return [...prev, {
+        id: p.id, quantity: "1", cases: "",
+        price: Number(p.cost_price) > 0 ? String(Number(p.cost_price)) : "",
+        supplier: String(p.supplier_id || ""), saveCost: false, saveSupplier: false
+      }];
+    });
     notice("");
     warn("");
   }
@@ -187,18 +235,7 @@ export function GiftPurchasePage({ canEdit }: { canEdit: boolean }) {
         <h2><PackagePlus />进货清单</h2>
         <Button className={button} size="sm" variant="ghost" disabled={isFetching} onClick={() => refetch()}><RefreshCw />刷新库存</Button>
       </div>
-      <Combobox className="gp-search" items={matches} inputValue={query} filterItems={false}
-        onInputValueChange={search} onValueChange={add} itemToStringValue={summary}>
-        <Search size={17} />
-        <ComboboxInput aria-label="搜索礼盒" placeholder="搜索礼盒名称、规格、颜色或编号" />
-        <ComboboxContent>
-          <ComboboxEmpty>没有匹配的在售礼盒，已加入的款式可直接改数量</ComboboxEmpty>
-          <ComboboxList<SKU>>{p => <ComboboxItem key={p.id} value={p}>
-            <strong>{summary(p)} · {p.sku_no}</strong>
-            <span>{stock(p)} · {pack(p)}</span>
-          </ComboboxItem>}</ComboboxList>
-        </ComboboxContent>
-      </Combobox>
+      <GiftSearch products={products} selected={selected} add={add} />
       {!lines.length && <div className="gp-empty">搜索并选择礼盒，可连续添加多款</div>}
       {lines.map(r => {
         const sku = selection.get(r.id);
