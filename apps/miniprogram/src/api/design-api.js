@@ -1,6 +1,9 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
 import { buildApiUrl } from './request.js';
+import { isDesignPng, SHARE_MESSAGES } from '../utils/design-public.js';
+
+export { designThumbnail, isDesignPng, SHARE_MESSAGES } from '../utils/design-public.js';
 
 // Kept free of design-staff.js, whose test-site base is read at module load.
 export function validId(value) { return typeof value === 'string' && /^[\w-]{1,100}$/.test(value); }
@@ -10,13 +13,6 @@ export function verifyBytes(data, resource) {
     throw designError('INTEGRITY');
 }
 
-// Messages follow docs/mini-design-share.md. Share errors use the documented copy verbatim.
-export const SHARE_MESSAGES = {
-  SHARE_NOT_FOUND: '分享不存在，请检查链接',
-  SHARE_REVOKED: '分享已撤销，请联系分享人',
-  SHARE_EXPIRED: '分享已过期，请联系分享人',
-  SHARE_DISABLED: '设计稿已停用，请联系分享人',
-};
 const MESSAGES = {
   ...SHARE_MESSAGES,
   LOGIN_REQUIRED: '请先登录北极星账号', FORBIDDEN: '仅管理员可查看或分享设计稿',
@@ -62,14 +58,6 @@ export function failureFrom(statusCode, data) {
 }
 
 // One JSON or binary call. Credentials are passed per call and never stored in page data.
-export function isDesignPng(url) {
-  return typeof url === 'string' && /^https:\/\/img\.513sjbz\.com\/design_archive\/[a-f0-9-]{32,36}\/[a-f0-9]{64}\.png$/.test(url);
-}
-
-export function designThumbnail(url) {
-  return isDesignPng(url) ? url + '?x-oss-process=image/resize,w_800/format,webp' : url;
-}
-
 export function call(api, { path, method = 'GET', data, header = {}, binary = false, tasks }) {
   const direct = binary && isDesignPng(path);
   let task;

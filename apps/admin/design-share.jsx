@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Box, FileX2, Images, RotateCw, X, ZoomIn } from 'lucide-react';
 import { suiteStyle } from '../miniprogram/src/utils/design-suite.js';
-import { SHARE_MESSAGES, designThumbnail } from '../miniprogram/src/api/design-api.js';
+import { SHARE_MESSAGES, designThumbnail } from '../miniprogram/src/utils/design-public.js';
 import './src/styles/tokens.generated.css';
 import './src/styles/design-share.css';
 
