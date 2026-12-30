@@ -2,9 +2,11 @@ import asyncio
 import hashlib
 import os
 import re
+import threading
 import time
 import uuid
 from collections import OrderedDict
+from dataclasses import dataclass, field
 
 from src.channels.base import ChannelAdapter, ChannelMessage
 from src.core.channel_policy import INTERNAL, is_denied_reply
@@ -29,31 +31,59 @@ def session_key(user, chat=None):
     )
 
 
-def direct_allowed(body, bot_id, user):
-    """Trust only this internal bot's single-message envelope and explicit member IDs."""
+@dataclass
+class DirectQueue:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    users: int = 0
+
+
+def direct_block_reason(body, bot_id, user):
     sender = body.get("from")
-    # The official internal MessageFrom contains only userid. Fail closed on
-    # additional identity fields (including external contacts or another corp).
-    if (
-        body.get("chattype") != "single"
-        or body.get("aibotid") != bot_id
-        or body.get("chatid") not in (None, "")
-        or body.get("chat_type", "single") != "single"
-        or body.get("is_self")
-        or body.get("is_external")
-        or body.keys() & {"corpid", "external_userid", "external_user_id", "user_type"}
-        or not isinstance(sender, dict)
-        or sender.keys() - {"userid", "is_bot", "is_external"}
-        or sender.get("is_bot")
-        or sender.get("is_external")
-        or sender.get("userid") != user
-        or user == bot_id
-        or not valid(user)
-    ):
-        return False
-    members = {s.strip() for s in os.getenv("WECOM_ALLOWED_USER_IDS", "").split(",")}
-    members.discard("")
-    return user in members and all(map(valid, members))
+    if not isinstance(sender, dict):
+        return "invalid_envelope", {"from"}
+    for identity in (body, sender):
+        external = identity.keys() & {"external_userid", "external_user_id", "corpid"}
+        if identity.get("is_external"):
+            external.add("is_external")
+        if identity.get("chat_type") == "external":
+            external.add("chat_type")
+        if identity.get("user_type", "internal") != "internal":
+            external.add("user_type")
+        if external:
+            return "external", external
+        if identity.get("is_self") or identity.get("is_bot"):
+            return "self", identity.keys() & {"is_self", "is_bot"}
+    # SDK MessageFrom declares userid. Display names never establish identity.
+    unknown = sender.keys() - {
+        "userid",
+        "name",
+        "is_self",
+        "is_bot",
+        "is_external",
+        "user_type",
+    }
+    if unknown:
+        return "unknown_sender", unknown
+    checks = {
+        "chattype": body.get("chattype") == "single",
+        "aibotid": body.get("aibotid") == bot_id,
+        "chatid": body.get("chatid") in (None, ""),
+        "chat_type": body.get("chat_type", "single") == "single",
+        "userid": sender.get("userid") == user and user != bot_id and valid(user),
+    }
+    invalid = {key for key, ok in checks.items() if not ok}
+    if invalid:
+        return "invalid_envelope", invalid
+    configured = os.getenv("WECOM_ALLOWED_USER_IDS", "")
+    if configured:
+        members = [item.strip() for item in configured.split(",")]
+        if not all(map(valid, members)):
+            return "invalid_allowlist", set()
+        if user not in members:
+            return "not_in_allowlist", set()
+    elif os.getenv("WECOM_ALLOW_INTERNAL_DM", "0") != "1":
+        return "disabled", set()
+    return None, set()
 
 
 class Bot(ChannelAdapter):
@@ -64,13 +94,35 @@ class Bot(ChannelAdapter):
         self.seen = OrderedDict()
         self.registration = asyncio.Lock()
         self.direct_locks = {}
+        self.block_log_times = {}
+        self.block_log_lock = threading.Lock()
+
+    def _blocked(self, reason, keys):
+        # Both the receiver and worker threads recheck access. Bound log volume
+        # by fixed reason codes, never by attacker-controlled keys or IDs.
+        with self.block_log_lock:
+            now = time.monotonic()
+            if now < self.block_log_times.get(reason, 0):
+                return
+            self.block_log_times[reason] = now + 10
+        names = sorted(
+            k for k in keys if re.fullmatch(r"[a-zA-Z_]\w{0,39}", k, re.ASCII)
+        )
+        self.logger.info(
+            f"WeCom single blocked reason={reason} keys={','.join(names[:8])}"
+        )
+
+    def _direct_allowed(self, body, user):
+        reason, keys = direct_block_reason(body, self.client.bot_id, user)
+        if reason:
+            self._blocked(reason, keys)
+            return False
+        return True
 
     def extract_message(self, raw):
         body = raw["body"]
         sender = body.get("from")
-        if not isinstance(sender, dict):
-            return None
-        user = sender.get("userid")
+        user = sender.get("userid") if isinstance(sender, dict) else None
         group = body.get("chattype") == "group"
         chat = body.get("chatid") if group else None
         if group:
@@ -83,8 +135,7 @@ class Bot(ChannelAdapter):
                 or not valid(chat)
             ):
                 return None
-        elif not direct_allowed(body, self.client.bot_id, user):
-            self.logger.info("WeCom single blocked=unauthorized")
+        elif not self._direct_allowed(body, user):
             return None
         text = body.get("text") if body.get("msgtype") == "text" else None
         value = text.get("content") if isinstance(text, dict) else None
@@ -105,7 +156,7 @@ class Bot(ChannelAdapter):
         return (
             message.chat_id is None
             and message.session_id == session_key(message.user_id)
-            and direct_allowed(message.raw["body"], self.client.bot_id, message.user_id)
+            and self._direct_allowed(message.raw["body"], message.user_id)
         )
 
     def handle_message(self, message):
@@ -145,9 +196,17 @@ class Bot(ChannelAdapter):
             return await asyncio.to_thread(self.handle_message, message)
         # Queue follow-ups before dispatch so one busy member can't occupy
         # every worker waiting on the same session's synchronous RLock.
-        lock = self.direct_locks.setdefault(message.session_id, asyncio.Lock())
-        async with lock:
-            return await asyncio.to_thread(self.handle_message, message)
+        key = message.session_id
+        queue = self.direct_locks.setdefault(key, DirectQueue())
+        # Event-loop only. Count waiters before yielding, including during handoff.
+        queue.users += 1
+        try:
+            async with queue.lock:
+                return await asyncio.to_thread(self.handle_message, message)
+        finally:
+            queue.users -= 1
+            if not queue.users and self.direct_locks.get(key) is queue:
+                del self.direct_locks[key]
 
     def duplicate(self, key):
         now = time.monotonic()
@@ -164,20 +223,21 @@ class Bot(ChannelAdapter):
         try:
             body = frame["body"]
             group = body.get("chattype") == "group"
-            if (
+            if group and (
                 body.get("aibotid", self.client.bot_id) != self.client.bot_id
-                or body.get("chattype") not in ("group", "single")
                 or body.get("is_external")
                 or body.get("chat_type") == "external"
             ):
                 return
             chat = body.get("chatid")
-            req = frame["headers"]["req_id"]
+            req = frame.get("headers", {}).get("req_id")
             if (
                 (group and not valid(chat))
                 or not isinstance(req, str)
                 or not req.strip()
             ):
+                if not group:
+                    self._blocked("invalid_envelope", {"req_id"})
                 return
             if frame["cmd"] == "aibot_event_callback":
                 if group and not self.duplicate(
@@ -192,7 +252,11 @@ class Bot(ChannelAdapter):
                 return
             msg = self.extract_message(frame)
             mid = body.get("msgid")
-            if not msg or not isinstance(mid, str) or not mid.strip():
+            if not msg:
+                return
+            if not isinstance(mid, str) or not mid.strip():
+                if not group:
+                    self._blocked("invalid_envelope", {"msgid"})
                 return
             if self.duplicate((chat, mid) if group else ("single", msg.user_id, mid)):
                 return

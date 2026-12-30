@@ -32,6 +32,7 @@ def frame(mid="1", user="boss", text="查库存", **fields):
 
 @pytest.fixture
 def adapter(monkeypatch, tmp_path):
+    monkeypatch.delenv("WECOM_ALLOW_INTERNAL_DM", raising=False)
     monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", " boss, staff ")
     monkeypatch.setenv("SJWIKI_DIR", str(tmp_path))
     monkeypatch.setattr(session, "HISTORY_DIR", tmp_path / "sessions")
@@ -40,6 +41,14 @@ def adapter(monkeypatch, tmp_path):
     return bot.Bot(Mock(bot_id="robot", command=AsyncMock()), Agent())
 
 
+@pytest.fixture
+def all_members(adapter, monkeypatch):
+    monkeypatch.setenv("WECOM_ALLOW_INTERNAL_DM", "1")
+    monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", "")
+    return adapter
+
+
+@pytest.mark.usefixtures("all_members")
 def test_ws_price_then_wiki(adapter, monkeypatch, tmp_path):
     (tmp_path / "index.md").write_text("验收规则见 check.md")
     (tmp_path / "check.md").write_text("先检查封口。")
@@ -99,7 +108,18 @@ def test_ws_price_then_wiki(adapter, monkeypatch, tmp_path):
         receiver = asyncio.create_task(client.receive(adapter.on_frame))
         try:
             for mid, text in [("1", "喜悦多少钱"), ("2", "它怎么验收")]:
-                await inbound.put(json.dumps(frame(mid, text=text, is_at=False)))
+                item = frame(
+                    mid,
+                    user="new_member",
+                    text=text,
+                    is_at=False,
+                    create_time=123,
+                    response_url="private-url",
+                    quote={"msgtype": "text", "text": {"content": "ignored"}},
+                    chatid="",
+                )
+                item["body"]["from"].update(name="显示名", user_type="internal")
+                await inbound.put(json.dumps(item))
                 reply = await asyncio.wait_for(outbound.get(), 3)
                 assert reply["cmd"] == "aibot_respond_msg"
                 assert reply["headers"] == {"req_id": f"req-{mid}"}
@@ -181,6 +201,7 @@ def test_rejected_before_agent_or_reply(adapter, monkeypatch):
         {"text": {"content": "字" * 2001}},
     ],
 )
+@pytest.mark.usefixtures("all_members")
 def test_unsupported_once_no_agent(adapter, fields):
     adapter.agent = Mock()
 
@@ -196,6 +217,7 @@ def test_unsupported_once_no_agent(adapter, fields):
     assert body["stream"]["finish"] and "文字" in body["stream"]["content"]
 
 
+@pytest.mark.usefixtures("all_members")
 def test_isolation_dedup_and_group_push(adapter, monkeypatch):
     def model(messages, tools):
         return AIMessage(
@@ -233,6 +255,7 @@ def test_isolation_dedup_and_group_push(adapter, monkeypatch):
     assert push.args[0] == "aibot_send_msg" and push.args[1]["chatid"] == "team"
 
 
+@pytest.mark.usefixtures("all_members")
 def test_denied_tools_and_sensitive_output(adapter, monkeypatch):
     calls = [
         {"id": name, "name": name, "args": {}}
@@ -290,6 +313,7 @@ def test_timeout_and_revocation(adapter, monkeypatch):
     adapter.client.command.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("all_members")
 def test_busy_member_does_not_starve_other_sessions(adapter, monkeypatch):
     release = threading.Event()
 
@@ -316,5 +340,146 @@ def test_busy_member_does_not_starve_other_sessions(adapter, monkeypatch):
         finally:
             release.set()
             await asyncio.gather(first, second)
+
+    asyncio.run(scenario())
+    assert not adapter.direct_locks
+
+
+@pytest.mark.parametrize("switch", [None, "0", "true", " 1", "2"])
+def test_closed_by_default(adapter, monkeypatch, switch):
+    monkeypatch.delenv("WECOM_ALLOWED_USER_IDS")
+    if switch is not None:
+        monkeypatch.setenv("WECOM_ALLOW_INTERNAL_DM", switch)
+    adapter.logger = Mock()
+    for _ in range(3):
+        asyncio.run(adapter.on_frame(frame(text="secret-message")))
+    adapter.logger.info.assert_called_once_with(
+        "WeCom single blocked reason=disabled keys="
+    )
+    adapter.client.command.assert_not_awaited()
+    assert not adapter.seen
+
+
+@pytest.mark.parametrize("members", ["boss,*", "boss,", ",", " ", "boss, bad id"])
+def test_invalid_list_never_falls_back(all_members, monkeypatch, members):
+    monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", members)
+    all_members.logger = Mock()
+    asyncio.run(all_members.on_frame(frame()))
+    assert "reason=invalid_allowlist" in all_members.logger.info.call_args.args[0]
+    assert not all_members.seen
+    all_members.client.command.assert_not_awaited()
+
+
+def test_list_precedence_and_revocation(all_members, monkeypatch):
+    adapter = all_members
+    adapter.logger = Mock()
+    monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", " boss, staff ")
+    asyncio.run(adapter.on_frame(frame(user="other")))
+    assert "reason=not_in_allowlist" in adapter.logger.info.call_args.args[0]
+    msg = adapter.extract_message(frame())
+    assert msg
+    monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", "staff")
+    adapter.agent = Mock()
+    adapter.handle_message(msg)
+    adapter.agent.run_channel.assert_not_called()
+
+    def revoke(*args, **kwargs):
+        monkeypatch.setenv("WECOM_ALLOW_INTERNAL_DM", "0")
+        return Mock(reply="secret", denied=False, tools_called=[])
+
+    monkeypatch.delenv("WECOM_ALLOWED_USER_IDS")
+    adapter.agent.run_channel.side_effect = revoke
+    asyncio.run(adapter.on_frame(frame()))
+    adapter.agent.run_channel.assert_called_once()
+    adapter.client.command.assert_not_awaited()
+
+
+@pytest.mark.parametrize("location", ["body", "from"])
+@pytest.mark.parametrize(
+    "flag",
+    [
+        {"external_userid": "private"},
+        {"external_user_id": "private"},
+        {"is_external": True},
+        {"chat_type": "external"},
+        {"user_type": "external"},
+        {"user_type": 2},
+        {"corpid": "private"},
+        {"is_self": True},
+        {"is_bot": True},
+    ],
+)
+def test_identity_flags(all_members, location, flag):
+    item = frame(
+        user="private-member", text="private-message", response_url="private-url"
+    )
+    target = item["body"] if location == "body" else item["body"]["from"]
+    target.update(flag)
+    all_members.logger = Mock()
+    asyncio.run(all_members.on_frame(item))
+    log = all_members.logger.info.call_args.args[0]
+    assert "private" not in log and next(iter(flag)) in log
+    assert "reason=self" in log or "reason=external" in log
+    assert not all_members.seen
+    all_members.client.command.assert_not_awaited()
+
+
+def test_unknown_sender_and_bad_envelope(all_members):
+    all_members.logger = Mock()
+    item = frame()
+    item["body"]["from"].update(unknown="secret", **{"bad\nkey": "secret"})
+    asyncio.run(all_members.on_frame(item))
+    all_members.logger.info.assert_called_once_with(
+        "WeCom single blocked reason=unknown_sender keys=unknown"
+    )
+    for item in (
+        frame(user="robot"),
+        frame(user="bad id"),
+        frame(aibotid="other"),
+        frame(chatid="other"),
+        frame(chattype="other"),
+        frame(**{"from": None}),
+    ):
+        asyncio.run(all_members.on_frame(item))
+    assert "reason=invalid_envelope" in all_members.logger.info.call_args.args[0]
+    assert not all_members.seen
+    all_members.client.command.assert_not_awaited()
+
+
+def test_direct_queue_handoff_and_cancel(all_members, monkeypatch):
+    async def scenario():
+        gate = asyncio.Event()
+        active = set()
+        order = {}
+
+        async def run(handler, msg):
+            key = msg.user_id
+            assert key not in active
+            active.add(key)
+            order.setdefault(key, []).append(msg.content)
+            await gate.wait()
+            await asyncio.sleep(0)
+            active.remove(key)
+
+        monkeypatch.setattr(asyncio, "to_thread", run)
+
+        def submit(i, j):
+            msg = all_members.extract_message(frame(user=str(j), text=str(i)))
+            return asyncio.create_task(all_members._query(msg))
+
+        tasks = [submit(i, j) for i in range(20) for j in range(10)]
+        await asyncio.sleep(0)
+        assert len(active) == len(all_members.direct_locks) == 10
+        tasks[10].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tasks.pop(10)
+        gate.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        tasks.extend(submit(20, j) for j in range(10))
+        await asyncio.gather(*tasks)
+        for key, values in order.items():
+            assert values == [str(i) for i in range(21) if (key, i) != ("0", 1)]
+        assert not all_members.direct_locks
 
     asyncio.run(scenario())

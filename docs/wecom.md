@@ -1,15 +1,36 @@
 # 企业微信智能机器人
 
-使用本企业内部智能机器人的 API 长连接。指定内部工作群继续通过 @ 提问，群成员无需绑定个人账号。单聊默认关闭，按内部成员单独授权。群推送、UV 群及提醒保持原状。
+使用本企业内部智能机器人的 API 长连接。指定内部工作群继续通过 @ 提问，群成员无需绑定个人账号。单聊默认关闭，可按企微可见范围开放或用成员白名单收窄。群推送、UV 群及提醒保持原状。
 
 ## 开通或撤销单聊
 
-1. 管理员核对本企业通讯录成员的账号（UserID）。只使用已核实的在职授权成员账号，区分大小写。不要填姓名、手机号、群 ID、外部联系人 ID 或通配符。此通道不做实时通讯录查询，禁止用于跨企业或对外机器人。
-2. 核对现有机器人的可见范围。管理员可从企微管理后台「安全与管理 → 管理工具 → 智能机器人」找到机器人。也可由有编辑权限的人员在电脑版企微「工作台 → 智能机器人 → 现有机器人 → 编辑 → 使用模式 → 多人使用 → 可使用成员」添加获批成员并保存，保留原有必要的群使用权限。目标成员已可见时无需另开单聊开关，无需新建机器人或更换长连接。参见[成员设置说明](https://help.aliyun.cn/zh/starops/user-guide/connect-to-wecom)。
-3. 在 `sjagent-wecom.service` 实际加载的机器人环境文件中单独维护 `WECOM_ALLOWED_USER_IDS`。例如 `WECOM_ALLOWED_USER_IDS=staff_a,staff_b`（虚构账号）。若 systemd 有多个 EnvironmentFile，以最后覆盖该变量的文件为准。按发布流程重启机器人服务后生效，无需修改 HTTP 服务或数据库。
-4. 撤权先从企微可使用成员中移除，再从白名单删除并重启机器人。清空变量即可关闭全部单聊。账号转交前须处理旧会话，避免新持有人继承历史。移除单聊授权不会自动撤销群内权限，员工离岗还应退出相关群。
+1. 仅使用本企业内部机器人。此通道不做实时通讯录查询，禁止用于跨企业或对外机器人。管理员在企微后台「安全与管理 → 管理工具 → 智能机器人」核对可见范围，或在电脑版企微「工作台 → 智能机器人 → 现有机器人 → 编辑 → 使用模式 → 多人使用 → 可使用成员」管理成员，保留必要的群权限。参见[成员设置说明](https://help.aliyun.cn/zh/starops/user-guide/connect-to-wecom)。
+2. 在 `sjagent-wecom.service` 实际加载的环境文件中按下表配置。多个 EnvironmentFile 以最后覆盖变量的文件为准。按发布流程重启机器人服务后生效，无需更换机器人、修改 HTTP 服务或数据库。
+3. 撤权时从企微可使用成员中移除。使用白名单时同步删除账号并重启。**清空最后一项前先将全员开关设为 0**，否则会扩大授权。账号转交前处理旧会话，员工离岗还应退出相关群。
 
-单聊仅接收已认证长连接的 `aibot_msg_callback`。按[官方 SDK 的消息结构](https://github.com/WecomTeam/aibot-node-sdk/blob/main/src/types/message.ts)，`body.chattype=single`，使用 `body.from.userid` 核对白名单，校验 `body.aibotid`，不要求 @ 或群 `chatid`。`chat_type` 不能替代 `chattype`。身份冲突、外部联系人标记、未知发送者字段、未授权成员和进入会话事件均不触发模型或业务回复。只通过 [aibot_respond_msg](https://github.com/WecomTeam/aibot-node-sdk) 透传原 `headers.req_id`，占位与最终帧共用 `stream.id`，结束时 `finish=true`。单聊授权不赋予主动推送权限。
+| WECOM_ALLOWED_USER_IDS | WECOM_ALLOW_INTERNAL_DM | 单聊范围 |
+| --- | --- | --- |
+| 非空且全部合法，如 `staff_a,staff_b` | 任意 | 仅名单内可见成员。使用通讯录 UserID，区分大小写 |
+| 含非法项、空项或通配符 | 任意 | 全部拒绝，不回退到全员 |
+| 空或未配置 | `1` | 企微可见范围内本企业全体内部成员 |
+| 空或未配置 | 其他或未配置 | 全部拒绝（默认） |
+
+**关闭全部单聊**时设置 `WECOM_ALLOW_INTERNAL_DM=0`、清空 `WECOM_ALLOWED_USER_IDS` 并重启机器人。以上设置不影响群聊或主动推送。
+
+### 协议与拦截排查
+
+仅接收已认证长连接的 `aibot_msg_callback`。按[官方 SDK 消息定义](https://github.com/WecomTeam/aibot-node-sdk/blob/80615b987ef69c6028ad764924609247c0725955/src/types/message.ts)，单聊要求 `body.chattype=single`、`aibotid` 匹配当前机器人、`chatid` 缺省或为空，使用 `from.userid` 识别成员，无需 @。兼容 `create_time`、`response_url`、`quote` 和 `msgtype`，仅将当前文本交给模型。SDK 的 MessageFrom 只声明 userid，兼容额外的显示名 name，不参与授权。SDK 未声明本企业 corpid，服务端无可信企业 ID 可比对，遇到该字段保守拒绝。只通过 [aibot_respond_msg](https://github.com/WecomTeam/aibot-node-sdk) 透传原 `headers.req_id`，占位与最终帧共用 `stream.id`，结束时 `finish=true`。
+
+在机器人日志搜索 `WeCom single blocked`。每个原因每 10 秒最多记录一次，keys 只列有限的字段名，不含字段值、正文或凭据。
+
+| reason | 排查方向 |
+| --- | --- |
+| disabled | 白名单为空且全员开关不是字面值 1 |
+| invalid_allowlist / not_in_allowlist | 名单存在无效项 / 成员未列入名单 |
+| external | body 或 from 有外部联系人 ID、is_external、外部 chat_type、非 internal 的 user_type 或无法核验的 corpid |
+| self | is_self 或 is_bot 标记 |
+| invalid_envelope | 检查机器人 ID、会话类型、chatid、请求及消息 ID、发送者格式或 userid 与机器人 ID 冲突 |
+| unknown_sender | from 出现未识别字段，按 keys 核对协议 |
 
 单聊按 `wecom_d_<用户摘要>` 隔离，群聊按 `wecom_g_<群摘要>_<用户摘要>` 隔离。同一成员的单聊追问排队处理。文本沿用统一 Agent 的 `internal_readonly` 策略和输出脱敏，库存、标准售价、工单、销售单摘要、共享知识和内部 Wiki 只读，禁止写入及对外发送。
 
@@ -22,7 +43,8 @@
 | WECOM_BOT_ID | 企微后台 Bot ID，必填 |
 | WECOM_BOT_SECRET | 企微后台 Secret，必填，仅机器人进程需要 |
 | WECOM_ALLOWED_CHAT_IDS | 内部群 chatid，英文逗号分隔，空值默认拒绝 |
-| WECOM_ALLOWED_USER_IDS | 单聊内部成员 UserID，英文逗号分隔。空值或含无效 ID 时拒绝所有单聊，不影响群 |
+| WECOM_ALLOW_INTERNAL_DM | 默认 0。白名单为空时仅 1 开放可见范围内的内部单聊 |
+| WECOM_ALLOWED_USER_IDS | 可选内部成员 UserID，英文逗号分隔。非空优先，非法项拒绝全部单聊 |
 | WECOM_AUTO_LOCK_FIRST_GROUP | 默认 0。设为 1 且没有配置群、手工授权或移除记录时，首次群内 @ 文本回调锁定一个群 |
 
 HTTP 和机器人使用相同白名单环境及同一业务库。修改环境后重启相关服务。使用现有 SJAGENT_CORE_DB_HOST、SJAGENT_CORE_DB_PORT、SJAGENT_CORE_DB_NAME、SJAGENT_CORE_DB_USER、SJAGENT_CORE_DB_PASSWORD。无需运行迁移。群状态保存在 system_setting 的 wecom_groups_v1 行。管理员移除优先于环境配置，重新 allow 可解除移除。
