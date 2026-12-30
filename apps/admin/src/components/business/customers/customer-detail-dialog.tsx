@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { SalesDestination } from "../print-terminals";
 import { Eye, Pencil, Printer, Trash2 } from "lucide-react";
 
@@ -8,6 +9,7 @@ import {
   SalesDeleteDialog,
   SalesOrderDetailDialog
 } from "@/components/business/sales-list";
+import { queryKeys } from "@/lib/admin-query";
 import { hasPermission } from "@/lib/permissions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -78,6 +80,7 @@ type Props = {
 };
 
 function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", onClose, onChanged }: Props) {
+  const queryClient = useQueryClient();
   const [current, setCurrent] = useState<CustomerItem | null>(customer);
   const [tab, setTab] = useState(initialTab);
   const [sales, setSales] = useState<CustomerSalesItem[]>([]);
@@ -374,12 +377,16 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
     setNotice("");
     try {
       const result = await api.updateSalesPrices(id, payload);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sales.root });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.customers.root });
       setNotice(
         result.changed_count > 0
           ? `销售单价格已更新，应收金额 ¥${result.receivable_amount}`
           : payload.note !== undefined ? "销售单备注已保存" : "销售单价格没有变化"
       );
-      setDetail(await api.salesDetail(id));
+      const updated = await api.salesDetail(id);
+      queryClient.setQueryData(queryKeys.sales.detail(id), updated);
+      setDetail(updated);
       await loadDetail(period, month, selected, salesPage, salesPayStatus);
       await loadPriceHistory(priceHistoryPage);
       onChanged();
