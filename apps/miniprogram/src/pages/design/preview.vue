@@ -21,7 +21,7 @@
         <button v-if="remoteError" class="action" @tap="resolveRemote">重新读取</button>
       </view>
     </view>
-    <DesignSuite v-else-if="styles.length" :styles="styles" :title="proof.title" :confirmed="confirmed" :has-pouch="hasPouch"
+    <DesignSuite v-else-if="styles.length" :styles="styles" :title="proof.title" :confirmed="confirmed" :has-pouch="hasPouch" :has-custom-box="hasCustomBox"
       :busy="confirming" :error="paperError" :loaded="suiteReady" :internal="mode !== 'share'"
       :versions="mode === 'admin' && history.length > 1 ? versionLabels : []" :version-index="versionIndex"
       :active-tab="suiteTab" :active-style="suiteStyleIndex" @select="loadStyle" @model="openModel"
@@ -105,13 +105,13 @@
         <view><view>{{ proof.product.title }}</view><text class="muted">{{ proof.product.dimensions || '高清 2D 平面设计稿' }}</text></view>
       </view>
       <scroll-view v-if="!proof.missingFlat" class="legacy-tips" scroll-y>
-        <DesignTerms :has-pouch="hasPouch" />
+        <DesignTerms :has-pouch="hasPouch" :has-custom-box="hasCustomBox" />
       </scroll-view>
       <button v-if="mode === 'share' && !proof.missingFlat" class="action main finalize" :disabled="!!confirmed || confirming || !!paperError || !board.src"
         @tap="confirmVersion">{{ confirmed ? '已确认定稿' : '确认定稿' }}</button>
     </template>
     <DesignConfirm v-if="dialog && proof && !gone && mode === 'share'" :busy="confirming" :version="proof.version"
-      :summary="summary" :has-pouch="hasPouch" @cancel="dialog = false" @submit="submitConfirmation" />
+      :summary="summary" :has-pouch="hasPouch" :has-custom-box="hasCustomBox" @cancel="dialog = false" @submit="submitConfirmation" />
   </view>
 </template>
 
@@ -143,7 +143,7 @@ export default {
   components: { SjModelLoading, DesignSuite, DesignConfirm, DesignTerms },
   data() {
     return { styles: [], suiteReady: false, suiteTab: 'all', suiteStyleIndex: 0, dialog: false,
-      confirmedTime: '', termsLabel: '', spec: '', hasPouch: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
+      confirmedTime: '', termsLabel: '', spec: '', hasPouch: false, hasCustomBox: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
       managed: false, isolating: false, navTop: 0, navHeight: 0,
       mode: 'share', remoteError: '', gone: '', paperError: '', history: [], versionId: '',
       command: {}, open: false, ready: false, error: '', generation: 0, postprocessing: true, compatibility: false,
@@ -260,6 +260,7 @@ export default {
       }
     },
     async openModel(style) {
+      if (!this.styles[style]?.models?.length) return;
       if (this.mode === 'share') {
         uni.navigateTo({ url: '/pages/design/model?s=' + encodeURIComponent(this.params.s) + '&style=' + style });
         return;
@@ -322,6 +323,7 @@ export default {
         this.setReceipt(manifest);
         this.spec = specTags([manifest]).join('');
         this.hasPouch = isPouch(manifest);
+        this.hasCustomBox = manifest.templateId === 'custom:gift-box';
         if (styles?.length) {
           this.suiteFiles = new Map();
           this.reviewed = new Set();
@@ -332,6 +334,7 @@ export default {
           this.styles = styles.map(suiteStyle);
           this.proof = (this.suiteFiles.get(manifest.versionId) || [...this.suiteFiles.values()][0]).proof;
           this.hasPouch = this.styles.some(s => s.hasPouch);
+          this.hasCustomBox = this.styles.some(s => s.hasCustomBox);
           this.versionId = manifest.versionId;
           this.history = history;
           this.loadStyle(0);

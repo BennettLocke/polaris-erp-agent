@@ -5,10 +5,38 @@ import re
 import time
 
 from . import storage
+from .studio_layers import layer_ids, proof_layers
 from .archive import Rejected, Archive, conflict, encode, opaque, png, require, resource, sha, text
 
 
 PLATE = re.compile(r"[-_](?:art|artwork|grain|uv|gold|mask|multiply|foil|roughness|normal)$", re.I)
+
+
+CUSTOM_BOX = "custom:gift-box"
+CUSTOM_FIELDS = set("""customerId requestId productCode templateId designRevision title dimensions faces
+    product_kind productKind custom2d orderId baseVersionId source note planned_quantity planned_unit
+    publish_group_id publishGroupId style_group_name styleGroupName bag_diff_sides bagDiffSides process""".split())
+
+
+def custom_preview(body):
+    extra = body.keys() - CUSTOM_FIELDS
+    require(not extra, "自定义礼盒禁止携带库存、报价、模型或其他字段：" + "、".join(sorted(extra)))
+    require(body.get("process", {}) == {}, "自定义礼盒禁止携带加工报价")
+    require(body.get("custom2d", True) is True, "custom2d 仅支持 true")
+    require(body.get("product_kind", body.get("productKind")) == "gift_box"
+            and body.get("productKind", "gift_box") == "gift_box", "自定义礼盒类型必须为 gift_box")
+    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", text(body.get("productCode"))),
+            "请填写稳定的非库存礼盒编号")
+    dimensions = body.get("dimensions")
+    require(isinstance(dimensions, list) and len(dimensions) == 2 and
+            all(type(n) in (int, float) and 10 <= n <= 3000 for n in dimensions),
+            "礼盒长、宽必须为 10 至 3000 毫米的数值")
+    names = dict(front="礼盒正面", back="礼盒背面", bagFront="提袋正面", bagBack="提袋背面")
+    faces = body.get("faces")
+    require(isinstance(faces, dict) and "front" in faces and faces.keys() <= names.keys(),
+            "请提供礼盒正面，可选背面、提袋正面和提袋背面")
+    return dict(title=text(body.get("title")), hasModel=False, isCustom2d=True, dimensions=dimensions,
+                names={k: names[k] for k in faces}, faces={k: "face_"+k for k in faces})
 
 
 def viewer_manifest(manifest):
@@ -20,6 +48,10 @@ def viewer_manifest(manifest):
     allowed = set(faces.values())
     if manifest.get("render3d") == "render3d":
         allowed.add("render3d")
+    if "proof3d" in manifest:
+        proof = proof_layers(manifest["proof3d"], faces, manifest["resources"])
+        allowed.update(layer_ids(proof))
+        manifest = dict(manifest, proof3d=proof)
     result = dict(manifest, faces=faces, resources={
         k: v for k, v in manifest["resources"].items() if k in allowed})
     product = manifest.get("productPreview")
@@ -36,6 +68,8 @@ class StudioArchive(Archive):
         # Test-site placeholders do not describe production link grants.
         for key in ("shareStatus", "actions", "thumbnail"):
             data.pop(key)
+        if row["custom_dimensions"]:
+            data.update(dimensions=json.loads(row["custom_dimensions"]), isCustom2d=True)
         return dict(data, customerId=row["customer_id"])
 
     def discard_source(self, actor, stream):
@@ -47,8 +81,11 @@ class StudioArchive(Archive):
         return self.receipt(actor, dict(bytes=size, sha256=digest.hexdigest(),
                                         mime="application/octet-stream", discarded=True))
 
-    def stage(self, actor, data, mime):
+    def stage(self, actor, data, mime, *, proof_request=None, checksum=None, session_id=None):
         spec = dict(bytes=len(data), sha256=sha(data), mime=mime)
+        if proof_request is not None:
+            spec.update(proof_request=text(proof_request), proof_session=session_id)
+            resource(mime == storage.PNG and checksum == spec["sha256"] and data.startswith(b"\x89PNG\r\n\x1a\n"))
         if mime == "image/png":
             width = int.from_bytes(data[16:20], "big")
             height = int.from_bytes(data[20:24], "big")
@@ -74,21 +111,29 @@ class StudioArchive(Archive):
             c.execute("DELETE FROM studio_upload WHERE expires<=?", (now,))
             c.execute("INSERT INTO studio_upload VALUES(?,?,?,?)", (uid, actor, now+3600, encode(spec)))
         receipt = dict(uploadId=uid, expiresAt=now+3600, **spec)
-        if url:
+        if "proof_request" in spec:
+            receipt.pop("proof_session")
+            receipt.update(purpose="proof3d", requestId=receipt.pop("proof_request"))
+        elif url:
             receipt["url"] = url
         return receipt
 
-    def resolve(self, c, actor, uid, mime):
+    def resolve(self, c, actor, uid, mime, *, proof_request=None, session_id=None):
         row = c.execute("SELECT spec,expires FROM studio_upload WHERE id=? AND actor=?",
                         (text(uid), actor)).fetchone()
         require(row, "上传凭据无效", "FORBIDDEN", 403)
         require(row["expires"] > time.time(), "上传已过期", "RESOURCE_EXPIRED", 410)
         spec = json.loads(row["spec"])
         resource(spec["mime"] == mime)
+        require(spec.pop("proof_request", None) == proof_request, "分层资源用途或发布批次不符")
+        require(spec.pop("proof_session", None) == session_id, "分层资源不属于当前会话", "FORBIDDEN", 403)
         return spec
 
-    def publish_studio(self, actor, designer, body, customer, *, product_preview=None):
+    def publish_studio(self, actor, designer, body, customer, *, product_preview=None, session_id=None):
         key = text(body.get("requestId"))
+        custom = text(body.get("templateId")) == CUSTOM_BOX
+        if custom:
+            product_preview = custom_preview(body)
         digest = sha(encode(body).encode())
         product = text(body.get("productCode"))
         title = text(body.get("title", product))
@@ -130,6 +175,8 @@ class StudioArchive(Archive):
             value = body.get(field) or body.get(alias)
             if value:
                 manifest[field] = text(value)
+        if custom:
+            manifest["bag_diff_sides"] = "bagBack" in faces
         require(re.fullmatch("#[a-fA-F0-9]{6}", manifest.get("base_color_hex", "#ffffff")))
         with self.connection(True) as c:
             prior = c.execute("SELECT * FROM design_batch WHERE actor=? AND request_id=?", (actor,key)).fetchone()
@@ -157,6 +204,9 @@ class StudioArchive(Archive):
                 resources["render3d"] = self.resolve(c, actor, body["render3d"], "image/png")
             for face, uid in faces.items():
                 resources["face_"+face] = self.resolve(c, actor, uid, "image/png")
+            if "proof3d" in body:
+                manifest["proof3d"] = proof_layers(body["proof3d"], faces, resources,
+                    lambda uid: self.resolve(c, actor, uid, "image/png", proof_request=key, session_id=session_id))
             unique = {spec["sha256"]: spec for spec in resources.values()}
             require(sum(spec["bytes"] for spec in unique.values()) <= 256*1024*1024,
                     "版本资源超过 256 MiB", "TOO_LARGE", 413)

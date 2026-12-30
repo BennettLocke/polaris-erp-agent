@@ -4,7 +4,7 @@
       <view class="headline">确认定稿<text class="version">V{{ version }} 版</text></view>
       <scroll-view scroll-y class="content">
         <view class="summary">款式：{{ summary }}</view>
-        <DesignTerms :has-pouch="hasPouch" />
+        <DesignTerms :has-pouch="hasPouch" :has-custom-box="hasCustomBox" />
       </scroll-view>
       <view class="accept" role="checkbox" :aria-checked="checked" @tap="toggle">
         <text class="check" :class="{ selected: checked }">{{ checked ? '✓' : '' }}</text>
@@ -22,7 +22,7 @@ import DesignTerms from './DesignTerms.vue';
 import { TERMS_VERSION } from '../utils/design-terms.js';
 export default {
   components: { DesignTerms },
-  props: { busy: Boolean, version: Number, summary: String, hasPouch: Boolean },
+  props: { busy: Boolean, version: Number, summary: String, hasPouch: Boolean, hasCustomBox: Boolean },
   emits: ['cancel', 'submit'],
   data: () => ({ checked: false }),
   methods: {

@@ -10,7 +10,7 @@ from flask import Blueprint, current_app, jsonify, request, send_file, url_for
 
 from src.services.business import get_settings_service
 from design_orders import sharing
-from design_orders.studio_archive import viewer_manifest
+from design_orders.studio_archive import CUSTOM_BOX, viewer_manifest
 from design_orders.archive import Rejected, require, resource
 from .studio_publish import archive, number, pagination
 
@@ -72,7 +72,7 @@ def sign_preview(manifest, until):
     vid = manifest["versionId"]
     archive_store = store()
     for rid, spec in manifest["resources"].items():
-        if url := archive_store.object_url(spec):
+        if not rid.startswith("proof3d_") and (url := archive_store.object_url(spec)):
             spec.update(url=url)
             continue
         sig = preview_file_signature(vid, rid, until)
@@ -139,7 +139,7 @@ def preview_token(oid):
         require(isinstance(vid_arg, str) and bool(vid_arg), "版本编号无效")
     data = store().detail(dict(orderId=oid, versionId=vid_arg))
     raw = data["manifest"]
-    require(raw.get("schema") == "studio-v1" and viewer_manifest(raw).get("faces"),
+    require(raw.get("schema") == "studio-v1" and raw.get("templateId") != CUSTOM_BOX and viewer_manifest(raw).get("faces"),
             "当前版本不支持 V3 立体预览", "VERSION_UNAVAILABLE", 400)
     vid = raw["versionId"]
     until = int(time.time()) + PREVIEW_TOKEN_TTL
@@ -206,7 +206,7 @@ def sign(manifest, principal, until, public=False):
     vid = manifest["versionId"]
     archive_store = store()
     for rid, spec in manifest["resources"].items():
-        if url := archive_store.object_url(spec):
+        if not rid.startswith("proof3d_") and (url := archive_store.object_url(spec)):
             spec.update(url=url)
             continue
         sig = signature(principal, vid, rid, until, public)

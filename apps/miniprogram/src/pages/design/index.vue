@@ -40,13 +40,14 @@
               <text class="version">{{ order.members.length }} 款套装</text>
             </view>
             <view v-for="member in order.members" :key="member.orderId" class="line product">
-              <text class="truncate">{{ member.title }}</text>
+              <text class="truncate">{{ member.title }}{{ member.spec }}</text>
               <text class="status">{{ member.status === 'disabled' ? '已停用 · ' : '' }}V{{ member.versionNo }}</text>
             </view>
           </view>
           <view v-else class="info">
             <view class="line"><text class="name truncate">{{ order.client || order.title }}</text><text class="version">V{{ order.version }}</text></view>
             <view v-if="order.client" class="product truncate">{{ order.title }}</view>
+            <view v-if="order.spec" class="detail">{{ order.spec }}</view>
             <view class="codes">
               <text v-if="order.code" class="code truncate">{{ order.code }}</text>
               <text v-if="order.code">·</text>
@@ -263,9 +264,11 @@ export default {
         }
         this.page = page;
         this.total = data.total;
+        const size = item => item.isCustom2d && Array.isArray(item.dimensions) ? item.dimensions.join(' × ') + ' mm' : '';
         this.orders.push(...data.items.map(o => ({ key: o.orderId, customerId: o.customerId, versionId: o.versionId, number: o.orderNo, title: o.members?.length > 1 ? o.members.map(m => m.title).join('、') : o.title, version: o.versionNo,
           code: o.productCode || o.boxLabel, client: (o.customer?.name || (typeof o.customer === 'string' ? o.customer : '')).trim(), designer: o.designer?.name || o.designer,
-          batch: !this.staff && o.members?.length > 1, members: o.members, versionIds: o.versionIds,
+          batch: !this.staff && o.members?.length > 1, spec: size(o), versionIds: o.versionIds,
+          members: o.members?.map(m => ({ ...m, spec: size(m) ? ' · ' + size(m) : '' })),
           shareable: o.members?.every(m => m.status === 'published'), status: o.status, cover: '', failed: false })));
         if (this.staff) await this.thumbnails(client, data.items, id);
       } catch (e) { if (this.requestId === id) this.failure(e); }

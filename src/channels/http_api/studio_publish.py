@@ -9,7 +9,7 @@ from pathlib import Path
 from flask import current_app, request, send_file, url_for
 
 from design_orders.archive import Rejected, require, resource
-from design_orders.studio_archive import StudioArchive
+from design_orders.studio_archive import CUSTOM_BOX, StudioArchive
 
 
 def number(value, maximum=2**63-1):
@@ -92,14 +92,20 @@ def archive(root):
     return StudioArchive(root)
 
 
-def upload(store, actor):
+def upload(store, actor, session_id):
     filename = request.args.get("filename", "")
     require(re.fullmatch(r"[^/\\\x00-\x1f]{1,240}", filename), "文件名无效")
     mime = {".png": "image/png", ".sj": "application/octet-stream", ".vectorcraft": "application/octet-stream"}.get(Path(filename).suffix.lower())
     require(mime and request.mimetype == mime, "文件类型不匹配", "INVALID_TYPE", 415)
     require(request.content_length, "需要非空文件及 Content-Length")
+    purpose = request.args.get("purpose")
+    require(purpose in (None, "proof3d") and (not purpose or mime == "image/png"), "上传用途无效")
     if mime == "image/png":
         require(request.content_length <= 20*1024*1024, "PNG 超过 20 MiB", "TOO_LARGE", 413)
+        if purpose:
+            return store.stage(actor, request.get_data(cache=False), mime,
+                               proof_request=request.args.get("requestId", ""), session_id=session_id,
+                               checksum=request.args.get("sha256"))
         return store.stage(actor, request.get_data(cache=False), mime)
     return store.discard_source(actor, request.stream)
 
@@ -119,7 +125,7 @@ def detail(store, actor, vid):
                                                  until=until, sig=signature(actor, vid, rid, until)))
 
     for rid, spec in manifest["resources"].items():
-        url = store.object_url(spec)
+        url = None if rid.startswith("proof3d_") else store.object_url(spec)
         if url:
             spec.update(url=url)
         else:
@@ -152,6 +158,9 @@ def download(store, actor, vid, rid):
 def product_preview(db, body):
     """Snapshot public product data only. Never trust client-supplied image addresses."""
     template = str(body.get("templateId"))
+    if template.strip() == CUSTOM_BOX:
+        # StudioArchive builds this snapshot without consulting inventory or model bindings.
+        return None
     if template.startswith("pouch:"):
         from src.services.business import making_pouches, making_projects
         from design_orders.sharing import packaging
@@ -242,7 +251,7 @@ def product_preview(db, body):
     return product
 
 
-def dispatch(db, user, route, params, reply):
+def dispatch(db, user, route, params, reply, session_id):
     try:
         if route == "customers":
             if request.method == "POST":
@@ -253,13 +262,14 @@ def dispatch(db, user, route, params, reply):
         actor = "studio:"+str(user["id"])
         store = archive(os.environ.get("SJAGENT_STUDIO_ARCHIVE"))
         if route == "designs/upload":
-            return reply(**upload(store, actor))
+            return reply(**upload(store, actor, session_id))
         if route == "designs/publish":
             require(request.content_length and request.is_json)
             body = request.get_json(silent=True)
             require(isinstance(body, dict))
             client = customer(db, body.get("customerId"))
-            return reply(**store.publish_studio(actor, user["name"], body, client, product_preview=product_preview(db, body)))
+            return reply(**store.publish_studio(actor, user["name"], body, client, session_id=session_id,
+                                                product_preview=product_preview(db, body)))
         if route == "designs/history":
             cid = number(request.args["customer_id"]) if "customer_id" in request.args else None
             return reply(**store.history(cid, request.args.get("product_code"), *pagination()))

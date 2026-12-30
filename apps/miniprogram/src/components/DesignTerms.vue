@@ -11,9 +11,9 @@
 <script>
 import { designTerms } from '../utils/design-terms.js';
 export default {
-  props: { hasPouch: Boolean },
+  props: { hasPouch: Boolean, hasCustomBox: Boolean },
   data: () => ({ numbers: ['①', '②', '③'] }),
-  computed: { sections() { return designTerms(this.hasPouch); } },
+  computed: { sections() { return designTerms(this.hasPouch, this.hasCustomBox); } },
 };
 </script>
 <style lang="scss" scoped>

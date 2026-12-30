@@ -366,7 +366,9 @@ class Archive:
         require(row, "该版本不存在", "VERSION_UNAVAILABLE", 404)
         return row
 
-    summary = """SELECT o.*,v.seq,v.product_code,v.color_label,v.title,v.internal_name,v.designer,v.box_label
+    summary = """SELECT o.*,v.seq,v.product_code,v.color_label,v.title,v.internal_name,v.designer,v.box_label,
+                 CASE WHEN json_extract(v.manifest, '$.templateId')='custom:gift-box'
+                      THEN json_extract(v.manifest, '$.productPreview.dimensions') END AS custom_dimensions
                  FROM design_order o JOIN design_version v ON o.current_version=v.id"""
 
     @staticmethod

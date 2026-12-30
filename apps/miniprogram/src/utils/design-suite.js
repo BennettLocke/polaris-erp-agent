@@ -19,7 +19,8 @@ export function isPouch(item) {
 export function suiteStyle(style) {
   const tiles = [], pouches = [], models = [], renders = [];
   for (const item of style.items) {
-    if (item.render3d && item.productPreview?.hasModel !== false)
+    const custom = item.templateId === 'custom:gift-box';
+    if (!custom && item.render3d && item.productPreview?.hasModel !== false)
       renders.push({ version: item.versionId, title: item.productPreview?.title || item.title });
     const kind = item.packageType || item.product_kind || '';
     const pouch = pouchProduct(item);
@@ -62,8 +63,9 @@ export function suiteStyle(style) {
     }
     const front = bag.front || bag.back || bag.side;
     if (front) {
-      const diff = item.bag_diff_sides === true && bag.back && bag.back.hash !== front.hash;
-      tiles.push({ ...front, type: 'bag', name: diff ? '提袋正面' : '提袋' });
+      const diff = custom ? bag.front && bag.back : item.bag_diff_sides === true && bag.back && bag.back.hash !== front.hash;
+      const name = custom && !bag.front ? '提袋背面' : diff ? '提袋正面' : '提袋';
+      tiles.push({ ...front, type: 'bag', name });
       if (diff) tiles.push({ ...bag.back, type: 'bag', name: '提袋背面' });
     }
     const columns = [];
@@ -82,14 +84,15 @@ export function suiteStyle(style) {
       if (!used.includes(f) && !/side|gusset|right|left/i.test(f.key)) column(f.name || f.key, f);
     }
     if (columns.length) pouches.push({ columns, title: item.productPreview?.title || '泡袋' });
-    if (item.has_3d_model && item.glb_url) models.push(item.versionId);
+    if (!custom && item.has_3d_model && item.glb_url) models.push(item.versionId);
   }
   const rank = face => face.type === 'bag' ? 3 : ({ front: 0, back: 1 })[clean(face.key)] ?? 2;
   tiles.sort((a, b) => rank(a) - rank(b));
   const types = new Set(['all', ...tiles.map(t => t.type)]);
   if (pouches.length) types.add('pouch');
   if (models.length) types.add('model');
-  return { name: style.name, specs: specTags(style.items), hasPouch: style.items.some(isPouch), tiles, pouches, models, renders,
+  return { name: style.name, specs: specTags(style.items), hasPouch: style.items.some(isPouch),
+    hasCustomBox: style.items.some(item => item.templateId === 'custom:gift-box'), tiles, pouches, models, renders,
     tabs: Object.keys(tabs).filter(id => types.has(id)).map(id => ({ id, name: tabs[id] })) };
 }
 
