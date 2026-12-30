@@ -70,7 +70,7 @@ def test_projection_groups_and_limit(catalog):
     catalog.conn.executescript("ALTER TABLE product_spu ADD COLUMN spu_code; UPDATE product_spu SET spu_code='XY' WHERE id=1;")
     rows, candidates = lookup(catalog, "XY")
     text = format_prices(rows, candidates)
-    assert text.count("【喜悦】半斤") == 1 and "12.50 元/套" in text and "13.00 元/套" in text
+    assert text.count("【喜悦】半斤") == 2 and "12.50 元/套" in text and "13.00 元/套" in text
     assert not any(word in str(rows) + text for word in PRIVATE)
     raw = dict(rows[0], cost_price=673.43, purchase_price=994.86, profit=77, margin=44)
     assert lookup(Mock(query=lambda *args: [raw]), "喜悦")[0] == rows[:1]
@@ -79,6 +79,51 @@ def test_projection_groups_and_limit(catalog):
     text = query_prices(catalog, "喜悦")
     assert text.count("元/套") == 12 and "请缩小关键词" in text
     assert "extra" not in query_prices(catalog, "SJ01")
+
+
+def test_same_price_colors_and_precise_lookup(catalog):
+    catalog.conn.execute("UPDATE product_sku SET retail_price=22 WHERE spu_id=1")
+    assert query_prices(catalog, "喜悦") == "标准售价\n【喜悦】半斤：22.00 元/套"
+    for query in ("喜悦半斤红色", "SJ01"):
+        assert query_prices(catalog, query) == "标准售价\n【喜悦】半斤：红色 / SJ01 / 22.00 元/套"
+
+
+@pytest.mark.parametrize("change,expected", [
+    ("retail_price=13", "13.00 元/套"),
+    ("unit_id=2", "12.50 元/个"),
+    ("retail_price=NULL", "售价未设置（按套计）"),
+    ("unit_id=NULL", "计价单位缺失，暂无法提供售价"),
+])
+def test_mixed_colors_keep_every_variant(catalog, change, expected):
+    catalog.conn.execute("UPDATE product_sku SET retail_price=12.5 WHERE spu_id=1")
+    catalog.conn.execute(f"UPDATE product_sku SET {change} WHERE sku_no='SJ02'")
+    catalog.conn.execute("INSERT INTO product_sku(spu_id,sku_no,color,unit_id,retail_price) VALUES (1,'SJ03','蓝色',1,12.5)")
+    assert query_prices(catalog, "喜悦").splitlines() == [
+        "标准售价", "【喜悦】半斤：红色 / SJ01 / 12.50 元/套",
+        f"【喜悦】半斤：黄色 / SJ02 / {expected}", "【喜悦】半斤：蓝色 / SJ03 / 12.50 元/套",
+    ]
+
+
+@pytest.mark.parametrize("field", ["bag_type", "tea_type", "material_type"])
+def test_distinct_specs_do_not_merge(catalog, field):
+    catalog.conn.execute(f"UPDATE product_sku SET retail_price=12.5, {field}='特制' WHERE sku_no='SJ02'")
+    text = query_prices(catalog, "喜悦")
+    assert "特制" in text and text.count("12.50 元/套") == 2
+
+
+@pytest.mark.parametrize("styles,colors,truncated", [
+    (5, 5, False), (12, 5, False), (13, 5, True), (5, 24, False), (11, 11, True), (5, 25, True),
+])
+def test_series_limits_after_merging(catalog, styles, colors, truncated):
+    for i in range(styles):
+        catalog.conn.execute("INSERT INTO product_spu(id,title,series,size_label) VALUES (?,?,'春礼','半斤')",
+                             (10 + i, f"春礼款{i}"))
+        catalog.conn.executemany("INSERT INTO product_sku(spu_id,sku_no,color,unit_id,retail_price) VALUES (?,?,?,1,22)",
+                                 [(10 + i, f"CL{i}-{j}", f"颜色{j}") for j in range(colors)])
+    lines = query_prices(catalog, "春礼").splitlines()
+    if truncated:
+        assert "请缩小关键词" in lines.pop()
+    assert lines == ["标准售价"] + [f"春礼款{i} / 半斤：22.00 元/套" for i in range(min(styles, 12))]
 
 
 @pytest.mark.parametrize("table,change", [
