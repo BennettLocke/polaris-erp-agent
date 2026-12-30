@@ -8,6 +8,10 @@ logger = get_logger("sjagent.skills.knowledge")
 class KnowledgeWorkflow(BaseWorkflow):
     """知识问答"""
 
+    skill_title = "业务知识问答"
+    skill_description = "结合包装工艺、材质规范与私有 Wiki 文档回答业务咨询。"
+    skill_access = "readonly"
+
     def execute(self, user_input: str, params: dict = None) -> dict:
         from src.core.llm import llm_chat
 

@@ -77,6 +77,33 @@ class SkillEngine:
             logger.info("bag_upload skill disabled by device feature switch")
         logger.info(f"已注册 {len(self.workflows)} 个 skill")
 
+    def list_skills(self) -> list[dict]:
+        """运行时动态读取已注册业务 Skill 清单（合并同实例别名）。"""
+        by_class: dict[type, dict] = {}
+        ordered: list[dict] = []
+        for key, wf in self.workflows.items():
+            cls = wf.__class__
+            if cls in by_class:
+                by_class[cls]["aliases"].append(key)
+                continue
+            doc = (cls.__doc__ or "").strip().splitlines()[0].strip() if cls.__doc__ else ""
+            title = str(getattr(wf, "skill_title", "") or cls.__name__).strip()
+            description = str(getattr(wf, "skill_description", "") or doc).strip()
+            access = str(getattr(wf, "skill_access", "readonly") or "readonly").strip()
+            entry = {
+                "key": key,
+                "name": title,
+                "description": description,
+                "access": access if access in ("readonly", "controlled_write") else "readonly",
+                "class_name": cls.__name__,
+                "module": cls.__module__,
+                "aliases": [],
+                "enabled": True,
+            }
+            by_class[cls] = entry
+            ordered.append(entry)
+        return ordered
+
     def run_channel(self, user_input: str, session_id: str = "default", *,
                     channel_policy: str):
         """Run restricted-channel traffic through the true multi-turn ChannelAgent."""

@@ -6,7 +6,7 @@ import * as Tabs from "@radix-ui/react-tabs";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import {
   PanelLeft, LogOut,
-  MonitorCog,
+  Bot,
   BarChart3,
   Boxes,
   PackagePlus,
@@ -141,7 +141,7 @@ const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?:
   { key: "orders", label: "订单", icon: ClipboardList },
   { key: "cases", label: "案例", icon: Images },
   { key: "suppliers", label: "供货商", icon: Factory },
-  { key: "polaris", label: "桌面智能体", icon: MonitorCog },
+  { key: "polaris", label: "北极星智能体", icon: Bot },
   { key: "settings", label: "设置", icon: Settings }
 ];
 
@@ -167,7 +167,7 @@ const pageMap: Record<RouteKey, { title: string; desc: string; status: string }>
   orders: { title: "订单", desc: "跟进客户订单、制作、发货和完成状态。", status: "已接入基础版" },
   cases: { title: "案例", desc: "按分类查找和维护案例图片。", status: "已接入" },
   suppliers: { title: "供货商", desc: "核对进货明细与供货商月账。", status: "已接入" },
-  polaris: { title: "桌面智能体", desc: "站点状态与客服规则", status: "模拟演练" },
+  polaris: { title: "北极星智能体", desc: "一脑多口总控台：渠道总览、大脑权限、对话审计与运行急停。", status: "总控台" },
   settings: { title: "设置", desc: "编号、商品基础、库存规则、收款结款、图片、用户和打印。", status: "已接入" }
 };
 

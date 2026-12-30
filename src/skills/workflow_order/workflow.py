@@ -12,6 +12,10 @@ logger = get_logger("sjagent.skills.workflow_order")
 class WorkflowOrderWorkflow(BaseWorkflow):
     """Create ERP workflow orders without opening a sales order."""
 
+    skill_title = "加工与设计工单"
+    skill_description = "识别 UV、丝印、烫金等设计稿与工单请求，校准商品与数量后创建或维护工作流工单。"
+    skill_access = "controlled_write"
+
     def __init__(self):
         self.caller = get_tool_caller()
 

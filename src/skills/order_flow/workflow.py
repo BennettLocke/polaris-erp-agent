@@ -33,6 +33,10 @@ UNIT_MAP = {"套": 1, "捆": 2, "个": 3, "斤": 4, "张": 5, "件": 1}
 class OrderFlowWorkflow(BaseWorkflow):
     """文字下单固定流程"""
 
+    skill_title = "文字开单"
+    skill_description = "解析自然语言开单指令，匹配客户、商品、颜色与历史价，确认后生成销售单。"
+    skill_access = "controlled_write"
+
     def __init__(self):
         self.caller = get_tool_caller()
         self.config = get_config()

@@ -21,6 +21,10 @@ NON_ONE_PATH = ("business_rules", "unit_conversion", "non_one_piece_series")
 class SeriesManageWorkflow(BaseWorkflow):
     """管理礼盒系列的进货换算规则。"""
 
+    skill_title = "系列换算规则"
+    skill_description = "维护礼盒系列的整箱件规与进货换算规则。"
+    skill_access = "controlled_write"
+
     def execute(self, user_input: str, params: dict = None) -> dict:
         params = params or {}
         action = params.get("action") or self._detect_action(user_input)

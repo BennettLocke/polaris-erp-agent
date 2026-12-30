@@ -86,6 +86,12 @@ def _lookup(question, client_factory, *, mobile, params=None):
 
 
 class InventoryWorkflow(BaseWorkflow):
+    """自然语言实时库存查询流程。"""
+
+    skill_title = "实时库存查询"
+    skill_description = "按品名、规格、颜色、仓库或 SKU 查询实时可用库存与分仓分布。"
+    skill_access = "readonly"
+
     @staticmethod
     def execute_readonly(question, get_native_db_client, *, params=None, policy=None):
         return _lookup(question, get_native_db_client, mobile=True, params=params)

@@ -9,6 +9,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from src.channels.base import ChannelAdapter, ChannelMessage
+from src.core.agent_console import is_channel_paused, record_audit_event
 from src.core.channel_policy import INTERNAL, is_denied_reply
 from src.core.session import session_operation_lock
 
@@ -160,11 +161,28 @@ class Bot(ChannelAdapter):
         )
 
     def handle_message(self, message):
+        started = time.monotonic()
+        sub_channel = "wecom_group" if message.is_group else "wecom_dm"
         with session_operation_lock(message.session_id):
             if not self.authorized(message):
                 return "仅限已授权内部成员或群使用。"
             if not message.content:
                 return TEXT_HINT
+            if is_channel_paused("wecom"):
+                paused_reply = "企微通道已由管理员临时暂停，请稍后再试。"
+                record_audit_event(
+                    channel="wecom",
+                    sub_channel=sub_channel,
+                    policy=INTERNAL,
+                    actor_id=message.session_id,
+                    question=message.content,
+                    reply=paused_reply,
+                    denied=True,
+                    status="blocked",
+                    reason="kill_switch",
+                    elapsed_ms=int((time.monotonic() - started) * 1000),
+                )
+                return paused_reply
             if hasattr(self.agent, "run_channel"):
                 run_result = self.agent.run_channel(
                     message.content,
@@ -173,7 +191,10 @@ class Bot(ChannelAdapter):
                 )
                 result = run_result.reply
                 denied = run_result.denied
-                tools = ",".join(run_result.tools_called) or "none"
+                tools_called = run_result.tools_called
+                blocked_tools = run_result.blocked_tools
+                reason = run_result.reason
+                tools = ",".join(tools_called) or "none"
             else:
                 result = self.agent.run(
                     message.content,
@@ -181,7 +202,24 @@ class Bot(ChannelAdapter):
                     channel_policy=INTERNAL,
                 )
                 denied = is_denied_reply(result)
+                tools_called = ()
+                blocked_tools = ()
+                reason = "policy_denied" if denied else ""
                 tools = "unknown"
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            record_audit_event(
+                channel="wecom",
+                sub_channel=sub_channel,
+                policy=INTERNAL,
+                actor_id=message.session_id,
+                question=message.content,
+                reply=result,
+                tools_called=tools_called,
+                blocked_tools=blocked_tools,
+                denied=denied,
+                reason=reason,
+                elapsed_ms=elapsed_ms,
+            )
             self.logger.info(
                 f"WeCom session={message.session_id} tools={tools} "
                 f"denied={denied} chars={len(result or '')}"

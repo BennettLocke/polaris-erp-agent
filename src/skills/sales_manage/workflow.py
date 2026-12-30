@@ -34,6 +34,10 @@ DELETE_INTENT_PROMPT = """你是肆计包装-北极星订单管理机器人，�
 class SalesManageWorkflow(BaseWorkflow):
     """销售单管理 - LLM理解意图"""
 
+    skill_title = "销售单管理"
+    skill_description = "按单号或上下文撤销、删除已有销售单（执行前需确认）。"
+    skill_access = "controlled_write"
+
     def __init__(self):
         self.caller = get_tool_caller()
 

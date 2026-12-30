@@ -16,6 +16,10 @@ logger = get_logger("sjagent.skills.purchase")
 class PurchaseWorkflow(BaseWorkflow):
     """进货入库。进货会改库存，所以先确认再执行。"""
 
+    skill_title = "采购进货入库"
+    skill_description = "解析进货商品与数量，经确认后登记采购入库并增加仓库库存。"
+    skill_access = "controlled_write"
+
     def __init__(self):
         self.caller = get_tool_caller()
         self.product_matcher = ProductMatcher(self.caller, colors=self._colors())

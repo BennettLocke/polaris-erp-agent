@@ -20,6 +20,10 @@ class BaseWorkflow(ABC):
         {"status": "ask", ...}  → 继续问用户
     """
 
+    skill_title: str = ""
+    skill_description: str = ""
+    skill_access: str = "readonly"
+
     @abstractmethod
     def execute(self, user_input: str, params: dict = None) -> dict:
         """执行流程（params 为 LLM 预提取的参数，可直接使用）"""

@@ -23,6 +23,10 @@ HELP_TEXT = """我是肆计包装-北极星订单管理机器人，名字叫北�
 class ChatWorkflow(BaseWorkflow):
     """闲聊/帮助"""
 
+    skill_title = "通用对话与帮助"
+    skill_description = "处理日常问答、功能引导以及未命中特定业务流时的通用对话。"
+    skill_access = "readonly"
+
     def execute(self, user_input: str, params: dict = None) -> dict:
         params = params or {}
         history = params.get("history") or []

@@ -15,6 +15,10 @@ logger = get_logger("sjagent.skills.stocktaking")
 class StocktakingWorkflow(BaseWorkflow):
     """盘点同步。盘点会直接改库存，所以必须先确认。"""
 
+    skill_title = "库存盘点"
+    skill_description = "核对实盘数量并经二次确认后同步调整指定仓库库存。"
+    skill_access = "controlled_write"
+
     def __init__(self):
         self.caller = get_tool_caller()
         self.product_matcher = ProductMatcher(self.caller)

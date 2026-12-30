@@ -11,6 +11,10 @@ logger = get_logger("sjagent.skills.customer_manage")
 class CustomerManageWorkflow(BaseWorkflow):
     """创建客户，保留确认状态，避免被闲聊流程吞掉。"""
 
+    skill_title = "客户建档"
+    skill_description = "通过自然语言快速新建客户档案并保留二次确认状态。"
+    skill_access = "controlled_write"
+
     def __init__(self):
         self.caller = get_tool_caller()
 
