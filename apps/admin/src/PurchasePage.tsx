@@ -1,3 +1,4 @@
+import { printTestAction, printTestNotice, purchaseTimeout } from "./qianniuPrintTest";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Monitor, Check, ChevronDown, Pause, Play, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import Suppliers, { type Pilot } from "./PurchaseParallel";
@@ -155,7 +156,8 @@ const stamp = (s: number) => new Date(s * 1000).toLocaleString("zh-CN", { hour12
 async function request<T>(body?: object): Promise<T> {
   const payload = body ? JSON.stringify(body) : undefined;
   // Only the global staff list may exceed 8 KiB (server limit: 512 KiB).
-  const big = !!body && ["learning35","staff35"].includes((body as {op?:string}).op||"");
+  const op = (body as {op?:string} | undefined)?.op;
+  const big = ["learning35","staff35"].includes(op||"");
   if (payload && new TextEncoder().encode(payload).length > (big ? 500000 : 8050)) throw Error(big ? "名单过长，请分批保存" : "选择过多，请精简后重试");
   const r = await fetch("/api/polaris/purchase", {
     method: body ? "POST" : "GET",
@@ -163,7 +165,7 @@ async function request<T>(body?: object): Promise<T> {
     headers: { "Content-Type": "application/json", "X-Polaris-Admin": "1" },
     credentials: "same-origin",
     cache: "no-store",
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(purchaseTimeout(op)),
   });
   const v = await r.json().catch(() => null);
   if (!r.ok || !v) throw Error(v?.error || "无法核实操作结果，请刷新通知记录。");
@@ -195,7 +197,8 @@ type Seen25={room:number;name:string;mode:string;revision:number;staff?:string[]
 type Directory25={groups:Seen25[];scan:{at?:number;dots?:number;nav?:{direct:number;unknown:number;paused:number;detail:[number,string,string,number][]};other?:number;skipped?:number;total?:number;page?:number;full?:boolean}};
 const when25=(t?:number)=>t?stamp(t):"—";
 
-export type Save=(body:object,notice:string,question?:string)=>Promise<boolean>;
+type SaveResult={completed?:number;skipped?:number;nothing_to_print?:boolean};
+export type Save=(body:object,notice:string|((result:SaveResult)=>string),question?:string)=>Promise<boolean>;
 export type PanelProps={data:Data;save:Save;busy:boolean};
 const tools=["进货管理","内部通知","群聊与值班","异常处理","进货对账"];
 const roomName=(d:Data,n:number)=>d.discovery.groups.find(g=>g.room===n)?.name||d.rooms[n-1]?.name||"群名待核对";
@@ -239,8 +242,9 @@ export function PurchaseContent({visible,tab,view,setBusy,management}:ContentPro
     if(busy||(question&&!window.confirm(question)))return false;
     wait(true);warn("");say("");gen.current++;
     try{
-      const result=await request<{completed?:number;skipped?:number}>(body);
-      say(result.completed===undefined?notice:`已完成 ${result.completed} 条，跳过 ${result.skipped} 条（状态变化或仍在发送）`);
+      const result=await request<SaveResult>(body);
+      if(typeof notice==="function")say(notice(result));
+      else say(result.completed===undefined?notice:`已完成 ${result.completed} 条，跳过 ${result.skipped} 条（状态变化或仍在发送）`);
       return true
     }
     catch(e){warn((e as Error).message);return false}
@@ -806,6 +810,7 @@ function PrintPanel({data,busy,save,state}:{state:PrintState}&PanelProps) {
     finally{setLoading(false)}
   }
   const ready=data.device.qianniuPrintReminder && data.device.online_status==="online";
+  const trial=printTestAction(state,{busy,dirty,ready,paused:data.paused});
   return <div className="o-stack">
     <article>
       <div className="o-bar">
@@ -825,10 +830,9 @@ function PrintPanel({data,busy,save,state}:{state:PrintState}&PanelProps) {
       <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{current.preview_text}</pre>
       {!ready&&<p className="o-alert">B 工位离线或未上报千牛清单能力，暂不可试发。</p>}
       <div className="o-actions">
-        <button disabled={busy||loading||dirty||!ready||!config.target_group||!state.groups.includes(config.target_group)||(current.warning&&!config.send_warnings)||data.paused}
-          onClick={()=>save({op:"qianniuPrintTest",revision:config.revision,confirmFormal:formal},"已加入队列，请核对发送记录",
-            (formal?"确认向正式工作群「":"确认向测试群「")+config.target_group+"」试发最新清单？\n"+current.preview_text)}>试发千牛清单</button>
-        <small>{dirty?"请先保存设置":!config.target_group?"尚未选择目标群":current.warning&&!config.send_warnings?"当前清单需核对，异常提醒已关闭":config.target_group}</small>
+        <button className="whitespace-nowrap shrink-0" disabled={trial.disabled}
+          onClick={()=>save({op:"qianniuPrintTest",revision:config.revision,confirmFormal:formal},printTestNotice,trial.question)}>试发千牛清单</button>
+        <small>{trial.hint}</small>
       </div>
     </article>
     <article>
