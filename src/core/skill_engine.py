@@ -38,6 +38,7 @@ class SkillEngine:
     def _register(self):
         """注册所有 skill workflow"""
         from src.skills.order_flow.workflow import OrderFlowWorkflow
+        from src.skills.product_price import ProductPriceWorkflow
         from src.skills.inventory.workflow import InventoryWorkflow
         from src.skills.stocktaking.workflow import StocktakingWorkflow
         from src.skills.purchase.workflow import PurchaseWorkflow
@@ -54,6 +55,7 @@ class SkillEngine:
         self.workflows = {
             "order": OrderFlowWorkflow(),
             "workflow": WorkflowOrderWorkflow(),
+            "product_price": ProductPriceWorkflow(),
             "inventory": InventoryWorkflow(),
             "stocktaking": StocktakingWorkflow(),
             "purchase": PurchaseWorkflow(),
@@ -508,10 +510,10 @@ class SkillEngine:
             return True
         if intent in {"help", "chat"}:
             return True
-        if intent == "inventory" and fast_extracted.get("product_name") and (
-            STOCK_HINT.search(user_input) or "还有" in user_input
-        ):
-            return True
+        # A specification or SKU alone cannot distinguish stock from a price inquiry.
+        # Let the unified classifier use conversation history for ambiguous requests.
+        if intent == "inventory" and fast_extracted.get("product_name"):
+            return any(word in user_input for word in ("库存", "有货", "存货", "还剩"))
         if intent == "stocktaking" and fast_extracted.get("products"):
             return True
         if intent == "transfer" and fast_extracted.get("from") and fast_extracted.get("to") and fast_extracted.get("products"):

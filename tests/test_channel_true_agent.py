@@ -290,6 +290,7 @@ def test_boss_multiturn_true_agent_regression(catalogue, monkeypatch, transport)
 
     # Verify Layer-1 tool schema whitelist on every LLM call.
     expected_tools = {
+        "query_product_price",
         "query_inventory",
         "query_workflow_orders",
         "query_sales_orders",

@@ -17,6 +17,7 @@ INTENT_DESCRIPTIONS = """你是肆计包装-北极星订单管理机器人的意
 
 意图类型：
 - order: 下单、开单、订货（包含商品名+数量的下单请求）
+- product_price: 查询商品标准售价、多少钱、计价单位
 - inventory: 查询库存（问某商品有多少、还有多少、够不够、查库存）
 - stocktaking: 盘点同步（设置库存为某个值）
 - purchase: 进货、入库、采购
@@ -36,7 +37,7 @@ INTENT_DESCRIPTIONS = """你是肆计包装-北极星订单管理机器人的意
 请只返回JSON：{"intent": "类型"}"""
 
 VALID_INTENTS = {
-    "order", "inventory", "stocktaking", "purchase", "transfer",
+    "order", "product_price", "inventory", "stocktaking", "purchase", "transfer",
     "sales_query", "sales_manage", "customer_manage", "print", "workflow",
     "series_manage", "product_manage", "knowledge", "help", "chat",
 }
@@ -132,6 +133,7 @@ UNIFIED_PROMPT = """你是肆计包装-北极星订单管理机器人，名字�
 
 意图类型和参数：
 - order: 下单 → {"intent":"order", "customer":"客户名", "products":[{"name":"商品名","qty":数量,"unit":"件/套/张/个/捆/斤","color":"颜色或空"}], "warehouse":"自己店里/百鑫/null"}
+- product_price: 查商品多少钱、标准售价或计价单位，结合历史补全追问，保留原始颜色、规格和编码，去掉问句 → {"intent":"product_price", "query":"喜悦半斤黄色"}
 - inventory: 查库存 → {"intent":"inventory", "product_name":"商品名", "color":"颜色或空"}
 - stocktaking: 盘点 → {"intent":"stocktaking", "warehouse":"自己店里/百鑫", "products":[{"name":"商品名","quantity":数量,"unit":"套/个/张/捆/斤"}]}
 - purchase: 进货 → {"intent":"purchase", "warehouse":"百鑫/自己店里", "products":[{"name":"商品名","quantity":数量,"unit":"套/个/张/捆/斤"}]}
@@ -147,8 +149,8 @@ UNIFIED_PROMPT = """你是肆计包装-北极星订单管理机器人，名字�
 - chat: 闲聊/其他 → {"intent":"chat"}
 
 注意：
-1. 商品名去掉颜色和数量（如"岩味半斤红色1套"→商品名"岩味半斤"）
-2. 数字量词转中文（如"3两"→"三两"，"2斤"→"二斤"）
+1. 除 product_price 外，商品名去掉颜色和数量（如"岩味半斤红色1套"→商品名"岩味半斤"）
+2. 除 product_price 外，数字量词转中文（如"3两"→"三两"，"2斤"→"二斤"）
 3. 结合历史对话理解“他的呢”“最近3单呢”“这个单”等指代；如果上一轮刚查了某客户，用户问“最近3单呢”，沿用该客户并返回 sales_query/count=3
 4. 如果用户明显换话题，不要沿用旧追问强行补参数
 5. “你是谁”“你叫什么”“你会通知到企业微信吗”“你支持语音吗”“你能做什么”是机器人能力/身份问题，返回 help 或 chat，不要返回 knowledge
@@ -187,7 +189,8 @@ def classify_and_extract(user_input: str, history: list[dict] | None = None) -> 
         intent = result.get("intent", "")
         if intent in VALID_INTENTS:
             logger.info(f"LLM 意图+参数: {intent} (输入: {user_input[:50]})")
-            record_example(user_input, result, source="llm")
+            if intent != "product_price":
+                record_example(user_input, result, source="llm")
             return result
     except Exception as e:
         logger.warning(f"LLM 统一提取失败: {e}")

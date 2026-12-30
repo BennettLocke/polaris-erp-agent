@@ -24,6 +24,7 @@ LEGACY_WECOM_POLICY = "wecom_readonly"
 # Physical tool whitelists per channel policy.
 # Write/admin/ERP-mutation tools are NEVER present in any restricted channel policy.
 INTERNAL_READONLY_TOOLS = frozenset({
+    "query_product_price",
     "query_inventory",
     "query_workflow_orders",
     "query_sales_orders",
@@ -99,6 +100,7 @@ _REFUSAL_PATTERN = re.compile(
 )
 
 _TOOL_ALLOWED_ARGS: dict[str, frozenset[str]] = {
+    "query_product_price": frozenset({"query"}),
     "query_inventory": frozenset({"query", "warehouse", "color"}),
     "query_workflow_orders": frozenset({"keyword", "today_only", "limit"}),
     "query_sales_orders": frozenset({"keyword", "limit"}),
@@ -178,6 +180,23 @@ def get_policy_tool_schemas(policy: str | None) -> list[dict[str, Any]]:
     customer = is_customer_policy(canonical)
 
     schemas: list[dict[str, Any]] = []
+    if "query_product_price" in allowed:
+        schemas.append({
+            "type": "function",
+            "function": {
+                "name": "query_product_price",
+                "description": "查商品多少钱、标准售价、不同规格或颜色的价格及计价单位。仅查在售商品。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"query": {
+                        "type": "string",
+                        "description": "结合历史补全品名、系列、规格、颜色或编码，如喜悦半斤黄色、13CM 泡袋。去掉问句。",
+                    }},
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+        })
     if "query_inventory" in allowed:
         schemas.append({
             "type": "function",
@@ -185,7 +204,7 @@ def get_policy_tool_schemas(policy: str | None) -> list[dict[str, Any]]:
                 "name": "query_inventory",
                 "description": (
                     "只读查询商品实时可用库存（复用自然语言拆词、别名映射、克重/规格换算、颜色归并及相近商品降级匹配）。"
-                    "凡涉及任何库存数量、SKU、颜色、规格、仓库分布、是否有货或够不够发，必须先调用本工具查询真实库存。"
+                    "凡涉及库存数量、仓库分布、是否有货或够不够发，必须先调用本工具查询真实库存。"
                     "多轮追问时请结合上下文把品名、规格、颜色、仓库补全后再传入。"
                 ),
                 "parameters": {
@@ -341,7 +360,11 @@ def dispatch_tool(policy: str | None, tool_name: str, **kwargs: Any) -> str:
         )
         return DENIED
 
-    if tool_name == "query_inventory":
+    if tool_name == "query_product_price":
+        if not isinstance(kwargs.get("query"), str):
+            return DENIED
+        result = readonly.query_product_price(kwargs["query"])
+    elif tool_name == "query_inventory":
         result = readonly.query_inventory(
             query=str(kwargs.get("query") or ""),
             warehouse=str(kwargs.get("warehouse") or ""),
