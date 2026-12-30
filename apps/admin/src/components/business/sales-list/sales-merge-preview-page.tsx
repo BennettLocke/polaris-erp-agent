@@ -214,16 +214,14 @@ function SalesMergePreviewPage() {
           </table>
         </section>
 
-        {notes.length ? (
-          <section className="sales-merge-preview-notes">
-            <strong>备注</strong>
-            <div>
-              {notes.map((order) => (
-                <p key={order.id}>{order.sales_no}：{order.note}</p>
-              ))}
-            </div>
-          </section>
-        ) : null}
+        <section className="sales-merge-preview-notes">
+          <strong>备注：</strong>
+          <div>
+            {notes.map((order) => (
+              <p key={order.id}>{order.sales_no}：{order.note}</p>
+            ))}
+          </div>
+        </section>
 
         <footer className="sales-merge-preview-footer">
           北极星智能体 · 销售明细汇总

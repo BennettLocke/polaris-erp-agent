@@ -7423,18 +7423,20 @@ class NativeDBClient:
             lines = []
             for line in str(value or "").splitlines():
                 clean = line.strip()
-                if not clean:
-                    continue
                 if clean.startswith(("打印失败：", "打印失败:", "自动打印失败：", "自动打印失败:")):
                     continue
                 if clean in {"PDF 渲染失败", "print failed"}:
                     continue
-                lines.append(clean)
-            return "\n".join(lines)
+                lines.append(line)
+            return "\n".join(lines).strip()
 
         paper_size = template.get("paper_size") or "A5"
         orientation = template.get("orientation") or "landscape"
         font_size = int(template.get("font_size") or 12)
+        if paper_size not in ("A4", "A5", "80mm"):
+            paper_size = "A5"
+        if orientation not in ("portrait", "landscape"):
+            orientation = "landscape"
         page_rule = "80mm auto" if paper_size == "80mm" else f"{paper_size} {orientation}"
         page_margin = "4mm" if paper_size == "80mm" else "6mm"
         thermal_class = " thermal" if paper_size == "80mm" else ""
@@ -7475,10 +7477,8 @@ class NativeDBClient:
         if int(template.get("show_customer_phone") or 0) and order.get("customer_phone"):
             phone_line = f"<span>电话：{esc(order.get('customer_phone'))}</span>"
         print_note = clean_print_note(order.get("note"))
-        note_line = ""
-        if int(template.get("show_note") or 0) and print_note:
-            note_line = f"<div class=\"print-note\"><b>备注</b><span>{esc(print_note)}</span></div>"
-        custom_css = str(template.get("custom_css") or "")
+        # CSS is raw style content. Prevent an embedded closing tag from ending the element.
+        custom_css = str(template.get("custom_css") or "").replace("<", r"\3c ")
         auto_script = (
             "<script>window.addEventListener('load',function(){setTimeout(function(){window.print();},500);});</script>"
             if auto_print
@@ -7519,15 +7519,16 @@ class NativeDBClient:
     .print-table th:first-child, .print-table td:first-child {{ width: 42px; }}
     .print-table th:nth-child(3), .print-table td:nth-child(3),
     .print-table th:nth-child(4), .print-table td:nth-child(4),
-    .print-table th:nth-child(5), .print-table td:nth-child(5) {{ width: 112px; }}
+    .print-table th:nth-child(5), .print-table td:nth-child(5) {{ width: 16%; }}
     .print-table strong {{ font-weight: 700; }}
     .print-table td small {{ display: block; margin-top: 3px; color: #111827; }}
     .summary {{ display: grid; justify-content: end; gap: 6px; margin-top: 14px; }}
     .summary div {{ display: grid; grid-template-columns: 96px 130px; gap: 12px; }}
     .summary span {{ color: #111827; text-align: right; }}
     .summary strong {{ color: #111827; text-align: right; font-size: 16px; }}
-    .print-note, .footer {{ margin-top: 16px; padding: 10px 0 0; border-top: 1px solid #e6e9ee; color: #111827; line-height: 1.7; }}
-    .print-note b {{ margin-right: 8px; }}
+    .footer {{ margin-top: 16px; padding: 10px 0 0; border-top: 1px solid #e6e9ee; color: #111827; line-height: 1.7; }}
+    .print-note {{ display: grid; grid-template-columns: auto minmax(0, 1fr); margin-top: 10px; padding: 5px 9px; border: 1px solid #111827; line-height: 1.5; }}
+    .print-note span, .footer {{ overflow-wrap: anywhere; }}
     .print-note span {{ white-space: pre-wrap; }}
     .center {{ text-align: center; }}
     .num {{ text-align: right; white-space: nowrap; }}
@@ -7535,6 +7536,9 @@ class NativeDBClient:
     .thermal .print-head {{ grid-template-columns: 1fr; }}
     .thermal .doc-no {{ text-align: left; }}
     .thermal .print-table th, .thermal .print-table td {{ padding: 5px 3px; }}
+    .thermal .print-table th:first-child, .thermal .print-table td:first-child {{ width: 24px; }}
+    .thermal .print-table th:nth-child(3), .thermal .print-table td:nth-child(3) {{ width: 36px; }}
+    .thermal .print-table .num {{ white-space: normal; overflow-wrap: anywhere; }}
     .thermal .print-table th:nth-child(4), .thermal .print-table td:nth-child(4),
     .thermal .print-table th:nth-child(5), .thermal .print-table td:nth-child(5) {{ width: auto; }}
     {custom_css}
@@ -7542,6 +7546,16 @@ class NativeDBClient:
       body {{ background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
       .print-actions {{ display: none; }}
       .sheet:not(.thermal) {{ width: auto; margin: 0; padding: 6mm 8mm; box-shadow: none; }}
+      .print-head {{ padding-bottom: 0; }}
+      .meta {{ padding: 5px 0; }}
+      .print-table {{ margin-top: 6px; }}
+      .print-table th, .print-table td {{ padding-block: 3px; }}
+      .print-table td small:not(:empty) {{ display: inline; margin-left: 6px; }}
+      .print-table td small:empty {{ display: none; }}
+      .print-table tr, .summary, .print-note, .footer {{ break-inside: avoid; }}
+      .summary {{ margin-top: 6px; gap: 2px; break-after: avoid; }}
+      .print-note {{ margin-top: 6px; break-after: avoid; }}
+      .footer {{ margin-top: 6px; padding-top: 4px; }}
       .print-table, .print-table th, .print-table td {{ border-color: #111827 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
     }}
   </style>
@@ -7574,7 +7588,7 @@ class NativeDBClient:
       <div><span>总数量</span><strong>{esc(_qty_text(order.get('total_quantity') or order.get('buy_number_count') or 0))}</strong></div>
       <div><span>应收金额</span><strong>¥{esc(_money(order.get('receivable_amount') or order.get('total_price') or 0))}</strong></div>
     </section>
-    {note_line}
+    <div class="print-note"><b>备注：</b><span>{esc(print_note)}</span></div>
     <footer class="footer">{esc(template.get('footer_text') or '')}</footer>
   </main>
   {auto_script}

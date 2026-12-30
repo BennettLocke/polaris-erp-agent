@@ -3,10 +3,12 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from src.engine.exceptions import DBError
+from src.services.business.sales import SalesService
 from src.engine.native_db import NativeDBClient, _clean_number_sequence_note, get_native_db_client
 
 
@@ -267,6 +269,36 @@ class NativeDBClientSmokeTest(unittest.TestCase):
         self.assertIn('class="meta"', html)
         self.assertIn('class="summary"', html)
         self.assertIn('class="print-note"', html)
+
+    def test_sales_print_note_from_detail_is_always_present_and_escaped(self):
+        client = object.__new__(NativeDBClient)
+        client._ensure_print_tables = Mock()
+        client.query = Mock(return_value=[])
+        special = "<script>&\"'"
+        escaped = "&lt;script&gt;&amp;&quot;&#x27;"
+        client._default_sales_print_template = Mock(return_value={
+            "show_note": 0, "header_text": special, "footer_text": special,
+            "custom_css": "</style><script>alert(1)</script>",
+        })
+        for note, expected in [
+            (None, ""), ("   ", ""), ("打印失败：内部错误", ""), ("自提", "自提"),
+            (special + "\n\n  " + "A" * 600, escaped + "\n\n  " + "A" * 600),
+        ]:
+            client.sales_detail = Mock(return_value={"data": {
+                "note": note, "customer_name": special, "sales_no": special,
+                "products": [{"title": special, "spec": special, "note": "内部行备注"}],
+            }})
+            for auto, actions in [(False, True), (False, False), (True, True)]:
+                with self.subTest(note=note, auto=auto, actions=actions):
+                    html = SalesService(client).sales_print_html(42, auto_print=auto, show_actions=actions)
+                    self.assertIn(f'<div class="print-note"><b>备注：</b><span>{expected}</span></div>', html)
+                    self.assertGreaterEqual(html.count(escaped), 7)
+                    self.assertNotIn(special, html)
+                    self.assertNotIn("</style><script>", html)
+                    self.assertNotIn("内部行备注", html)
+                    self.assertIn("white-space: pre-wrap", html)
+                    self.assertIn("overflow-wrap: anywhere", html)
+            client.sales_detail.assert_called_with(42)
 
     def test_sales_print_html_can_hide_preview_action_bar(self):
         client = get_native_db_client()

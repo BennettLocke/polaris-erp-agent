@@ -141,6 +141,7 @@ class SalesMergePreviewContractTest(unittest.TestCase):
         self.assertEqual(data["date_from"], "2026-09-01")
         self.assertEqual(data["date_to"], "2026-09-07")
         self.assertEqual([row["id"] for row in data["orders"]], [9, 10])
+        self.assertEqual([row["note"] for row in data["orders"]], ["先送一部分", ""])
 
     def test_merge_candidates_preserves_duplicate_product_lines(self):
         orders = self.merge_client().sales_merge_candidates(10)["data"]["orders"]
