@@ -456,6 +456,7 @@ def catalog(db, *, workspace=False):
             projects = making_projects.projects(cur, pouch_rows=pouches.values(), service_rows=service_rows)
         result["makingProjects"] = projects
         for style, row in service_rows.items():
-            items.append(_service_template(style, row, projects))
+            if row["template"]["enabled"]:
+                items.append(_service_template(style, row, projects))
 
     return result

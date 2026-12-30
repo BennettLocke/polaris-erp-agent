@@ -20,6 +20,7 @@ function isSpecProject(project:Project): project is SpecProject {
 
 export function MakingQuote({project,onAdd,customerId}:{project:Project;customerId?:number;onAdd:(line:SalesFormLine)=>void}) {
   if (isSpecProject(project)) return <SpecQuote project={project} onAdd={onAdd}/>;
+  if ("bag_styles" in project && !project.bag_styles.length) return <p role="status">暂无启用的泡袋模板</p>;
   return !("bag_styles" in project) ? <UnitTierQuote customerId={customerId} project={project} onAdd={onAdd}/> : <PouchQuote project={project} onAdd={onAdd}/>;
 }
 
@@ -47,7 +48,7 @@ function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormL
   function add() {
     if (!ready || !quote) return;
     onAdd({making,making_total:quote.total_price,product_id:quote.sku_id ?? 0,
-      title:quote.title,spec:styles[style],swatch:custom ? undefined : chosen?.hex,unit_id:1,warehouse_id:2,buy_number:qty,price:quote.unit_price,
+      title:quote.title,spec:styles[style] ?? style,swatch:custom ? undefined : chosen?.hex,unit_id:1,warehouse_id:2,buy_number:qty,price:quote.unit_price,
       price_source:"making",price_policy:"off",is_stock_item:quote.is_stock_item});
   }
 
@@ -57,12 +58,12 @@ function PouchQuote({project,onAdd}:{project:PouchProject;onAdd:(line:SalesFormL
         actions={<Action variant="ghost" onClick={()=>refresh(n=>n+1)}><RefreshCw/>重算</Action>}/>
       <div><small>袋型　{project.models[style]?.dimensions_mm?.join(" × ")}{project.models[style]?.dimensions_mm && " mm"}</small>
         <div className="pp-style-options" role="group" aria-label="袋型">
-          {Object.keys(styles).filter(s=>available.includes(s)).map(v=>
+          {available.map(v=>
             <Action key={v} variant={style===v ? "default":"outline"} aria-pressed={style===v} onClick={()=>{
               setStyle(v);
               if (small && !matchesBlank(project.skus,chosen?.sku_id,v))
                 select(Math.max(0,colors.findIndex(c=>matchesBlank(project.skus,c.sku_id,v))));
-            }}>{styles[v]}</Action>)}
+            }}>{styles[v] ?? v}</Action>)}
         </div>
       </div>
       <div><small>{small ? "空白袋颜色" : "厂家专色"}　{custom ? "" : chosen?.stock_hint || chosen?.note}</small>

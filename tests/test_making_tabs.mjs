@@ -61,3 +61,10 @@ test("six pouch choices retain historical keys and model dimensions independentl
   assert.deepEqual(Object.keys(styleLabels(models)),["center_seal","side_seal","center_seal_11cm","side_seal_11cm",
     "center_seal_13cm_wide","side_seal_13cm_wide"]);
 });
+
+test("pouch choices preserve configured order and labels, including a historical selection", () => {
+  const models = {center_seal:{label:"新名称", sort_order:2}, custom:{label:"四边封", sort_order:1}};
+  const labels = styleLabels(models);
+  assert.deepEqual(Object.keys(labels).slice(0,2), ["custom","center_seal"]);
+  assert.equal(labels.center_seal, "新名称");
+});

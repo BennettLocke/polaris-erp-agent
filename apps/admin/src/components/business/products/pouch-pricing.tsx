@@ -114,7 +114,12 @@ function Editor({project,dirty,setDirty,saving,setSaving,saved}:{
       }><small>四种工艺共用袋型 · 各袋型按下方阶梯价计费</small></Toolbar>
       <PouchModels models={project.models} available={available} toggle={(s,checked)=>{
         setAvailable(checked ? [...available,s] : available.filter(x=>x!==s));setDirty(true);setNotice("");
-      }} refresh={async()=>saved(await request<Project[]>(url))} busy={setSaving}/>
+      }} refresh={async()=>{
+        const updated=await request<Project[]>(url);
+        saved(updated);
+        const current=updated.find(p=>p.code===project.code);
+        if (current && "bag_styles" in current) setAvailable(current.bag_styles);
+      }} busy={setSaving} dirty={dirty}/>
     </section>}
     {"specs" in config ? <SpecTable specs={config.specs} unit={config.unit}
       change={apply=>edit(d=>{if ("specs" in d) apply(d.specs);})}/> :

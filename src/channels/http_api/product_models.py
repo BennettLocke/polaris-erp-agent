@@ -170,22 +170,53 @@ def register_product_model_routes(app):
         finally:
             _vision_slots.release()
 
-    @app.route("/api/product/models/upload", methods=["POST"])
-    @app.post("/api/making/pouches/<style>/model")
-    def product_model_upload_api(style=None):
+    @app.get("/api/making/pouches")
+    def pouch_templates():
+        from src.services.business import making_pouches
         actor, error = actor_or_error()
         if error:
             return error
+        with get_product_service().db.transaction() as cur:
+            items = making_pouches.listing(cur)
+        return jsonify(code=0, data=items), 200, {"Cache-Control": "no-store"}
+
+    @app.route("/api/product/models/upload", methods=["POST"])
+    @app.post("/api/making/pouches", defaults={"template": True})
+    @app.post("/api/making/pouches/<style>", defaults={"template": True})
+    @app.post("/api/making/pouches/<style>/model")
+    def product_model_upload_api(style=None, template=False):
+        actor, error = actor_or_error()
+        if error:
+            return error
+        from src.services.business import making_pouches
+        from pydantic import ValidationError
+
+        def template_error(exc):
+            if isinstance(exc, ValidationError):
+                field = ".".join(map(str, exc.errors()[0]["loc"]))
+                return jsonify(code=400, msg="请检查泡袋模板字段 " + field), 400
+            return jsonify(code=400, msg=str(exc)), 400
+
+        if template and request.is_json:
+            if (request.content_length or 0) > 262144:
+                return jsonify(code=413, msg="泡袋配置过大"), 413
+            try:
+                with get_product_service().db.transaction() as cur:
+                    saved = making_pouches.save(cur, actor, style, request.get_json(silent=True))
+                return jsonify(code=0, data=saved)
+            except ValueError as exc:
+                return template_error(exc)
         auto = request.values.get("auto_bind", "false").lower()
         spu = request.values.get("spu_id", "")
         if auto not in ("1", "0", "true", "false") or (auto in ("1", "true") and
                 not (spu.isascii() and spu.isdigit() and len(spu) <= 18 and int(spu) > 0)):
             return jsonify(code=400, msg="自动绑定需要有效的 spu_id 和 auto_bind"), 400
         binding = {"bind_spu_id": int(spu)} if auto in ("1", "true") else {}
-        if style is not None:
-            from src.services.business import making_pouches
+        if template and (binding or style == "sort"):
+            return jsonify(code=400, msg="泡袋模板不能绑定商品"), 400
+        if style is not None and not template:
             expected = request.form.get("expected_asset_id", type=int)
-            if binding or style not in making_pouches.SPECS or not expected:
+            if binding or not expected:
                 return jsonify(code=400, msg="请选择有效的泡袋及当前模型版本"), 400
         file = request.files.get("model")
         if file is None:
@@ -211,20 +242,26 @@ def register_product_model_routes(app):
                         target.write(chunk)
                 data = PreparedModel(path, max_bytes=http_api.MAX_MODEL_UPLOAD_BYTES)
                 metadata = data.metadata
-                if style is not None:
-                    making_pouches.validate(style, metadata)
+                if template or style is not None:
+                    parsed = making_pouches.inspect(metadata)
+                    if template and style == "inspect":
+                        return jsonify(code=0, data=parsed)
+                    if template:
+                        body = json.loads(request.form.get("template", "{}"))
+                        fields = making_pouches.upload_fields(style, body, metadata, parsed)
+                    else:
+                        if style in making_pouches.SPECS:
+                            making_pouches.validate(style, metadata)
+                        fields = dict(expected_asset_id=expected)
                 result = upload_model_file(data, filename)
                 del data
                 if not isinstance(result, dict) or result.get("error") or not result.get("url") or not result.get("path"):
                     raise RuntimeError("模型 OSS 上传未返回完整结果")
                 uploaded_key = result["path"]
                 metadata.update({"url": result["url"], "oss_key": uploaded_key, "file_name": filename[:255]})
-                if style is not None:
+                if template or style is not None:
                     with get_product_service().db.transaction() as cur:
-                        asset_id = making_pouches.bind(cur, style, metadata, actor, apply=True, expected=expected)
-                        if not asset_id:
-                            raise ValueError("该模型与当前版本相同")
-                    asset = dict(id=asset_id)
+                        asset = making_pouches.save(cur, actor, style, fields, metadata, replace=not template)
                 else:
                     asset = get_product_service().record_model_asset(metadata, operator_user_id=actor, **binding)
                 if not isinstance(asset, dict) or not asset.get("id"):
@@ -249,7 +286,7 @@ def register_product_model_routes(app):
                 except Exception:
                     http_api.logger.warning("模型上传失败后的 OSS 对象回收异常")
             if isinstance(exc, ValueError):
-                return jsonify({"code": 400, "msg": str(exc)}), 400
+                return template_error(exc)
             http_api.logger.exception("商品模型上传失败")
             return jsonify({"code": 500, "msg": "模型上传或保存失败，请稍后重试"}), 500
 

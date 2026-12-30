@@ -486,6 +486,9 @@ def validate_model_bytes(data: bytes, max_bytes: int = MAX_MODEL_BYTES) -> dict:
         accessors = _accessors(doc, contents, views)
         animation_count, materials = _geometry_and_metadata(doc, contents, accessors, views)
         family = identify(doc)
+        if family.get("packageType") == "pouch":
+            family["mesh_slots"] = sorted({p["material"] for mesh in doc["meshes"]
+                                           for p in mesh["primitives"] if "material" in p})
     except (TypeError, KeyError, IndexError, OverflowError, RecursionError, struct.error):
         raise ValueError("模型数据结构或范围无效") from None
     return {"byte_size": len(data), "sha256": hashlib.sha256(data).hexdigest(),

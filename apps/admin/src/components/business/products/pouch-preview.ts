@@ -12,7 +12,7 @@ import type { ProductModelAsset } from "@/types";
 export type Artwork=Record<string,HTMLImageElement>;
 export type Paint=(hex:string|undefined,images:Artwork,shared:boolean)=>void;
 
-export async function preview(host: HTMLElement, model: ProductModelAsset, signal: AbortSignal, indices?: number[]) {
+export async function preview(host: HTMLElement, model: Pick<ProductModelAsset,"url"|"schemaVersion"|"auto_material_indices">, signal: AbortSignal, indices?: number[]) {
   const dev = (import.meta as ImportMeta & {env:{DEV:boolean}}).env.DEV;
   const source = modelFetchRequest(model.url, location.href, dev);
   const [response,profile] = await Promise.all([

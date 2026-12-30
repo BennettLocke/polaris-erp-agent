@@ -160,6 +160,7 @@ def product_preview(db, body):
             rows = making_pouches.load(cur)
             row = rows.get(style)
             require(row, "泡袋模板已变更，请重新选择")
+            require(str(body.get("spuId", row["spu_id"])) == str(row["spu_id"]), "泡袋模板编号不匹配")
             # Publishing artwork without a quote is valid. When supplied, use the order calculator.
             process = body.get("process", {})
             if isinstance(process, dict) and "making" in process:
@@ -174,9 +175,10 @@ def product_preview(db, body):
                 supplied = process.get("making_total", total)
                 require(total is not None and type(supplied) in (int, float) and supplied == total
                         and body.get("planned_quantity", order.qty) == order.qty, "泡袋数量或价格已变化，请重新试算")
-        base = body.get("base_color_hex") or body.get("baseColorHex") or row["paperFinish"]["base"]
+        base = body.get("base_color_hex") or body.get("baseColorHex") or row["model_config"]["sku_colors"][str(row["spu_id"])]
         require(isinstance(base, str) and re.fullmatch("#[a-fA-F0-9]{6}", base), "泡袋底色无效")
-        return dict(title=row["title"], dimensions=list(making_pouches.SPECS[style].dimensions),
+        return dict(title=row["title"], dimensions=row["template"]["dimensions_mm"],
+                    spuId=row["spu_id"], bag_style=style,
                     hasModel=True, glb_url=row["url"], material_indices=row["model_config"]["material_indices"],
                     colorHex=base, base_color_hex=base, pouch_shared_side=False,
                     names={a["id"]: a["name"] for a in row["designRegions"]}, **packaging(row))
