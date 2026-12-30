@@ -107,6 +107,10 @@ class Config:
         return self.get_with_env("knowledge_base.path", "../sjwiki")
 
     @property
+    def sjwiki_dir(self) -> str:
+        return str(os.environ.get("SJWIKI_DIR") or "").strip() or "/opt/sjwiki"
+
+    @property
     def knowledge_preload(self) -> bool:
         return self.get("knowledge_base.preload", True)
 

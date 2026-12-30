@@ -294,6 +294,8 @@ def test_boss_multiturn_true_agent_regression(catalogue, monkeypatch, transport)
         "query_workflow_orders",
         "query_sales_orders",
         "search_knowledge",
+        "read_wiki_index",
+        "read_wiki_doc",
     }
     for inv in mock_llm.invocations:
         assert set(inv["tool_names"]) == expected_tools

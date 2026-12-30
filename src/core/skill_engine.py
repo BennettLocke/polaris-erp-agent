@@ -325,6 +325,7 @@ class SkillEngine:
             "select database",
             "sjagent_admin_query_token",
             "sjagent_wiki_path",
+            "sjwiki_dir",
             ".env",
             "api key",
             "apikey",

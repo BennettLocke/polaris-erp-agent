@@ -9,6 +9,7 @@ from src.core.tools import order_tools
 from src.core.tools import db_tools
 from src.core.tools import script_tools
 from src.core.tools import config_tools
+from src.core.tools import wiki_tools
 
 
 def register_all_tools():
