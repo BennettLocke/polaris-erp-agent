@@ -1,6 +1,8 @@
 """Service-owned V3 pouch assets. No product, SKU or product binding is written."""
 from dataclasses import dataclass
 from datetime import datetime
+from io import BytesIO
+from uuid import uuid4
 import json
 
 from pydantic import Field
@@ -27,7 +29,24 @@ SPECS = {
     "side_seal_13cm_wide": Spec(2000000006, "13CM 宽版侧封泡袋", "side_seal", (65, 25, 130), (49, 11)),
 }
 PREFIX = "making_pouch_model_v1_"
-FILM = [0, 1, 2, 3, 4, 5]
+REQUIRED_FILM = frozenset(range(6))
+STANDARD_ASSETS = {
+    "center_seal": ("3720452d4d99427d9d02518334b7d131", "904400c3569eaee033927959855eb4c4630887d01a4d9f4bcf91675533efc90b"),
+    "side_seal": ("84dc9f1a918b44d0b958cd4c616ec00a", "89ea153b49ce6a9df76cb3d0b3bab2c14def6826b139e7b43ff3448b11e4498f"),
+    "center_seal_11cm": ("30ef2f35427b49a9be6b1fcb9de95d4a", "a44e4a56c223a6e1fe8a3dc8f212c35744a557ac6f63175771adcce5dd62e9ef"),
+    "side_seal_11cm": ("5287459a5bcd4dd9b2ef4b11a14b0706", "fae676344699a3b954954c40321cf8e0ab4d66baebd3f3149452b22cf82b86d3"),
+    "center_seal_13cm_wide": ("9637d8da5c104634a5cc690d4f343020", "f6c20791625e9331fd3cfa1a8a5b2f9791ea614683da1beb4dbd2ede50ebaf0c"),
+    "side_seal_13cm_wide": ("2f3add81a2b6430b888c105e8a99726f", "d08792c276a649884b3ecb22d3d3291a3b8b1088c7cc932e1a0cfed6f1fa9399"),
+}
+
+
+def film_slots(finish, materials, mesh_slots):
+    indices = finish["skuMaterials"]
+    allowed = set(mesh_slots).difference(finish.get("fixedMaterials", []), finish.get("liningMaterials", []))
+    if (not all(type(i) is int and 0 <= i < len(materials) and i in allowed for i in indices)
+            or len(set(indices)) != len(indices) or not REQUIRED_FILM.issubset(indices)):
+        raise ValueError("泡袋外膜必须包含实体联动材质槽 0–5，且不能包含固定或辅助槽")
+    return list(indices)
 
 
 def validate(style, asset):
@@ -41,7 +60,7 @@ def validate(style, asset):
             or asset["fin"].get("back_layout_mm") != [spec.back[0], 5, spec.back[1]]
             or [(a["widthMm"], a["heightMm"]) for a in areas] != [(x, h) for x in (w, *spec.back, d, d)]
             or [a["materialIndex"] for a in areas] != [0, 1, 2, 3, 7]
-            or not set(FILM) <= set(asset["paperFinish"]["skuMaterials"])):
+            or not REQUIRED_FILM.issubset(asset["paperFinish"]["skuMaterials"])):
         raise ValueError(f"封口、尺寸、材质或五面设计区与{spec.label}不匹配")
 
 
@@ -97,8 +116,7 @@ def ordered(data):
 def inspect(asset):
     if asset.get("schemaVersion") != 3 or asset.get("packageType") != "pouch":
         raise ValueError("请选择含五面设计区的 V3 标准版泡袋 GLB")
-    if not set(FILM) <= set(asset["paperFinish"]["skuMaterials"]) or not set(FILM) <= set(asset["mesh_slots"]):
-        raise ValueError("泡袋外膜必须包含实体联动材质槽 0–5")
+    slots = film_slots(asset["paperFinish"], asset["materials"], asset["mesh_slots"])
     front, left_back, right_back, left, right = asset["designRegions"]
     width, depth, height = front["widthMm"], left["widthMm"], front["heightMm"]
     fin = asset.get("fin", {})
@@ -109,7 +127,7 @@ def inspect(asset):
         raise ValueError("泡袋五面尺寸与展开宽高、风琴侧宽或背封布局不一致")
     return dict(dimensions_mm=[width, depth, height], seal_style=asset["sealStyle"],
                 default_color=asset["paperFinish"]["base"], designRegions=asset["designRegions"],
-                material_indices=FILM, schemaVersion=3, sha256=asset["sha256"])
+                material_indices=slots, linkedMaterialIndices=slots, schemaVersion=3, sha256=asset["sha256"])
 
 
 def load(cur, *, lock=False, data=None):
@@ -136,8 +154,13 @@ def load(cur, *, lock=False, data=None):
         if stored.get("making_style") != style:
             raise ValueError("泡袋模型归属异常")
         materials, meta = pouch.unpack(stored)
-        # Slot 7 can carry the right-side UV artwork without being a tint target.
-        meta.update(auto_material_indices=FILM, linkedMaterialIndices=FILM)
+        # Older validated envelopes predate mesh_slots. Exclude their named guide materials.
+        mesh_slots = stored.get("mesh_slots")
+        if mesh_slots is None:
+            mesh_slots = [m["index"] for m in materials if "定位辅助" not in m.get("name", "")
+                          and "guide" not in m.get("name", "").lower()]
+        slots = film_slots(meta["paperFinish"], materials, mesh_slots)
+        meta.update(auto_material_indices=slots, linkedMaterialIndices=slots, material_indices=slots)
         config = packaging_v3.defaults(dict(meta, id=row["id"]))
         key = str(template["spu_id"])
         color = template.get("default_color", meta["paperFinish"]["base"])
@@ -152,11 +175,13 @@ def model(style, row):
     template = row["template"]
     w, d, h = template["dimensions_mm"]
     config = row["model_config"]
-    return dict(template, style_code=style, asset_id=row["id"], id=row["id"], modelFamily="pouch",
+    slots = config["material_indices"]
+    return dict(template, thumbnail=template.get("thumbnail"), style_code=style, asset_id=row["id"],
+                id=row["id"], modelFamily="pouch",
                 sealStyle=template["seal_style"], auto_config=config, materials=row["materials"],
-                animation_count=row["animation_count"], auto_material_indices=FILM, linkedMaterialIndices=FILM,
+                animation_count=row["animation_count"], auto_material_indices=slots, linkedMaterialIndices=slots,
                 model_asset_id=row["id"], url=row["url"], sku_ids=[row["spu_id"]], sku_colors=config["sku_colors"],
-                material_indices=FILM, default_color=config["sku_colors"][str(row["spu_id"])], file_name=row["file_name"],
+                material_indices=slots, default_color=config["sku_colors"][str(row["spu_id"])], file_name=row["file_name"],
                 byte_size=row["byte_size"], sha256=row["sha256"], designRegions=row["designRegions"],
                 flat_mm=row.get("flat_mm", [w, h]), gusset_mm=row.get("gusset_mm", d), fin=row.get("fin", {}), schemaVersion=3)
 
@@ -177,6 +202,7 @@ def bind(cur, style, asset, actor, *, apply, expected=None, template=None):
 
     if template is None or style in SPECS:
         validate(style, asset)
+    inspect(asset)
     key = PREFIX + style
     cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s FOR UPDATE", (key,))
     raw = (cur.fetchone() or {}).get("setting_value")
@@ -200,7 +226,7 @@ def bind(cur, style, asset, actor, *, apply, expected=None, template=None):
     if not apply:
         return True
     now = datetime.now()
-    stored = dict(pouch.pack(asset["materials"], asset), making_style=style)
+    stored = dict(pouch.pack(asset["materials"], asset), making_style=style, mesh_slots=asset["mesh_slots"])
     cur.execute("""INSERT INTO product_model_asset
         (oss_key,url,file_name,byte_size,sha256,animation_count,materials_json,uploaded_by,created_at,updated_at)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -297,12 +323,21 @@ def save(cur, actor, style, body, asset=None, *, replace=False):
             raise ValueError("请先绑定标准版泡袋 GLB")
         updated = TemplateFields.model_validate({**fields, **body}).model_dump()
         check_geometry(updated, parsed if asset else template)
+        if asset or existing["default_color"].lower() != updated["default_color"].lower():
+            template.pop("thumbnail", None)
         template.update(updated)
         if asset:
             asset.setdefault("flat_mm", [updated["dimensions_mm"][0], updated["dimensions_mm"][2]])
             asset.setdefault("gusset_mm", updated["dimensions_mm"][1])
             if not bind(cur, style, asset, actor, apply=True, expected=expected, template=template):
                 raise ValueError("该模型与当前版本相同")
+    write_registry(cur, data, actor, old)
+    if style == "sort":
+        return dict(styles=keys)
+    return model(style, load(cur, data=data, lock=True)[style])
+
+
+def write_registry(cur, data, actor, old):
     now = datetime.now()
     value = json.dumps(data, ensure_ascii=False)
     cur.execute("""UPDATE system_setting SET setting_value=%s,updated_by_user_id=%s,updated_at=%s
@@ -310,6 +345,53 @@ def save(cur, actor, style, body, asset=None, *, replace=False):
     cur.execute("""INSERT INTO system_setting_log
         (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
         (REGISTRY, old, value, actor, now))
-    if style == "sort":
-        return dict(styles=keys)
-    return model(style, load(cur, data=data, lock=True)[style])
+
+
+def encode_thumbnail(stream):
+    from PIL import Image
+
+    raw = stream.read(512 * 1024 + 1)
+    if len(raw) > 512 * 1024:
+        raise ValueError("缩略图文件过大")
+    try:
+        with Image.open(BytesIO(raw), formats=("WEBP", "PNG", "JPEG")) as source:
+            if source.size != (512, 512) or getattr(source, "is_animated", False):
+                raise ValueError
+            source.load()
+            image = source.convert("RGB")
+            image.info.clear()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise ValueError("请选择 512 × 512 的静态 WebP、PNG 或 JPEG 缩略图") from None
+    for quality in (88, 72, 55):
+        out = BytesIO()
+        image.save(out, format="WEBP", quality=quality)
+        if out.tell() <= 150 * 1024:
+            return out.getvalue()
+    raise ValueError("缩略图编码后过大")
+
+
+def update_thumbnail(db, actor, style, stream, expected_id, sha256, color):
+    from .product_models import OSSUploader, get_config
+
+    def check(rows):
+        row = rows.get(style)
+        if (type(expected_id) is not int or not row or row["id"] != expected_id or row["sha256"] != sha256
+                or model(style, row)["default_color"].lower() != color.lower()):
+            raise ValueError("模型版本或膜色已变更，请刷新后重新生成")
+
+    with db.transaction() as cur:
+        check(load(cur))
+    encoded = encode_thumbnail(stream)
+    key = f"pouch_thumbnails/{datetime.now():%Y%m%d}/{uuid4().hex}.webp"
+    result = OSSUploader(get_config().oss_config).upload_bytes(encoded, remote_path=key, content_type="image/webp")
+    if not isinstance(result, dict) or result.get("error") or result.get("path") != key:
+        raise RuntimeError("缩略图上传失败")
+    # Never hold the registry lock across image processing or the network PUT.
+    with db.transaction() as cur:
+        data = registry(cur, lock=True)
+        rows = load(cur, data=data, lock=True)
+        check(rows)
+        old = json.dumps(data, ensure_ascii=False)
+        data["templates"][style]["thumbnail"] = "https://img.513sjbz.com/" + key
+        write_registry(cur, data, actor, old)
+        return model(style, rows[style])

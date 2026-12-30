@@ -368,7 +368,8 @@ def _service_template(style, row, projects):
                        for t in factory["tiers"]]))
     item = dict(state(row), **family, title=row["title"], url=row["url"], bytes=row["byte_size"],
                 codes=[code], skus=[variant], materials=materials, config=config, skuColors=config["sku_colors"],
-                styleCode=style, category="加工服务 · 泡袋", pouchConfig=pricing)
+                styleCode=style, category="加工服务 · 泡袋", pouchConfig=pricing,
+                thumbnail=row["template"].get("thumbnail"), image=row["template"].get("thumbnail"))
     studio_design.enrich(item, row, {}, row["previous_ids"])
     item["templateId"] = "pouch:" + style
     return item

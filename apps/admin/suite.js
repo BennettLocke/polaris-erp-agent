@@ -18,6 +18,7 @@ history.replaceState(null, '', location.pathname);
 const comboBtn = $('.toggle-bag');
 const stage = $('.viewport'), status = $('output'), topbar = $('.topbar'), controlsBar = $('.controls'), tabsBar = $('.tabs'), toggleBtn = $('.toggle-box'), toggleLabel = $('.toggle-label');
 const scene = new T.Scene(), camera = new T.PerspectiveCamera(34, 1, 0.01, 100);
+let confirmed = false;
 let renderer, lighting, controls, current, boxAnim = null, animFrame = 0, lastFrameTime = 0, generation = 0;
 
 const TAB_ICONS = {
@@ -331,10 +332,13 @@ async function show(item) {
           return;
         }
         const film = original => {
-          const map = prints.get(parser.associations.get(original)?.materials);
+          const index = parser.associations.get(original)?.materials;
+          if (!confirmed && (meta.paperFinish?.fixedMaterials?.includes(index) || meta.paperFinish?.liningMaterials?.includes(index))) return original;
+          const map = prints.get(index);
           if (!map) return suiteMaterial(original, mesh.name, parser, item, false);
           if (!mesh.geometry.attributes.uv) throw Error('泡袋印刷面缺少 UV0');
-          return printFilm(original.clone(), map);
+          const base = !confirmed && item.material_indices?.includes(index) ? item.material_colors?.[index] || item.base_color_hex : undefined;
+          return printFilm(original.clone(), map, base);
         };
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map(film) : film(mesh.material);
         return;
@@ -419,6 +423,7 @@ async function start() {
     throw new Error(body.msg || '');
   }
   const { data } = body;
+  confirmed = Boolean(data.manifest?.confirmedAt);
   const style = data.styles[styleIndex];
   const models = style.items.filter(m => m.has_3d_model);
   if (!models.length) throw new Error('');

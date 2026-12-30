@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Box, Pencil, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp, Box, ImagePlus, Pencil, Plus, RefreshCw } from "lucide-react";
 import { request } from "@/api";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
-import { TemplateDialog, templatesUrl, type Template } from "./pouch-template-dialog";
+import { regenerate, TemplateDialog, templatesUrl, type Template } from "./pouch-template-dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import type { ProductModelAsset, ProductModelConfig } from "@/types";
@@ -38,6 +38,26 @@ export function PouchModels({models, available, toggle, refresh, busy, dirty}:{
   const [editing,setEditing]=useState<Template|null>();
   const [rows,setRows]=useState<Template[]>([]);
   const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const missing=rows.filter(row=>row.model_asset_id && !row.thumbnail);
+  async function generate(targets:Template[]) {
+    busy(true);
+    setError("");
+    const failed:string[]=[];
+    try {
+      for(const [i,row] of targets.entries()){
+        setNotice(`正在生成 ${i+1}/${targets.length} · ${row.label}`);
+        try {
+          const saved=await regenerate(row);
+          setRows(prev=>prev.map(r=>r.bag_style===row.bag_style ? saved : r));
+        } catch {failed.push(row.label);}
+      }
+      setNotice(`已生成 ${targets.length-failed.length}/${targets.length} 张缩略图`);
+      if(failed.length)setError("生成失败，请重试 · "+failed.join("、"));
+      await reload();
+    } catch(e) {setError((e as Error).message);}
+    finally {busy(false);}
+  }
   useEffect(()=>{
     const controller=new AbortController();
     request<Template[]>(templatesUrl,{signal:controller.signal}).then(setRows)
@@ -65,8 +85,14 @@ export function PouchModels({models, available, toggle, refresh, busy, dirty}:{
   return <>
     <div className="pp-template-bar">
       <small>{dirty ? "请先保存当前工艺配置，再修改模板" : "模板变更立即生效，停用后历史订单仍可查看"}</small>
-      <Action variant="outline" disabled={dirty} onClick={()=>setEditing(null)}><Plus/>新增泡袋模板</Action>
+      <div className="pp-row">
+        <Action variant="outline" disabled={dirty || !missing.length} onClick={()=>generate(missing)}>
+          <ImagePlus/>一键补齐缩略图{missing.length ? " ("+missing.length+")" : ""}
+        </Action>
+        <Action variant="outline" disabled={dirty} onClick={()=>setEditing(null)}><Plus/>新增泡袋模板</Action>
+      </div>
     </div>
+    {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
     <div className="pp-models">
       {rows.map((row,i)=>{
@@ -77,8 +103,9 @@ export function PouchModels({models, available, toggle, refresh, busy, dirty}:{
             <Action size="icon-sm" variant="ghost" aria-label={"上移"+row.label} disabled={dirty || !i} onClick={()=>move(i,i-1)}><ArrowUp/></Action>
             <Action size="icon-sm" variant="ghost" aria-label={"下移"+row.label} disabled={dirty || i===rows.length-1} onClick={()=>move(i,i+1)}><ArrowDown/></Action>
           </div>
-          <strong>{row.label}</strong>
-          <small>{row.dimensions_mm.join(" × ")} mm</small>
+          {row.thumbnail ? <img src={row.thumbnail} alt={row.label+"缩略图"}/> :
+            <span className="pp-thumb-empty" aria-label="暂无缩略图"><Box size={18}/></span>}
+          <div><strong>{row.label}</strong><br/><small>{row.dimensions_mm.join(" × ")} mm</small></div>
           {row.model_asset_id ? <a href={row.url} target="_blank" rel="noreferrer">
             <i style={{backgroundColor:row.default_color}}/>五面 · GLB #{row.model_asset_id}</a> : <small>待绑定 GLB</small>}
           <div className="pp-row">
@@ -87,6 +114,8 @@ export function PouchModels({models, available, toggle, refresh, busy, dirty}:{
               onCheckedChange={enabled=>update(key,{enabled})}/>
           </div>
           <div className="pp-row">
+            {!!row.model_asset_id && <Action variant="ghost" disabled={dirty} onClick={()=>generate([row])}>
+              <RefreshCw/>{row.thumbnail?"重新生成":"生成缩略图"}</Action>}
             {model?.dimensions_mm && <Action variant="ghost" onClick={()=>setPreview(model)}><Box/>3D 预览</Action>}
             <Action variant="outline" disabled={dirty} onClick={()=>setEditing(row)}><Pencil/>编辑</Action>
           </div>
@@ -99,7 +128,7 @@ export function PouchModels({models, available, toggle, refresh, busy, dirty}:{
         onCheckedChange={v=>toggle(key,v===true)}/>{label}</label>)}
     </div>}
     <Dialog open={editing!==undefined} onOpenChange={open=>{if(!open)setEditing(undefined);}}>
-      {editing!==undefined && <TemplateDialog initial={editing ?? undefined} close={()=>setEditing(undefined)} saved={reload}/>}
+      {editing!==undefined && <TemplateDialog initial={editing ?? undefined} close={()=>setEditing(undefined)} saved={async warning=>{setNotice(warning);setError("");await reload();}}/>}
     </Dialog>
     <Dialog open={!!preview} onOpenChange={open=>{if(!open)setPreview(undefined);}}>
       {preview && <Preview model={preview}/>}

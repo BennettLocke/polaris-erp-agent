@@ -13,17 +13,26 @@ import { safeWindow } from "./pouch-print";
 export const templatesUrl = "/api/making/pouches";
 type Parsed = {
   dimensions_mm:number[]; seal_style:string; default_color:string;
-  designRegions:PouchRegion[]; material_indices:number[];
+  designRegions:PouchRegion[]; material_indices:number[]; linkedMaterialIndices:number[]; sha256:string;
 };
 export type Template = Parsed & {
   bag_style:string; label:string; enabled:boolean; model_asset_id:number|null;
-  url?:string; spu_id:number; sort_order:number;
+  url?:string; thumbnail?:string|null; thumbnail_warning?:string; spu_id:number; sort_order:number;
 };
 
 const seals:[string,string][] = [["center_seal","中封"],["side_seal","侧封"],["quad_seal","四边封"]];
 const faces:Record<string,string> = {front:"正面",backLeft:"背左",backRight:"背右",left:"左侧",right:"右侧"};
 
-function ModelView({source,color}:{source:File|string;color:string}) {
+export async function regenerate(row:Template) {
+  if(!row.url || !row.model_asset_id)throw Error("请先绑定 GLB");
+  const form=new FormData();
+  const {appendThumbnail}=await import("./pouch-preview");
+  await appendThumbnail(form,row.url,row.default_color,row.linkedMaterialIndices??row.material_indices,row.sha256);
+  form.set("expected_asset_id",String(row.model_asset_id));
+  return requestForm<Template>(templatesUrl+"/"+row.bag_style+"/thumbnail",form);
+}
+
+function ModelView({source,color,slots}:{source:File|string;color:string;slots:number[]}) {
   const host=useRef<HTMLDivElement>(null);
   const [paint,setPaint]=useState<Paint>();
   const [error,setError]=useState("");
@@ -33,14 +42,14 @@ function ModelView({source,color}:{source:File|string;color:string}) {
     const element=host.current!;
     setError("");
     setPaint(undefined);
-    import("./pouch-preview").then(m=>m.preview(element,{url,schemaVersion:3},controller.signal))
+    import("./pouch-preview").then(m=>m.preview(element,{url,schemaVersion:3},controller.signal,slots))
       .then(fn=>{if(!controller.signal.aborted)setPaint(()=>fn);})
       .catch(e=>{if(!controller.signal.aborted)setError(e.message);});
     return ()=>{
       controller.abort();
       if(typeof source!=="string")URL.revokeObjectURL(url);
     };
-  },[source]);
+  },[source,slots]);
   useEffect(()=>{paint?.(color,{},false);},[paint,color]);
   return <>
     <div ref={host} className="pp-template-canvas"/>
@@ -49,7 +58,7 @@ function ModelView({source,color}:{source:File|string;color:string}) {
 }
 
 export function TemplateDialog({initial,close,saved}:{
-  initial?:Template; close:()=>void; saved:()=>Promise<void>
+  initial?:Template; close:()=>void; saved:(warning:string)=>Promise<void>
 }) {
   const input=useRef<HTMLInputElement>(null);
   const [file,setFile]=useState<File>();
@@ -80,17 +89,30 @@ export function TemplateDialog({initial,close,saved}:{
   }
 
   async function submit() {
+    if(!parsed)return;
     setBusy(true);setError("");
     const path=templatesUrl+(initial ? "/"+initial.bag_style : "");
     const body=JSON.stringify({label,seal_style:seal,dimensions_mm:dims,enabled,default_color:color,
       expected_asset_id:initial?.model_asset_id});
     try {
+      let warning="";
+      const fallback="模板已保存，缩略图更新失败，请在列表中补图";
       if(file) {
         const form=new FormData();
         form.set("model",file);form.set("template",body);
-        await requestForm(path,form);
-      } else await request(path,{method:"POST",body});
-      await saved();
+        try {
+          const {appendThumbnail}=await import("./pouch-preview");
+          await appendThumbnail(form,file,color,parsed.linkedMaterialIndices??parsed.material_indices,parsed.sha256);
+        } catch {warning=fallback;}
+        const result=await requestForm<Template>(path,form);
+        warning=result.thumbnail_warning || warning;
+      } else {
+        const row=await request<Template>(path,{method:"POST",body});
+        if(color.toLowerCase()!==initial?.default_color.toLowerCase()){
+          try {await regenerate(row);} catch {warning=fallback;}
+        }
+      }
+      await saved(warning);
       close();
     } catch(e) {setError((e as Error).message);}
     finally {setBusy(false);}
@@ -135,7 +157,11 @@ export function TemplateDialog({initial,close,saved}:{
       </fieldset>
       <div className="pp-template-preview">
         <span><Box size={16}/>3D 预览</span>
-        {source ? <ModelView source={source} color={color}/> : <small>上传后自动解析五面尺寸并预览</small>}
+        {source && parsed ? <ModelView source={source} color={color} slots={parsed.linkedMaterialIndices??parsed.material_indices}/> : <small>上传后自动解析五面尺寸并预览</small>}
+        {parsed && <div className="pp-thumb-note">
+          {!file && initial?.thumbnail && initial.default_color===color && <img src={initial.thumbnail} alt="当前缩略图"/>}
+          <small>512 × 512 缩略图 · 换模或换色后自动生成</small>
+        </div>}
       </div>
     </div>
     {(error || mismatch) && <div role="alert">{error || "尺寸或封口类型与 GLB 不一致，请核对或重新上传。"}</div>}

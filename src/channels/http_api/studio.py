@@ -20,6 +20,29 @@ _attempts = OrderedDict()
 _lock = Lock()
 
 
+def gift_box_category(row):
+    # Keep the admin products-page.tsx categoryProductType precedence.
+    kind = (row["product_type"] or "").strip().lower()
+    if kind:
+        return kind in ("gift_box", "box")
+    name = row["name"] or ""
+    return "盒" in name and not any(word in name for word in ("泡袋", "纸箱", "标签", "辅料", "内衬"))
+
+
+def category_ids(skus, details, enabled):
+    from src.services.business.model_proof import decode
+    found = set()
+    for sku in skus:
+        row = details.get(sku["id"], {})
+        values = decode(row.get("category_ids"), [])
+        found.add(row.get("primary_category_id"))
+        if isinstance(values, list):
+            for value in values:
+                if type(value) is int or (isinstance(value, str) and re.fullmatch(r"[0-9]{1,20}", value)):
+                    found.add(int(value))
+    return [key for key in enabled if key in found]
+
+
 def admit_login(account):
     # Keep failed-login throttling bounded, including behind a shared reverse proxy.
     key = digest(account.strip().casefold())
@@ -161,10 +184,16 @@ def desktop(**params):
         from src.services.business import model_proof
         data = model_proof.catalog(auth.db, workspace=True)
         items = [item for item in data["items"] if item.get("layout", {}).get("version", 1) <= 3]
-        ids = tuple(item["skus"][0]["id"] for item in items if not item.get("styleCode"))
+        categories = auth.db.query("""SELECT id, parent_id, name, product_type, COALESCE(sort_order, 0) AS sort_order
+                                      FROM product_category WHERE is_enabled=1
+                                      ORDER BY COALESCE(sort_order, 0) DESC, id ASC""")
+        enabled = {row["id"]: row for row in categories if row["id"]}
+        gift_boxes = [dict(id=row["id"], parentId=row["parent_id"] or 0, name=row["name"] or f"分类#{row['id']}",
+                           sortOrder=row["sort_order"]) for row in enabled.values() if gift_box_category(row)]
+        ids = tuple(sku["id"] for item in items if not item.get("styleCode") for sku in item["skus"])
         if ids:
             details = {row["id"]: row for row in auth.db.query("""
-                SELECT s.id, pc.name AS category, COALESCE(
+                SELECT s.id, s.primary_category_id, s.category_ids, pc.id AS category_id, pc.name AS category, COALESCE(
                     (SELECT pm.url FROM product_media pm WHERE pm.spu_id=sp.id
                        AND pm.sku_id IS NULL AND pm.media_type='main_image' AND pm.is_active=1
                        ORDER BY pm.sort_order, pm.id DESC LIMIT 1), s.main_image_url) AS image
@@ -181,11 +210,15 @@ def desktop(**params):
                 item["skuColors"] = {str(s["id"]): colors[str(s["id"])] for s in item["skus"]
                                      if str(s["id"]) in colors}
                 item["category"] = detail.get("category") or "未分类"
+                if item.get("modelFamily") != "pouch":
+                    primary = detail.get("category_id")
+                    item["categoryId"] = primary if primary in enabled else None
+                    item["categoryIds"] = category_ids(item["skus"], details, enabled)
                 image = (detail.get("image") or "").split("?", 1)[0]
                 if image.startswith("https://img.513sjbz.com/"):
                     item["thumbnail"] = image + "?x-oss-process=image/resize,m_lfit,w_112,h_112/format,jpg"
         return reply(items=items, profile=data["profile"], renderRevision=data["renderRevision"],
-                     makingProjects=data["makingProjects"])
+                     makingProjects=data["makingProjects"], giftBoxCategories=gift_boxes)
     if route == "version":
         return reply(version=VERSION, channel="internal", editor="0.27.0")
     if route == "devices":

@@ -36,9 +36,9 @@ test('bag upload is independent from review and returns to the product picker', 
       assert.ok(await upload.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       await s.page.screenshot({path:path.join(output,'bag-upload-'+width+'.png')});
     }
-    await upload.getByRole('combobox').selectOption('红茶');
+    await upload.getByRole('combobox',{name:/泡袋模板/}).selectOption('红茶');
     assert.equal(await upload.locator('#bag-default-price').inputValue(),'10');
-    await upload.getByRole('combobox').selectOption('宽版');
+    await upload.getByRole('combobox',{name:/泡袋模板/}).selectOption('宽版');
     assert.equal(await upload.locator('#bag-default-price').inputValue(),'18');
     await upload.getByRole('checkbox',{name:'自动上架'}).uncheck();
     const files=upload.locator('input[type=file]:not([webkitdirectory])');
@@ -203,7 +203,7 @@ test('inline automatic handles are editable without opening another dialog; save
 test('metadata edits do not silently convert automatic corners to manual geometry', {timeout:45000},async()=>{
   const s=await setup();
   try {
-    await s.editor.getByLabel('价格（元/捆）',{exact:true}).fill('19.50');
+    await s.editor.getByLabel('售价（元/捆）',{exact:true}).fill('19.50');
     await s.save.click();await s.page.waitForTimeout(200);
     assert.deepEqual(JSON.parse(s.writes[0].body),{revision:1,price:19.5});
     assert.equal(s.writes.length,1);
@@ -253,7 +253,7 @@ test('leaving dirty task offers continue, discard and save; failed saves never n
   } finally {await s.close();}
   const failed=await setup();
   try {
-    await failed.editor.getByLabel('价格（元/捆）',{exact:true}).fill('22');failed.failPatch();
+    await failed.editor.getByLabel('售价（元/捆）',{exact:true}).fill('22');failed.failPatch();
     await failed.dialog.getByRole('button',{name:'关闭',exact:true}).click();
     await failed.page.getByRole('alertdialog').getByRole('button',{name:'保存后继续',exact:true}).click();
     await failed.page.getByRole('alertdialog').getByText('Save failed',{exact:true}).waitFor();
@@ -508,7 +508,7 @@ test('dimensions follow template until customized, keep corners, validate blanks
     await s.editor.getByRole('combobox',{name:'任务模板',exact:true}).click();
     await s.page.getByRole('option',{name:'宽版',exact:true}).click();
     assert.equal(await width.inputValue(),'65');assert.equal(await height.inputValue(),'130');
-    assert.equal(await s.editor.getByLabel('价格（元/捆）',{exact:true}).inputValue(),'18');
+    assert.equal(await s.editor.getByLabel('售价（元/捆）',{exact:true}).inputValue(),'18');
     await width.fill('65.5');await height.fill('160');
     await s.points(s.editor,auto);
     await s.editor.getByRole('combobox',{name:'任务模板',exact:true}).click();

@@ -342,7 +342,7 @@ def packaging(row):
     return pick(family, PACKAGING_FIELDS)
 
 
-def suite_model(db, raw, product):
+def suite_model(db, raw, product, *, confirmed=False):
     """Keep each live or archived asset together with its own selected SKU."""
     from src.services.business.model_proof import decode
     if raw.get("templateId") == CUSTOM_BOX:
@@ -355,6 +355,13 @@ def suite_model(db, raw, product):
     archived["glb_url"] = product.get("glb_url", "") if product.get("hasModel") else ""
     archived["base_color_hex"] = (product.get("base_color_hex") or raw.get("base_color_hex")
                                   or product.get("colorHex") or "#ffffff")
+    if (not confirmed and archived.get("schemaVersion") == 3 and archived.get("packageType") == "pouch"
+            and archived["material_indices"] == list(range(6))):
+        from src.services.business.making_pouches import STANDARD_ASSETS
+        # These exact immutable objects have a separate right gusset UV on film slot 7.
+        if any(archived["glb_url"] == f"https://img.513sjbz.com/product_models/20261229/{stem}.glb"
+               for stem, _ in STANDARD_ASSETS.values()):
+            archived["material_indices"] = [*archived["material_indices"], 7]
     match = re.fullmatch(r"spu:([1-9][0-9]{0,17})", raw.get("templateId", ""))
     if not match or db is None:
         return archived
@@ -390,7 +397,7 @@ def frozen_lighting(proof):
             return None
 
 
-def build_styles(snapshots, sign_item, db=None):
+def build_styles(snapshots, sign_item, db=None, *, confirmed=False):
     """Build V3 suite styles from studio-v1 snapshots; skip legacy or plate-only versions."""
     from src.services.business import model_render
     current = None
@@ -403,7 +410,7 @@ def build_styles(snapshots, sign_item, db=None):
             continue
         sign_item(item)
         product = raw.get("productPreview") or {}
-        model = suite_model(db, raw, product)
+        model = suite_model(db, raw, product, confirmed=confirmed)
         lighting = frozen_lighting(raw.get("proof")) or frozen_lighting(product.get("proof"))
         if model.get("schemaVersion") == 3:
             lighting = None

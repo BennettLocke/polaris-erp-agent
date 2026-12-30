@@ -472,6 +472,32 @@ def _geometry_and_metadata(doc, contents, accessors, views):
     return len(animations), result
 
 
+def _pouch_mesh_slots(doc, regions):
+    """Only material slots attached to visible nodes in the default scene."""
+    guides = {a["guideNode"] for a in regions if a.get("guideNode")}
+    nodes = doc["nodes"]
+    scenes = doc.get("scenes")
+    if scenes:
+        pending = list(scenes[doc.get("scene", 0)].get("nodes", []))
+    else:
+        children = {i for node in nodes for i in node.get("children", [])}
+        pending = [i for i in range(len(nodes)) if i not in children]
+    visited, slots = set(), set()
+    while pending:
+        i = pending.pop()
+        if i in visited:
+            continue
+        visited.add(i)
+        node = nodes[i]
+        extras = node.get("extras")
+        if (isinstance(extras, dict) and extras.get("guideOnly")) or node.get("name") in guides:
+            continue
+        pending.extend(node.get("children", []))
+        if "mesh" in node:
+            slots.update(p["material"] for p in doc["meshes"][node["mesh"]]["primitives"] if "material" in p)
+    return sorted(slots)
+
+
 def validate_model_bytes(data: bytes, max_bytes: int = MAX_MODEL_BYTES) -> dict:
     """Validate GLB references before reading V3 asset.extras or legacy pouch guides."""
     from .pouch import identify
@@ -487,8 +513,7 @@ def validate_model_bytes(data: bytes, max_bytes: int = MAX_MODEL_BYTES) -> dict:
         animation_count, materials = _geometry_and_metadata(doc, contents, accessors, views)
         family = identify(doc)
         if family.get("packageType") == "pouch":
-            family["mesh_slots"] = sorted({p["material"] for mesh in doc["meshes"]
-                                           for p in mesh["primitives"] if "material" in p})
+            family["mesh_slots"] = _pouch_mesh_slots(doc, family["designRegions"])
     except (TypeError, KeyError, IndexError, OverflowError, RecursionError, struct.error):
         raise ValueError("模型数据结构或范围无效") from None
     return {"byte_size": len(data), "sha256": hashlib.sha256(data).hexdigest(),

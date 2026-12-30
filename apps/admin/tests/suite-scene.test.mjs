@@ -330,6 +330,15 @@ test('standalone bags and pouches pass the root correction to lighting, independ
   assert.ok(normal.z > .9 && normal.x > 0);
 });
 
+test('transparent UV artwork exposes the selected film and keeps opaque ink independent', async()=>{
+  const {printFilm}=await import('../suite-art.js');
+  const mat=printFilm(new T.MeshStandardMaterial(),new T.Texture(),'#ff0000');
+  const shader={fragmentShader:'#include <map_fragment>'};
+  mat.onBeforeCompile(shader);
+  assert.equal(mat.color.getHex(),0xff0000);
+  assert.match(shader.fragmentShader,/mix\(diffuseColor.rgb, ink.rgb, ink.a\)/);
+});
+
 test('proof3d preserves UV0 paper, samples linear dual/straight ink on UV1 and isolates optional finishes', () => {
   const texture = () => new T.Texture();
   const cover = new T.MeshPhysicalMaterial({ map: texture(), normalMap: texture(), bumpMap: texture(),

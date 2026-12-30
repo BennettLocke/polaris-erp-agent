@@ -10,7 +10,7 @@ const base = process.argv[3] || 'http://127.0.0.1:5186';
 const output = path.join(os.tmpdir(), 'sjagent-bag-import-browser');
 const image = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="480"><rect width="240" height="480" fill="#f4f4f5"/><rect x="35" y="20" width="170" height="440" rx="4" fill="#fff" stroke="#888"/><path d="M35 50h170M35 430h170" stroke="#bbb"/><rect x="55" y="100" width="130" height="250" fill="#236b60"/><text x="120" y="190" text-anchor="middle" font-size="26" fill="white">TEA</text><text x="120" y="235" text-anchor="middle" font-size="14" fill="white">SJ513</text></svg>`;
 const expiry = () => new Date(Date.now() + 86400000).toISOString().replace('Z','');
-function makeItem(id, extra={}) { return { id,batch_id:'batch-one',index:Number(id),filename:`SJ${id}.png`,title:`SJ${id} 岩茶泡袋`,code:`SJ${id}`,bag_type:'岩茶',category_id:1,category_name:'岩茶泡袋',price:18,is_listed:true,revision:1,generated_revision:1,status:'ready',error:'',target_product:null,source_url:`/bag-fixture/${id}.svg`,standard_url:`/bag-fixture/std-${id}.svg`,main_url:`/bag-fixture/main-${id}.svg`,detail_url:`/bag-fixture/detail-${id}.svg`,rotation:0,crop:null,expires_at:expiry(),preview_stale:false,...extra }; }
+function makeItem(id, extra={}) { return { id,batch_id:'batch-one',index:Number(id),filename:`SJ${id}.png`,title:`SJ${id} 岩茶泡袋`,code:`SJ${id}`,bag_type:'岩茶',category_id:1,category_name:'岩茶泡袋',price:18,is_listed:true,revision:1,generated_revision:1,status:'ready',error:'',target_product:null,editor_url:`/bag-fixture/${id}.svg`,dimensions_mm:{width:55,height:150},source_url:`/bag-fixture/${id}.svg`,standard_url:`/bag-fixture/std-${id}.svg`,main_url:`/bag-fixture/main-${id}.svg`,detail_url:`/bag-fixture/detail-${id}.svg`,rotation:0,crop:null,expires_at:expiry(),preview_stale:false,...extra }; }
 test('bag import browser workflow, polling safety and responsive layouts', {timeout:180000}, async () => {
   fs.mkdirSync(output,{recursive:true});
   const browser = await chromium.launch({headless:true,channel:process.env.BAG_TEST_BROWSER || 'msedge'});
@@ -77,8 +77,9 @@ test('bag import browser workflow, polling safety and responsive layouts', {time
   });
   try {
     await page.goto(`${base}/admin/products`);
+    await page.getByRole('button',{name:'上架任务',exact:true}).click();
     await page.getByRole('button',{name:'泡袋任务',exact:true}).click();
-    const dialog=page.getByRole('dialog',{name:'泡袋导入',exact:true});
+    const dialog=page.locator('.bag-import-dialog, .bag-import-new');
     await dialog.waitFor();
     await dialog.getByRole('tab',{name:'原稿',exact:true}).click();
     const check1=dialog.getByRole('checkbox',{name:'选择 SJ1 岩茶泡袋',exact:true});
@@ -147,15 +148,15 @@ test('bag import browser workflow, polling safety and responsive layouts', {time
     await dialog.getByRole('button',{name:'刷新泡袋任务',exact:true}).click();
     for(let attempt=0; !releaseRead && attempt<30; attempt++) await page.waitForTimeout(20);
     assert.equal(typeof releaseRead,'function');
-    await dialog.getByLabel('价格（元/捆）',{exact:true}).fill('23.50');
+    await dialog.getByLabel('售价（元/捆）',{exact:true}).fill('23.50');
     await dialog.getByRole('button',{name:'关闭',exact:true}).click();
     await page.getByRole('alertdialog').getByRole('button',{name:'继续编辑',exact:true}).click();
-    assert.equal(await dialog.getByLabel('价格（元/捆）',{exact:true}).inputValue(),'23.50');
+    assert.equal(await dialog.getByLabel('售价（元/捆）',{exact:true}).inputValue(),'23.50');
     await dialog.getByRole('button',{name:'保存修改',exact:true}).click();
     await page.waitForTimeout(300);
     releaseRead();releaseRead=null;
     await page.waitForTimeout(200);
-    assert.equal(await dialog.getByLabel('价格（元/捆）',{exact:true}).inputValue(),'23.5','obsolete read cannot overwrite saved revision');
+    assert.equal(await dialog.getByLabel('售价（元/捆）',{exact:true}).inputValue(),'23.5','obsolete read cannot overwrite saved revision');
     assert.equal(await check1.isEnabled(),true,'metadata save promotes generated revision');
     assert.equal(writes.filter(write=>write.path.endsWith('/generate')).length,generationWrites);
     await check1.check();
@@ -171,20 +172,21 @@ test('bag import browser workflow, polling safety and responsive layouts', {time
     const closedReads=listReads;
     await page.waitForTimeout(2300);
     assert.equal(listReads,closedReads,'closing stops polling');
-    await page.getByRole('button',{name:'添加泡袋',exact:true}).click();
-    await dialog.getByRole('combobox',{name:'批次模板',exact:true}).click();
-    await page.getByRole('option',{name:'红茶',exact:true}).click();
-    assert.equal(await dialog.getByLabel('默认价格（元/捆）',{exact:true}).inputValue(),'10');
-    assert.equal(await dialog.getByRole('checkbox',{name:'默认上架',exact:true}).isChecked(),true);
-    await dialog.locator('input[type=file][multiple]').setInputFiles([{name:'SJ5.png',mimeType:'image/png',buffer:Buffer.from('png')},{name:'all.zip',mimeType:'application/zip',buffer:Buffer.from('zip')}]);
-    assert.equal(await dialog.getByRole('button',{name:'创建任务',exact:true}).isEnabled(),false);
-    await dialog.locator('input[type=file][multiple]').setInputFiles([{name:'SJ5.png',mimeType:'image/png',buffer:Buffer.from('png')}]);
-    await dialog.getByRole('button',{name:'创建任务',exact:true}).click();
+    await page.getByRole('button',{name:'添加商品',exact:true}).click();
+    await page.getByRole('button',{name:'自动上架泡袋',exact:true}).click();
+    await dialog.getByRole('combobox',{name:/泡袋模板/}).selectOption('红茶');
+    assert.equal(await dialog.locator('#bag-default-price').inputValue(),'10');
+    assert.equal(await dialog.getByRole('checkbox',{name:'自动上架',exact:true}).isChecked(),true);
+    await dialog.locator('input[type=file]:not([webkitdirectory])').setInputFiles([{name:'SJ5.png',mimeType:'image/png',buffer:Buffer.from('png')},{name:'all.zip',mimeType:'application/zip',buffer:Buffer.from('zip')}]);
+    assert.equal(await dialog.getByRole('button',{name:'生成并预览',exact:true}).isEnabled(),false);
+    await dialog.locator('input[type=file]:not([webkitdirectory])').setInputFiles([{name:'SJ5.png',mimeType:'image/png',buffer:Buffer.from('png')}]);
+    await dialog.getByRole('button',{name:'生成并预览',exact:true}).click();
     await page.waitForTimeout(300);
     assert.equal(writes.filter(write=>write.path==='/api/product/bag-import/batches').length,1);
     assert.ok(!writes.some(write=>write.path.includes('/agent/') || write.path.includes('/session/')),'no chat dependency');
     await dialog.getByRole('combobox',{name:'选择泡袋批次',exact:true}).waitFor();
     await page.reload();
+    await page.getByRole('button',{name:'上架任务',exact:true}).click();
     await page.getByRole('button',{name:'泡袋任务',exact:true}).click();
     await dialog.getByRole('checkbox',{name:'选择 SJ5 岩茶泡袋',exact:true}).waitFor();
     assert.equal(await dialog.getByRole('checkbox',{name:'选择 SJ5 岩茶泡袋',exact:true}).isChecked(),false);

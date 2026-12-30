@@ -50,7 +50,7 @@ def test_manage_and_immutable_identity(mounted, store, admin, upload):
     assert [(r["bag_style"], r["spu_id"], r["model_asset_id"]) for r in records] == [
         (key, 2000000001+i, 4+i) for i, key in enumerate(mounted.SPECS)]
     parsed = admin.post(URL+"/inspect", data=form(mounted)).json["data"]
-    assert parsed["dimensions_mm"] == [60, 25, 160] and parsed["material_indices"] == list(range(6))
+    assert parsed["dimensions_mm"] == [60, 25, 160] and parsed["material_indices"] == [0, 1, 2, 3, 4, 5, 7]
     assert len(parsed["designRegions"]) == 5 and not upload
     bad = admin.post(URL+"/inspect", data=dict(model=(io.BytesIO(b"bad"), "x.glb")))
     assert bad.status_code == 400 and bad.json["msg"]
@@ -96,7 +96,7 @@ def test_studio_order_publish_disable_and_replay(mounted, store, admin, upload, 
     assert item["url"] == model["url"] == row["url"]
     assert item["pouchConfig"]["sealStyle"] == model["seal_style"] == "quad_seal"
     assert item["skuColors"]["2000000007"] == "#112233"
-    assert item["config"]["material_indices"] == model["material_indices"] == list(range(6))
+    assert item["config"]["material_indices"] == model["material_indices"] == [0, 1, 2, 3, 4, 5, 7]
     assert item["designRegions"] == model["designRegions"] == row["designRegions"]
     assert [a["id"] for a in item["designRegions"]] == ["front", "backLeft", "backRight", "left", "right"]
     assert all(a["sealMarginsMm"] == dict(top=9, bottom=7, left=2, right=1) for a in item["designRegions"])
@@ -131,7 +131,7 @@ def test_studio_order_publish_disable_and_replay(mounted, store, admin, upload, 
     assert [tuple(r) for r in snapshot] == [(row["label"], 1150)]
     shared = env.client.post(RESOLVE, json={"token":link["token"]}).json["data"]["styles"][0]["items"][0]
     assert shared["glb_url"] == item["url"] and len(shared["face_urls"]) == 5
-    assert shared["designRegions"] == item["designRegions"] and shared["material_indices"] == list(range(6))
+    assert shared["designRegions"] == item["designRegions"] and shared["material_indices"] == [0, 1, 2, 3, 4, 5, 7]
     manifest = publishing("designs/versions/"+receipt["versionId"]).json["data"]["manifest"]
     assert manifest["spuId"] == item["spuId"] and manifest["process"]["making"] == order
     archived = suite_model(store, manifest, manifest["productPreview"])
@@ -189,3 +189,81 @@ def test_inspection_and_invalid_form_leave_no_uploaded_objects(mounted, admin, u
     fields = form(mounted, dimensions_mm=[99, 22, 170])
     assert admin.post(URL, data=fields).status_code == 400
     assert not upload
+
+
+def thumbnail(size=512):
+    buf = io.BytesIO()
+    Image.new("RGB", (size, size), "red").save(buf, format="PNG")
+    return io.BytesIO(buf.getvalue() + b"untrusted metadata"), "unsafe.png"
+
+
+def test_thumbnail_binding_and_studio(mounted, admin, store, upload, client, publishing, monkeypatch):
+    import re
+    objects = {}
+
+    def put(self, data, remote_path, content_type):
+        assert content_type == "image/webp"
+        objects[remote_path] = data
+        return dict(path=remote_path, url="https://untrusted.test/x")
+
+    monkeypatch.setattr(product_models.OSSUploader, "upload_bytes", put)
+    row = admin.get(URL).json["data"][0]
+    path = URL+"/"+row["bag_style"]
+    fields = dict(expected_asset_id=row["id"], sha256=row["sha256"], default_color=row["default_color"])
+
+    def send(file=None, **patch):
+        return admin.post(path+"/thumbnail", data=dict(fields, thumbnail=file or thumbnail(), **patch))
+
+    for patch in (dict(expected_asset_id=0), dict(sha256="0"*64), dict(default_color="#000000")):
+        assert send(**patch).status_code == 400
+    assert admin.post(path, json=dict(thumbnail="https://untrusted.test/x")).status_code == 400
+    for bad in (thumbnail(2048), (io.BytesIO(b"abc"), "im.webp"), (io.BytesIO(bytes(524289)), "big.jpg")):
+        assert send(bad).status_code == 400
+    assert not objects
+    saved = send().json["data"]
+    assert saved["id"] == row["id"] and not upload
+    key, = objects
+    assert re.fullmatch(r"pouch_thumbnails/[0-9]{8}/[a-f0-9]{32}\.webp", key)
+    assert saved["thumbnail"] == "https://img.513sjbz.com/"+key
+    assert Image.open(io.BytesIO(objects[key])).format == "WEBP"
+    assert len(objects[key]) <= 150*1024 and b"untrusted" not in objects[key]
+    catalog = model_proof.catalog
+    monkeypatch.setattr(model_proof, "catalog", lambda db, **kw: catalog(store, **kw))
+    data = publishing("products", json={}).json["data"]
+    item = next(i for i in data["items"] if i.get("styleCode") == row["bag_style"])
+    assert item["image"] == item["thumbnail"] == saved["thumbnail"]
+    assert data["makingProjects"][0]["models"][row["bag_style"]]["thumbnail"] == item["thumbnail"]
+    assert data["items"][-1]["thumbnail"] is data["items"][-1]["image"] is None
+    assert admin.post(path, json=dict(label="新名称")).json["data"]["thumbnail"] == saved["thumbnail"]
+    assert admin.post(path, json=dict(default_color="#010101")).json["data"]["thumbnail"] is None
+    assert send().status_code == 400
+
+    def concurrent_change(*args, **kwargs):
+        assert admin.post(path, json=dict(default_color="#112233")).status_code == 200
+        return dict(path=kwargs["remote_path"])
+
+    monkeypatch.setattr(product_models.OSSUploader, "upload_bytes", concurrent_change)
+    assert send(default_color="#010101").status_code == 400
+    assert admin.get(URL).json["data"][0]["thumbnail"] is None
+
+
+def test_multipart_thumbnail_and_optional_failure(mounted, admin, upload, monkeypatch):
+    def put(self, data, remote_path, content_type):
+        return dict(path=remote_path)
+
+    monkeypatch.setattr(product_models.OSSUploader, "upload_bytes", put)
+    fields = form(mounted)
+    fields.update(thumbnail=thumbnail(), sha256=sha(fields["model"][0].getvalue()), default_color="#112233")
+    row = admin.post(URL, data=fields).json["data"]
+    assert row["thumbnail"].startswith("https://img.513sjbz.com/pouch_thumbnails/")
+    path = URL+"/"+row["bag_style"]
+    spec = mounted.Spec(0, "16CM 四边封", "quad_seal", (60, 25, 160), (25, 30))
+    data = glb(sample_doc(spec))
+    replacement = admin.post(path, data=dict(template=json.dumps(dict(expected_asset_id=row["id"], label="替换")),
+                                             model=(io.BytesIO(data), "new.glb"))).json["data"]
+    assert replacement["thumbnail"] is None and replacement["id"] != row["id"]
+    monkeypatch.setattr(product_models.OSSUploader, "upload_bytes", lambda *a, **kw: {"error":"offline"})
+    fields = form(mounted)
+    fields.update(thumbnail=thumbnail(), sha256=sha(fields["model"][0].getvalue()), default_color="#112233")
+    saved = admin.post(URL, data=fields).json["data"]
+    assert saved["id"] and saved["thumbnail"] is None and saved["thumbnail_warning"]
