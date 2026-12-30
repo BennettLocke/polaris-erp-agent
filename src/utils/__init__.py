@@ -1,9 +1,25 @@
 """日志系统 - 基于 loguru"""
 import sys
 import logging
+import os
+import re
 from pathlib import Path
 from loguru import logger
 from src.core.config import get_config
+
+
+def redact_credentials(message: str) -> str:
+    """Mask credentials before formatting access logs, exceptions or channel history."""
+    secret = os.getenv("POLARIS_MCP_TOKEN", "").strip()
+    if secret:
+        message = message.replace(secret, "[redacted]")
+    message = re.sub(r"(?i)([?&]token=)[^&\s]*", r"\1[redacted]", message)
+    return re.sub(r"""(?i)(authorization["']?\s*[:=]\s*["']?)(?:bearer\s+)?[^\s"',}]+""",
+                  r"\1[redacted]", message)
+
+
+def _mask_credentials(record):
+    record["message"] = redact_credentials(record["message"])
 
 
 def setup_logger() -> "logger":
@@ -35,7 +51,7 @@ def setup_logger() -> "logger":
         encoding="utf-8",
     )
 
-    return logger
+    return logger.patch(_mask_credentials)
 
 
 # 全局 logger 实例（懒加载）
@@ -47,7 +63,7 @@ def get_logger(name: str = "sjagent") -> "logger":
     global _loguru_logger
     if _loguru_logger is None:
         _loguru_logger = setup_logger()
-    return logger.bind(name=name)
+    return _loguru_logger.bind(name=name)
 
 
 class LoggerMixin:

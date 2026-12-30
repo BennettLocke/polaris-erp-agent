@@ -51,6 +51,7 @@ from src.services.device_hotwords import build_device_asr_hotwords_response
 from src.utils import get_logger
 from .studio import studio as studio_api
 from .mini_designs import designs, public_preview
+from .mcp import register_mcp
 
 logger = get_logger("sjagent.http_api")
 
@@ -567,6 +568,7 @@ def _miniapp_auth_guard():
 app.register_blueprint(studio_api)
 app.register_blueprint(designs)
 app.register_blueprint(public_preview)
+register_mcp(app, lambda: _agent)
 
 
 _UV_REMINDER_PATH = "/api/workflow/orders/uv-reminder-summary"
@@ -992,7 +994,7 @@ def _agent_read_unauthorized_response():
 
 @app.post("/api/channel/inbound")
 def channel_inbound():
-    from src.core.channel_policy import POLICIES, is_denied_reply
+    from src.core.channel_policy import MCP, POLICIES, is_denied_reply
 
     start = time.monotonic()
     if not _agent_read_authorized():
@@ -1006,6 +1008,8 @@ def channel_inbound():
     ):
         return jsonify(ok=False, error="invalid_request"), 400
     channel, policy = body["channel"], body["policy"]
+    if channel == "mcp" or policy == MCP:
+        return jsonify(ok=False, error="invalid_channel_or_policy"), 400
     if not re.fullmatch(r"[a-z][a-z0-9_-]*", channel) or policy not in POLICIES:
         return jsonify(ok=False, error="invalid_channel_or_policy"), 400
     if channel == "qianniu_desktop" and policy != "qianniu_cs":
