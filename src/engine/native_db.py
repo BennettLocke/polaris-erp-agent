@@ -8867,6 +8867,7 @@ class NativeDBClient:
         pay_type: str | None = None,
         operator_user_id: Any = None,
         allow_negative_stock: Any | None = None,
+        note: str | None = None,
     ) -> dict:
         self._ensure_operator_columns()
         self._ensure_party_columns()
@@ -8911,10 +8912,10 @@ class NativeDBClient:
                 INSERT INTO sales_order
                     (sales_no, customer_id, customer_name_snapshot, status, pay_type, pay_status,
                      total_quantity, goods_amount, receivable_amount, source, created_by_user_id,
-                     sales_at, created_at, updated_at)
-                VALUES (%s, %s, %s, 'confirmed', %s, %s, 0, 0, 0, 'native_api', %s, %s, %s, %s)
+                     sales_at, created_at, updated_at, note)
+                VALUES (%s, %s, %s, 'confirmed', %s, %s, 0, 0, 0, 'native_api', %s, %s, %s, %s, %s)
                 """,
-                (sales_no, customer_id, customer.get("name"), clean_pay_type, clean_pay_status, operator_user_id, sales_at, now, now),
+                (sales_no, customer_id, customer.get("name"), clean_pay_type, clean_pay_status, operator_user_id, sales_at, now, now, note),
             )
             sales_id = cursor.lastrowid
             total_qty = Decimal("0")
@@ -9104,7 +9105,7 @@ class NativeDBClient:
         sales_id: int,
         *,
         items: list[dict],
-        note: str = "",
+        note: str | None = None,
         operator_user_id: Any = None,
     ) -> dict:
         self._ensure_operator_columns()
@@ -9127,7 +9128,7 @@ class NativeDBClient:
             if item_id in requested_prices and requested_prices[item_id] != unit_price:
                 return {"code": 400, "msg": "同一销售明细不能提交多个价格"}
             requested_prices[item_id] = unit_price
-        if not requested_prices:
+        if not requested_prices and note is None:
             return {"code": 400, "msg": "请至少修改一个商品价格"}
 
         with self.transaction() as cursor:
@@ -9139,6 +9140,18 @@ class NativeDBClient:
                 return {"code": 400, "msg": "已取消或已删除的销售单不能修改价格"}
             if sale.get("settlement_ledger_id"):
                 return {"code": 400, "msg": "已完成月结结算的销售单不能修改价格"}
+
+            if not requested_prices:
+                cursor.execute(
+                    "UPDATE sales_order SET note=%s, updated_at=%s WHERE id=%s",
+                    (note, now, sales_id),
+                )
+                return {"code": 0, "data": {
+                    "id": sales_id, "sales_id": sales_id, "changed_count": 0,
+                    "goods_amount": _money(sale.get("goods_amount")),
+                    "receivable_amount": _money(sale.get("receivable_amount")),
+                    "balance_delta": _money(0),
+                }}
 
             cursor.execute(
                 """
@@ -9283,6 +9296,11 @@ class NativeDBClient:
                     ),
                 )
 
+            if note is not None:
+                cursor.execute(
+                    "UPDATE sales_order SET note=%s, updated_at=%s WHERE id=%s",
+                    (note, now, sales_id),
+                )
             if changed_rows:
                 cursor.execute(
                     """

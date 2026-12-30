@@ -62,7 +62,7 @@ function SalesSummaryCard({
           {payType === "balance" && <div>客户余额<strong>{currency(Number(selectedCustomer?.balance_amount || 0))}</strong></div>}
         </div>
         <div className="sale-due">本单应收<strong>{currency(totalAmount)}</strong></div>
-        <label className="sale-note">备注 <span>仅本地草稿</span>
+        <label className="sale-note">备注 <span>随销售单打印</span>
           <Textarea value={note} maxLength={500} disabled={loading==="submit"} rows={2}
             onChange={e=>onNoteChange(e.target.value)} placeholder="填写本单备忘…" />
         </label>

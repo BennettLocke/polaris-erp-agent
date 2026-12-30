@@ -296,12 +296,14 @@ class SalesService(BusinessService):
         workflow_order_id: int | None = None,
         workflow_order_ids: list[int] | None = None,
         allow_negative_stock: Any | None = None,
+        note: str | None = None,
     ) -> dict:
         normalized_products = self.normalize_products(products, customer_id=customer_id)
         result = self.db.create_sales_order(
             customer_id=customer_id,
             warehouse_id=warehouse_id,
             products=normalized_products,
+            note=note,
             create_time=create_time,
             pay_status=pay_status,
             pay_type=pay_type,
@@ -373,7 +375,7 @@ class SalesService(BusinessService):
         sales_id: int,
         *,
         items: list[dict],
-        note: str = "",
+        note: str | None = None,
         operator_user_id: Any = None,
     ) -> dict:
         return self.db.update_sales_order_prices(

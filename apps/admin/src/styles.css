@@ -5040,6 +5040,11 @@ nav button:hover {
   gap: 8px;
 }
 
+.sales-detail-note-grid .full strong {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .sales-detail-note-grid .full {
   grid-column: 1 / -1;
 }

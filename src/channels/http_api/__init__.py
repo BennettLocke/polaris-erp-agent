@@ -3924,7 +3924,7 @@ def sales_print_html_api(sales_id: int):
             auto_print=auto_print,
             show_actions=show_actions,
         )
-        return Response(html, mimetype="text/html")
+        return Response(html, mimetype="text/html", headers={"Cache-Control": "no-store"})
     except Exception as e:
         logger.error(f"sales print html failed: sales_id={sales_id}, error={e}")
         return Response(f"打印页面打开失败：{e}", status=500, mimetype="text/plain")
@@ -3938,7 +3938,7 @@ def sales_detail_api(sales_id: int):
     try:
         result = get_sales_service().detail(sales_id)
         status_code = 404 if isinstance(result, dict) and result.get("code") == 404 else 200
-        return jsonify(result), status_code
+        return jsonify(result), status_code, {"Cache-Control": "no-store"}
     except Exception as e:
         logger.error(f"sales detail failed: sales_id={sales_id}, error={e}")
         return jsonify({"code": 500, "msg": str(e)}), 500
@@ -3978,7 +3978,7 @@ def sales_merge_candidates_api(sales_id: int):
     if sales_id <= 0:
         return jsonify({"code": 400, "msg": "sales_id is required"}), 400
     try:
-        return jsonify(get_sales_service().merge_candidates(sales_id))
+        return jsonify(get_sales_service().merge_candidates(sales_id)), 200, {"Cache-Control": "no-store"}
     except DBError as e:
         logger.warning(f"sales merge candidates rejected: sales_id={sales_id}, error={e}")
         return _api_exception_response(e)
@@ -3993,8 +3993,11 @@ def sales_update_prices_api(sales_id: int):
     if sales_id <= 0:
         return jsonify({"code": 400, "msg": "sales_id is required"}), 400
     payload = request.get_json(silent=True) or {}
-    items = payload.get("items")
-    if not isinstance(items, list) or not items:
+    items = payload.get("items", [])
+    note = payload.get("note")
+    if note is not None and not isinstance(note, str):
+        return jsonify(code=400, msg="备注必须是文本"), 400
+    if not isinstance(items, list) or (not items and note is None):
         return jsonify({"code": 400, "msg": "请至少修改一个商品价格"}), 400
     try:
         user = _current_web_user() or {}
@@ -4002,7 +4005,7 @@ def sales_update_prices_api(sales_id: int):
         result = get_sales_service().update_prices(
             sales_id,
             items=items,
-            note=payload.get("note") or "",
+            note=note,
             operator_user_id=operator_user_id,
         )
         if isinstance(result, dict) and result.get("code") not in (None, 0):
@@ -6641,6 +6644,9 @@ def sales_add():
     }
     """
     body = request.get_json()
+    note = body.get("note")
+    if note is not None and not isinstance(note, str):
+        return jsonify(code=400, msg="备注必须是文本"), 400
     customer_id = body.get("customer_id")
     warehouse_id = body.get("warehouse_id", 2)
     products = body.get("products", [])
@@ -6660,6 +6666,7 @@ def sales_add():
             customer_id=customer_id,
             warehouse_id=warehouse_id,
             products=products,
+            note=note,
             create_time=create_time,
             pay_status=pay_status,
             pay_type=pay_type,
