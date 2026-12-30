@@ -6,6 +6,7 @@ export default defineConfig({
   base: "/admin/",
   plugins: [react()],
   resolve: {
+    dedupe: ["three"],
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url))
     }
@@ -13,9 +14,10 @@ export default defineConfig({
   build: {
     outDir: "../../src/channels/http_api/admin_dist",
     rollupOptions: {
-      input: ["index.html", "suite.html"],
+      input: ["index.html", "suite.html", "design-share.html"],
       output: {
         manualChunks(id) {
+          if (id.includes("vite/preload-helper")) return "preload";
           if (/\/components\/business\/(products|settings)\/index\.ts$/.test(id)) return "catalog";
           if (!id.includes("/node_modules/")) return;
           if (id.endsWith("/three/build/three.core.js")) return "three-core";

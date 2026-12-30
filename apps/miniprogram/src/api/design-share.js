@@ -1,4 +1,5 @@
 import { call, designError, isDesignPng, signedDownloader } from './design-api.js';
+import { buildApiUrl } from './request.js';
 import { buildShareOptions } from '../utils/share.js';
 
 // Anonymous preview and explicit confirmation access to one pinned version. Never sends the viewer's own session.
@@ -9,14 +10,30 @@ export function previewPath(token) {
   return '/pages/design/preview?s=' + encodeURIComponent(token);
 }
 
+export function shareLink(token) {
+  return validShareToken(token) ? buildApiUrl('/design-share') + '#' + token : '';
+}
+
+// No timeline: it can only forward the current page, including the manager's route.
+export function setDesignMenu(enabled) {
+  const api = typeof wx !== 'undefined' ? wx : uni;
+  api.hideShareMenu?.({ menus: enabled ? ['shareTimeline'] : ['shareAppMessage', 'shareTimeline'] });
+  if (enabled) api.showShareMenu?.({ menus: ['shareAppMessage'] });
+}
+
+export function liveShare(share, token, now = Date.now()) {
+  return validShareToken(token) && share?.status === 'active' && Number(share.expiresAt) * 1000 > now;
+}
+
 export const SHARE_CARD_IMAGE = '/static/images/product-placeholder.png';
 
 /** onShareAppMessage payload: only an active, unexpired share with its one-time token opens the read-only page. */
 export function shareCard({ title, token, share, now = Date.now() }) {
-  const live = validShareToken(token) && share?.status === 'active' && Number(share.expiresAt) * 1000 > now;
-  if (!live) return { title: '设计分享已失效', path: previewPath('invalid'), imageUrl: SHARE_CARD_IMAGE };
-  return buildShareOptions({ title: String(title || '礼盒设计').slice(0, 40) + ' · 礼盒设计预览',
-    path: previewPath(token), imageUrl: SHARE_CARD_IMAGE });
+  if (!liveShare(share, token, now)) return { title: '设计分享已失效', path: previewPath('invalid'), imageUrl: SHARE_CARD_IMAGE };
+  const [source, process] = String(share.coverUrl || '').split('?');
+  const jpg = isDesignPng(source) && process?.startsWith('x-oss-process=image/') && share.coverUrl.endsWith('/format,jpg');
+  return buildShareOptions({ title: String(title || '肆计包装').slice(0, 40) + ' · 设计稿预览',
+    path: previewPath(token), imageUrl: jpg ? share.coverUrl : SHARE_CARD_IMAGE });
 }
 
 const defaultApi = () => ({

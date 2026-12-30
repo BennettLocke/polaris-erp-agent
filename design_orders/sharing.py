@@ -5,13 +5,41 @@ import re
 import secrets
 import time
 
+from . import storage
 from .archive import opaque, require, resource
-from .studio_archive import CUSTOM_BOX, viewer_manifest
+from .studio_archive import CUSTOM_BOX, PLATE, viewer_manifest
 from .studio_layers import layer_ids
 
 
 def digest(token):
     return hashlib.sha256(token.encode("ascii")).digest()
+
+
+def cover_url(c, snapshots):
+    """Use only public, complete faces from the pinned versions, never a plate or signed URL."""
+    for m in snapshots:
+        if m.get("schema") == "studio-v1":
+            faces = m.get("faces", {})
+            ids = [faces[k] for k in sorted(faces, key=_face_order)
+                   if not PLATE.search(k) and faces[k] == "face_" + k]
+        else:
+            mapping = m.get("faceToBoard", {})
+            ids = [m.get("boards", {}).get(mapping.get(side), {}).get("flat") for side in ("front", "back")]
+        for rid in ids:
+            spec = m.get("resources", {}).get(rid)
+            if not spec or not spec.get("bytes") or spec.get("sha256") == (m.get("source") or {}).get("sha256"):
+                continue
+            if url := storage.location(c, spec):
+                return url + "?x-oss-process=image/resize,m_pad,w_500,h_400,color_F5F5F5/quality,q_92/format,jpg"
+    return ""
+
+
+def share_cover(c, sid):
+    rows = c.execute("""SELECT v.manifest FROM design_version v JOIN (
+        SELECT issued_version AS vid, 0 AS position FROM design_share WHERE id=?
+        UNION ALL SELECT version_id, position FROM design_share_member WHERE share_id=?
+    ) versions ON versions.vid=v.id ORDER BY position""", (sid, sid))
+    return cover_url(c, (json.loads(row[0]) for row in rows))
 
 
 def create(store, actor, oid, body):
@@ -48,8 +76,9 @@ def create(store, actor, oid, body):
                 require(projected.get("schema") == "studio-v1" and projected["faces"], "套装需要完整的设计面")
                 if position:
                     c.execute("INSERT INTO design_share_member VALUES(?,?,?)", (sid, position, version))
+        cover = share_cover(c, sid)
         event(c, sid, vid, "create", now)
-    return dict(shareId=sid, versionId=vid, token=token, createdAt=now, expiresAt=now+ttl, status="active")
+    return dict(shareId=sid, versionId=vid, token=token, coverUrl=cover, createdAt=now, expiresAt=now+ttl, status="active")
 
 
 def event(c, sid, vid, action, now):
@@ -77,7 +106,7 @@ def listing(store, oid, page, size):
             status = ("revoked" if row["revokedAt"] is not None else
                       "expired" if row["expiresAt"] <= now else
                       "disabled" if order["status"] != "published" or row["member_disabled"] else "active")
-            items.append(dict(row, status=status))
+            items.append(dict(row, status=status, coverUrl=share_cover(c, row["shareId"])))
             items[-1].pop("member_disabled")
     return dict(items=items, total=total, page=page, pageSize=size)
 

@@ -58,6 +58,15 @@ def run_smoke_tests() -> dict:
         ))
         _close_response(response)
 
+        response = client.get("/design-share")
+        checks.append(_check(
+            "design_share_shell",
+            response.status_code == 200 and b'id="root"' in response.data
+            and response.headers.get("Referrer-Policy") == "no-referrer",
+            f"status={response.status_code}",
+        ))
+        _close_response(response)
+
         dist_result = verify_admin_dist(ROOT)
         asset_ok = dist_result.get("code") == 0
         for asset in dist_result.get("assets") or []:

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="data:,">
+  <title>设计稿预览 · 肆计包装</title>
+  <script>
+    // Clear the address before any module runs, even on a slow or failed asset load.
+    const launchPreview = ((token) => {
+      history.replaceState(null, '', location.pathname);
+      return start => { start(token); token = ''; };
+    })(location.hash.slice(1));
+  </script>
+  <script type="module">
+    import { start } from './design-share.jsx';
+    launchPreview(start);
+  </script>
+</head>
+<body><div id="root">正在读取设计稿…</div></body>
+</html>

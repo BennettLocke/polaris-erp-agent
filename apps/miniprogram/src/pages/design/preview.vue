@@ -4,7 +4,11 @@
       <button v-if="managed" class="proof-back" aria-label="返回设计单管理" @tap="leave">
         <image class="back-icon" src="/static/icons/lucide/model-back.svg" />
       </button>
-      <text>礼盒设计预览</text>
+      <template v-if="mode === 'admin' && proof">
+        <button v-if="canForward" class="forward" open-type="share">转发给客户</button>
+        <button v-else class="forward" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享 · 7 天' }}</button>
+      </template>
+      <text v-else>礼盒设计预览</text>
     </view>
     <view v-if="proof && !gone && confirmed" class="receipt">✓ 已确认定稿 · {{ confirmedTime }}{{ termsLabel }}</view>
     <view v-if="isolating" class="proof-stage"></view>
@@ -125,9 +129,8 @@ import SjModelLoading from '../../components/SjModelLoading.vue';
 import { followsDesignManager, previewEntry, previewMode } from '../../utils/design-preview-entry.js';
 import { staffBuild, staffSession, staffMessage, failure } from '../../api/design-staff.js';
 import { createDesignAdmin, formatTime } from '../../api/design-admin.js';
-import { createShareViewer } from '../../api/design-share.js';
-import { designMessage, isShareGone } from '../../api/design-api.js';
-import { designThumbnail } from '../../api/design-api.js';
+import { createShareViewer, liveShare, setDesignMenu, shareCard } from '../../api/design-share.js';
+import { designMessage, isShareGone, designThumbnail } from '../../api/design-api.js';
 import { designSnapshot } from '../../utils/design-snapshot.js';
 import { acquireModelScene } from '../../utils/model-resource.js';
 import { buildModelRenderConfig, buildModelRenderRetry } from '../../utils/model-render.js';
@@ -144,7 +147,7 @@ export default {
   data() {
     return { styles: [], suiteReady: false, suiteTab: 'all', suiteStyleIndex: 0, dialog: false,
       confirmedTime: '', termsLabel: '', spec: '', hasPouch: false, hasCustomBox: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
-      managed: false, isolating: false, navTop: 0, navHeight: 0,
+      canForward: false, issuing: false, managed: false, isolating: false, navTop: 0, navHeight: 0,
       mode: 'share', remoteError: '', gone: '', paperError: '', history: [], versionId: '',
       command: {}, open: false, ready: false, error: '', generation: 0, postprocessing: true, compatibility: false,
       index: 0, scale: 1, x: 0, y: 0, preset: '',
@@ -167,6 +170,7 @@ export default {
     versionIndex() { return Math.max(0, this.history.findIndex(v => v.versionId === this.versionId)); },
   },
   onLoad(params) {
+    setDesignMenu(false);
     this.params = params;
     const initialTab = normalizeSuiteTab(params?.tab);
     if (initialTab) this.suiteTab = initialTab;
@@ -176,6 +180,7 @@ export default {
     const entry = previewEntry(params, getCurrentPages());
     this.managed = !!entry.managed;
     this.members = entry.members;
+    this.grants = entry.grants;
     this.mode = previewMode(params, this.managed, staffBuild());
     if (this.mode === 'admin') this.client = createDesignAdmin();
     if (this.mode === 'share') this.client = createShareViewer(params.s);
@@ -189,9 +194,14 @@ export default {
       } });
     }
   },
+  onShareAppMessage() {
+    const share = this.canForward && !this.gone && this.proof && this.grant;
+    return shareCard({ title: this.proof?.title, share, token: share?.token });
+  },
   onReady() { this.mountedPage = true; if (this.proof) this.measure(); },
   onShow() {
-    if (typeof uni.hideShareMenu === 'function') uni.hideShareMenu();
+    if (this.grant && !liveShare(this.grant, this.grant.token)) this.updateShare(null);
+    setDesignMenu(this.canForward && !this.gone);
     if (typeof wx !== 'undefined' && typeof wx.hideHomeButton === 'function') wx.hideHomeButton({ fail() {} });
     if (this.isolating) return;
     this.visible = true;
@@ -213,6 +223,26 @@ export default {
   },
   onResize() { this.measureNav(); this.resetPaper(); this.measure(); },
   methods: {
+    updateShare(share) {
+      this.grant = share;
+      this.canForward = liveShare(share, share?.token);
+      if (this.visible) setDesignMenu(this.canForward);
+    },
+    async issueShare() {
+      if (this.mode !== 'admin' || !this.proof || this.issuing) return;
+      const versionId = this.versionId;
+      this.issuing = true;
+      try {
+        const grant = await this.client.createShare(this.params.orderId, {
+          versionId, versionIds: this.members?.slice(1).map(m => m.versionId), wholeBatch: !!this.members,
+        });
+        if (!this.client.active) return;
+        this.grants?.remember(grant);
+        if (versionId === this.versionId && this.proof) this.updateShare(grant);
+      } catch (e) {
+        uni.showToast({ title: this.message(e), icon: 'none' });
+      } finally { this.issuing = false; }
+    },
     applySuiteTab(payload) {
       const tab = normalizeSuiteTab(payload?.tab);
       if (!tab) return;
@@ -242,6 +272,7 @@ export default {
       this.expiresAt = Number(data.expiresAt) || 0;
       this.clockAhead = this.expiresAt > 0 && this.expiresAt * 1000 <= Date.now();
       return {
+        grant: { status: 'active', token: this.params.s, expiresAt: this.expiresAt, coverUrl: data.coverUrl },
         styles: data.styles,
         manifest: data.manifest,
         viewer: this.client.viewer(data),
@@ -311,6 +342,7 @@ export default {
       const id = this.generation;
       this.snapshot?.dispose();
       this.snapshot = null;
+      this.updateShare(null);
       this.dialog = false;
       this.styles = [];
       this.suiteReady = false;
@@ -318,7 +350,7 @@ export default {
       this.flat = true;
       this.remoteError = this.error = this.paperError = this.gone = '';
       try {
-        const { manifest, viewer, viewerFor, styles, history = [] } = await this.source();
+        const { grant, manifest, viewer, viewerFor, styles, history = [] } = await this.source();
         if (this.generation !== id) return;
         this.setReceipt(manifest);
         this.spec = specTags([manifest]).join('');
@@ -337,6 +369,7 @@ export default {
           this.hasCustomBox = this.styles.some(s => s.hasCustomBox);
           this.versionId = manifest.versionId;
           this.history = history;
+          this.updateShare(grant || this.grants?.find(this.versionId));
           this.loadStyle(0);
           this.watchExpiry();
           return;
@@ -348,6 +381,7 @@ export default {
         this.versionId = manifest.versionId;
         this.history = history;
         this.proof = proof;
+        this.updateShare(grant || this.grants?.find(this.versionId));
         if (proof.missingFlat) {
           this.resetPaper();
           if (proof.render) this.switchView(false);
@@ -588,6 +622,7 @@ export default {
 .legacy-spec{padding:0 16px 8px;color:$sj-text-secondary;font-size:12px}
 .legacy-tips{height:20vh;flex:none}
 .proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:#fff;color:#18181b;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
+.forward{margin:5px auto;padding:0 10px;width:fit-content;line-height:34px;font-size:14px;white-space:nowrap;color:var(--sj-surface);background:var(--sj-foreground)}
 .proof-nav{position:relative;flex:none;box-sizing:border-box;text-align:center;font-size:16px;font-weight:600;line-height:44px}
 .proof-back{position:absolute;bottom:0;left:6px;display:flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;margin:0;background:transparent}
 .proof-back::after{border:0}

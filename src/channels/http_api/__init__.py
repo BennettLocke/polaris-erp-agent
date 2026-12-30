@@ -612,7 +612,8 @@ def _admin_auth_guard():
 
 @app.before_request
 def _api_permission_guard():
-    if request.method == "OPTIONS":
+    # Public grants are scoped by their own token, independent of any ERP cookie.
+    if request.method == "OPTIONS" or request.blueprint == public_preview.name:
         return None
     path = request.path or ""
     if not path.startswith("/api/"):
@@ -626,7 +627,6 @@ def _api_permission_guard():
         # routes private even when the client supplies a valid customer token.
         if (user or {}).get("role") == "customer" and not (
             _miniapp_path_is_public(path)
-            or request.blueprint == public_preview.name
             or path in {
                 "/api/mini/user/center", "/api/mini/customer/summary",
                 "/api/mini/orderflow/list", "/api/mini/workflow-order/search",
@@ -2713,6 +2713,15 @@ def web_auth_user_reject(user_id: int):
         return jsonify({"code": 403, "msg": "只有管理员可以审批账号"}), 403
     result = get_auth_service().reject_user(user_id, admin_user_id=int(admin["id"]))
     return _json_service_result(result)
+
+
+@app.get("/design-share")
+def design_share_page():
+    response = send_from_directory(ADMIN_DIST_DIR, "design-share.html")
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
 
 
 @app.route("/admin", methods=["GET"])

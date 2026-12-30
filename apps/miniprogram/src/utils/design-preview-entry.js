@@ -17,7 +17,7 @@ function managementUrl(params) {
 
 export function openManagedPreview(api, params) {
   const url = managementUrl(params);
-  const entry = pending = { url, members: params.members, until: Date.now() + 15000 };
+  const entry = pending = { url, members: params.members, grants: params.grants, until: Date.now() + 15000 };
   api.navigateTo({ url, fail() { if (pending === entry) pending = null; } });
 }
 
@@ -39,6 +39,7 @@ export function previewEntry(params, pages) {
   const entry = pending;
   pending = null;
   if (entry && entry.until > Date.now() && entry.url === managementUrl(params) && followsDesignManager(pages)) {
+    if (entry.grants) return { managed: true, members: entry.members, grants: entry.grants };
     return entry.members ? { managed: true, members: entry.members } : { managed: true };
   }
   if (pages.length <= 1) return {};
