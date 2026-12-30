@@ -59,6 +59,14 @@ export function createShareViewer(token, { api = defaultApi() } = {}) {
       if (!validShareToken(token)) throw designError('SHARE_NOT_FOUND', 404);
       return request({ path: '/api/mini/design-share/confirm', method: 'POST', data: { token, versionId, termsVersion } });
     },
+    claim(loginCode) {
+      if (!validShareToken(token)) throw designError('SHARE_NOT_FOUND', 404);
+      return request({ path: '/api/mini/design-share/claim', method: 'POST', data: { token, loginCode } });
+    },
+    authorize(loginCode, profile = {}) {
+      if (!validShareToken(token)) throw designError('SHARE_NOT_FOUND', 404);
+      return request({ path: '/api/mini/design-share/authorize', method: 'POST', data: { token, loginCode, profile } });
+    },
     viewer(data) {
       return {
         get active() { return !closed; },

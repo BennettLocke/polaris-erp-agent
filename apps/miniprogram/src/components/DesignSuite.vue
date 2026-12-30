@@ -53,7 +53,6 @@
         </button>
       </view>
       <view v-if="!internal" class="row">
-        <button open-type="contact">提出修改意见</button>
         <button class="on" :disabled="confirmed || busy || !loaded" @tap="$emit('confirm')">{{ confirmed ? '已确认定稿' : '确认定稿' }}</button>
       </view>
     </view>

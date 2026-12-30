@@ -21,6 +21,12 @@ const MESSAGES = {
   RESOURCE_EXPIRED: '资源地址已过期，请重新加载', ASSET_INCOMPLETE: '资源异常，请联系管理员',
   UNAVAILABLE: '服务暂不可用，请联系管理员', NETWORK: '网络连接失败，请重试',
   INTEGRITY: '资源校验失败，请重试', STORAGE: '无法保存临时资源，请检查可用空间',
+  LEGACY_TOKEN_UNRECOVERABLE: '该历史分享仅存摘要，无法找回原口令，请另签新分享卡',
+  FIRST_CLAIM_REQUIRED: '仅首位外部点开者可一键授权，如需授权请联系设计师重发分享',
+  INTERNAL_ACCOUNT_FORBIDDEN: '内部员工账号不能绑定为客户',
+  CUSTOMER_BINDING_CONFLICT: '当前微信已绑定其他客户，请联系管理员处理',
+  DESIGN_NO_CUSTOMER: '当前设计稿未关联客户，暂不支持一键授权',
+  WECHAT_AUTH_FAILED: '微信身份校验失败，请稍后重试',
 };
 const STATUS_CODES = { 400: 'INVALID_INPUT', 401: 'LOGIN_REQUIRED', 403: 'FORBIDDEN', 404: 'VERSION_UNAVAILABLE',
   409: 'ORDER_DISABLED', 410: 'RESOURCE_EXPIRED', 413: 'ASSET_INCOMPLETE', 422: 'ASSET_INCOMPLETE', 503: 'UNAVAILABLE' };

@@ -135,6 +135,27 @@ class CustomerService(BusinessService):
             operator_user_id=operator_user_id,
         )
 
+    def wechat_bindings(self, customer_id: int) -> list[dict]:
+        return self.db.customer_wechat_bindings(customer_id)
+
+    def unbind_wechat(
+        self,
+        customer_id: int,
+        user_id: int,
+        *,
+        operator_user_id: Any = None,
+    ) -> dict:
+        result = self.db.unbind_customer_wechat(
+            customer_id,
+            user_id,
+            operator_user_id=operator_user_id,
+        )
+        if int((result or {}).get("code") or 0) == 0:
+            from .auth import invalidate_user_tokens
+
+            invalidate_user_tokens(user_id)
+        return result
+
 
 class CustomerBalanceService(BusinessService):
     def ledger(self, customer_id: int, *, page: int = 1, page_size: int = 100) -> tuple[list[dict], int, dict]:

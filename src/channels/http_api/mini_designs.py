@@ -8,13 +8,15 @@ import time
 
 from flask import Blueprint, current_app, jsonify, request, send_file, url_for
 
-from src.services.business import get_settings_service
+from src.services.business import get_auth_service, get_settings_service
+from src.services.business.auth import is_internal_user
 from design_orders import sharing
 from design_orders.studio_archive import CUSTOM_BOX, viewer_manifest
 from design_orders.archive import Rejected, require, resource
 from .studio_publish import archive, number, pagination
 
 designs = Blueprint("mini_designs", __name__, url_prefix="/api/mini/designs")
+admin_designs = Blueprint("admin_designs", __name__, url_prefix="/api/admin/designs")
 public_preview = Blueprint("design_preview", __name__, url_prefix="/api/mini/design-share")
 PREVIEW_TOKEN_TTL = 600
 
@@ -81,14 +83,17 @@ def sign_preview(manifest, until):
 
 
 @designs.after_request
+@admin_designs.after_request
 @public_preview.after_request
 def private(response):
-    response.headers["Cache-Control"] = "private, no-store"
+    if not response.headers.get("Cache-Control"):
+        response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 
 @designs.errorhandler(Rejected)
+@admin_designs.errorhandler(Rejected)
 @public_preview.errorhandler(Rejected)
 def rejected(exc):
     return jsonify(code=exc.status, error=exc.code, msg=str(exc), data={}), exc.status
@@ -164,6 +169,149 @@ def shares(oid):
 @designs.post("/<oid>/shares/<sid>/revoke")
 def revoke(oid, sid):
     return reply(sharing.revoke(store(), actor(), oid, sid))
+
+
+def _no_cache_reply(data):
+    resp = reply(data)
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
+@designs.post("/<oid>/shares/<sid>/reveal")
+def reveal(oid, sid):
+    return _no_cache_reply(sharing.reveal(store(), actor(), oid, sid))
+
+
+@designs.post("/<oid>/shares/<sid>/reset-claim")
+def reset_claim(oid, sid):
+    return reply(sharing.reset_claim(store(), actor(), oid, sid))
+
+
+def _admin_actor():
+    from . import _current_web_user
+
+    user = _current_web_user() or {}
+    uid = user.get("native_user_id") or user.get("id") or "web"
+    return f"web:{uid}"
+
+
+@admin_designs.get("")
+def admin_orders():
+    page, size = pagination()
+    args = request.args
+    cid = number(args["customer_id"]) if "customer_id" in args else None
+    archive_store = store()
+    data = archive_store.listing(
+        dict(
+            customerId=cid,
+            customer=args.get("customer"),
+            status=args.get("status"),
+            keyword=args.get("keyword", ""),
+            page=page,
+            pageSize=size,
+        ),
+        grouped=False,
+    )
+    for item in data["items"]:
+        shares_data = sharing.listing(archive_store, item["orderId"], 1, 20)
+        item["shares"] = shares_data["items"]
+        item["shareTotal"] = shares_data["total"]
+    return reply(data)
+
+
+@admin_designs.get("/<oid>/shares")
+def admin_shares(oid):
+    return reply(sharing.listing(store(), oid, *pagination()))
+
+
+@admin_designs.post("/<oid>/shares/<sid>/reset-claim")
+def admin_reset_claim(oid, sid):
+    return reply(sharing.reset_claim(store(), _admin_actor(), oid, sid))
+
+
+@admin_designs.post("/<oid>/shares/<sid>/revoke")
+def admin_revoke(oid, sid):
+    return reply(sharing.revoke(store(), _admin_actor(), oid, sid))
+
+
+@admin_designs.post("/<oid>/shares/<sid>/reveal")
+def admin_reveal(oid, sid):
+    return _no_cache_reply(sharing.reveal(store(), _admin_actor(), oid, sid))
+
+
+def _resolve_wechat_openid(body):
+    login_code = str(body.get("loginCode") or body.get("login_code") or body.get("code") or "").strip()
+    require(bool(login_code), "缺少微信登录凭证", "INVALID_INPUT", 400)
+    appid = str(body.get("appid") or os.environ.get("WECHAT_MINIAPP_APPID") or os.environ.get("WX_MINIAPP_APPID") or "").strip()
+    auth_service = get_auth_service()
+    wx_result = auth_service.wechat_session_from_code(login_code, appid)
+    if int(wx_result.get("code", -1)) != 0:
+        raise Rejected(wx_result.get("msg") or "微信身份校验失败", "WECHAT_AUTH_FAILED", 401)
+    wx_data = wx_result.get("data") or {}
+    openid = str(wx_data.get("openid") or "").strip()
+    unionid = str(wx_data.get("unionid") or "").strip()
+    require(bool(openid), "微信身份校验未返回有效标识", "WECHAT_AUTH_FAILED", 401)
+    return auth_service, openid, unionid
+
+
+@public_preview.post("/claim")
+def claim():
+    body = payload()
+    auth_service, openid, _unionid = _resolve_wechat_openid(body)
+    existing = auth_service.user_by_identity("wechat", openid)
+    internal = is_internal_user(existing)
+    result = sharing.claim_first_external(store(), body.get("token"), openid, is_internal=internal)
+    return reply(result)
+
+
+@public_preview.post("/authorize")
+def authorize():
+    body = payload()
+    auth_service, openid, unionid = _resolve_wechat_openid(body)
+    existing = auth_service.user_by_identity("wechat", openid)
+    if is_internal_user(existing):
+        raise Rejected("内部员工账号不能通过客户设计分享绑定为客户", "INTERNAL_ACCOUNT_FORBIDDEN", 403)
+    archive_store = store()
+    claim_info = sharing.verify_first_claim_for_authorize(archive_store, body.get("token"), openid)
+    profile = body.get("profile") if isinstance(body.get("profile"), dict) else {}
+    auth_result = auth_service.authorize_design_share_wechat(
+        openid=openid,
+        unionid=unionid,
+        customer_id=claim_info["customerId"],
+        profile=profile,
+        ip=(request.remote_addr or ""),
+        user_agent=str(request.headers.get("User-Agent") or ""),
+    )
+    if int(auth_result.get("code") or 0) != 0:
+        status = int(auth_result.get("_http_status") or 400)
+        return jsonify(
+            code=status,
+            error=auth_result.get("error") or "AUTHORIZE_FAILED",
+            msg=auth_result.get("msg") or "一键授权失败",
+            data=auth_result.get("data") or {},
+        ), status
+    data = auth_result.get("data") or {}
+    user = data.get("user") or {}
+    user_id = int(user.get("id") or user.get("user_id") or 0)
+    authorized_at = sharing.mark_claim_authorized(
+        archive_store,
+        claim_info["shareId"],
+        openid,
+        user_id=user_id,
+        party_id=claim_info["customerId"],
+    )
+    return reply(
+        dict(
+            token=data.get("token") or "",
+            user=user,
+            authStatus="authorized",
+            authorizedAt=authorized_at,
+            customerId=claim_info["customerId"],
+            customerName=claim_info.get("customerName") or user.get("linked_party_name") or "",
+            bindStatus=(data.get("bind") or {}).get("bind_status") or "",
+        )
+    )
 
 
 @public_preview.get("/3d")

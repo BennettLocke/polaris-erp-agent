@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { SalesDestination } from "../print-terminals";
-import { Eye, Pencil, Printer, Trash2 } from "lucide-react";
+import { Eye, Pencil, Printer, RotateCcw, Trash2, Unlink } from "lucide-react";
 
 import { api } from "@/api";
 import { PrintFeedbackToast, useSalesPrintFeedback } from "@/components/business/print-feedback";
@@ -40,6 +40,7 @@ import {
   TableRow
 } from "@/components/ui/table";
 import type {
+  AdminDesignOrderItem,
   AuthUser,
   CustomerBalanceActionPayload,
   CustomerBalanceLedgerItem,
@@ -48,6 +49,7 @@ import type {
   CustomerPriceHistoryItem,
   CustomerSalesItem,
   CustomerSalesSummary,
+  CustomerWechatBindingItem,
   SalesCard,
   SalesDetail,
   SalesPaymentUpdatePayload,
@@ -69,6 +71,7 @@ import {
 const ledgerPageSize = 12;
 const salesPageSize = 12;
 const priceHistoryPageSize = 12;
+const designSharePageSize = 20;
 type CustomerSalesPayStatus = "all" | "unsettled" | "paid" | "monthly" | "unpaid";
 
 type Props = {
@@ -98,6 +101,13 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
   const [priceMemoryAction, setPriceMemoryAction] = useState<{ mode: "edit" | "delete"; item: CustomerPriceHistoryItem } | null>(null);
   const [priceMemoryValue, setPriceMemoryValue] = useState("");
   const [priceMemoryBusy, setPriceMemoryBusy] = useState(false);
+  const [wechatBindings, setWechatBindings] = useState<CustomerWechatBindingItem[]>([]);
+  const [wechatLoading, setWechatLoading] = useState(false);
+  const [unbindTarget, setUnbindTarget] = useState<CustomerWechatBindingItem | null>(null);
+  const [unbindBusy, setUnbindBusy] = useState(false);
+  const [designOrders, setDesignOrders] = useState<AdminDesignOrderItem[]>([]);
+  const [designLoading, setDesignLoading] = useState(false);
+  const [resettingShareId, setResettingShareId] = useState("");
   const [period, setPeriod] = useState("");
   const [month, setMonth] = useState("");
   const [loading, setLoading] = useState(false);
@@ -117,6 +127,7 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
   const balance = moneyNumber(ledgerSummary?.balance_amount || selected?.balance_amount);
   const canAdjustBalance = hasPermission(currentUser, "调余额");
   const canManagePriceMemory = hasPermission(currentUser, "设置");
+  const canManageDesigns = hasPermission(currentUser, "设计发布");
   const salesPageCount = Math.max(1, Math.ceil(salesTotal / salesPageSize));
   const ledgerPageCount = Math.max(1, Math.ceil(ledgerTotal / ledgerPageSize));
   const priceHistoryPageCount = Math.max(1, Math.ceil(priceHistoryTotal / priceHistoryPageSize));
@@ -236,9 +247,70 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
     }
   }
 
+  async function loadWechatBindings(target = selected) {
+    if (!target) return;
+    setWechatLoading(true);
+    try {
+      const data = await api.customerWechatBindings(target.id);
+      setWechatBindings(data.list || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "微信绑定记录加载失败");
+    } finally {
+      setWechatLoading(false);
+    }
+  }
+
+  async function loadCustomerDesigns(target = selected) {
+    if (!target || !canManageDesigns) return;
+    setDesignLoading(true);
+    try {
+      const data = await api.adminDesigns({ customerId: target.id, page: 1, pageSize: designSharePageSize });
+      setDesignOrders(data.items || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "设计分享记录加载失败");
+    } finally {
+      setDesignLoading(false);
+    }
+  }
+
+  async function confirmUnbindWechat() {
+    if (!selected || !unbindTarget) return;
+    setUnbindBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.unbindCustomerWechat(selected.id, unbindTarget.user_id);
+      setNotice(`已解绑微信「${unbindTarget.display_name}」，不影响该客户其他已绑定微信`);
+      setUnbindTarget(null);
+      await loadWechatBindings(selected);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "解绑微信失败");
+    } finally {
+      setUnbindBusy(false);
+    }
+  }
+
+  async function resetShareFirstClaim(orderId: string, shareId: string) {
+    if (!selected) return;
+    setResettingShareId(shareId);
+    setError("");
+    setNotice("");
+    try {
+      await api.resetAdminDesignShareClaim(orderId, shareId);
+      setNotice("已重置该分享的首位授权名额，下一位外部点开者可一键授权");
+      await loadCustomerDesigns(selected);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重置首位名额失败");
+    } finally {
+      setResettingShareId("");
+    }
+  }
+
   function changeTab(nextTab: string) {
     setTab(nextTab);
     if (nextTab === "prices" && !priceHistory.length) void loadPriceHistory(1);
+    if (nextTab === "wechat") void loadWechatBindings();
+    if (nextTab === "designs" && canManageDesigns) void loadCustomerDesigns();
   }
 
   function openPriceMemoryAction(mode: "edit" | "delete", item: CustomerPriceHistoryItem) {
@@ -290,9 +362,16 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
     setPriceHistory([]);
     setPriceHistoryPage(1);
     setPriceHistoryTotal(0);
+    setWechatBindings([]);
+    setUnbindTarget(null);
+    setDesignOrders([]);
+    setResettingShareId("");
     setNotice("");
     setTab(initialTab || "overview");
-    if (customer) void loadDetail("", "", customer, 1, "all");
+    if (customer) {
+      void loadDetail("", "", customer, 1, "all");
+      void loadWechatBindings(customer);
+    }
   }, [customer?.id, initialTab]);
 
   function changePeriod(nextPeriod: string, nextMonth = "") {
@@ -456,6 +535,10 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
             <TabsTrigger value="statement">对账单</TabsTrigger>
             <TabsTrigger value="ledger">余额明细</TabsTrigger>
             <TabsTrigger value="prices">价格历史</TabsTrigger>
+            <TabsTrigger value="wechat" className="whitespace-nowrap shrink-0">微信绑定 ({wechatBindings.length})</TabsTrigger>
+            {canManageDesigns ? (
+              <TabsTrigger value="designs" className="whitespace-nowrap shrink-0">设计分享</TabsTrigger>
+            ) : null}
             <TabsTrigger value="profile">资料</TabsTrigger>
           </TabsList>
 
@@ -719,6 +802,186 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
             </Pagination>
           </TabsContent>
 
+          <TabsContent value="wechat">
+            <div className="customer-tab-header">
+              <div>
+                <strong>已绑定微信（{wechatBindings.length} 个）</strong>
+                <span>支持同一客户绑定多个微信，单条解绑仅吊销该微信会话，不影响其他已绑定微信</span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="whitespace-nowrap shrink-0"
+                disabled={wechatLoading}
+                onClick={() => void loadWechatBindings()}
+              >
+                刷新
+              </Button>
+            </div>
+            {wechatBindings.length ? (
+              <div className="customer-table-wrap">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>微信昵称</TableHead>
+                      <TableHead>微信标识</TableHead>
+                      <TableHead>角色 / 状态</TableHead>
+                      <TableHead>绑定时间</TableHead>
+                      <TableHead>最近登录</TableHead>
+                      <TableHead>操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {wechatBindings.map((item) => (
+                      <TableRow key={item.user_id}>
+                        <TableCell>
+                          <strong>{item.display_name || "微信用户"}</strong>
+                        </TableCell>
+                        <TableCell>{item.wechat_masked}</TableCell>
+                        <TableCell>
+                          <Badge variant={item.is_active ? "secondary" : "outline"}>
+                            {item.role_text || "普通客户"} · {item.is_active ? "已启用" : "已停用"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>{displayDate(item.bound_at)}</TableCell>
+                        <TableCell>{displayDate(item.last_login_at)}</TableCell>
+                        <TableCell>
+                          {canManagePriceMemory ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="whitespace-nowrap shrink-0"
+                              onClick={() => setUnbindTarget(item)}
+                            >
+                              <Unlink />
+                              解绑
+                            </Button>
+                          ) : "-"}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            ) : !wechatLoading ? (
+              <Empty>
+                <EmptyHeader>
+                  <EmptyTitle>暂未绑定微信账号</EmptyTitle>
+                  <EmptyDescription>客户通过设计稿分享卡片一键授权后，绑定记录会展示在这里。</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : null}
+          </TabsContent>
+
+          {canManageDesigns ? (
+            <TabsContent value="designs">
+              <div className="customer-tab-header">
+                <div>
+                  <strong>设计分享与首位占位</strong>
+                  <span>查看该客户设计分享的首位外部占位状态，如群内误占可一键重置首位名额</span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="whitespace-nowrap shrink-0"
+                  disabled={designLoading}
+                  onClick={() => void loadCustomerDesigns()}
+                >
+                  刷新
+                </Button>
+              </div>
+              {designOrders.some((order) => (order.shares || []).length > 0) ? (
+                <div className="customer-table-wrap">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>设计稿 / 单号</TableHead>
+                        <TableHead>分享状态</TableHead>
+                        <TableHead>首位占位状态</TableHead>
+                        <TableHead>到期时间</TableHead>
+                        <TableHead>操作</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {designOrders.flatMap((order) =>
+                        (order.shares || []).map((share) => {
+                          const claimStatus = share.firstClaim?.status || "unclaimed";
+                          const claimLabel =
+                            claimStatus === "authorized"
+                              ? "已授权"
+                              : claimStatus === "claimed"
+                                ? "已占位待授权"
+                                : "未占位";
+                          const shareStatusLabel =
+                            share.status === "active"
+                              ? "分享中"
+                              : share.status === "revoked"
+                                ? "已撤销"
+                                : share.status === "expired"
+                                  ? "已过期"
+                                  : "已停用";
+                          const canReset =
+                            share.status === "active" &&
+                            (claimStatus === "claimed" || claimStatus === "authorized");
+                          const expiresText = share.expiresAt
+                            ? displayDate(new Date(share.expiresAt * 1000).toISOString())
+                            : "-";
+                          return (
+                            <TableRow key={share.shareId}>
+                              <TableCell>
+                                <strong>{order.title}</strong>
+                                <br />
+                                <span>{order.orderNo} · V{order.versionNo}</span>
+                              </TableCell>
+                              <TableCell>
+                                <Badge variant={share.status === "active" ? "secondary" : "outline"}>
+                                  {shareStatusLabel}
+                                  {share.confirmedAt ? " · 已定稿" : ""}
+                                </Badge>
+                              </TableCell>
+                              <TableCell>
+                                <Badge variant={claimStatus === "authorized" ? "default" : "outline"}>
+                                  {claimLabel}
+                                  {share.firstClaim?.resetCount ? ` (已重置${share.firstClaim.resetCount}次)` : ""}
+                                </Badge>
+                              </TableCell>
+                              <TableCell>{expiresText}</TableCell>
+                              <TableCell>
+                                {canReset ? (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="whitespace-nowrap shrink-0"
+                                    disabled={resettingShareId === share.shareId}
+                                    onClick={() => void resetShareFirstClaim(order.orderId, share.shareId)}
+                                  >
+                                    <RotateCcw />
+                                    {resettingShareId === share.shareId ? "重置中" : "重置首位名额"}
+                                  </Button>
+                                ) : "-"}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : !designLoading ? (
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyTitle>暂无设计分享记录</EmptyTitle>
+                    <EmptyDescription>设计师或管理员在小程序生成设计分享后，首位占位状态会同步显示在这里。</EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : null}
+            </TabsContent>
+          ) : null}
+
           <TabsContent value="profile">
             <div className="customer-tab-header">
               <div>
@@ -808,6 +1071,25 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
               <Button variant="outline" disabled={priceMemoryBusy} onClick={() => setPriceMemoryAction(null)}>取消</Button>
               <Button variant={priceMemoryAction?.mode === "delete" ? "destructive" : "default"} disabled={priceMemoryBusy} onClick={() => void submitPriceMemoryAction()}>
                 {priceMemoryBusy ? "处理中" : priceMemoryAction?.mode === "edit" ? "保存价格" : "确认清除"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={Boolean(unbindTarget)} onOpenChange={(open) => { if (!open && !unbindBusy) setUnbindTarget(null); }}>
+          <DialogContent className="customer-price-memory-dialog">
+            <DialogHeader>
+              <DialogTitle>解绑微信账号</DialogTitle>
+              <DialogDescription>
+                确认解绑「{unbindTarget?.display_name || "微信用户"}」（{unbindTarget?.wechat_masked || ""}）吗？
+              </DialogDescription>
+            </DialogHeader>
+            <div className="customer-price-memory-warning">
+              解绑后仅吊销该微信账号的客户会话与绑定关系，不影响当前客户下其他已绑定的微信账号。
+            </div>
+            <DialogFooter>
+              <Button variant="outline" className="whitespace-nowrap shrink-0" disabled={unbindBusy} onClick={() => setUnbindTarget(null)}>取消</Button>
+              <Button variant="destructive" className="whitespace-nowrap shrink-0" disabled={unbindBusy} onClick={() => void confirmUnbindWechat()}>
+                {unbindBusy ? "解绑中" : "确认解绑"}
               </Button>
             </DialogFooter>
           </DialogContent>

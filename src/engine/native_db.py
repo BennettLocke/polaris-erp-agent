@@ -5210,10 +5210,17 @@ class NativeDBClient:
         return list(cursor.fetchall())
 
     def _identity_user_is_internal(self, user: dict | None) -> bool:
-        if not user:
-            return False
-        role = str(user.get("role") or "").strip()
-        return int(user.get("is_admin") or 0) == 1 or role in {"admin", "staff", "warehouse", "designer"}
+        from src.services.business.auth import is_internal_user
+
+        return is_internal_user(user)
+
+    def _mask_wechat_identifier(self, value: Any) -> str:
+        raw = str(value or "").strip()
+        if not raw:
+            return "微信用户"
+        if len(raw) <= 8:
+            return raw[:2] + "****" + raw[-2:] if len(raw) >= 4 else "****"
+        return f"{raw[:4]}****{raw[-4:]}"
 
     def _identity_display_name(self, profile: dict | None, fallback: str = "微信用户") -> str:
         profile = profile if isinstance(profile, dict) else {}
@@ -5261,6 +5268,9 @@ class NativeDBClient:
         customer_id = int(customers[0].get("id") or 0)
         if self._identity_user_is_internal(user):
             return customer_id, "internal_user_not_changed", False
+        existing_party_id = int(user.get("linked_party_id") or 0)
+        if existing_party_id > 0 and existing_party_id != customer_id:
+            return existing_party_id, "customer_binding_conflict", True
         cursor.execute(
             """
             UPDATE auth_user
@@ -5395,10 +5405,15 @@ class NativeDBClient:
                 user_id = int(existing_user["id"])
                 saved_phone = _phone_digits(existing_user.get("phone"))
                 link_phone = digits or saved_phone
-                if digits and not existing_user.get("phone"):
+                is_internal = self._identity_user_is_internal(existing_user)
+                if digits and not existing_user.get("phone") and not is_internal:
                     cursor.execute("UPDATE auth_user SET phone=%s, updated_at=%s WHERE id=%s", (digits, now, user_id))
                     existing_user["phone"] = digits
-                if link_phone:
+                if is_internal:
+                    customer_id = existing_user.get("linked_party_id")
+                    status = "internal_user_not_changed"
+                    needs_review = False
+                elif link_phone:
                     self._identity_upsert(cursor, user_id=user_id, provider="phone", external_id=link_phone)
                     customer_id, status, needs_review = self._identity_link_customer_if_allowed(cursor, user=existing_user, phone=link_phone)
                 else:
@@ -5436,6 +5451,42 @@ class NativeDBClient:
             if len(users) == 1:
                 user = users[0]
                 user_id = int(user["id"])
+                if self._identity_user_is_internal(user):
+                    return {
+                        "code": 403,
+                        "error": "INTERNAL_ACCOUNT_PROTECTED",
+                        "msg": "该手机号属于内部员工账号，不能通过外部微信自动绑定，请联系管理员处理",
+                        "data": {"phone": digits, "needs_review": True},
+                        "_http_status": 403,
+                    }
+                if int(user.get("is_active") or 0) != 1 or str(user.get("approval_status") or "") == "rejected":
+                    return {
+                        "code": 403,
+                        "error": "ACCOUNT_DISABLED",
+                        "msg": "该手机号对应账号已停用，不能通过外部微信自动绑定",
+                        "data": {"phone": digits, "needs_review": True},
+                        "_http_status": 403,
+                    }
+                cursor.execute(
+                    """
+                    SELECT external_user_id
+                    FROM auth_identity
+                    WHERE user_id=%s
+                      AND provider='wechat'
+                      AND is_enabled=1
+                    LIMIT 1
+                    """,
+                    (user_id,),
+                )
+                bound_wechat = cursor.fetchone()
+                if bound_wechat and str(bound_wechat.get("external_user_id") or "").strip() != openid:
+                    return {
+                        "code": 409,
+                        "error": "WECHAT_OWNER_CONFLICT",
+                        "msg": "该手机号对应账号已绑定其他微信，不能覆盖或复用，请联系管理员处理",
+                        "data": {"phone": digits, "needs_review": True},
+                        "_http_status": 409,
+                    }
                 if digits:
                     self._identity_upsert(cursor, user_id=user_id, provider="phone", external_id=digits)
                     customer_id, status, needs_review = self._identity_link_customer_if_allowed(cursor, user=user, phone=digits)
@@ -5475,6 +5526,26 @@ class NativeDBClient:
             display_name = self._identity_display_name(profile, fallback=f"微信用户{digits[-4:]}" if digits else "微信用户")
             username = f"wechat:{hashlib.sha1(openid.encode('utf-8')).hexdigest()[:24]}"
             approval_status = "approved" if digits else "pending"
+            cursor.execute("SELECT * FROM auth_user WHERE username=%s LIMIT 1", (username,))
+            existing_by_username = cursor.fetchone()
+            if existing_by_username:
+                if self._identity_user_is_internal(existing_by_username):
+                    return {
+                        "code": 403,
+                        "error": "INTERNAL_ACCOUNT_PROTECTED",
+                        "msg": "内部员工账号不能通过外部微信登录改绑",
+                        "data": {"needs_review": True},
+                        "_http_status": 403,
+                    }
+                existing_party = int(existing_by_username.get("linked_party_id") or 0)
+                if existing_party > 0 and customer_id and existing_party != customer_id:
+                    return {
+                        "code": 409,
+                        "error": "CUSTOMER_BINDING_CONFLICT",
+                        "msg": "当前微信已绑定其他客户，不能覆写原绑定",
+                        "data": {"needs_review": True},
+                        "_http_status": 409,
+                    }
             cursor.execute(
                 """
                 INSERT INTO auth_user
@@ -5483,8 +5554,8 @@ class NativeDBClient:
                 VALUES (%s,NULL,%s,%s,'customer',%s,%s,1,0,%s,%s)
                 ON DUPLICATE KEY UPDATE
                     display_name=VALUES(display_name),
-                    phone=COALESCE(VALUES(phone), phone),
-                    linked_party_id=COALESCE(VALUES(linked_party_id), linked_party_id),
+                    phone=COALESCE(phone, VALUES(phone)),
+                    linked_party_id=COALESCE(linked_party_id, VALUES(linked_party_id)),
                     updated_at=VALUES(updated_at)
                 """,
                 (username, display_name, digits or None, customer_id, approval_status, now, now),
@@ -5510,6 +5581,260 @@ class NativeDBClient:
                 "phone": digits,
                 "bind_status": "created_customer_user" if customer_id else "created_phone_user" if digits else "created_pending_wechat_user",
                 "needs_review": False,
+            },
+        }
+
+    def identity_authorize_design_share_wechat(
+        self,
+        *,
+        openid: str,
+        customer_id: int,
+        unionid: str = "",
+        profile: dict | None = None,
+    ) -> dict:
+        openid = str(openid or "").strip()
+        unionid = str(unionid or "").strip()
+        profile = profile if isinstance(profile, dict) else {}
+        if not openid:
+            return {"code": 400, "error": "INVALID_INPUT", "msg": "缺少微信 openid", "_http_status": 400}
+        try:
+            target_customer_id = int(customer_id or 0)
+        except (TypeError, ValueError):
+            target_customer_id = 0
+        if target_customer_id <= 0:
+            return {"code": 400, "error": "DESIGN_NO_CUSTOMER", "msg": "当前设计稿未关联有效客户", "_http_status": 400}
+
+        now = _now()
+        username = f"wechat:{hashlib.sha1(openid.encode('utf-8')).hexdigest()[:24]}"
+        with self.transaction() as cursor:
+            cursor.execute(
+                """
+                SELECT id, name
+                FROM party
+                WHERE id=%s AND kind='customer' AND deleted_at IS NULL
+                LIMIT 1
+                """,
+                (target_customer_id,),
+            )
+            customer = cursor.fetchone()
+            if not customer:
+                return {
+                    "code": 404,
+                    "error": "INVALID_CUSTOMER",
+                    "msg": "设计稿关联的客户不存在或已停用，无法完成授权",
+                    "_http_status": 404,
+                }
+            customer_name = str(customer.get("name") or "").strip()
+
+            cursor.execute(
+                """
+                SELECT u.*, p.name AS linked_party_name
+                FROM auth_identity ai
+                JOIN auth_user u ON u.id=ai.user_id
+                LEFT JOIN party p ON p.id=u.linked_party_id
+                WHERE ai.provider='wechat'
+                  AND ai.external_user_id=%s
+                  AND ai.is_enabled=1
+                LIMIT 1
+                """,
+                (openid,),
+            )
+            existing_user = cursor.fetchone()
+            if not existing_user:
+                cursor.execute(
+                    """
+                    SELECT u.*, p.name AS linked_party_name
+                    FROM auth_user u
+                    LEFT JOIN party p ON p.id=u.linked_party_id
+                    WHERE u.username=%s
+                    LIMIT 1
+                    """,
+                    (username,),
+                )
+                existing_user = cursor.fetchone()
+
+            if existing_user:
+                if self._identity_user_is_internal(existing_user):
+                    return {
+                        "code": 403,
+                        "error": "INTERNAL_ACCOUNT_FORBIDDEN",
+                        "msg": "内部员工账号不能通过客户设计分享绑定为客户",
+                        "_http_status": 403,
+                    }
+                existing_party_id = int(existing_user.get("linked_party_id") or 0)
+                if existing_party_id > 0 and existing_party_id != target_customer_id:
+                    existing_party_name = str(existing_user.get("linked_party_name") or f"客户#{existing_party_id}")
+                    return {
+                        "code": 409,
+                        "error": "CUSTOMER_BINDING_CONFLICT",
+                        "msg": f"当前微信已绑定客户「{existing_party_name}」，不能覆盖绑定到此客户，请联系管理员处理",
+                        "data": {
+                            "existing_customer_id": existing_party_id,
+                            "target_customer_id": target_customer_id,
+                        },
+                        "_http_status": 409,
+                    }
+                user_id = int(existing_user["id"])
+                bind_status = (
+                    "already_linked_same_customer"
+                    if existing_party_id == target_customer_id
+                    else "linked_existing_wechat_user"
+                )
+                cursor.execute(
+                    """
+                    UPDATE auth_user
+                    SET linked_party_id=%s,
+                        role='customer',
+                        approval_status='approved',
+                        is_active=1,
+                        updated_at=%s
+                    WHERE id=%s
+                    """,
+                    (target_customer_id, now, user_id),
+                )
+                self._identity_upsert(
+                    cursor,
+                    user_id=user_id,
+                    provider="wechat",
+                    external_id=openid,
+                    openid=openid,
+                    unionid=unionid,
+                    profile=profile,
+                )
+                return {
+                    "code": 0,
+                    "data": {
+                        "user_id": user_id,
+                        "customer_id": target_customer_id,
+                        "customer_name": customer_name,
+                        "bind_status": bind_status,
+                    },
+                }
+
+            display_name = self._identity_display_name(
+                profile,
+                fallback=(f"{customer_name}微信" if customer_name else "客户微信")[:80],
+            )
+            cursor.execute(
+                """
+                INSERT INTO auth_user
+                    (username, password_hash, display_name, phone, role, linked_party_id,
+                     approval_status, is_active, is_admin, created_at, updated_at)
+                VALUES (%s,NULL,%s,NULL,'customer',%s,'approved',1,0,%s,%s)
+                """,
+                (username, display_name, target_customer_id, now, now),
+            )
+            cursor.execute("SELECT id FROM auth_user WHERE username=%s LIMIT 1", (username,))
+            user_id = int(cursor.fetchone()["id"])
+            self._identity_upsert(
+                cursor,
+                user_id=user_id,
+                provider="wechat",
+                external_id=openid,
+                openid=openid,
+                unionid=unionid,
+                profile=profile,
+            )
+        return {
+            "code": 0,
+            "data": {
+                "user_id": user_id,
+                "customer_id": target_customer_id,
+                "customer_name": customer_name,
+                "bind_status": "created_and_linked_customer",
+            },
+        }
+
+    def customer_wechat_bindings(self, customer_id: int) -> list[dict]:
+        from src.services.business.auth import role_code, role_label
+
+        rows = self.query(
+            """
+            SELECT u.id AS user_id,
+                   u.username,
+                   u.display_name,
+                   u.phone,
+                   u.role,
+                   u.approval_status,
+                   u.is_active,
+                   u.is_admin,
+                   u.last_login_at,
+                   ai.id AS identity_id,
+                   ai.external_user_id,
+                   ai.created_at AS bound_at,
+                   ai.updated_at AS identity_updated_at
+            FROM auth_user u
+            JOIN auth_identity ai
+              ON ai.user_id = u.id
+             AND ai.provider = 'wechat'
+             AND ai.is_enabled = 1
+            WHERE u.linked_party_id = %s
+            ORDER BY ai.created_at DESC, u.id DESC
+            """,
+            (int(customer_id),),
+        )
+        items: list[dict] = []
+        for row in rows:
+            code = role_code(row.get("role"))
+            items.append(
+                {
+                    "user_id": int(row.get("user_id") or 0),
+                    "identity_id": int(row.get("identity_id") or 0),
+                    "display_name": str(row.get("display_name") or row.get("username") or "微信用户"),
+                    "username": str(row.get("username") or ""),
+                    "phone": str(row.get("phone") or ""),
+                    "role": code,
+                    "role_text": role_label(code),
+                    "approval_status": str(row.get("approval_status") or ""),
+                    "is_active": int(row.get("is_active") or 0),
+                    "wechat_masked": self._mask_wechat_identifier(row.get("external_user_id")),
+                    "bound_at": str(row.get("bound_at") or ""),
+                    "last_login_at": str(row.get("last_login_at") or ""),
+                }
+            )
+        return items
+
+    def unbind_customer_wechat(self, customer_id: int, user_id: int, *, operator_user_id: Any = None) -> dict:
+        now = _now()
+        with self.transaction() as cursor:
+            user = self._identity_user_by_id(cursor, int(user_id))
+            if not user or int(user.get("linked_party_id") or 0) != int(customer_id):
+                return {"code": 404, "msg": "未找到该客户下对应的微信绑定记录", "_http_status": 404}
+            if self._identity_user_is_internal(user):
+                return {"code": 403, "msg": "内部员工账号不能在客户页面解绑", "_http_status": 403}
+            cursor.execute(
+                """
+                UPDATE auth_user
+                SET linked_party_id=NULL, updated_at=%s
+                WHERE id=%s AND linked_party_id=%s
+                """,
+                (now, int(user_id), int(customer_id)),
+            )
+            cursor.execute(
+                """
+                UPDATE auth_identity
+                SET is_enabled=0, updated_at=%s
+                WHERE user_id=%s AND provider='wechat' AND is_enabled=1
+                """,
+                (now, int(user_id)),
+            )
+            try:
+                cursor.execute(
+                    """
+                    UPDATE auth_session
+                    SET revoked_at=%s
+                    WHERE user_id=%s AND revoked_at IS NULL
+                    """,
+                    (now, int(user_id)),
+                )
+            except Exception:
+                pass
+        return {
+            "code": 0,
+            "data": {
+                "customer_id": int(customer_id),
+                "user_id": int(user_id),
+                "unbound": True,
             },
         }
 
