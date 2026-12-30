@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { animationEnvelope, createModelResources } from './src/components/business/products/product-model-preview.helpers.ts';
 import { bagDimensions, measureClosedBox } from './src/components/business/products/carry-bag/paper-bag.js';
-import { contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
+import { applyLegacyPouch, prepareSuitePouch, contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
 import { pouchMaps, printFilm, bagArtwork, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteMaterial, suiteTabs } from './suite-art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -300,7 +300,7 @@ async function show(item) {
     // Capture the unprinted lid material before binding customer artwork.
     const guides = root.getObjectsByProperty('isMesh', true).some(m => m.userData.guideOnly);
     const meta = parser.json.asset.extras;
-    const pouch = meta?.schemaVersion === 3 && meta.packageType === 'pouch';
+    const pouch = prepareSuitePouch(root, meta, item);
     // Only legacy layouts fall back to printing the left artwork on an absent right panel.
     if (!pouch) {
       maps.right = item.pouch_shared_side && /pouch|泡袋/i.test((item.product_kind || '') + (item.title || ''))
@@ -308,7 +308,7 @@ async function show(item) {
       maps.sideleft = maps.left;
       maps.sideright = item.pouch_shared_side ? maps.left : maps.right;
     }
-    const prints = pouch && pouchMaps(meta.designAreas, maps, item.pouch_shared_side !== false);
+    const prints = pouch?.v3 && pouchMaps(meta.designAreas, maps, item.pouch_shared_side !== false);
     const closed = !pouch && (artwork || guides || maps.front || maps.back) && measureClosedBox(root);
     if (closed?.cover) {
       // Bind the same catalogue calibration as the solid lid before cloning its finish.
@@ -319,6 +319,7 @@ async function show(item) {
     }
     root.traverse(mesh => {
       if (hideGuide(mesh) || !mesh.isMesh) return;
+      if (pouch?.panels) return applyLegacyPouch(mesh, pouch.panels, maps, parser, item);
       const area = meta?.schemaVersion === 3 && meta.designAreas.find(a => a.node != null
         ? a.node === parser.associations.get(mesh)?.nodes
         : a.guideNode && a.guideNode === (mesh.userData.name || mesh.name));
@@ -382,7 +383,7 @@ async function show(item) {
     lighting.apply({ ...item.lighting, modelYawRad });
     resources.track(group);
     boxAnim = anim;
-    const upright = pouch || /bag|pouch|提袋|泡袋/i.test(item.product_kind ||
+    const upright = !!pouch || /bag|pouch|提袋|泡袋/i.test(item.product_kind ||
       [item.templateId, item.productPreview?.title, item.title].join(' '));
     const liners = [];
     root.traverseVisible(node => {
