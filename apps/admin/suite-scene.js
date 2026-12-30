@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { DEFAULT_VIEW } from './suite-art.js';
+import { DEFAULT_VIEW, suiteMaterial } from './suite-art.js';
 import { bagDimensions, createPaperBag, defaultStrap } from './src/components/business/products/carry-bag/paper-bag.js';
 
 export const suiteViews = { perspective: '立体正面', front: '正面平视', back: '背面设计' };
@@ -72,6 +72,63 @@ export function suiteArtworkMaterial(mesh, map, closed) {
   paper.polygonOffset = true;
   paper.polygonOffsetFactor = paper.polygonOffsetUnits = -2;
   return paper;
+}
+
+// Only unmarked models may use the lid's X/Z projection. V3 also declares
+// developed-film-uv, but has its own material-index contract.
+export function prepareSuitePouch(root, meta, item) {
+  const v3 = meta?.schemaVersion === 3 && meta.packageType === 'pouch';
+  const film = meta?.mapping === 'developed-film-uv';
+  if (!film && meta?.packageType !== 'pouch' && item.packageType !== 'pouch' &&
+      item.product_kind !== 'pouch' && item.mapping !== 'developed-film-uv') {
+    return null;
+  }
+  const guides = [];
+  root.traverse(mesh => {
+    if (!v3 && mesh.userData.guideOnly) {
+      mesh.visible = false;
+      guides.push(mesh);
+    }
+    if (!mesh.isMesh) return;
+    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      const normal = material.normalMap;
+      if (normal) normal.wrapS = normal.wrapT = T.ClampToEdgeWrapping;
+    }
+  });
+  if (v3) return { v3: true };
+
+  // Both V2 gussets use slot 3. Bind only complete, unambiguous parent sets.
+  const keys = ['front', 'backLeft', 'backRight', 'left', 'right'];
+  const panels = new Map();
+  if (film && guides.length === keys.length && (meta.designRegionVersion ?? 2) === 2) {
+    for (const key of keys) {
+      const guide = guides.find(node => node.userData.regionKey === key);
+      if (guide?.isMesh && guide.userData.guideOnly === true && guide.parent?.isMesh) {
+        panels.set(guide.parent, key);
+      }
+    }
+    if (panels.size !== keys.length) panels.clear();
+  }
+  return { panels };
+}
+
+export function applyLegacyPouch(mesh, panels, maps, parser, item) {
+  if (mesh.userData.guideOnly) return;
+  const key = panels.get(mesh);
+  const face = key === 'right' && item.pouch_shared_side !== false ? 'left' : key;
+  const map = face && maps[face.toLowerCase()];
+  const paint = original => {
+    const base = suiteMaterial(original, mesh.name, parser, item, !!item.base_color_hex);
+    if (!map || !mesh.geometry.attributes.uv) return base;
+    const material = base === original ? original.clone() : base;
+    map.channel = 0;
+    map.flipY = false;
+    material.map = map;
+    material.vertexColors = false;
+    material.onBeforeCompile = compositeInk;
+    return material;
+  };
+  mesh.material = Array.isArray(mesh.material) ? mesh.material.map(paint) : paint(mesh.material);
 }
 
 function compositeInk(shader) {
