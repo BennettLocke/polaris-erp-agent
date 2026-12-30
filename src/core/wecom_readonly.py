@@ -227,6 +227,20 @@ def search_knowledge(query: str, *, customer: bool = False) -> str:
     return "\n---\n".join(snippets[:5])[:2400]
 
 
+def read_wiki_index() -> str:
+    """Read `index.md` from `SJWIKI_DIR` (default `/opt/sjwiki`) with graceful degradation."""
+    from src.knowledge.sjwiki import format_wiki_tool_result, read_wiki_index as _read_index
+
+    return format_wiki_tool_result(_read_index())
+
+
+def read_wiki_doc(path: str) -> str:
+    """Direct-read a full `.md` document from `SJWIKI_DIR` with strict path security."""
+    from src.knowledge.sjwiki import format_wiki_tool_result, read_wiki_doc as _read_doc
+
+    return format_wiki_tool_result(_read_doc(path))
+
+
 __all__ = [
     "DENIED",
     "INTERNAL",
@@ -245,6 +259,8 @@ __all__ = [
     "query_inventory",
     "query_sales_orders",
     "query_workflow_orders",
+    "read_wiki_doc",
+    "read_wiki_index",
     "search_knowledge",
     "stock",
 ]

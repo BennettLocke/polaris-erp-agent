@@ -28,6 +28,8 @@ INTERNAL_READONLY_TOOLS = frozenset({
     "query_workflow_orders",
     "query_sales_orders",
     "search_knowledge",
+    "read_wiki_index",
+    "read_wiki_doc",
 })
 CUSTOMER_PUBLIC_TOOLS = frozenset({
     "search_knowledge",
@@ -101,6 +103,8 @@ _TOOL_ALLOWED_ARGS: dict[str, frozenset[str]] = {
     "query_workflow_orders": frozenset({"keyword", "today_only", "limit"}),
     "query_sales_orders": frozenset({"keyword", "limit"}),
     "search_knowledge": frozenset({"query"}),
+    "read_wiki_index": frozenset(),
+    "read_wiki_doc": frozenset({"path"}),
 }
 
 
@@ -276,6 +280,46 @@ def get_policy_tool_schemas(policy: str | None) -> list[dict[str, Any]]:
                 },
             },
         })
+    if "read_wiki_index" in allowed:
+        schemas.append({
+            "type": "function",
+            "function": {
+                "name": "read_wiki_index",
+                "description": (
+                    "读取私有 Markdown 知识库总目录 index.md，获取文档清单与何时读取指引。"
+                    "遇到静态业务规则、加工厂实操、客服 SOP、路线图或定价例外条款等问题时，"
+                    "先调用本工具查看总目录定位目标文档，再调用 read_wiki_doc 整篇读取。"
+                    "注意：动态业务数据（客户、SKU、实时库存、开单/销售单、加工单/UV工单、应收账款等）"
+                    "一律使用 ERP 查询工具实时查询，不要查 Wiki。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                },
+            },
+        })
+    if "read_wiki_doc" in allowed:
+        schemas.append({
+            "type": "function",
+            "function": {
+                "name": "read_wiki_doc",
+                "description": (
+                    "按相对路径整篇直读私有 Markdown 知识库中的指定 .md 文档全文（不切片，保留末尾例外条款）。"
+                    "请先调用 read_wiki_index 读取 index.md 确认准确相对路径，再调用本工具整篇读取。"
+                    "仅允许读取知识库目录内的 .md 文件；动态业务数据一律走 ERP 查询工具。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "相对于知识库根目录的 .md 文件路径，例如「rules/pricing.md」或「sop/factory.md」。",
+                        },
+                    },
+                    "required": ["path"],
+                },
+            },
+        })
     return schemas
 
 
@@ -319,6 +363,10 @@ def dispatch_tool(policy: str | None, tool_name: str, **kwargs: Any) -> str:
             query=str(kwargs.get("query") or ""),
             customer=is_customer_policy(canonical),
         )
+    elif tool_name == "read_wiki_index":
+        result = readonly.read_wiki_index()
+    elif tool_name == "read_wiki_doc":
+        result = readonly.read_wiki_doc(path=str(kwargs.get("path") or ""))
     else:
         logger.warning(f"channel_policy unknown allowed tool={tool_name!r}")
         return DENIED
