@@ -76,3 +76,21 @@ test('only a reviewed share can confirm, and old receipts never claim terms acce
   assert.equal(vm.termsLabel, '');
   assert.ok(vm.confirmedTime);
 });
+
+test('temporary 2D gift box shows both bags, dimensions and gift terms without a 3D entry', () => {
+  const item = { templateId: 'custom:gift-box', product_kind:'gift_box', title:'茶礼', versionId:'v',
+    productPreview:{ isCustom2d:true, hasModel:false, dimensions:[280,205.5] },
+    faces:{ front:'a',back:'b',bagFront:'c',bagBack:'d' }, resources:{}, bag_diff_sides:true };
+  for (const id of Object.values(item.faces)) item.resources[id] = { sha256:id, width:10, height:8 };
+  const style = suiteStyle({items:[item]});
+  assert.equal(style.hasCustomBox, true);
+  assert.deepEqual(style.tiles.map(f=>f.key), Object.keys(item.faces));
+  assert.deepEqual(style.specs, ['280 × 205.5 mm']);
+  assert.deepEqual(style.tabs.map(t=>t.id), ['all','box','bag']);
+  assert.match(designTerms(false, style.hasCustomBox)[1].title, /礼盒/);
+  assert.equal(designTerms(true, style.hasCustomBox).length, 3);
+  const stale = suiteStyle({items:[{ ...item, has_3d_model:true, glb_url:'/stale.glb' }]});
+  assert.equal(stale.models.length, 0);
+  const single = suiteStyle({items:[{ ...item, faces:{ front:'a', bagBack:'d' } }]});
+  assert.equal(single.tiles[1].name, '提袋背面');
+});

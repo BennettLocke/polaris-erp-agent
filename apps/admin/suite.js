@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { animationEnvelope, createModelResources } from './src/components/business/products/product-model-preview.helpers.ts';
 import { bagDimensions, measureClosedBox } from './src/components/business/products/carry-bag/paper-bag.js';
-import { applyLegacyPouch, prepareSuitePouch, contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
+import { printLayers, loadProofLayers, applyLegacyPouch, prepareSuitePouch, contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
 import { pouchMaps, printFilm, bagArtwork, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteMaterial, suiteTabs } from './suite-art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -257,14 +257,16 @@ async function textures(item, resources) {
     if (key === 'sideright' && item.pouch_shared_side) return;
     maps[key] = await load(url);
   });
-  const [artwork] = await Promise.all([urls && Promise.all([front, back]), ...faces]);
+  const [artwork, layers] = await Promise.all([
+    urls && Promise.all([front, back]), loadProofLayers(item, load), ...faces,
+  ]);
   maps.left ||= maps.sideleft || maps.side || maps.sharedside;
   maps.right ||= maps.sideright;
   if (item.product_kind === 'bag' && artwork) {
     [maps.front, maps.back] = artwork;
     return { maps };
   }
-  return { maps, artwork };
+  return { maps, artwork, layers };
 }
 
 function release() {
@@ -286,7 +288,7 @@ async function show(item) {
   const resources = createModelResources();
   let anim;
   try {
-    const [{ scene: root, animations, parser }, { maps, artwork }] = await Promise.all([
+    const [{ scene: root, animations, parser }, { maps, artwork, layers = {} }] = await Promise.all([
       new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(item.glb_url).then(gltf => {
         resources.track(gltf.scene);
         return gltf;
@@ -343,7 +345,7 @@ async function show(item) {
       if (mesh.userData.guideOnly || region) {
         mesh.visible = !!maps[region];
         if (mesh.visible) {
-          mesh.material = suiteArtworkMaterial(mesh, maps[region], closed);
+          mesh.material = suiteArtworkMaterial(mesh, maps[region], closed, layers[region]);
         }
         return;
       }
@@ -357,6 +359,10 @@ async function show(item) {
         const face = name.find(k => maps[k]);
         if (!face || !mesh.geometry.attributes.uv) return material;
         const m = material.clone();
+        if (layers[face]) {
+          printLayers(m, layers[face]);
+          return m;
+        }
         m.map = maps[face];
         m.color.set(0xffffff);
         return m;
@@ -372,7 +378,7 @@ async function show(item) {
     const shadow = contactShadow(span.x, span.z);
     shadow.position.add(base.getCenter(new T.Vector3()).setY(base.min.y));
     group.add(shadow);
-    const bag = artwork && closed && createSuiteBag(item, closed, animationEnvelope(root, animations, anim), artwork);
+    const bag = artwork && closed && createSuiteBag(item, closed, animationEnvelope(root, animations, anim), artwork, layers);
     group.position.y = -base.min.y;
     const bagBounds = bag && new T.Box3().setFromObject(bag, true).translate(group.position);
     if (bag) {
