@@ -90,6 +90,7 @@ def query_workflow_orders(
     keyword: str = "",
     *,
     today_only: bool = False,
+    include_remark: bool = True,
     limit: int = 10,
 ) -> str:
     """Read-only, strictly projected workflow/UV order summary."""
@@ -120,7 +121,8 @@ def query_workflow_orders(
     sql = (
         "SELECT workflow_no AS number, status, quantity, "
         "goods_name_snapshot AS goods_name, color_snapshot AS color, "
-        "is_made, is_delivered, is_screen_print, remark, created_at "
+        "is_made, is_delivered, is_screen_print, "
+        f"{'remark, ' if include_remark else ''}created_at "
         "FROM workflow_order "
         f"WHERE {' AND '.join(where)} "
         "ORDER BY id DESC LIMIT %s"
@@ -152,7 +154,7 @@ def query_workflow_orders(
         if flags:
             parts.append("/".join(flags))
         remark = str(row.get("remark") or "").strip()
-        if remark and not contains_sensitive_leak(remark):
+        if include_remark and remark and not contains_sensitive_leak(remark):
             parts.append(f"备注:{remark[:40]}")
         created = str(row.get("created_at") or "").strip()
         if created:

@@ -1,5 +1,7 @@
 # 北极星桌面通道接入
 
+外部 AI 通过独立鉴权的 [MCP 只读通道](mcp.md) 接入。此桌面接口保留原四种策略，拒绝 mcp 渠道及 mcp_readonly 策略。
+
 桌面端用 HTTPS 同步调用 `POST /api/channel/inbound`，设置 `Content-Type: application/json`。接口只返回回复文本，桌面端负责回到原会话发消息。请自行按平台消息 ID 去重。
 
 ## 服务身份与角色

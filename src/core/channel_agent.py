@@ -23,6 +23,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from src.core import llm as llm_module
 from src.core.channel_policy import (
     DENIED,
+    MCP,
     allowed_tools,
     contains_sensitive_leak,
     get_policy_tool_schemas,
@@ -210,6 +211,9 @@ class ChannelAgent:
                 else INTERNAL_READONLY_SYSTEM_PROMPT
             )
             tool_schemas = get_policy_tool_schemas(canonical_policy)
+            if canonical_policy == MCP:
+                from src.core import mcp_readonly
+                system_prompt += mcp_readonly.PROMPT
             allowed = allowed_tools(canonical_policy)
             messages = _build_channel_messages(
                 system_prompt, history_turns, clean_input, allowed
@@ -301,6 +305,13 @@ class ChannelAgent:
                 final_text = DENIED if blocked_tools else "未查到结果，请稍后再试。"
                 if blocked_tools:
                     denied = True
+
+            if canonical_policy == MCP:
+                if denied or blocked_tools or not tools_called or mcp_readonly.sensitive(final_text):
+                    final_text = mcp_readonly.REFUSAL
+                    denied = True
+                else:
+                    final_text = mcp_readonly.spoken(final_text)
 
             session.save_channel_turn(
                 canonical_policy,

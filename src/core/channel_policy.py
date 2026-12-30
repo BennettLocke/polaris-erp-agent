@@ -19,6 +19,7 @@ logger = get_logger("sjagent.channel_policy")
 
 DENIED = "当前通道不支持此请求，请联系工作人员。"
 INTERNAL = "internal_readonly"
+MCP = "mcp_readonly"
 LEGACY_WECOM_POLICY = "wecom_readonly"
 
 # Physical tool whitelists per channel policy.
@@ -37,6 +38,7 @@ CUSTOMER_PUBLIC_TOOLS = frozenset({
 })
 
 POLICIES: dict[str, frozenset[str]] = {
+    MCP: INTERNAL_READONLY_TOOLS | {"query_business_records"},
     INTERNAL: INTERNAL_READONLY_TOOLS,
     "external_admin": INTERNAL_READONLY_TOOLS,
     "external_customer": CUSTOMER_PUBLIC_TOOLS,
@@ -100,6 +102,7 @@ _REFUSAL_PATTERN = re.compile(
 )
 
 _TOOL_ALLOWED_ARGS: dict[str, frozenset[str]] = {
+    "query_business_records": frozenset({"kind", "keyword"}),
     "query_product_price": frozenset({"query"}),
     "query_inventory": frozenset({"query", "warehouse", "color"}),
     "query_workflow_orders": frozenset({"keyword", "today_only", "limit"}),
@@ -339,6 +342,28 @@ def get_policy_tool_schemas(policy: str | None) -> list[dict[str, Any]]:
                 },
             },
         })
+    if "query_business_records" in allowed:
+        from src.core.mcp_readonly import KINDS
+        schemas.append({
+            "type": "function",
+            "function": {
+                "name": "query_business_records",
+                "description": (
+                    "查询最近十条记录。purchase 进货明细，gift_purchase 礼盒入库，unprinted 未打单，"
+                    "shipping 发货交付状态，pending_shipping 待发货，tea 包茶，bag 泡袋丝印，"
+                    "customer 客户基本信息和历史销货摘要，design 设计单版本与分享次数。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"type": "string", "enum": KINDS},
+                        "keyword": {"type": "string", "description": "单号、客户或进货商品关键词。客户和设计查询必填。"},
+                    },
+                    "required": ["kind"],
+                    "additionalProperties": False,
+                },
+            },
+        })
     return schemas
 
 
@@ -349,31 +374,42 @@ def dispatch_tool(policy: str | None, tool_name: str, **kwargs: Any) -> str:
     canonical = normalize_policy(policy)
     allowed = POLICIES.get(canonical or "", frozenset())
     if not canonical or tool_name not in allowed:
-        logger.warning(f"channel_policy blocked tool={tool_name!r} policy={policy!r}")
+        logger.warning("channel_policy blocked unlisted tool")
         return DENIED
 
     allowed_arg_names = _TOOL_ALLOWED_ARGS.get(tool_name, frozenset())
     unexpected = set(kwargs.keys()) - allowed_arg_names
     if unexpected:
         logger.warning(
-            f"channel_policy rejected unexpected args tool={tool_name!r} policy={canonical!r} args={sorted(unexpected)}"
+            f"channel_policy rejected unexpected args tool={tool_name!r} policy={canonical!r}"
         )
         return DENIED
 
-    if tool_name == "query_product_price":
+    from src.core import mcp_readonly
+
+    if tool_name == "query_business_records":
+        result = mcp_readonly.records(readonly.get_native_db_client(), kwargs.get("kind"), kwargs.get("keyword", ""))
+    elif tool_name == "query_product_price":
         if not isinstance(kwargs.get("query"), str):
             return DENIED
         result = readonly.query_product_price(kwargs["query"])
     elif tool_name == "query_inventory":
-        result = readonly.query_inventory(
-            query=str(kwargs.get("query") or ""),
-            warehouse=str(kwargs.get("warehouse") or ""),
-            color=str(kwargs.get("color") or ""),
-        )
+        query = str(kwargs.get("query") or "")
+        options = {"warehouse": str(kwargs.get("warehouse") or ""), "color": str(kwargs.get("color") or "")}
+        corrected = query
+        if canonical == MCP:
+            try:
+                corrected = mcp_readonly.inventory_query(readonly.get_native_db_client(), query)
+            except Exception:
+                logger.warning("MCP inventory phonetic lookup unavailable")
+        result = readonly.query_inventory(query=corrected, **options)
+        if corrected != query and result.startswith("未找到"):
+            result = readonly.query_inventory(query=query, **options)
     elif tool_name == "query_workflow_orders":
         result = readonly.query_workflow_orders(
             keyword=str(kwargs.get("keyword") or ""),
             today_only=bool(kwargs.get("today_only", False)),
+            include_remark=canonical != MCP,
             limit=int(kwargs.get("limit") or 10),
         )
     elif tool_name == "query_sales_orders":
@@ -395,7 +431,8 @@ def dispatch_tool(policy: str | None, tool_name: str, **kwargs: Any) -> str:
         return DENIED
 
     text = str(result or "").strip()
-    if contains_sensitive_leak(text):
+    sensitive = mcp_readonly.sensitive if canonical == MCP else contains_sensitive_leak
+    if sensitive(text):
         logger.warning(f"channel_policy scrubbed sensitive output tool={tool_name!r} policy={canonical!r}")
         return DENIED
     return text or "没有找到匹配记录。"

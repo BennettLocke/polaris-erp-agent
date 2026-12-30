@@ -356,6 +356,9 @@ def test_sliding_window_preserves_at_least_10_real_turns(catalogue, monkeypatch)
 def test_dual_layer_blocks_all_write_tools_even_when_llm_hallucinates(catalogue, monkeypatch):
     """Layer-1 omits write tools; Layer-2 ToolCaller physically blocks them if hallucinated."""
     write_tools = [
+        "sales_print_task",
+        "send_group",
+        "sales_update_prices",
         "sales_add",
         "sales_delete",
         "other_enter_add",
@@ -384,6 +387,7 @@ def test_dual_layer_blocks_all_write_tools_even_when_llm_hallucinates(catalogue,
         # Direct Layer-2 check:
         assert ToolCaller().call(wtool, channel_policy="internal_readonly", x=1) == channel_policy.DENIED
         assert ToolCaller().call(wtool, channel_policy="wecom_readonly", x=1) == channel_policy.DENIED
+        assert ToolCaller().call(wtool, channel_policy=channel_policy.MCP, x=1) == channel_policy.DENIED
 
         # End-to-end Agent check when hallucinating LLM tries to call `wtool`:
         def evil_llm(messages, tools=None, _t=wtool):
@@ -399,6 +403,9 @@ def test_dual_layer_blocks_all_write_tools_even_when_llm_hallucinates(catalogue,
             )
 
         monkeypatch.setattr(llm, "llm_chat_with_tools", evil_llm)
+        voice = agent.run_channel("执行操作", session_id="voice", channel_policy=channel_policy.MCP)
+        assert voice.denied and voice.blocked_tools == (wtool,)
+        assert "企微" in voice.reply and "小程序" in voice.reply
         resp = api.app.test_client().post(
             "/api/channel/inbound",
             headers={"X-SJ-Agent-Token": "fixture"},
@@ -417,6 +424,20 @@ def test_dual_layer_blocks_all_write_tools_even_when_llm_hallucinates(catalogue,
 
     registry_spy.assert_not_called()
     catalogue.query.assert_not_called()
+
+
+def test_mcp_policy_exclusive_to_authenticated_transport(monkeypatch):
+    monkeypatch.setenv("SJAGENT_AGENT_READ_TOKEN", "fixture")
+    for channel, policy in (("mcp", "internal_readonly"), ("wecom_desktop", "mcp_readonly")):
+        response = api.app.test_client().post(
+            "/api/channel/inbound", headers={"X-SJ-Agent-Token": "fixture"},
+            json=dict(channel=channel, policy=policy, chat_id="g", sender_id="u", sender_name="n", content="查询"),
+        )
+        assert response.status_code == 400
+    for policy in ("internal_readonly", "external_admin", "external_customer", "qianniu_cs"):
+        assert not channel_policy.is_tool_allowed(policy, "query_business_records")
+    exposed = {item["function"]["name"] for item in channel_policy.get_policy_tool_schemas(channel_policy.MCP)}
+    assert exposed == channel_policy.INTERNAL_READONLY_TOOLS | {"query_business_records"}
 
 
 def test_policy_isolation_and_customer_cannot_read_admin_history(catalogue, monkeypatch):
