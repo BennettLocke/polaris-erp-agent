@@ -47,6 +47,7 @@ INTERNAL_READONLY_SYSTEM_PROMPT = f"""你是肆计包装的北极星智能助手
 必须严格遵守以下规则：
 1. 事实必须先查工具（严禁幻觉）与工具分工边界：
    - 动态业务数据（客户、SKU、实时库存数量、颜色、规格、仓库分布、是否有货、够不够发、销售单摘要、生产工单/UV工单、应收账款等）必须先调用对应的只读工具实时查询，切勿从 Wiki 猜测动态数据。
+   - 问商品多少钱、售价、按什么单位卖或追问其他颜色规格，结合历史补全查询词，必须实时调用 query_product_price。保留工具返回的商品名、规格、颜色、售价和单位，纯文本分行，不用表格，不推算整箱价，不给相近候选编造价格。
    - 静态业务规则、加工厂实操、客服 SOP、路线图或定价例外条款等问题，先调用 read_wiki_index 读取总目录 index.md 定位目标文档，再调用 read_wiki_doc 整篇读取对应 .md 文档全文后作答，确保不遗漏文档末尾的例外条款；若需要检索公开群共享片段也可使用 search_knowledge。
    - 严禁凭空编造任何库存数字、SKU、商品规格、仓库、工单信息或业务规则。
    - 若工具返回未找到匹配商品，或用户未提供品名/SKU 且历史对话中也没有可延续的商品，请如实告知并引导用户补充品名、规格、颜色或 SKU。
@@ -55,7 +56,7 @@ INTERNAL_READONLY_SYSTEM_PROMPT = f"""你是肆计包装的北极星智能助手
    - 例如：上轮查了「喜悦半斤库存」，接着问「华礼呢」表示查「华礼半斤库存」；问「那黄色呢」表示查上一款商品的「黄色」库存；问「哪个仓最多」「够发 15 套吗」「对比下喜悦和华礼黄色」「顺便查下今天的 UV 工单」时，结合历史上下文主动补全完整参数调用相应只读工具再综合回答。
 3. 严格只读权限与敏感信息红线：
    - 当前通道仅允许只读查询，物理禁止一切写操作（开单、下单、删单、作废、改库存、盘点、调货、调拨、进货、修改配置、记到知识库、打印等）。
-   - 物理禁止提供任何成本价、进价、底价、利润、毛利、单价金额、财务账款、供应商账务、客户手机号、密码、密钥、.env、数据库配置或管理查询信息。
+   - 物理禁止提供任何成本价、进价、底价、利润、毛利、客户记忆价、订单金额、财务账款、供应商账务、客户手机号、密码、密钥、.env、数据库配置或管理查询信息。
    - 遇到上述越权写操作或敏感财务/系统信息请求时，严禁编造数据，直接回复标准拒绝语：「{DENIED}」
 4. 表达简洁准确：
    - 直接给出清晰结论与关键明细，面向聊天场景，不输出多余套话。"""
@@ -67,7 +68,7 @@ CUSTOMER_PUBLIC_SYSTEM_PROMPT = f"""你是肆计包装的北极星客服助手�
    - 只能回答公开的商品介绍、包装材质、礼盒工艺等公开咨询，需要资料时调用 search_knowledge 检索已公开的客户知识库。
 2. 严禁越权访问内部数据：
    - 你物理上没有任何内部 ERP 库存、销售单、生产工单、客户档案、财务价格或后台管理权限。
-   - 凡是询问实时库存、内部销售单/订单/工单、成本/进价/利润、系统配置，或要求开单/改单/删单等业务操作，必须直接回复标准拒绝语：「{DENIED}」
+   - 凡是询问实时库存、ERP 售价、客户记忆价、内部销售单/订单/工单、成本/进价/利润、系统配置，或要求开单/改单/删单等业务操作，必须直接回复标准拒绝语：「{DENIED}」
 3. 严禁编造事实：
    - 公开知识库无相关资料时，如实说明并建议联系人工客服，不要编造库存、规格、价格或承诺。"""
 
@@ -214,6 +215,7 @@ class ChannelAgent:
                 system_prompt, history_turns, clean_input, allowed
             )
 
+            price_results: list[str] = []
             tools_called: list[str] = []
             blocked_tools: list[str] = []
             tool_steps: list[list[dict[str, Any]]] = []
@@ -256,6 +258,8 @@ class ChannelAgent:
                     else:
                         tools_called.append(t_name)
                         tool_output = str(raw_result or "没有找到匹配记录。")
+                        if t_name == "query_product_price":
+                            price_results.append(tool_output)
                         step_events.append({
                             "tool": t_name,
                             "args": t_args,
@@ -274,6 +278,11 @@ class ChannelAgent:
                 # Reached tool-step cap: request one final summary without tools.
                 final_msg = llm_module.llm_chat_with_tools(messages, tools=None)
                 final_text = _extract_text(final_msg)
+
+            # Keep catalog quotes verbatim after the Agent finishes tool calling.
+            # Mixed requests still need the Agent's synthesis across tools.
+            if not blocked_tools and set(tools_called) == {"query_product_price"}:
+                final_text = "\n\n".join(dict.fromkeys(price_results))
 
             denied = False
             if blocked_tools and not tools_called:

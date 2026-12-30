@@ -1,6 +1,6 @@
 """Shared read-only tool implementations for restricted channels (WeCom / HTTP gateway).
 
-All queries use explicit non-financial column projection in SQL AND Python-side
+All queries use explicit purpose-specific column projection in SQL AND Python-side
 field whitelisting so cost/purchase/profit/margin/PII fields can never leave this
 module even if a mock or future query returns extra columns.
 """
@@ -57,6 +57,16 @@ def _shanghai_today_window() -> tuple[str, str]:
     start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     end = start + timedelta(days=1)
     return start.strftime("%Y-%m-%d %H:%M:%S"), end.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def query_product_price(query: str) -> str:
+    """Only the catalog retail price and selling unit, never negotiated prices."""
+    from src.skills.product_price import query_prices
+
+    try:
+        return query_prices(get_native_db_client(), query)
+    except Exception:
+        return "商品售价查询暂时不可用，请稍后再试。"
 
 
 def query_inventory(query: str, *, warehouse: str = "", color: str = "") -> str:
@@ -256,6 +266,7 @@ __all__ = [
     "is_denied_reply",
     "normalize_policy",
     "orders",
+    "query_product_price",
     "query_inventory",
     "query_sales_orders",
     "query_workflow_orders",

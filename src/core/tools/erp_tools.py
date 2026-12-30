@@ -34,6 +34,13 @@ def _sales_service():
     return get_sales_service()
 
 
+@tool("query_product_price", "按商品、系列、规格、颜色或编码查询在售商品标准售价及单位")
+def query_product_price(query: str) -> str:
+    from src.core import wecom_readonly
+
+    return wecom_readonly.query_product_price(query)
+
+
 @tool("inventory_query_by_id", "按商品ID查询库存")
 def inventory_query_by_id(product_id: int) -> list[dict]:
     try:
