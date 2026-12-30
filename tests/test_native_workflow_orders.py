@@ -88,6 +88,30 @@ class OrderBoardTests(unittest.TestCase):
         conn.execute("DELETE FROM workflow_order")
         self.assertEqual(set(db.workflow_summary().values()), {0})
 
+    def test_uv_search_treats_wildcards_as_literal_in_count_and_page(self):
+        import sqlite3
+
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.row_factory = sqlite3.Row
+        conn.executescript("""
+            CREATE TABLE auth_user(id, display_name, username);
+            CREATE TABLE sales_order(id, sales_no);
+            CREATE TABLE workflow_order(id, workflow_no, customer_name_snapshot, customer_phone_snapshot,
+                goods_name_snapshot, color_snapshot, deleted_at, created_at, created_by_user_id, sales_order_id);
+            INSERT INTO workflow_order VALUES
+                (1,'UV_A','张%三',NULL,'礼盒=红',NULL,NULL,'2026',NULL,NULL),
+                (2,'UVBA','张小三',NULL,'礼盒红',NULL,NULL,'2026',NULL,NULL);
+        """)
+        db = CapturingNativeDB()
+        db.query = lambda sql, params=(): [
+            dict(row) for row in conn.execute(sql.replace("%s", "?"), params)
+        ]
+        for keyword in ("%", "UV_A", "礼盒=红"):
+            rows, total = db.workflow_orders(keyword=keyword, status_filter="all")
+            self.assertEqual(total, 1)
+            self.assertEqual([r["id"] for r in rows], [1])
+
     def test_stage_updates_flags_and_completion_in_one_transaction(self):
         from unittest.mock import MagicMock
 

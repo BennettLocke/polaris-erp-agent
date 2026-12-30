@@ -41,7 +41,7 @@
       <view v-if="filter === 'all' && !active.models.length">
         <button v-for="r in active.renders" :key="r.version" class="render" @tap="$emit('render', r.version)">查看效果图 · {{ r.title }}</button>
       </view>
-      <view class="tips"><DesignTerms :has-pouch="hasPouch" /></view>
+      <view class="tips"><DesignTerms :has-pouch="hasPouch" :has-custom-box="hasCustomBox" /></view>
       <view v-if="error" class="retry" @tap="$emit('retry')">图片读取失败，点击重试</view>
       </view>
     </scroll-view>
@@ -67,7 +67,7 @@ export default {
   props: {
     styles: { type: Array, required: true },
     title: { type: String, default: '' },
-    hasPouch: Boolean,
+    hasPouch: Boolean, hasCustomBox: Boolean,
     confirmed: { type: Boolean, default: false },
     busy: { type: Boolean, default: false },
     error: { type: String, default: '' },

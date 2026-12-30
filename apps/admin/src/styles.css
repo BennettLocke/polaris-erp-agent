@@ -4752,6 +4752,8 @@ nav button:hover {
 }
 
 .sales-merge-preview-notes p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   margin: 0 0 5px;
   color: #18181b;
 }
@@ -4850,6 +4852,16 @@ nav button:hover {
 
   .sales-merge-preview-table tfoot {
     display: table-row-group;
+  }
+
+  .sales-merge-preview-notes {
+    margin-top: 6px;
+    break-after: avoid;
+  }
+
+  .sales-merge-preview-notes > strong,
+  .sales-merge-preview-notes > div {
+    padding: 4px 5px;
   }
 
   .sales-merge-preview-table tr,

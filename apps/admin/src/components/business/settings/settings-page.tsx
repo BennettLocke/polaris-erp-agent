@@ -3064,7 +3064,6 @@ function PrintSettingsPanel({ markDirty, onSaved, onError, registerSave }: Panel
               ["显示开单人", "show_operator"],
               ["显示客户电话", "show_customer_phone"],
               ["显示付款状态", "show_payment"],
-              ["显示备注", "show_note"],
               ["显示 Logo", "show_logo"]
             ].map(([label, key]) => (
               <Field orientation="horizontal" key={key}>

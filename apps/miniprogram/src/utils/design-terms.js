@@ -10,8 +10,13 @@ const pouch = [
   '烫金特性：大面积烫金易现轻微斑点，封口热压处压到烫金可能轻微掉金。',
 ];
 
-export function designTerms(hasPouch) {
+export function designTerms(hasPouch, hasCustomBox = false) {
   const sections = [{ title: '定稿温馨提示', lines: common }];
+  if (hasCustomBox) sections.push({ title: '自定义礼盒核对事项', lines: [
+    '请核对礼盒长、宽（毫米）及正背面方向，尺寸以标注为准。',
+    '如有配套提袋，请一并核对图文、朝向与正背面款式。',
+    '平面稿展示印刷内容，纸张纹理、材质与立体效果请结合实物样品确认。',
+  ] });
   if (hasPouch) sections.push({ title: '泡袋工艺说明', lines: pouch });
   return sections;
 }

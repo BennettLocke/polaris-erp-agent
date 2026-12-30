@@ -177,7 +177,7 @@ def desktop(**params):
         if route == "customers" and request.method == "POST" and not auth.has_permission("开单", user):
             return reply(403, "没有开单权限")
         from .studio_publish import dispatch
-        return dispatch(auth.db, operator(user), route, params, reply)
+        return dispatch(auth.db, operator(user), route, params, reply, session["id"])
     if route == "auth/me":
         return reply(user=operator(user))
     if route == "products":

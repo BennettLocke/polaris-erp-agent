@@ -338,3 +338,60 @@ test('transparent UV artwork exposes the selected film and keeps opaque ink inde
   assert.equal(mat.color.getHex(),0xff0000);
   assert.match(shader.fragmentShader,/mix\(diffuseColor.rgb, ink.rgb, ink.a\)/);
 });
+
+test('proof3d preserves UV0 paper, samples linear dual/straight ink on UV1 and isolates optional finishes', () => {
+  const texture = () => new T.Texture();
+  const cover = new T.MeshPhysicalMaterial({ map: texture(), normalMap: texture(), bumpMap: texture(),
+    roughnessMap: texture(), metalnessMap: texture(), clearcoat: .1 });
+  const basis = { uv: { center: new T.Vector2(.5, .5), right: new T.Vector2(.01, 0), up: new T.Vector2(0, .01) } };
+  const art = texture(), white = texture(), flat = texture();
+  const compile = layers => {
+    const mesh = new T.Mesh(new T.PlaneGeometry(.2, .1).rotateX(-Math.PI / 2));
+    const paper = suiteArtworkMaterial(mesh, flat, { cover, basis, bounds: new T.Box3().setFromObject(mesh) }, layers);
+    assert.equal(mesh.geometry.attributes.uv.getX(0), -.5);
+    assert.equal(mesh.geometry.attributes.uv1.getX(0), 0);
+    const shader = { ...T.ShaderLib.physical, uniforms: {} };
+    paper.onBeforeCompile(shader);
+    return { paper, shader };
+  };
+  const dual = compile({ mode: 'dual', art, white, grain: texture(), uv: texture() });
+  for (const key of ['map','normalMap','bumpMap','roughnessMap','metalnessMap','clearcoat'])
+    assert.equal(dual.paper[key], cover[key]);
+  assert.equal(dual.shader.uniforms.proofArt.value, art);
+  assert.equal(dual.shader.uniforms.proofWhite.value, white);
+  assert.match(dual.shader.vertexShader, /vProofUv = uv1/);
+  assert.match(dual.shader.fragmentShader, /B \+ \(W - B\) \* diffuseColor.rgb/);
+  assert.match(dual.shader.fragmentShader, /texture2D\(proofGrain/);
+  assert.match(dual.shader.fragmentShader, /texture2D\(proofUv/);
+  const rgba = compile({ mode: 'rgba', art });
+  assert.equal(rgba.paper.map, cover.map);
+  assert.match(rgba.shader.fragmentShader, /mix\(diffuseColor.rgb, ink.rgb, ink.a\)/);
+  assert.doesNotMatch(rgba.shader.fragmentShader, /proofWhite|proofGrain|proofUv/);
+  assert.notEqual(rgba.paper.customProgramCacheKey(), dual.paper.customProgramCacheKey());
+  for (const layers of [undefined, { mode: 'dual', art }, { mode: 'baked', art }]) {
+    const { paper, shader } = compile(layers);
+    assert.equal(paper.map.source, flat.source);
+    assert.doesNotMatch(shader.fragmentShader, /proofArt/);
+  }
+});
+
+test('proof sheet mapping shares downloads and an unavailable white plate only disables its own face', async () => {
+  const { loadProofLayers } = await import('../suite-scene.js');
+  const item = { faces: { front:'f', back:'b', inner1:'i' }, proof3d: { version:1,
+    faceSheets:{ front:'sheet', back:'sheet' }, faces: { sheet:{mode:'dual',art:'a',white:'w',uv:'u'},
+      inner1:{mode:'rgba',art:'i'} } }, resources: Object.fromEntries(['a','w','u','i'].map(id=>[id,{url:id}])) };
+  const calls = [];
+  const load = async url => { calls.push(url); return new T.Texture(); };
+  const layers = await loadProofLayers(item, load);
+  assert.deepEqual(calls.sort(), ['a','i','u','w']);
+  assert.equal(layers.front, layers.back);
+  assert.equal(layers.front.art.colorSpace, T.SRGBColorSpace);
+  assert.equal(layers.front.white.premultiplyAlpha, false);
+  assert.equal(layers.front.uv.colorSpace, T.NoColorSpace);
+  const partial = await loadProofLayers(item, async url => {
+    if (url === 'w') throw Error('expired');
+    return load(url);
+  });
+  assert.ok(!partial.front && partial.inner1.art);
+  assert.deepEqual(await loadProofLayers({}, load), {});
+});

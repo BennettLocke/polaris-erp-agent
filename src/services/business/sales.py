@@ -6,6 +6,7 @@ logic intact, while making API and agent flows call one business boundary.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from src.engine.exceptions import DBError
@@ -199,6 +200,11 @@ class SalesService(BusinessService):
         for item in products or []:
             if not isinstance(item, dict):
                 continue
+            # A design ID or productCode is never a stock identity. Only an explicitly
+            # selected product_id can enter the normal sellable SKU validation below.
+            if (item.get("templateId") == "custom:gift-box" or item.get("isCustom2d")) and (
+                    "making" in item or not re.fullmatch(r"[1-9][0-9]{0,17}", str(item.get("product_id")))):
+                raise ValueError("自定义礼盒开单前请手动关联真实 SKU")
             if "making" in item:
                 normalized.append(dict(item, price_source="making", price_policy="off", remember_price=0))
                 continue

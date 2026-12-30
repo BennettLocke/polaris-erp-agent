@@ -37,11 +37,104 @@ export function toggleSuiteBox(model, animation, selectView) {
   animation.toggle();
 }
 
+// Resolve each board once. A failed optional mask or missing pair never breaks flat preview.
+export async function loadProofLayers(item, load) {
+  const proof = item.proof3d;
+  if (proof?.version !== 1) return {};
+  const sheets = new Map();
+  async function read(sheet) {
+    if (!sheet || !['dual', 'rgba'].includes(sheet.mode)) return;
+    async function channel(id, color) {
+      const url = id && item.resources?.[id]?.url;
+      if (!url) return;
+      try {
+        const map = await load(url);
+        map.colorSpace = color ? T.SRGBColorSpace : T.NoColorSpace;
+        map.premultiplyAlpha = false;
+        map.wrapS = map.wrapT = T.ClampToEdgeWrapping;
+        map.minFilter = T.LinearMipmapLinearFilter;
+        map.magFilter = T.LinearFilter;
+        return map;
+      } catch { return undefined; }
+    }
+    const [art, white, grain, uv] = await Promise.all([
+      channel(sheet.art, true), channel(sheet.white, true), channel(sheet.grain), channel(sheet.uv),
+    ]);
+    if (art && (sheet.mode === 'rgba' || white)) return { mode: sheet.mode, art, white, grain, uv };
+  }
+  const layers = {};
+  await Promise.all(Object.keys(item.faces || {}).map(async face => {
+    const key = proof.faceSheets?.[face] || face;
+    if (!sheets.has(key)) sheets.set(key, read(proof.faces?.[key]));
+    layers[face.toLowerCase().replace(/[-_]/g, '')] = await sheets.get(key);
+  }));
+  return layers;
+}
+
+function layered(layers) {
+  return !!layers?.art && (layers.mode === 'rgba' || (layers.mode === 'dual' && !!layers.white));
+}
+
+// Three decodes sRGB textures before filtering. Compose in linear working space,
+// after baseColorFactor * paper.map and before the unchanged V3 PBR lighting.
+export function printLayers(paper, layers, coords = 'uv') {
+  const { mode, art, white, grain, uv } = layers;
+  paper.customProgramCacheKey = () => ['proof3d-v1', mode, coords, !!grain, !!uv].join('/');
+  paper.onBeforeCompile = shader => {
+    let declarations = 'varying vec2 vProofUv;\n';
+    shader.vertexShader = declarations + `
+      #ifndef USE_UV1
+        attribute vec2 uv1;
+      #endif
+    ` + shader.vertexShader.replace('#include <uv_vertex>', `
+      #include <uv_vertex>
+      vProofUv = ${coords};
+    `);
+    const bind = (name, value) => {
+      if (!value) return;
+      shader.uniforms[name] = { value };
+      declarations += 'uniform sampler2D ' + name + ';\n';
+    };
+    bind('proofArt', art);
+    bind('proofWhite', white);
+    bind('proofGrain', grain);
+    bind('proofUv', uv);
+    const ink = mode === 'dual' ? `
+      vec3 B = texture2D(proofArt, vProofUv).rgb;
+      vec3 W = texture2D(proofWhite, vProofUv).rgb;
+      diffuseColor.rgb = B + (W - B) * diffuseColor.rgb;
+    ` : `
+      vec4 ink = texture2D(proofArt, vProofUv);
+      diffuseColor.rgb = mix(diffuseColor.rgb, ink.rgb, ink.a);
+    `;
+    shader.fragmentShader = declarations + shader.fragmentShader.replace('#include <map_fragment>', `
+      #include <map_fragment>
+      ${ink}
+      diffuseColor.a = 1.0;
+    `);
+    if (uv) shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      vec4 varnish = texture2D(proofUv, vProofUv);
+      roughnessFactor = mix(roughnessFactor, min(roughnessFactor, .17), varnish.r * varnish.a);
+    `);
+    if (grain) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `
+      #include <normal_fragment_maps>
+      vec4 emboss = texture2D(proofGrain, vProofUv);
+      float relief = emboss.r * emboss.a;
+      vec3 dx = normalize(dFdx(-vViewPosition)), dy = normalize(dFdy(-vViewPosition));
+      vec3 rx = cross(dy, normal), ry = cross(normal, dx);
+      float det = dot(dx, rx) * faceDirection;
+      normal = normalize(normal - .32 * sign(det) * (dFdx(relief)*rx + dFdy(relief)*ry));
+    `);
+  };
+}
+
 // The closed lid and guide share world X/Z, but their UVs have different scales.
 // Keep ink on its own channel and sample paper at the same points as the rim.
-export function suiteArtworkMaterial(mesh, map, closed) {
+export function suiteArtworkMaterial(mesh, map, closed, layers) {
   const paper = closed?.cover?.isMeshStandardMaterial ? closed.cover.clone() : new T.MeshStandardMaterial();
   const basis = closed?.basis?.uv;
+  const proof = layered(layers) && mesh.geometry.attributes.uv;
   if (basis && mesh.geometry.attributes.uv) {
     const geometry = mesh.geometry.clone();
     const center = closed.bounds.getCenter(new T.Vector3());
@@ -58,12 +151,17 @@ export function suiteArtworkMaterial(mesh, map, closed) {
     geometry.deleteAttribute('tangent');
     if (geometry.index && geometry.attributes.normal) geometry.computeTangents();
     mesh.geometry = geometry;
-    map = map.clone();
-    map.channel = 1;
+    if (!proof) {
+      map = map.clone();
+      map.channel = 1;
+    }
   }
   // Ink coverage affects colour only. The sheet itself always stays opaque.
-  paper.map = map;
-  paper.onBeforeCompile = compositeInk;
+  if (proof) printLayers(paper, layers, basis ? 'uv1' : 'uv');
+  else {
+    paper.map = map;
+    paper.onBeforeCompile = compositeInk;
+  }
   paper.vertexColors = paper.wireframe = false;
   paper.transparent = false;
   paper.depthWrite = true;
@@ -138,7 +236,7 @@ function compositeInk(shader) {
   `);
 }
 
-export function createSuiteBag(item, closed, sweep, artwork) {
+export function createSuiteBag(item, closed, sweep, artwork, layers = {}) {
   const spec = item.bag ?? {};
   const dimensions = spec.dimensions ?? bagDimensions(closed.size);
   const strap = spec.strap ?? defaultStrap(dimensions);
@@ -147,10 +245,17 @@ export function createSuiteBag(item, closed, sweep, artwork) {
   });
   color((spec.finish?.mode === 'custom' && spec.body) || item.base_color_hex || closed.cover?.color || 0xffffff,
     strap.color, strap.metal);
-  // Replace only the panel's colour map. Keep the paper relief on UV0 and
-  // composite transparent PNG ink over the body colour on the same surface.
+  // Clone before changing either panel so a flat front cannot overwrite a layered back.
+  const panels = [paper, paper.clone()];
+  const front = item.face_urls?.bagFront ? layers.bagfront : layers.bagback;
   for (const [i, name] of ['正面设计区域', '背面设计区域'].entries()) {
-    const material = i ? paper.clone() : paper;
+    const material = panels[i];
+    const proof = i && item.bag_diff_sides && item.face_urls?.bagBack ? layers.bagback : front;
+    if (layered(proof)) {
+      printLayers(material, proof, 'vec2(uv1.x, 1.0 - uv1.y)');
+      group.getObjectByName(name).material = material;
+      continue;
+    }
     const map = artwork[i];
     map.wrapS = map.wrapT = T.ClampToEdgeWrapping;
     map.channel = 1;

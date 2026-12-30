@@ -6,7 +6,8 @@ import secrets
 import time
 
 from .archive import opaque, require, resource
-from .studio_archive import viewer_manifest
+from .studio_archive import CUSTOM_BOX, viewer_manifest
+from .studio_layers import layer_ids
 
 
 def digest(token):
@@ -96,7 +97,10 @@ def revoke(store, actor, oid, sid):
 
 def confirm(store, token, version, terms_version=None):
     require(terms_version in (None, "v1"), "请重新打开并核对定稿条款")
-    sid, _, manifest = resolve(store, token=token)
+    snapshots = []
+    sid, _, manifest = resolve(store, token=token, bundle=snapshots)
+    if any(m.get("templateId") == CUSTOM_BOX for m in snapshots):
+        require(terms_version == "v1", "请先核对自定义礼盒条款")
     require(manifest.get("schema") != "studio-v1" or manifest["faces"], "缺少完整平面预览图，无法确认定稿")
     require(version == manifest["versionId"], "请重新打开对应版本", "VERSION_CONFLICT", 409)
     with store.connection(True) as c:
@@ -210,8 +214,13 @@ def preview(m):
         allowed = dict.fromkeys(out["faces"].values(), "image/png")
         if m.get("render3d"):
             allowed["render3d"] = "image/png"
+        if "proof3d" in m:
+            out["proof3d"] = m["proof3d"]
+            allowed.update(dict.fromkeys(layer_ids(m["proof3d"]), "image/png"))
         if m.get("productPreview"):
             out["productPreview"] = pick(m["productPreview"], "title dimensions image names hasModel")
+            if m.get("templateId") == CUSTOM_BOX:
+                out["productPreview"].update(isCustom2d=True, hasModel=False, faces=out["faces"])
     else:
         resource(m.get("schemaVersion") == 1)
         out.update(pick(m, "schemaVersion boxLabel cover mode faceToBoard"))
@@ -336,6 +345,8 @@ def packaging(row):
 def suite_model(db, raw, product, *, confirmed=False):
     """Keep each live or archived asset together with its own selected SKU."""
     from src.services.business.model_proof import decode
+    if raw.get("templateId") == CUSTOM_BOX:
+        return dict(glb_url="")
     archived = suite_colors(product)
     if archived["material_indices"] is None:
         archived = suite_colors(raw)

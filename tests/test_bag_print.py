@@ -423,3 +423,111 @@ def test_tea_queue_retains_phase_revision_and_materials(session, status, phase):
         item, = response.json["data"]["items"]
         assert (item["line"], item["phase"], item["revision"]) == ("tea", phase, 7)
         assert (item["bag_name"], item["box_name"], item["qty"]) == ("自带", "双罐盒", "3斤")
+
+
+@pytest.fixture
+def search_queue(session):
+    from src.services.business.tea_packing import search_text
+
+    client, user, db = session
+    db.db.executescript("""
+        CREATE TABLE workflow_order(id,workflow_no,created_at,status,is_made,is_delivered,remark,deleted_at,
+            customer_name_snapshot,goods_name_snapshot,color_snapshot,quantity,order_image_urls,is_screen_print,updated_at);
+        CREATE TABLE tea_packing_order(id,order_no,created_at,status,revision,search_text,details);
+    """)
+    for i, (phase, tea_status) in enumerate([("waiting", "received"), ("printing", "waiting"), ("done", "done")], 1):
+        name = f"大红袍 茶庄{i}"
+        db.db.execute("""INSERT INTO workflow_order VALUES(?,?,'2026','pending',?,?,?,NULL,
+            ?,'春茶礼盒','红',12,'[]',1,'2026')""",
+            (i, f"UV-{i}", phase != "waiting", phase == "done", "【加急】" if i == 1 else "", name))
+        for linked in (True, False):
+            row = bag.change(db, None, dict(customer_name=name, bag_spec="配套袋" if linked else "独立袋",
+                                             qty=1, urgent=int(i == 1)), 1, "create")
+            db.db.execute("UPDATE bag_print_workorders SET source_workflow_order_id=?,order_no=?,status=? WHERE id=?",
+                          (i if linked else None, ("BP-" if linked else "TD-") + str(i), phase, row["id"]))
+        details = dict(customer={"name": name, "phone": ""}, tea="岩茶", total=3, total_unit="斤", grams=8,
+                       note="【加急】" if i == 1 else "", box=None,
+                       bag={"note": "", "sku": {"code": "SJ88", "name": "山场泡袋", "color": "蓝"}})
+        db.db.execute("INSERT INTO tea_packing_order VALUES(?,?,'2026',?,1,?,?)",
+                      (i, f"BC-{i}", tea_status, search_text(details), json.dumps(details)))
+    return client, user, db
+
+
+def queue_page(client, keyword, line="all", phase="all", page=1, **extra):
+    response = client.get("/api/mini/workorders/summary",
+                          query_string=dict(line=line, keyword=keyword, phase=phase, page=page, **extra),
+                          headers={"X-SJ-Client": "miniapp", "X-SJ-Token": "test"})
+    assert response.status_code == 200
+    return response.json["data"]
+
+
+def test_all_customer_search_keeps_collations_separate(search_queue):
+    client, user, db = search_queue
+    statements = []
+    db.db.set_trace_callback(statements.append)
+    result = queue_page(client, "袍")
+    assert result["total"] == len(result["items"]) == 9
+    assert {r["line"]: (r["pending"], r["urgent"]) for r in result["counts"]} == {
+        "uv": (2, 1), "tea": (2, 1), "bag": (4, 2),
+    }
+    # SQLite tolerates the mixed CONCAT_WS that fails with MariaDB 1267 in both COUNT and page SQL.
+    for sql in statements:
+        for fields in re.findall(r"CONCAT_WS\(([^()]*)\)", sql, re.I):
+            assert not ("wo." in fields and "bp." in fields)
+    for keyword in ("BC-1", "岩茶", "山场泡袋", "SJ88"):
+        tea, = queue_page(client, keyword, phase="waiting")["items"]
+        assert tea["order_no"] == "BC-1" and tea["bag_name"] == "山场泡袋"
+    assert queue_page(client, "BP-1")["items"][0]["order_no"] == "UV-1"
+    assert queue_page(client, "配套袋", line="uv")["total"] == 0
+    db.db.execute("UPDATE bag_print_workorders SET status='done' WHERE order_no='BP-1'")
+    assert queue_page(client, "配套袋", overall_status="partial")["total"] == 1
+    assert queue_page(client, "配套袋", phase="waiting")["total"] == 0
+    db.db.execute("UPDATE bag_print_workorders SET status='canceled' WHERE order_no='BP-1'")
+    assert queue_page(client, "BP-1")["total"] == 0
+    user["role"] = "uv_staff"
+    assert queue_page(client, "配套袋")["total"] == 0
+
+
+@pytest.mark.parametrize("line,number,goods,multiplier", [
+    ("all", "BP-", "配套袋", 3), ("uv", "UV-", "春茶礼盒", 1),
+    ("bag", "TD-", "独立袋", 2), ("tea", "BC-", "山场泡袋", 1),
+])
+@pytest.mark.parametrize("phase,n", [
+    ("all", 3), ("active", 2), ("waiting", 1), ("printing", 1),
+    ("done", 1), ("urgent", 1), ("partial", 0),
+])
+def test_search_by_line_and_phase(search_queue, line, number, goods, multiplier, phase, n):
+    client, _, _ = search_queue
+    for keyword, expected in [(" 大红袍 茶庄 ", n * multiplier), (number, n), (goods, n)]:
+        result = queue_page(client, keyword, line, phase)
+        assert result["total"] == len(result["items"]) == expected
+        assert not result["more"]
+        if phase in ("waiting", "printing", "done"):
+            assert all(row["phase"] == phase for row in result["items"])
+
+
+@pytest.mark.parametrize("keyword", ["%", "_", "=", "'", '"', "\\", "色 板", "】】"])
+def test_literal_search(search_queue, keyword):
+    client, _, db = search_queue
+    db.db.execute("UPDATE bag_print_workorders SET plate_no=? WHERE order_no='BP-2'", (keyword,))
+    for line, number in [("all", "UV-2"), ("bag", "BP-2")]:
+        result = queue_page(client, keyword, line)
+        assert result["total"] == 1
+        assert result["items"][0]["order_no"] == number
+    result = client.get("/api/bag-print-orders", query_string={"keyword": keyword}).json["data"]
+    assert result["counts"]["all"] == 1 and result["items"][0]["order_no"] == "BP-2"
+
+
+def test_queue_search_pages_and_defaults(search_queue):
+    client, _, db = search_queue
+    for q in ("", "   "):
+        assert queue_page(client, q)["total"] == 9
+    assert client.get("/api/mini/workorders/summary").json["data"]["total"] == 6
+    for _ in range(35):
+        bag.change(db, None, dict(customer_name="大红袍", bag_spec="独立袋", qty=1), 1, "create")
+    pages = [queue_page(client, "大红袍", page=p) for p in range(1, 5)]
+    assert [p["total"] for p in pages] == [44] * 4
+    assert [len(p["items"]) for p in pages] == [20, 20, 4, 0]
+    assert [p["more"] for p in pages] == [True, True, False, False]
+    assert all(p["counts"] == pages[0]["counts"] for p in pages)
+    assert len({(r["line"], r["id"]) for p in pages for r in p["items"]}) == 44

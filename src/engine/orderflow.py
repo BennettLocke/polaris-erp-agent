@@ -1,4 +1,4 @@
-"""Shared mini order progress. SQL aliases wo and bp refer to the two 1:1 rows."""
+"""Shared work order search and progress. SQL aliases wo and bp refer to the two 1:1 rows."""
 BAG_JOIN = """LEFT JOIN bag_print_workorders bp
     ON bp.source_workflow_order_id=wo.id AND bp.status<>'canceled'"""
 UV_PHASE = """CASE WHEN wo.status='completed' OR wo.is_delivered=1 THEN 'done'
@@ -12,6 +12,11 @@ OVERALL_PHASE = f"""CASE
     ELSE 'waiting' END"""
 PROGRESS_FIELDS = f"""wo.status uv_status, wo.updated_at uv_updated, ({UV_PHASE}) uv_phase,
     bp.id bag_id, bp.status bag_status, bp.updated_at bag_updated"""
+
+
+def literal_like(value: str) -> str:
+    """Bind a substring pattern for LIKE %s ESCAPE '='."""
+    return "%" + value.replace("=", "==").replace("%", "=%").replace("_", "=_") + "%"
 
 
 def progress(row, *, admin=False):
