@@ -38,7 +38,7 @@ export function PouchEditor({model, config, colors, disabled, busy, change, serv
   const fin=region?.id.startsWith("back") && !region.sealMarginsMm?.backSeam ? model?.fin?.width_mm : 0;
   const face=shared&&active==="right"?"left":active;
   const v3=model?.schemaVersion===3;
-  const indices=config?.version===2 ? config.material_indices : model?.auto_material_indices ?? filmSlots;
+  const indices=config?.version===2 ? config.material_indices : model?.linkedMaterialIndices ?? model?.auto_material_indices ?? filmSlots;
   const slotKey=indices.join("、");
   const live=useRef(new Set<string>());
   useEffect(()=>{
@@ -78,7 +78,7 @@ export function PouchEditor({model, config, colors, disabled, busy, change, serv
         default_sku_key:config?.default_sku_key??Object.keys(sku_colors)[0]??null}:asset.auto_config);
       return;
     }
-    change(asset, {version:2, asset_id:asset.id, material_indices:[...filmSlots], sku_colors,
+    change(asset, {version:2, asset_id:asset.id, material_indices:[...(asset.linkedMaterialIndices ?? asset.auto_material_indices ?? filmSlots)], sku_colors,
       default_sku_key:Object.keys(sku_colors)[0] ?? null, camera_direction:null, default_pose:"open"});
   }
 

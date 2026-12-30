@@ -79,7 +79,7 @@ def test_six_templates_and_quotes(mounted, client, store):
         assert model["asset_id"] == item["assetId"] and model["spu_id"] == item["spuId"]
         assert model["dimensions_mm"] == list(spec.dimensions)
         assert item["pouchConfig"]["sealStyle"] == spec.seal
-        assert item["config"]["material_indices"] == model["material_indices"] == list(range(6))
+        assert item["config"]["material_indices"] == model["material_indices"] == [0, 1, 2, 3, 4, 5, 7]
         assert [a["materialIndex"] for a in item["designRegions"]] == [0,1,2,3,7]
         assert len(item["designFaces"]) == 5
         assert item["skus"][0]["id"] not in {s["id"] for s in project["skus"]}
@@ -93,7 +93,7 @@ def test_six_templates_and_quotes(mounted, client, store):
         product = product_preview(store, raw)
         model = suite_model(store, raw, product)
         assert model["glb_url"] == item["url"] and model["base_color_hex"] == "#AABBCC"
-        assert model["designRegions"] == item["designRegions"] and model["material_indices"] == list(range(6))
+        assert model["designRegions"] == item["designRegions"] and model["material_indices"] == [0, 1, 2, 3, 4, 5, 7]
     assert client.post("/api/making/quote", json=dict(order, bag_style="fake")).status_code == 400
 
 
@@ -145,7 +145,7 @@ def test_service_sharing_preserves_unfolded_dimensions(mounted, store, env):
         link = env.client.post(f"{BASE}/{receipt['orderId']}/shares", headers=ADMIN, json={}).json["data"]
         model = env.client.post(RESOLVE, json={"token": link["token"]}).json["data"]["styles"][0]["items"][0]
         assert model["glb_url"] == item["url"] and not model["pouch_shared_side"]
-        assert model["material_indices"] == list(range(6)) and model["designRegions"] == item["designRegions"]
+        assert model["material_indices"] == [0, 1, 2, 3, 4, 5, 7] and model["designRegions"] == item["designRegions"]
         assert model["flat_mm"] == item["flat_mm"] and model["gusset_mm"] == item["gusset_mm"]
         assert model["fin"]["back_layout_mm"] == item["fin"]["back_layout_mm"]
         assert len(model["face_urls"]) == 5 and "sku_colors" not in model
@@ -161,3 +161,49 @@ def test_studio_quote_uses_same_rules_and_style(mounted, store):
                   dict(making=dict(order,qty=100))]:
         with pytest.raises(Rejected):
             product_preview(store,dict(body,process=dict(body["process"],**patch)))
+
+
+def test_slot_provenance_and_legacy_envelopes(mounted, store):
+    spec = mounted.SPECS["side_seal_11cm"]
+    doc = sample_doc(spec)
+    doc["asset"]["extras"]["paperFinish"].update(skuMaterials=list(range(6)), fixedMaterials=[7])
+    asset = product_models.validate_model_bytes(glb(doc))
+    assert mounted.inspect(asset)["material_indices"] == list(range(6))
+    for index in (7, -1, 8, True, 1):
+        with pytest.raises(ValueError):
+            mounted.inspect(dict(asset, paperFinish=dict(asset["paperFinish"], skuMaterials=[*range(6), index])))
+    doc["meshes"].append(dict(primitives=[dict(attributes=dict(POSITION=0), material=6)]))
+    doc["nodes"].append(dict(mesh=1, extras=dict(guideOnly=True)))
+    doc["scenes"][0]["nodes"].append(1)
+    doc["asset"]["extras"]["paperFinish"]["skuMaterials"].append(6)
+    with pytest.raises(ValueError, match="辅助槽"):
+        mounted.inspect(product_models.validate_model_bytes(glb(doc)))
+    store.conn.execute("UPDATE product_model_asset SET materials_json=json_remove(materials_json,'$.mesh_slots') WHERE id>=4")
+    with store.transaction() as cur:
+        rows = mounted.load(cur)
+    assert len(rows) == 6
+    for row in rows.values():
+        assert row["linkedMaterialIndices"] == row["material_indices"] == [0, 1, 2, 3, 4, 5, 7]
+
+
+def test_only_unconfirmed_known_snapshot_is_repaired(mounted, env):
+    style = "side_seal_11cm"
+    stem, _ = mounted.STANDARD_ASSETS[style]
+    product = dict(hasModel=True, glb_url=f"https://img.513sjbz.com/product_models/20261229/{stem}.glb",
+                   schemaVersion=3, packageType="pouch", material_indices=list(range(6)))
+    for patch in (dict(schemaVersion=2), dict(glb_url=product["glb_url"]+"?fake"), dict(material_indices=[0, 2])):
+        other = dict(product, **patch)
+        assert suite_model(None, {}, other)["material_indices"] == other["material_indices"]
+    image = env.store.stage("actor", env.png, "image/png")["uploadId"]
+    body = dict(requestId="old", productCode="P", templateId="pouch:"+style, designRevision="v1", faces={"front":image})
+    receipt = env.store.publish_studio("actor", "designer", body, dict(customerId=1, name="A"), product_preview=product)
+    path = BASE+"/"+receipt["orderId"]+"/shares"
+    link = env.client.post(path, headers=ADMIN, json={}).json["data"]
+    params = dict(token=link["token"], versionId=link["versionId"])
+
+    def slots():
+        return env.client.post(RESOLVE, json=params).json["data"]["styles"][0]["items"][0]["material_indices"]
+
+    assert slots() == [0, 1, 2, 3, 4, 5, 7]
+    assert env.client.post(RESOLVE.replace("resolve", "confirm"), json=params).status_code == 200
+    assert slots() == list(range(6))

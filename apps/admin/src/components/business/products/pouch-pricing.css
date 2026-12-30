@@ -60,7 +60,7 @@
 .pp-settings .pp-factory th:last-child { width: 44px; text-align: center }
 .pp-settings .pp-factory td:first-child { width: auto }
 
-.pp-template-bar { display: flex; gap: 12px; justify-content: space-between; align-items: center; margin-top: 12px }
+.pp-template-bar { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin-top: 12px }
 .pp-model-row strong { font-weight: 500; overflow-wrap: anywhere }
 .pp-model-row .pp-row { gap: 4px }
 .pp-template-dialog.sj-dialog-content { width: min(920px, 96vw); max-height: 94dvh; color: var(--sj-foreground); font-size: 14px }
@@ -97,9 +97,14 @@
 .pp-settings:has(.pp-models) fieldset { padding-top: 8px }
 .pp-model-row {
   display: grid; gap: 8px; align-items: center; padding-block: 4px;
-  grid-template-columns: auto 1.3fr 1.1fr 1fr auto auto;
+  grid-template-columns: auto auto 1.3fr 1fr auto auto;
   border-bottom: 1px solid var(--sj-border);
 }
+.pp-model-row img, .pp-thumb-empty, .pp-thumb-note img {
+  display: grid; place-items: center; width: 56px; height: 56px; border-radius: 8px;
+  background: var(--sj-page); color: var(--sj-muted); border: 1px solid var(--sj-border);
+}
+.pp-thumb-note { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 12px }
 .pp-model-row:last-child { border-bottom: none }
 .pp-model-row a { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--sj-foreground) }
 .pp-model-row i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--sj-border) }

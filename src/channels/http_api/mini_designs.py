@@ -193,7 +193,8 @@ def resolve():
     sid, expiry, manifest = sharing.resolve(store(), token=body.get("token"), bundle=snapshots)
     until = min(expiry, int(time.time())+600)
     sign(manifest, sid, until, public=True)
-    styles = sharing.build_styles(snapshots, lambda item: sign(item, sid, until, public=True), get_settings_service().db)
+    styles = sharing.build_styles(snapshots, lambda item: sign(item, sid, until, public=True),
+                                  get_settings_service().db, confirmed=bool(manifest.get("confirmedAt")))
     return _resolve_reply(manifest=manifest, expiresAt=expiry, styles=styles)
 
 

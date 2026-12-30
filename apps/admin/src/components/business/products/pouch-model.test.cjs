@@ -119,3 +119,13 @@ test('V3 uses declared UV slots and sizes even without guide meshes', async()=>{
   areas[0].materialIndex=8;
   assert.throws(()=>inspectPouch(doc));
 });
+
+test('preview follows V3 paper finish and ignores extra V2 tint targets', () => {
+  const {previewSlots} = require('./pouch-model.ts');
+  const slots = [0,1,2,3,4,5,7];
+  const doc = {materials:Array(9),asset:{extras:{schemaVersion:3,
+    paperFinish:{skuMaterials:slots, fixedMaterials:[6], liningMaterials:[8]}}}};
+  assert.deepEqual(previewSlots(doc),slots);
+  for (const invalid of [6,8,-1,9,1.5]) assert.throws(()=>previewSlots(doc,[...slots,invalid]));
+  assert.deepEqual(previewSlots(makeDoc(pouchSpecs.center_seal),slots),slots.slice(0,6));
+});

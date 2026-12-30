@@ -40,7 +40,8 @@ export const pouchSealLabels: Record<PouchSealStyle, string> = {
 const fixedWidths: Record<string, number> = { front: 55, left: 25, right: 25 };
 
 type Document = {
-  asset?:{extras?:{schemaVersion?:number; packageType?:string; designAreas?:Array<Partial<PouchRegion> & {
+  materials?:unknown[];
+  asset?:{extras?:{paperFinish?:{skuMaterials?:number[];fixedMaterials?:number[];liningMaterials?:number[]};schemaVersion?:number; packageType?:string; designAreas?:Array<Partial<PouchRegion> & {
     regionKey?:string; width_mm?:number; height_mm?:number; sealMargins_mm?:PouchRegion["sealMarginsMm"]}>}};
   nodes: Array<{name?:string; mesh?:number; extras?:Record<string, unknown>}>;
   meshes: Array<{primitives:Array<{material:number}>}>;
@@ -98,6 +99,23 @@ export function describePouchModel(model?: {
       return { id, name, size: `${found?.widthMm ?? widthMm} × ${found?.heightMm ?? 150}` };
     }),
   };
+}
+
+export function protectedSlots(doc:Document) {
+  const finish=doc.asset?.extras?.paperFinish;
+  return new Set([...(finish?.fixedMaterials??[]),...(finish?.liningMaterials??[])]);
+}
+
+export function previewSlots(doc:Document, indices?:number[]) {
+  const meta=doc.asset?.extras;
+  if(meta?.schemaVersion!==3)return filmSlots;
+  const finish=meta.paperFinish;
+  const declared=finish?.skuMaterials ?? [];
+  const slots=indices ?? declared;
+  const blocked=protectedSlots(doc);
+  if(!slots.length || slots.some(i=>!Number.isInteger(i) || i<0 || i>=(doc.materials?.length??0)
+    || blocked.has(i) || !declared.includes(i)))throw Error("外膜材质与 GLB 不一致");
+  return slots;
 }
 
 export function inspectPouch(doc: Document): PouchRegion[] {

@@ -180,6 +180,30 @@ def register_product_model_routes(app):
             items = making_pouches.listing(cur)
         return jsonify(code=0, data=items), 200, {"Cache-Control": "no-store"}
 
+    def save_thumbnail(actor, style, expected):
+        from src.services.business.making_pouches import update_thumbnail
+        image = request.files.get("thumbnail")
+        if image is None or not expected or expected < 1:
+            raise ValueError("请提供缩略图和当前模型版本")
+        return update_thumbnail(get_product_service().db, actor, style, image.stream, expected,
+                                request.form.get("sha256", ""), request.form.get("default_color", ""))
+
+    @app.post("/api/making/pouches/<style>/thumbnail")
+    def pouch_thumbnail(style):
+        actor, error = actor_or_error()
+        if error:
+            return error
+        if (request.content_length or 0) > 1024 * 1024:
+            return jsonify(code=413, msg="缩略图文件过大"), 413
+        try:
+            saved = save_thumbnail(actor, style, request.form.get("expected_asset_id", type=int))
+            return jsonify(code=0, data=saved)
+        except ValueError as exc:
+            return jsonify(code=400, msg=str(exc)), 400
+        except Exception:
+            http_api.logger.exception("泡袋缩略图上传失败")
+            return jsonify(code=502, msg="缩略图上传失败，请稍后重试"), 502
+
     @app.route("/api/product/models/upload", methods=["POST"])
     @app.post("/api/making/pouches", defaults={"template": True})
     @app.post("/api/making/pouches/<style>", defaults={"template": True})
@@ -267,6 +291,12 @@ def register_product_model_routes(app):
                 if not isinstance(asset, dict) or not asset.get("id"):
                     raise RuntimeError("模型资产未成功保存")
                 registered_asset = asset
+                if (template or style is not None) and "thumbnail" in request.files:
+                    try:
+                        registered_asset = save_thumbnail(actor, asset["bag_style"], asset["id"])
+                    except Exception:
+                        http_api.logger.warning("泡袋已保存，缩略图更新失败", exc_info=True)
+                        asset["thumbnail_warning"] = "模板已保存，缩略图上传失败，请在列表中补图"
                 detached = (asset.get("model_cleanup") or {}).get("asset_ids")
                 if detached:
                     from src.services.business.product_model_cleanup import cleanup_product_model_assets

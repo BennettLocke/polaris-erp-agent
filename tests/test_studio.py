@@ -32,11 +32,12 @@ class Store:
         ddl = re.sub(r" ENGINE=[^;]+;", ";", ddl)
         self.conn.executescript(ddl + """
           CREATE TABLE party(id INTEGER PRIMARY KEY, name TEXT);
-          CREATE TABLE product_sku(id INTEGER, spu_id INTEGER, primary_category_id INTEGER, main_image_url TEXT);
+          CREATE TABLE product_sku(id INTEGER, spu_id INTEGER, primary_category_id INTEGER, main_image_url TEXT, category_ids TEXT);
           CREATE TABLE product_media(id INTEGER, spu_id INTEGER, sku_id INTEGER, media_type TEXT,
                                      is_active INTEGER, sort_order INTEGER, url TEXT);
           CREATE TABLE product_spu(id INTEGER, default_category_id INTEGER);
-          CREATE TABLE product_category(id INTEGER, name TEXT);
+          CREATE TABLE product_category(id INTEGER, name TEXT, parent_id INTEGER, product_type TEXT,
+                                        sort_order INTEGER DEFAULT 0, is_enabled INTEGER DEFAULT 1);
           CREATE TABLE auth_identity(user_id INTEGER, is_enabled INTEGER, external_user_id TEXT);
           CREATE TABLE auth_user (id INTEGER PRIMARY KEY, username TEXT, phone TEXT, display_name TEXT,
             approval_status TEXT, role TEXT, is_admin INTEGER, is_active INTEGER, linked_party_id INTEGER,
@@ -83,10 +84,14 @@ def login(post, **extra):
 def test_products(client, monkeypatch):
     from src.services.business import model_proof
     db, post = client
-    db.execute("INSERT INTO product_sku VALUES(10,3,5,'https://img.513sjbz.com/box.jpg')")
+    db.execute("INSERT INTO product_sku VALUES(10,3,5,'https://img.513sjbz.com/box.jpg','[5, 9, 7]')")
     db.execute("INSERT INTO product_spu VALUES(3,NULL)")
-    db.execute("INSERT INTO product_category VALUES(5,'半斤礼盒')")
-    entry = dict(title="喜悦", skus=[{"id": 10}], layout={"version": 3})
+    db.execute("INSERT INTO product_sku VALUES(11,3,8,NULL,'[5, \"6\", 7, null, true]')")
+    db.execute("""INSERT INTO product_category VALUES
+        (5,'半斤礼盒',NULL,NULL,10,1), (6,'子类',5,' Box ',10,1), (7,'停用盒',NULL,'box',99,0),
+        (8,'盒装',NULL,'gift_box',2,1), (9,'内衬盒',NULL,'',1,1), (12,'空分类',NULL,'gift_box',30,1),
+        (13,'泡袋盒',NULL,NULL,11,1), (14,'礼盒',NULL,'carton',9,1)""")
+    entry = dict(title="喜悦", skus=[{"id": 10}, {"id": 11}], layout={"version": 3})
     calls = []
 
     def catalog(store, *, workspace=False):
@@ -102,11 +107,19 @@ def test_products(client, monkeypatch):
     assert post("products", key, device="b"*32).status_code == 401
     assert post("products", session["refresh"]).status_code == 401
     assert post("products", key).json["data"] == dict(
-        items=[dict(entry, category="半斤礼盒", thumbnail="https://img.513sjbz.com/box.jpg?x-oss-process=image/resize,m_lfit,w_112,h_112/format,jpg")], profile={}, renderRevision=7,
+        giftBoxCategories=[dict(id=12,parentId=0,name="空分类",sortOrder=30),
+                           dict(id=5,parentId=0,name="半斤礼盒",sortOrder=10),
+                           dict(id=6,parentId=5,name="子类",sortOrder=10),
+                           dict(id=8,parentId=0,name="盒装",sortOrder=2)],
+        items=[dict(entry, category="半斤礼盒", categoryId=5, categoryIds=[5,6,8,9], thumbnail="https://img.513sjbz.com/box.jpg?x-oss-process=image/resize,m_lfit,w_112,h_112/format,jpg")], profile={}, renderRevision=7,
         makingProjects=[dict(code="pouch_uv", models={})])
+    db.execute("UPDATE product_spu SET default_category_id=7")
+    db.execute("UPDATE product_sku SET category_ids='malformed', primary_category_id=7")
+    result = post("products", key).json["data"]["items"][0]
+    assert result["category"] == "停用盒" and result["categoryId"] is None and result["categoryIds"] == []
     assert post("auth/logout", key).status_code == 200
     assert post("products", key).status_code == 401
-    assert calls == [db]
+    assert calls == [db, db]
 
 
 def test_persistence(client):
