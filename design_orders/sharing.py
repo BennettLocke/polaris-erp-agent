@@ -38,20 +38,20 @@ def _master_secret(store, key_version=TOKEN_KEY_VERSION):
         tmp_path = store.root / f".share_key.{secrets.token_hex(6)}.tmp"
         fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            os.write(fd, key_bytes)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        try:
-            os.link(tmp_path, key_file)
-        except FileExistsError:
-            pass
-        finally:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(key_bytes)
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Publish only complete keys. All racing workers read the winning file.
             try:
-                os.unlink(tmp_path)
-            except OSError:
+                os.link(tmp_path, key_file)
+            except FileExistsError:
                 pass
-    return key_file.read_bytes()
+        finally:
+            tmp_path.unlink(missing_ok=True)
+    master = key_file.read_bytes()
+    require(len(master) == 32, "归档分享密钥损坏，请恢复原密钥", "INVALID_SHARE_KEY", 503)
+    return master
 
 
 def _aead_key(store, key_version=TOKEN_KEY_VERSION):

@@ -688,3 +688,79 @@ def test_design_without_customer_rejects_authorize_and_confirm_creates_no_orders
     )
     assert confirm_resp.status_code == 200
     assert confirm_resp.json["data"]["confirmedAt"] > 0
+
+
+def test_archive_workers_reuse_default_share_secret_after_reopen(env, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    for name in ("SJAGENT_DESIGN_SHARE_KEY_V1", "SJAGENT_DESIGN_SHARE_KEY", "SJAGENT_SHARE_TOKEN_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    root = env.store.root
+    key = root / ".share_key"
+    assert not key.exists()
+    ready = Barrier(4, timeout=15)
+
+    def first_use(_):
+        worker = StudioArchive(root)
+        ready.wait()
+        return sharing.claim_hmac(worker, "sid", "visitor")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert len(set(pool.map(first_use, range(4)))) == 1
+    assert key.stat().st_mode & 0o777 == 0o600
+    assert key.stat().st_size == 32
+    assert not list(root.glob(".share_key.*.tmp"))
+
+    oid = env.order_a["orderId"]
+    share = env.client.post(f"{BASE}/{oid}/shares", headers=DESIGNER_HEADERS,
+                            json={"ttlSeconds": 86400}).json["data"]
+    sid, token = share["shareId"], share["token"]
+    assert sharing.claim_first_external(env.store, token, "visitor")["isFirstExternal"]
+    reopened = StudioArchive(root)
+    assert sharing.reveal(reopened, "designer", oid, sid)["token"] == token
+    with reopened.connection() as db:
+        stored = db.execute("SELECT openid_hmac FROM design_share_first_claim WHERE share_id=?", (sid,)).fetchone()
+    assert stored[0] == sharing.claim_hmac(reopened, sid, "visitor")
+    assert sharing.claim_first_external(reopened, token, "visitor")["isFirstExternal"]
+    assert not sharing.claim_first_external(reopened, token, "other")["isFirstExternal"]
+
+
+def test_v4_share_migration_preserves_legacy_link(env):
+    from concurrent.futures import ThreadPoolExecutor
+
+    oid = env.order_a["orderId"]
+    share = env.client.post(f"{BASE}/{oid}/shares", headers=DESIGNER_HEADERS,
+                            json={"ttlSeconds": 86400}).json["data"]
+    sid, token = share["shareId"], share["token"]
+    with env.store.connection(True) as db:
+        db.execute("DROP TABLE design_share_first_claim")
+        db.execute("DROP TABLE design_share_audit")
+        for column in ("token_ciphertext", "token_nonce", "token_key_version"):
+            db.execute(f"ALTER TABLE design_share DROP COLUMN {column}")
+        db.execute("PRAGMA user_version=4")
+        old = dict(db.execute("SELECT * FROM design_share WHERE id=?", (sid,)).fetchone())
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(StudioArchive, [env.store.root] * 4))
+    reopened = StudioArchive(env.store.root)
+    with reopened.connection() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        row = dict(db.execute("SELECT * FROM design_share WHERE id=?", (sid,)).fetchone())
+        assert row == dict(old, token_ciphertext=None, token_nonce=None, token_key_version=None)
+    with pytest.raises(sharing.Rejected) as error:
+        sharing.reveal(reopened, "designer", oid, sid)
+    assert error.value.code == "LEGACY_TOKEN_UNRECOVERABLE"
+    assert sharing.claim_first_external(reopened, token, "visitor")["isFirstExternal"]
+
+
+def test_corrupt_archive_key_is_not_used_or_replaced(tmp_path, monkeypatch):
+    for name in ("SJAGENT_DESIGN_SHARE_KEY_V1", "SJAGENT_DESIGN_SHARE_KEY", "SJAGENT_SHARE_TOKEN_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    key = tmp_path / ".share_key"
+    key.write_bytes(b"truncated")
+    with pytest.raises(sharing.Rejected) as error:
+        sharing.claim_hmac(StudioArchive(tmp_path), "sid", "visitor")
+    assert error.value.code == "INVALID_SHARE_KEY"
+    assert key.read_bytes() == b"truncated"
