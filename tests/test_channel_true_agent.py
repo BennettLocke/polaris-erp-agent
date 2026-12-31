@@ -3,7 +3,7 @@
 Covers:
 1. Full multi-turn Function/Tool-Calling loop across BOTH WeCom and HTTP inbound:
    「喜悦半斤库存 -> 华礼呢 -> 那黄色呢 -> 哪个仓最多 -> 够发 15 套吗 -> 对比下喜悦和华礼黄色 -> 顺便查下今天的 UV 工单」
-2. Sliding conversation history window (>= 10 real turns including tool calls & sanitized tool results).
+2. Sliding conversation history window (20 real turns including tool calls & sanitized tool results).
 3. Dual-layer physical tool whitelist interception (Layer-1 schema exposure + Layer-2 ToolCaller).
 4. Strict return-layer field projection & financial/PII desensitization.
 5. Channel & policy isolation (`external_customer` / `qianniu_cs` physically zero ERP tools; policy-scoped history).
@@ -307,8 +307,8 @@ def test_boss_multiturn_true_agent_regression(catalogue, monkeypatch, transport)
         assert "必须先调用对应的只读工具" in inv["messages"][0].content
 
 
-def test_sliding_window_preserves_at_least_10_real_turns(catalogue, monkeypatch):
-    """Verify >= 10 real turns (user + tool call + tool result + assistant) are carried into LLM."""
+def test_sliding_window_preserves_20_real_turns(catalogue, monkeypatch):
+    """Verify 20 real turns (user + tool call + tool result + assistant) are carried into LLM."""
     seen_histories: list[list] = []
 
     def tracking_llm(messages, tools=None):
@@ -316,7 +316,7 @@ def test_sliding_window_preserves_at_least_10_real_turns(catalogue, monkeypatch)
         if isinstance(messages[-1], ToolMessage):
             return AIMessage(content=f"已查得：{messages[-1].content[:40]}")
         user_text = next(m.content for m in reversed(messages) if isinstance(m, HumanMessage))
-        if "第1轮" in user_text or "第11轮" in user_text:
+        if "第1轮" in user_text or "第21轮" in user_text:
             return AIMessage(
                 content="",
                 tool_calls=[{"id": "c_slide", "name": "query_inventory", "args": {"query": "喜悦半斤"}}],
@@ -325,32 +325,32 @@ def test_sliding_window_preserves_at_least_10_real_turns(catalogue, monkeypatch)
 
     monkeypatch.setattr(llm, "llm_chat_with_tools", tracking_llm)
     agent = Agent()
-    sid = "sliding_window_10_turns"
+    sid = "sliding_window_20_turns"
 
-    for i in range(1, 13):
+    for i in range(1, 23):
         reply = agent.run(f"第{i}轮问题", session_id=sid, channel_policy="internal_readonly")
         assert reply
 
-    # On turn 11 (first LLM call for turn 11), all 10 prior turns (turns 1..10) must be present!
-    turn11_call = next(
+    # On turn 21 (first LLM call for turn 21), all 20 prior turns (turns 1..20) must be present!
+    turn21_call = next(
         msgs
         for msgs in seen_histories
-        if isinstance(msgs[-1], HumanMessage) and msgs[-1].content == "第11轮问题"
+        if isinstance(msgs[-1], HumanMessage) and msgs[-1].content == "第21轮问题"
     )
-    turn11_humans = [m.content for m in turn11_call if isinstance(m, HumanMessage)]
-    assert turn11_humans == [f"第{i}轮问题" for i in range(1, 12)]
+    turn21_humans = [m.content for m in turn21_call if isinstance(m, HumanMessage)]
+    assert turn21_humans == [f"第{i}轮问题" for i in range(1, 22)]
     # Turn 1's real tool call and sanitized ToolMessage must be preserved inside history!
-    assert any(isinstance(m, ToolMessage) and "SJ1097" in m.content for m in turn11_call)
+    assert any(isinstance(m, ToolMessage) and "SJ1097" in m.content for m in turn21_call)
 
-    # On turn 12, window slides to turns 2..11 (10 prior turns) + turn 12!
-    turn12_call = next(
+    # On turn 22, window slides to turns 2..21 (20 prior turns) + turn 22!
+    turn22_call = next(
         msgs
         for msgs in seen_histories
-        if isinstance(msgs[-1], HumanMessage) and msgs[-1].content == "第12轮问题"
+        if isinstance(msgs[-1], HumanMessage) and msgs[-1].content == "第22轮问题"
     )
-    turn12_humans = [m.content for m in turn12_call if isinstance(m, HumanMessage)]
-    assert turn12_humans == [f"第{i}轮问题" for i in range(2, 13)]
-    assert any(isinstance(m, ToolMessage) and "SJ1097" in m.content for m in turn12_call)
+    turn22_humans = [m.content for m in turn22_call if isinstance(m, HumanMessage)]
+    assert turn22_humans == [f"第{i}轮问题" for i in range(2, 23)]
+    assert any(isinstance(m, ToolMessage) and "SJ1097" in m.content for m in turn22_call)
 
 
 def test_dual_layer_blocks_all_write_tools_even_when_llm_hallucinates(catalogue, monkeypatch):

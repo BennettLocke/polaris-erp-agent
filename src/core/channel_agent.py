@@ -2,7 +2,7 @@
 
 Every message arriving from WeCom or the unified HTTP channel gateway passes
 through this real Agent:
-  1. Loads >= 10 turns of real policy-isolated conversation history (user
+  1. Loads the configured window (default 20 turns) of real policy-isolated conversation history (user
      questions, tool calls with sanitized tool results, assistant replies) from
      SessionManager under per-session RLock + ContextVar isolation.
   2. Exposes ONLY the policy's read-only tool schemas to the LLM (Layer-1
@@ -41,15 +41,17 @@ from src.core.channel_policy import (
     sanitize_web_admin_text,
     strip_tool_xml,
 )
-from src.core.config import get_config
-from src.core.session import SessionManager, session_operation_lock
+from src.core.session import (
+    EXPIRED_PENDING_REPLY,
+    SessionManager,
+    session_operation_lock,
+)
 from src.core.tools.caller import ToolCaller, get_tool_caller
 from src.utils import get_logger
 
 logger = get_logger("sjagent.channel_agent")
 
 MAX_TOOL_ROUNDS = 6
-MIN_HISTORY_TURNS = 10
 MAX_STORED_TOOL_RESULT_CHARS = 1200
 
 INTERNAL_READONLY_SYSTEM_PROMPT = f"""你是肆计包装的北极星智能助手，当前运行在受限只读查询通道。
@@ -203,13 +205,6 @@ class ChannelAgent:
     def __init__(self, tool_caller: ToolCaller | None = None):
         self.tool_caller = tool_caller or get_tool_caller()
 
-    def _history_window(self) -> int:
-        try:
-            configured = int(get_config().max_history_turns)
-        except Exception:
-            configured = MIN_HISTORY_TURNS
-        return max(MIN_HISTORY_TURNS, configured)
-
     def run(
         self,
         user_input: str,
@@ -229,10 +224,12 @@ class ChannelAgent:
 
         with session_operation_lock(session_id):
             session = SessionManager(session_id)
+            if is_web_admin and session.expired_confirmation(clean_input):
+                session.save_turn(clean_input, EXPIRED_PENDING_REPLY)
+                session.save_channel_turn(canonical_policy, clean_input, EXPIRED_PENDING_REPLY)
+                return ChannelRunResult(reply=EXPIRED_PENDING_REPLY, reason="pending_expired")
             had_pending_before_turn = session.has_pending() if is_web_admin else False
-            history_turns = session.get_channel_history(
-                canonical_policy, max_turns=self._history_window()
-            )
+            history_turns = session.get_channel_history(canonical_policy)
             if is_web_admin:
                 system_prompt = WEB_ADMIN_SYSTEM_PROMPT
                 if had_pending_before_turn:
@@ -254,8 +251,8 @@ class ChannelAgent:
                     from src.core import mcp_readonly
                     system_prompt += mcp_readonly.PROMPT
                 allowed = allowed_tools(canonical_policy)
-            messages = _build_channel_messages(
-                system_prompt, history_turns, clean_input, allowed
+            context = llm_module.ModelContext(
+                _build_channel_messages(system_prompt, history_turns, clean_input, allowed)
             )
 
             price_results: list[str] = []
@@ -266,7 +263,14 @@ class ChannelAgent:
             final_text = ""
 
             for step_idx in range(MAX_TOOL_ROUNDS):
-                ai_msg = llm_module.llm_chat_with_tools(messages, tools=tool_schemas)
+                try:
+                    ai_msg = context.invoke(llm_module.llm_chat_with_tools, tools=tool_schemas)
+                except llm_module.ContextTooLong:
+                    return ChannelRunResult(
+                        reply=llm_module.CONTEXT_LIMIT_REPLY, reason="context_length_exceeded",
+                        tools_called=tuple(tools_called), blocked_tools=tuple(blocked_tools),
+                    )
+                messages = context.messages
                 tool_calls = _extract_tool_calls(ai_msg)
                 if not tool_calls:
                     final_text = _extract_text(ai_msg)
