@@ -6,7 +6,6 @@ operation now goes through sjagent_core.
 
 from src.core.tools.registry import tool
 from src.services.business import (
-    get_inventory_service,
     get_product_service,
     get_sales_service,
     get_workflow_service,
@@ -14,10 +13,6 @@ from src.services.business import (
 from src.utils import get_logger
 
 logger = get_logger("sjagent.tools.order")
-
-
-def _inventory_service():
-    return get_inventory_service()
 
 
 def _product_service():
@@ -100,17 +95,6 @@ def workflow_order_delete(ids: str) -> dict:
         return {"error": str(e)}
 
 
-@tool("workflow_order_status_update", "更新工作流订单状态")
-def workflow_order_status_update(order_id: int, field: str, value: int) -> dict:
-    try:
-        result = _workflow_service().update_status(order_id=order_id, field=field, value=value)
-        logger.info(f"native workflow status updated: id={order_id}, field={field}, value={value}")
-        return result
-    except Exception as e:
-        logger.error(f"native workflow status update failed: {e}")
-        return {"error": str(e)}
-
-
 @tool("workflow_order_correct_product", "校准工作流订单商品")
 def workflow_order_correct_product(order_id: int, goods_name: str, color: str = "") -> dict:
     try:
@@ -134,15 +118,6 @@ def sales_print_task(sales_id: int) -> dict:
         return result
     except Exception as e:
         logger.error(f"native sales print task failed: {e}")
-        return {"error": str(e)}
-
-
-@tool("sales_print", "获取销售单打印数据")
-def sales_print(sales_id: int) -> dict:
-    try:
-        return _sales_service().print_data(sales_id)
-    except Exception as e:
-        logger.error(f"native sales print data failed: {e}")
         return {"error": str(e)}
 
 
@@ -184,40 +159,3 @@ def get_product_price(product_id: int) -> float | None:
     except Exception as e:
         logger.error(f"native product price failed: {e}")
         return None
-
-
-@tool("sales_print_task_list", "待打印任务列表")
-def sales_print_task_list() -> dict:
-    try:
-        return _sales_service().print_task_list()
-    except Exception as e:
-        logger.error(f"native sales print task list failed: {e}")
-        return {"error": str(e)}
-
-
-@tool("sales_print_task_done", "标记打印完成")
-def sales_print_task_done(task_id: int) -> dict:
-    try:
-        return _sales_service().print_task_done(task_id)
-    except Exception as e:
-        logger.error(f"native sales print task done failed: {e}")
-        return {"error": str(e)}
-
-
-@tool("purchase_add", "创建采购入库")
-def purchase_add(company_id: int, products: list[dict], note: str = "") -> dict:
-    try:
-        warehouse_id = 2
-        for item in products or []:
-            if item.get("warehouse_id"):
-                warehouse_id = int(item.get("warehouse_id"))
-                break
-        final_note = note or f"供应商#{company_id} 采购入库"
-        return _inventory_service().create_stock_in(
-            warehouse_id=warehouse_id,
-            products=products,
-            note=final_note,
-        )
-    except Exception as e:
-        logger.error(f"native purchase stock-in failed: {e}")
-        return {"error": str(e)}

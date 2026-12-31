@@ -6,12 +6,12 @@
 
 | 链路 | 本轮结果 | 说明 |
 |---|---|---|
-| 智能体通用 DB 工具 | 已切到 `sjagent_core` | `db_tools.py` 里的单位、仓库、商品、库存件规查询不再直查 `sxo_*` 旧表 |
+| 智能体通用 DB 工具 | 已切到 `sjagent_core` | `db_tools.py` 仅保留单位查询，仓库、商品、库存查询通过业务服务访问，不再直查 `sxo_*` 旧表 |
 | 小程序/API 登录 | 已切到 `auth_user` + `auth_session` | `/api/auth/login` 发自有 token；`/api/auth/me` 校验自有 token；小程序请求用自有 token 识别操作人 |
 | 微信快捷登录 | 已切到 `auth_identity` | 有 `openid` 时直接查/建自有身份；有 `WECHAT_MINIAPP_APPID/SECRET` 时可用 code 换 openid；新微信用户默认等待审批 |
 | 验证码接口 | 已停止代理 ShopXO | `/api/auth/captcha` 保留兼容响应，但自有登录不需要图片验证码 |
 | ASR 热词 | 已切到自有表 | 商品、销售明细、仓库、客户热词来自 `product_*`、`sales_order_item`、`warehouse`、`party` |
-| 采购工具 | 已停止直接调 ERP | `purchase_add` 改为创建自有入库单，默认入百鑫仓库 |
+| 采购工具 | 已停止直接调 ERP | `other_enter_add` 创建自有入库单。供应商入库未指定仓库时取首个有仓库的明细，缺省入百鑫仓库 |
 
 说明：源码里仍有部分旧 ShopXO/ERP 代码块作为迁移参考或不可达兜底片段，下一步会继续做物理清理；本轮已把上述运行入口改成先返回自有库逻辑，不再走旧接口。
 

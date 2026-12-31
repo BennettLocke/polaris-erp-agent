@@ -22,7 +22,6 @@ import math
 from src.core.state import AgentState
 from src.core.tools.caller import get_tool_caller
 from src.utils import get_logger
-from src.utils.formatters import fmt_inventory
 from scripts.common.unit_converter import is_one_piece_order, calculate_purchase_quantity
 from src.models.constants import NON_INVENTORY_CATEGORIES, GIFT_BOX_KEYWORDS
 
@@ -102,7 +101,7 @@ def inventory_decision_node(state: AgentState) -> AgentState:
         if keyword:
             logger.info(f"直接库存查询，关键词: {keyword}")
             # 搜索商品
-            search_results = caller.call("find_product_by_name", keyword=keyword)
+            search_results = caller.call("product_search", keyword=keyword, limit=20)
 
             if search_results:
                 # 查询每个商品的库存
