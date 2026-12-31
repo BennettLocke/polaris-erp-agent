@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import { createPaperBag } from '../src/components/business/products/carry-bag/paper-bag.js';
+import { bagDimensions, createPaperBag, defaultStrap, measureClosedBox } from '../src/components/business/products/carry-bag/paper-bag.js';
 
 const dimensions = { width: 295, height: 235, depth: 56 };
 test('paper retains millimetre distances along all three edges of every folded triangle', () => {
@@ -71,4 +71,20 @@ test('inherited rectangular grain preserves texel area and removes the lid UV st
   assert.equal(fold.map.channel, 0);
   assert.equal(map.channel, 1);
   assert.deepEqual(map.repeat.toArray(), [2,3]);
+});
+
+test('admin measures the closed lid without exposing the mesh and sizes the strap automatically', () => {
+  const lid = new T.Mesh(new T.BoxGeometry(.28, .046, .205), new T.MeshStandardMaterial());
+  const closed = measureClosedBox(lid);
+  assert.deepEqual(closed.size, { length: 280, width: 205, height: 46 });
+  assert.equal(closed.cover, lid.material);
+  assert.ok(!('lid' in closed));
+  assert.deepEqual(bagDimensions(closed.size), dimensions);
+  const strap = defaultStrap(dimensions);
+  assert.equal(strap.width, 20);
+  assert.notEqual(strap.length, 450);
+  const band = options => createPaperBag(dimensions, undefined, options).group
+    .getObjectByName('内扣织带').geometry.attributes.position.array;
+  assert.deepEqual(band(), band({ strap }));
+  assert.notDeepEqual(band(), band({ strap: { length: 450 } }));
 });

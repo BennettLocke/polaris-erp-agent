@@ -14,6 +14,12 @@
 - 发布分 start、upload、commit 三步。仅通过网站管理员验证的设计单会话可写；员工 token 只读列表、详情、资源。所有归档按内容去重，缺图和并发失败不切换当前版；未提交批次一小时失效。测试期间监控磁盘空间，不自动删除历史资产。第三期只预建 design_share、design_share_grant、design_share_event，禁止发放客户凭据。
 - 生产启用前须复核独立权限、会话隔离、资源配额和未引用文件清理策略；当前测试路径和正式站同源，不作为跨租户安全边界。
 
+### 前端构建与稀疏检出
+
+后台的 `polaris-release` 只切换 `admin_dist`，设计站独立发布。CI 从完整检出构建的 `design_dist` 根目录包含 `index.html` 和 `assets/`，对应同一提交的 `design_orders/web/dist/design/`。运行时无需提供源码目录。
+
+若在独立构建工作区使用稀疏检出，先由检出用户执行 `git sparse-checkout add apps/shared/geometry`，保留原有目录。核对提交后，在 `design_orders/web` 执行 `npm ci && npm run build`。全量 `npm test` 还需检出灯光测试使用的 `src/services/business/model_render_default.json`，CI 已包含该文件。两个站点各自提供 Three.js，设计站无需安装后台依赖。首次安装使用完整检出。
+
 ## 本机
 
 Adobe Illustrator 插件已下线。桌面设计统一使用肆计设计软件（siji-studio）。独立设计单网页及离线模板生成器位于 design_orders/web，共用同一套几何计算和 Three.js 版本。

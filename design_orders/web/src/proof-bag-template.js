@@ -1,5 +1,4 @@
-import { BAG_ALLOWANCE, bagDimensions } from './paper-bag.js';
-import { STRAP } from './bag-handles.js';
+import { BAG_ALLOWANCE, bagDimensions, STRAP } from './paper-bag.js';
 
 const valid = (x,min,max) => Number.isFinite(x) && x>=min && x<=max;
 const ink = s=>typeof s==='string' && /^#[0-9a-f]{6}$/i.test(s);

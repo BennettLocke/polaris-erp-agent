@@ -48,6 +48,17 @@ jobs:
           npm test
           npm run build
 
+      - name: Archive standalone design viewer
+        uses: actions/upload-artifact@v4
+        with:
+          name: design_dist
+          path: design_orders/web/dist/design/
+          if-no-files-found: error
+
+      - name: Test admin packaging and bag geometry
+        working-directory: apps/admin
+        run: node --test tests/packaging-v4.test.mjs tests/paper-bag.test.mjs
+
       - name: Install CJK fonts for bag template measurements
         run: |
           sudo apt-get update

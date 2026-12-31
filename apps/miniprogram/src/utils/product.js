@@ -377,10 +377,6 @@ export function normalizeProduct(raw = {}, options = {}) {
   };
 }
 
-export function normalizeProducts(items = []) {
-  return asArray(items).map((item) => normalizeProduct(item));
-}
-
 export function normalizeProductPage(page = {}) {
   return normalizePageData(page, normalizeProduct);
 }
