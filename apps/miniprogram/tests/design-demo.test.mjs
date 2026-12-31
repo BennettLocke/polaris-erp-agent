@@ -85,8 +85,8 @@ test('2/3/5 boards, fixed SKU mappings, real local files and no duplicate shared
       assert.equal(new Set(Object.values(config.proof.faces)).size,count);
       assert.equal(Object.keys(config.proof.faces).length,key === 'rock' ? 2 : 5);
       for (const board of boards) {
-        assert.ok(existsSync(new URL('../src' + board.src, import.meta.url)));
-        const base = '../src/static/proof/' + config.proof.faces[board.id];
+        assert.ok(existsSync(new URL('./fixtures' + board.src, import.meta.url)));
+        const base = './fixtures/static/proof/' + config.proof.faces[board.id];
         for (const suffix of ['.png','-mask.png',...(board.id==='back'?[]:['-multiply.png'])])
           assert.ok(existsSync(new URL(base + suffix,import.meta.url)));
       }
@@ -96,7 +96,7 @@ test('2/3/5 boards, fixed SKU mappings, real local files and no duplicate shared
 
 test('front mask keeps grooves/seams clear, UV has separate coverage and paper stays untinted outside', () => {
   for (const name of ['cloud1','rock1']) {
-    const png = ext => PNG.sync.read(readFileSync(new URL('../src/static/proof/'+name+'-'+ext+'.png',import.meta.url)));
+    const png = ext => PNG.sync.read(readFileSync(new URL('./fixtures/static/proof/'+name+'-'+ext+'.png',import.meta.url)));
     const mask = png('mask'), tint=png('multiply');
     assert.equal(mask.data[3],0);
     assert.equal(tint.data[0],255);

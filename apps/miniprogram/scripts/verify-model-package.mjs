@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { checkMainPackage } from './package-size.mjs';
 
 const root = process.env.UNI_OUTPUT_DIR
   ? path.resolve(process.env.UNI_OUTPUT_DIR)
   : fileURLToPath(new URL('../dist/build/mp-weixin/', import.meta.url));
-let mainBytes = 0, modelPackageBytes = 0;
+const appConfig = JSON.parse(await readFile(path.join(root, 'app.json'), 'utf8'));
+const files = [];
+let modelPackageBytes = 0;
 const engineFiles = [];
 async function walk(directory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -16,7 +19,7 @@ async function walk(directory) {
     assert.notEqual(entry.name, 'studio-map.bin', 'Remote studio map must not be packaged');
     const bytes = (await stat(file)).size;
     if (relative.startsWith('package-model/')) modelPackageBytes += bytes;
-    else mainBytes += bytes;
+    files.push({ path: relative, bytes });
     if (entry.name === 'engine.cjs.js') engineFiles.push(relative);
     // Standard Three.js has its own unused WebXR internals; exclude that bundle.
     if (/\.(?:js|json|wxml)$/.test(file) && entry.name !== 'engine.cjs.js') {
@@ -25,8 +28,9 @@ async function walk(directory) {
   }
 }
 await walk(root);
+const mainBytes = checkMainPackage(appConfig, files);
 assert.deepEqual(engineFiles, ['package-model/wxcomponents/three-scene/engine.cjs.js']);
-assert.ok(mainBytes < 2 * 1024 * 1024, 'main package exceeds 2 MiB');
+assert.ok(!files.some(file => file.path.startsWith('static/proof/')), 'Demo proof fixtures must not ship');
 assert.ok(modelPackageBytes < 2 * 1024 * 1024, 'model package exceeds 2 MiB');
 // WeChat can expand the JS bundle during its own compilation.
 assert.ok(modelPackageBytes <= 1792 * 1024, 'Keep 256 KiB free for WeChat compilation');
@@ -51,7 +55,6 @@ assert.equal(diagnosticConfig.usingComponents['sj-three-scene'], '/package-model
 const diagnosticTemplate = await readFile(path.join(root, 'package-model/ar/diagnostic.wxml'), 'utf8');
 assert.match(diagnosticTemplate, /mode="probe"/);
 assert.doesNotMatch(diagnosticTemplate, /<camera\b|<web-view\b/);
-const appConfig = JSON.parse(await readFile(path.join(root, 'app.json'), 'utf8'));
 assert.match(appConfig.permission['scope.camera'].desc, /AR.*不保存或上传/);
 const environmentPath = 'package-model/wxcomponents/three-scene/room-environment.bin';
 assert.deepEqual(await readFile(path.join(root, environmentPath)),
@@ -89,4 +92,4 @@ for (const name of ['model-box', 'model-box-open', 'model-reset', 'model-circle-
 }
 assert.match(previewTemplate, /bindposter=/);
 assert.match(previewTemplate, /bindpostererror=/);
-console.log(JSON.stringify({ mainBytes, modelPackageBytes, engineFiles, oldXrReferences: 0, asyncRegistration: true }, null, 2));
+console.log(JSON.stringify({ mainBytes, mainKB: mainBytes / 1024, modelPackageBytes, engineFiles, oldXrReferences: 0, asyncRegistration: true }, null, 2));

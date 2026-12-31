@@ -1,10 +1,24 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import { buildProductFootprintUrl, buildProductListUrl, buildProductSmartSelectShareUrl, isTabBarUrl, navigateToPage, openCustomerService, PAGE_ROUTES, resolveNavigationAction } from '../src/utils/route.js';
 import { DEFAULT_SHARE_IMAGE } from '../src/utils/share.js';
 
 describe('route helpers', () => {
+  it('resolves every route to a registered page and keeps tabs in the main package', () => {
+    const config = JSON.parse(readFileSync(new URL('../src/pages.json', import.meta.url), 'utf8'));
+    const main = config.pages.map(page => '/' + page.path);
+    const routes = new Set([...main, ...config.subPackages.flatMap(pkg =>
+      pkg.pages.map(page => '/' + pkg.root + '/' + page.path))]);
+    const tabs = config.tabBar.list.map(tab => '/' + tab.pagePath);
+    for (const tab of tabs) assert.ok(main.includes(tab), tab);
+    for (const route of Object.values(PAGE_ROUTES)) assert.ok(routes.has(route), route);
+    for (const route of routes) assert.equal(isTabBarUrl(route), tabs.includes(route), route);
+    assert.equal(PAGE_ROUTES.designPreview, '/pages/design/preview');
+    assert.ok(routes.has('/pages/design/model'));
+  });
+
   it('preserves ordinary navigation and forwards optional outcome callbacks for recoverable navigation', () => {
     const original = globalThis.uni, calls = [];
     globalThis.uni = { navigateTo: value => calls.push(value) };

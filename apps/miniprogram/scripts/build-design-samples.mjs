@@ -6,7 +6,7 @@ import { PNG } from 'pngjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
-const folder = new URL('../src/static/proof/', import.meta.url);
+const folder = new URL('../tests/fixtures/static/proof/', import.meta.url);
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', args: ['--enable-unsafe-swiftshader'] });
 
 function draw({ name, title, board, color }) {

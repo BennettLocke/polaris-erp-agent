@@ -77,7 +77,8 @@ export async function startPreview(port, offline, inspect = false) {
       data = html;
       res.setHeader('Content-Type', 'text/html;charset=utf-8');
     } else if ((!offline || !path.startsWith('/static/proof/')) && /^\/static\/(icons\/lucide|proof)\/[a-z0-9-]+\.(png|jpg|svg)$/.test(path)) {
-      data = await readFile(resolve(root, 'src' + path)).catch(() => null);
+      const base = path.startsWith('/static/proof/') ? 'tests/fixtures' : 'src';
+      data = await readFile(resolve(root, base + path)).catch(() => null);
       res.setHeader('Content-Type', 'image/' + ({ jpg: 'jpeg', svg: 'svg+xml' }[ext] || ext));
     } else if (ext === 'js') res.setHeader('Content-Type','text/javascript;charset=utf-8');
     const flat = offline?.client.proof.boards.some(board => board.src === path);
