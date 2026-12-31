@@ -395,3 +395,56 @@ test('proof sheet mapping shares downloads and an unavailable white plate only d
   assert.ok(!partial.front && partial.inner1.art);
   assert.deepEqual(await loadProofLayers({}, load), {});
 });
+
+test('gold and holographic foil blend in order in linear space, retaining physical paper outside the masks', async () => {
+  const { loadProofLayers } = await import('../suite-scene.js');
+  const gold = { baseHex:'#D4AF5A', metalness:.88, roughness:.34, clearcoat:.15, holoIntensity:0, mask:'gold' };
+  const holo = { ...gold, baseHex:'#E2E8F0', holoIntensity:.85, mask:'holo' };
+  const sheet = { mode:'rgba', art:'art', foilLayers:[gold,holo] };
+  const item = { proof3d:{version:1,faces:{front:sheet}}, faces:{front:'flat'},
+    resources:Object.fromEntries(['art','gold','holo'].map(url=>[url,{url}])) };
+  const compile = async (fail = []) => {
+    const {front} = await loadProofLayers(item, async url => {
+      if (fail.includes(url)) throw Error('expired');
+      return new T.Texture();
+    });
+    const cover = new T.MeshStandardMaterial({roughness:.8,normalMap:new T.Texture()});
+    const material = suiteArtworkMaterial(new T.Mesh(new T.PlaneGeometry()), new T.Texture(), {cover}, front);
+    const shader = {...T.ShaderLib.physical,uniforms:{}};
+    material.onBeforeCompile(shader);
+    assert.equal(material.normalMap,cover.normalMap);
+    return {material,...shader};
+  };
+  const pair = await compile();
+  assert.ok(pair.material.isMeshPhysicalMaterial && pair.material.clearcoat > 0);
+  assert.deepEqual(pair.uniforms.foilBase0.value,new T.Color(gold.baseHex));
+  assert.equal(pair.uniforms.foilMask1.value.colorSpace,T.NoColorSpace);
+  assert.equal(pair.uniforms.foilParams1.value.w,.85);
+  assert.match(pair.fragmentShader,/foilSample0\.r \* foilSample0\.a/);
+  assert.match(pair.fragmentShader,/dot\(normal, normalize\(vViewPosition\)\)/);
+  assert.match(pair.fragmentShader,/dot\(vProofUv.*foilAngle/);
+  assert.match(pair.fragmentShader,/metalnessFactor = mix.*coverage0[\s\S]*roughnessFactor = mix.*coverage1/);
+  assert.match(pair.fragmentShader,/material\.clearcoat = mix.*coverage1/);
+  const single = await compile(['gold']);
+  assert.equal(single.uniforms.foilParams0.value.w,.85);
+  assert.notEqual(single.material.customProgramCacheKey(), pair.material.customProgramCacheKey());
+  const plain = await compile(['gold','holo']);
+  assert.ok(!plain.material.isMeshPhysicalMaterial);
+  assert.doesNotMatch(plain.fragmentShader,/foilMask/);
+  sheet.mode = 'baked';
+  delete sheet.art;
+  assert.match((await compile()).fragmentShader,/foilMask1/);
+  assert.doesNotMatch((await compile(['gold','holo'])).fragmentShader,/proofArt|foilMask/);
+});
+
+test('disabled lamps remain in the shared profile but are absent from the suite scene', () => {
+  const scene = new T.Scene();
+  const lighting = suiteLighting(scene, {}, { fromScene: () => ({ texture: new T.Texture(), dispose() {} }), dispose() {} });
+  const settings = structuredClone(defaults.settings);
+  settings.lights[0].enabled = false;
+  lighting.apply({ settings });
+  assert.equal(scene.children.filter(l => l.isSpotLight).length, 0);
+  assert.equal(scene.children.filter(l => l.isPointLight).length, 2);
+  assert.equal(settings.lights.length, 3);
+  lighting.dispose();
+});

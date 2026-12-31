@@ -3,7 +3,7 @@ import fallback from '../../config/model-render-profile.json' with { type: 'json
 const range = (n, min = -180, max = 180) => Number.isFinite(n) && n >= min && n <= max;
 const color = s => typeof s === 'string' && /^#[0-9a-f]{6}$/i.test(s);
 const strength = item => typeof item?.enabled === 'boolean' && range(item.intensity, 0, 2);
-const validLight = l => ['directional', 'point', 'spot'].includes(l?.type)
+const validLight = l => (l?.enabled === undefined || typeof l.enabled === 'boolean') && ['directional', 'point', 'spot'].includes(l?.type)
   && ['fixed', 'horizontal', 'full'].includes(l.follow) && range(l.anchorYaw) && range(l.anchorPitch, -75, 90)
   && range(l.azimuth) && range(l.elevation, -90, 90) && range(l.distance, 3, 18)
   && range(l.cone, 5, 85) && range(l.intensity, 0, 5) && color(l.color)
@@ -16,7 +16,7 @@ export function resolveProfile(raw) {
       || !range(view?.front) || !range(view.yaw) || !range(view.pitch, -75, 90)
       || !color(fillSky) || !color(fillGround) || !range(exposure, .1, 3) || !strength(fill) || !strength(reflection)
       || !['studio', 'soft', 'follow'].includes(reflection.mode) || !range(reflection.yaw) || !range(reflection.anchorYaw)
-      || !(lights.some(l => l.intensity) || [fill, reflection].some(v => v.enabled && v.intensity))) return fallback;
+      || !(lights.some(l => l.enabled !== false && l.intensity) || [fill, reflection].some(v => v.enabled && v.intensity))) return fallback;
   const environment = { type: reflection.mode === 'soft' ? 'SoftStudio' : 'RoomEnvironment', sigma: .04 };
   return { ...fallback, settings: { ...fallback.settings, lights, reflection, fill, view, exposure, fillSky, fillGround, environment } };
 }
@@ -37,7 +37,7 @@ export function resolveProductProfile(raw) {
     && reflection.intensity === .8 && reflection.yaw === 180 && lights.length === previousLights.length
     && previousLights.every(([yaw, pitch, power, hex], i) => {
       const light = lights[i];
-      return light.type === 'directional' && light.follow === 'fixed' && light.kelvin === 0
+      return light.enabled !== false && light.type === 'directional' && light.follow === 'fixed' && light.kelvin === 0
         && light.azimuth === yaw && light.elevation === pitch && light.intensity === power && light.color === hex;
     });
   return previous ? { ...fallback, settings: { ...fallback.settings, view } } : profile;

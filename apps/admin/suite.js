@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { animationEnvelope, createModelResources } from './src/components/business/products/product-model-preview.helpers.ts';
 import { bagDimensions, measureClosedBox } from './src/components/business/products/carry-bag/paper-bag.js';
-import { printLayers, loadProofLayers, applyLegacyPouch, prepareSuitePouch, contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
+import { withArtwork, printLayers, loadProofLayers, applyLegacyPouch, prepareSuitePouch, contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
 import { pouchMaps, printFilm, bagArtwork, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteMaterial, suiteTabs } from './suite-art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -251,23 +251,34 @@ async function textures(item, resources) {
   const urls = bagArtwork(item);
   const front = urls && load(urls[0]);
   const back = urls && (urls[0] === urls[1] ? front : load(urls[1]));
+  const panelKey = name => name.toLowerCase().replace(/[-_]/g, '').replace(/^pouch/, '')
+    .replace('gusset', 'side').replace(/^(left|right)(side|back)$/, '$2$1');
   const faces = Object.entries(item.face_urls || {}).map(async ([name, url]) => {
     if (!url || name === 'bagFront' || name === 'bagBack') return;
-    let key = name.toLowerCase().replace(/[-_]/g, '').replace(/^pouch/, '').replace('gusset', 'side');
-    key = key.replace(/^(left|right)(side|back)$/, '$2$1');
+    const key = panelKey(name);
     if (key === 'sideright' && item.pouch_shared_side) return;
     maps[key] = await load(url);
   });
   const [artwork, layers] = await Promise.all([
     urls && Promise.all([front, back]), loadProofLayers(item, load), ...faces,
   ]);
+  // Standalone bags and film panels historically use flat artwork. Keep that
+  // path per face unless it actually has a usable foil mask.
+  const foiled = {};
+  for (const [name, proof] of Object.entries(layers)) {
+    if (proof?.foilLayers?.length) foiled[panelKey(name)] = proof;
+  }
+  foiled.left ||= foiled.sideleft || foiled.side || foiled.sharedside;
+  foiled.right ||= foiled.sideright;
   maps.left ||= maps.sideleft || maps.side || maps.sharedside;
   maps.right ||= maps.sideright;
   if (item.product_kind === 'bag' && artwork) {
     [maps.front, maps.back] = artwork;
-    return { maps };
+    const front = item.face_urls.bagFront ? foiled.bagfront : foiled.bagback;
+    const back = item.bag_diff_sides && item.face_urls.bagBack ? foiled.bagback : front;
+    return { maps, layers: { front, back } };
   }
-  return { maps, artwork, layers };
+  return { maps, artwork, layers, foiled };
 }
 
 function release() {
@@ -289,7 +300,7 @@ async function show(item) {
   const resources = createModelResources();
   let anim;
   try {
-    const [{ scene: root, animations, parser }, { maps, artwork, layers = {} }] = await Promise.all([
+    const [{ scene: root, animations, parser }, { maps, artwork, layers, foiled = {} }] = await Promise.all([
       new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(item.glb_url).then(gltf => {
         resources.track(gltf.scene);
         return gltf;
@@ -312,6 +323,7 @@ async function show(item) {
       maps.sideright = item.pouch_shared_side ? maps.left : maps.right;
     }
     const prints = pouch?.v3 && pouchMaps(meta.designAreas, maps, item.pouch_shared_side !== false);
+    const filmProofs = pouch?.v3 && pouchMaps(meta.designAreas, foiled, item.pouch_shared_side !== false);
     const closed = !pouch && (artwork || guides || maps.front || maps.back) && measureClosedBox(root);
     if (closed?.cover) {
       // Bind the same catalogue calibration as the solid lid before cloning its finish.
@@ -322,7 +334,7 @@ async function show(item) {
     }
     root.traverse(mesh => {
       if (hideGuide(mesh) || !mesh.isMesh) return;
-      if (pouch?.panels) return applyLegacyPouch(mesh, pouch.panels, maps, parser, item);
+      if (pouch?.panels) return applyLegacyPouch(mesh, pouch.panels, maps, parser, item, foiled);
       const area = meta?.schemaVersion === 3 && meta.designAreas.find(a => a.node != null
         ? a.node === parser.associations.get(mesh)?.nodes
         : a.guideNode && a.guideNode === (mesh.userData.name || mesh.name));
@@ -338,6 +350,13 @@ async function show(item) {
           if (!map) return suiteMaterial(original, mesh.name, parser, item, false);
           if (!mesh.geometry.attributes.uv) throw Error('泡袋印刷面缺少 UV0');
           const base = !confirmed && item.material_indices?.includes(index) ? item.material_colors?.[index] || item.base_color_hex : undefined;
+          const proof = withArtwork(filmProofs.get(index), map);
+          if (proof?.foilLayers?.length) {
+            const material = original.clone();
+            material.color.set(base || 0xffffff);
+            material.vertexColors = false;
+            return printLayers(material, proof);
+          }
           return printFilm(original.clone(), map, base);
         };
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map(film) : film(mesh.material);
@@ -364,8 +383,7 @@ async function show(item) {
         if (!face || !mesh.geometry.attributes.uv) return material;
         const m = material.clone();
         if (layers[face]) {
-          printLayers(m, layers[face]);
-          return m;
+          return printLayers(m, withArtwork(layers[face], maps[face]));
         }
         m.map = maps[face];
         m.color.set(0xffffff);
