@@ -38,6 +38,12 @@ export function groupKey(d: Design) {
   return JSON.stringify([d.customer_id, d.publish_group_id || null, d.publish_group_id ? null : d.order_id]);
 }
 
+export function selectDesigns(chosen: Design[], batch: Design[], checked: boolean) {
+  if (!batch.length) return chosen;
+  const others = chosen.filter((item) => item.customer_id === batch[0].customer_id && !batch.includes(item));
+  return checked ? [...others, ...batch] : others;
+}
+
 export function aggregateStock(lines: SalesFormLine[], fallback: number) {
   const totals = new Map<string, SalesFormLine>();
   for (const line of lines) {

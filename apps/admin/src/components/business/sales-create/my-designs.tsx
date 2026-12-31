@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { groupKey, type Design } from "./design-state";
+import { groupKey, selectDesigns, type Design } from "./design-state";
 import type { SalesDraft, SalesDraftSession } from "./sales-draft-state";
 import type { SalesFormLine } from "./types";
 import "./my-designs.css";
@@ -202,8 +202,10 @@ export function MyDesigns({
     };
   }, []);
   const counts = tabs.map(() => 0);
-  const groups = new Map<string, Design[]>(),
-    customers: Record<string, string> = {};
+  const visible: Design[] = [];
+  const groups = new Map<string, { count: number; enabled: Design[]; selected: number }>();
+  const selectedSet = new Set(selected);
+  const customers: Record<string, string> = {};
   for (const d of items || []) {
     customers[String(d.customer_id)] = d.customer;
     if (customer !== "all" && String(d.customer_id) !== customer) continue;
@@ -227,14 +229,20 @@ export function MyDesigns({
     counts[0]++;
     counts[status]++;
     if (tab && tab !== status) continue;
+    visible.push(d);
+    if (!d.publish_group_id) continue;
     const key = groupKey(d);
-    groups.set(key, [...(groups.get(key) || []), d]);
+    const group = groups.get(key) ?? { count: 0, enabled: [] as Design[], selected: 0 };
+    group.count++;
+    if (eligible(d, admin)) {
+      group.enabled.push(d);
+      if (selectedSet.has(d)) group.selected++;
+    }
+    groups.set(key, group);
   }
-  const visible = [...groups.values()].flat();
   const chosen = selected.filter((d) => visible.includes(d));
   function choose(batch: Design[], checked: boolean) {
-    const others = chosen.filter((i) => i.customer_id === batch[0]?.customer_id && !batch.includes(i));
-    setSelected(checked ? [...others, ...batch] : others);
+    setSelected(selectDesigns(chosen, batch, checked));
   }
   async function start(batch: Design[], approved = false) {
     const state = session.getSnapshot();
@@ -327,146 +335,135 @@ export function MyDesigns({
       )}
       {!items && !error && <p>正在读取设计稿…</p>}
       {items && !visible.length && <p>没有匹配的设计稿</p>}
-      {[...groups.entries()].map(([key, batch]) => {
-        const first = batch[0],
-          enabled = batch.filter((d) => eligible(d, admin));
-        const count = enabled.filter((d) => chosen.includes(d)).length;
-        const all = count === enabled.length;
-        return (
-          <section key={key} className="design-group">
-            <header>
-              <Checkbox
-                aria-label={"全选 " + first.customer + " " + (first.publish_group_id || first.number)}
-                disabled={!enabled.length || busy}
-                checked={!!count && (all || "indeterminate")}
-                onCheckedChange={(v) => choose(enabled, !!v)}
-              />
-              <strong>{first.customer}</strong>
-              <Badge variant="outline">
-                {first.publish_group_id || "单款"} · {batch.length} 款
-              </Badge>
-              {enabled.length > 1 && (
-                <div className="design-actions">
-                  <Button
-                    className={compact}
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => choose(enabled, !all)}
-                  >
-                    {all ? "取消全选" : "全选本批"}
-                  </Button>
-                  <Button
-                    className={compact}
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => start(enabled)}
-                  >
-                    {action(enabled)} · {enabled.length} 款
-                  </Button>
-                </div>
-              )}
-            </header>
-            <div className={list ? "design-list" : "design-grid"}>
-              {batch.map((d) => {
-                const warning = warnings(d);
-                const selected = chosen.includes(d);
-                return (
-                  <article key={d.version_id} className="design-card" data-selected={selected}>
-                    <Checkbox
-                      aria-label={"选择 " + d.title}
-                      checked={selected}
-                      disabled={busy || !eligible(d, admin)}
-                      onCheckedChange={(v) => choose([d], !!v)}
-                    />
-                    <Button
-                      className={"design-cover " + compact}
-                      variant="ghost"
-                      disabled={!d.faces.length}
-                      onClick={() => {
-                        setFace(0);
-                        setPreview(d);
-                      }}
-                      aria-label={"预览 " + d.title}
-                    >
-                      {d.faces.length ? (
-                        <>
-                          <img alt={d.title} loading="lazy" src={d.faces[0].url} />
-                          <span>
-                            <ZoomIn />
-                            点击查看大图
-                          </span>
-                        </>
-                      ) : (
-                        <FileImage />
-                      )}
-                    </Button>
-                    <Badge variant="outline" className="design-status">
-                      {d.sales_no ? (
-                        "已开单"
-                      ) : pending(d) ? (
-                        "待确认"
-                      ) : (
-                        <>
-                          <Check />
-                          {d.confirmations.includes("customer") ? "客户已确认" : "软件已确认"}
-                        </>
-                      )}
-                    </Badge>
-                    <div className="design-name">
-                      <strong>
-                        {d.title} <Badge variant="outline">V{d.seq}</Badge>
-                      </strong>
-                      <div>
-                        {d.product_name || d.product_code}
-                        {d.planned_quantity
-                          ? " · " + d.planned_quantity + " " + (d.planned_unit || "件")
-                          : ""}{" "}
-                        <Badge variant="outline">
-                          {d.kind === "pouch" ? "泡袋加工" : d.screen_print ? "礼盒 UV · 提袋丝印" : "礼盒 UV"}
-                        </Badge>
-                      </div>
-                      {warning && <small>{warning}</small>}
-                    </div>
-                    <footer>
+      {!!visible.length && (
+        <div className={list ? "design-list" : "design-grid"}>
+          {visible.map((d) => {
+            const batch = groups.get(groupKey(d));
+            const all = !!batch?.selected && batch.selected === batch.enabled.length;
+            const warning = warnings(d);
+            const selected = selectedSet.has(d);
+            return (
+              <article key={d.version_id} className="design-card" data-selected={selected}>
+                <header>
+                  <Checkbox
+                    aria-label={"选择 " + d.title}
+                    checked={selected}
+                    disabled={busy || !eligible(d, admin)}
+                    onCheckedChange={(v) => choose([d], !!v)}
+                  />
+                  <strong title={d.customer}>{d.customer}</strong>
+                  <Badge variant="outline" className="design-status">
+                    {d.sales_no ? (
+                      "已开单"
+                    ) : pending(d) ? (
+                      "待确认"
+                    ) : (
+                      <>
+                        <Check />
+                        {d.confirmations.includes("customer") ? "客户已确认" : "软件已确认"}
+                      </>
+                    )}
+                  </Badge>
+                </header>
+                <Button
+                  className={"design-cover " + compact}
+                  variant="ghost"
+                  disabled={!d.faces.length}
+                  onClick={() => {
+                    setFace(0);
+                    setPreview(d);
+                  }}
+                  aria-label={"预览 " + d.title}
+                >
+                  {d.faces.length ? (
+                    <>
+                      <img alt={d.title} loading="lazy" src={d.faces[0].url} />
                       <span>
-                        {d.designer} · {new Date(d.published_at).toLocaleDateString("zh-CN")}
-                        {d.sales_no && <code>{d.sales_no}</code>}
+                        <ZoomIn />
+                        点击查看大图
                       </span>
+                    </>
+                  ) : (
+                    <FileImage />
+                  )}
+                </Button>
+                <div className="design-name">
+                  <div>
+                    <strong>
+                      {d.title} <Badge variant="outline">V{d.seq}</Badge>
+                    </strong>
+                    {batch && batch.count > 1 && (
                       <Button
-                        className={compact}
                         size="sm"
-                        variant={d.sales_no ? "outline" : "default"}
-                        disabled={busy || !eligible(d, admin)}
-                        onClick={() => start([d])}
+                        variant="outline"
+                        className={"design-batch " + compact}
+                        aria-pressed={all}
+                        disabled={busy || !batch.enabled.length}
+                        onClick={() => choose(batch.enabled, !all)}
                       >
-                        {d.sales_no ? (
-                          <>
-                            <LockKeyhole />
-                            已锁定
-                          </>
-                        ) : (
-                          action([d])
-                        )}
+                        {all && <Check />}同批 {batch.count} 款
                       </Button>
-                    </footer>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-        );
-      })}
+                    )}
+                  </div>
+                  <div>
+                    {d.product_name || d.product_code}
+                    {d.planned_quantity
+                      ? " · " + d.planned_quantity + " " + (d.planned_unit || "件")
+                      : ""}{" "}
+                    <Badge variant="outline">
+                      {d.kind === "pouch" ? "泡袋加工" : d.screen_print ? "礼盒 UV · 提袋丝印" : "礼盒 UV"}
+                    </Badge>
+                  </div>
+                  {warning && <small>{warning}</small>}
+                </div>
+                <footer>
+                  <span>
+                    {d.designer} · {new Date(d.published_at).toLocaleDateString("zh-CN")}
+                    {d.sales_no && <code>{d.sales_no}</code>}
+                  </span>
+                  <Button
+                    className={compact}
+                    size="sm"
+                    variant={d.sales_no ? "outline" : "default"}
+                    disabled={busy || !eligible(d, admin)}
+                    onClick={() => start([d])}
+                  >
+                    {d.sales_no ? (
+                      <>
+                        <LockKeyhole />
+                        已锁定
+                      </>
+                    ) : (
+                      action([d])
+                    )}
+                  </Button>
+                </footer>
+              </article>
+            );
+          })}
+        </div>
+      )}
       {!!chosen.length && (
         <aside className="design-selection">
           <strong>
             已选 {chosen.length} 款（{chosen[0].customer}）
           </strong>
-          <Button className={compact} disabled={busy} size="sm" variant="ghost" onClick={() => setSelected([])}>
+          <Button
+            className={compact}
+            disabled={busy}
+            size="sm"
+            variant="ghost"
+            onClick={() => setSelected([])}
+          >
             取消选择
           </Button>
-          <Button className={compact} disabled={busy} size="sm" variant="outline" onClick={() => start(chosen)}>
+          <Button
+            className={compact}
+            disabled={busy}
+            size="sm"
+            variant="outline"
+            onClick={() => start(chosen)}
+          >
             {action(chosen)}
             <ArrowRight />
           </Button>
