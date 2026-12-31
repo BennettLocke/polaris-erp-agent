@@ -94,10 +94,11 @@ export function sheetDetails(style, customer, note) {
   const rows = [];
   if (customer) rows.push(['客户名称', customer]);
   const products = style.products || [];
-  for (const [i, p] of products.entries()) {
+  const firstProduct = rows.length;
+  for (const p of products) {
     const qty = p.quantity > 0 ? (p.quantity + ' ' + (p.unit || '')).trim() : '';
     const value = [p.title, qty].filter(Boolean).join(' · ');
-    if (value) rows.push([i ? '' : '礼盒 / 产品', value]);
+    if (value) rows.push([rows.length === firstProduct ? '礼盒 / 产品' : '', value]);
   }
   const times = products.map(p => typeof p.publishedAt === 'number' ? p.publishedAt * 1000 : Date.parse(p.publishedAt));
   const latest = Math.max(...times.filter(t => Number.isFinite(t) && t < 8640000000000000 - 28800000));

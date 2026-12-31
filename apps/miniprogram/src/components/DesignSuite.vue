@@ -107,7 +107,7 @@ export default {
   },
   computed: {
     active() { return this.styles[this.index] || this.styles[0]; },
-    bannerTitle() { return sheetHeading(this.customerName, this.active.styleName, this.title); },
+    bannerTitle() { return sheetHeading(this.customerName, this.active.styleName, this.active.name || this.title); },
     details() { return sheetDetails(this.active, this.customerName, this.note); },
     flatTabs() { return this.active.tabs.filter(t => t.id !== 'model'); },
     visibleCards() {
@@ -183,11 +183,11 @@ $gold: mix($sj-warning-soft, $sj-warning, 78%);
 .sheet-face{min-width:0;font-size:12px;line-height:18px;color:$sj-text-secondary;word-break:break-all}
 .front{grid-column:1/-1}
 .pouch{--cap:240px}
-.pouch .grid{width:70%;margin-left:auto;margin-right:auto}
-.pouch .sheet-face,.pouch .picture{justify-self:center;margin-left:auto;margin-right:auto;text-align:center}
+.pouch .grid{width:70%;max-width:440px;margin-left:auto;margin-right:auto}
+.pouch .sheet-face,.pouch .picture{width:100%;justify-self:center;margin-left:auto;margin-right:auto;text-align:center}
 .pouch .picture{max-height:var(--cap)}
 @media (min-width:768px){.pouch{--cap:380px}}
-.pouch .sheet-face:only-child{grid-column:1/-1;width:50%;justify-self:center}
+.pouch .sheet-face:only-child{grid-column:1/-1;width:50%}
 .picture{position:relative;display:flex;width:100%;margin-bottom:4px}
 .picture::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 1px $sj-border-strong;pointer-events:none}
 .part{min-width:0;width:0;height:100%}

@@ -9,7 +9,7 @@
 }
 .design-sheet :is(p,h1,h2,dd) { margin: 0 }
 .sheet-heading, .sheet-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
-.sheet-heading { padding-bottom: 12px; justify-content: space-between; }
+.sheet-heading { padding-bottom: 12px; justify-content: space-between }
 .sheet-heading h1 { font-size: clamp(20px, 2vw, 26px); font-weight: 600; line-height: 1.4; color: var(--sj-foreground) }
 .sheet-actions { justify-content: flex-end; margin-left: auto }
 .sheet-actions:empty { display: none }
@@ -49,11 +49,11 @@ nav.sheet-actions button { max-width: 100%; overflow: hidden; text-overflow: ell
 .sheet-spread { grid-template-columns: repeat(var(--columns), minmax(0, 1fr)) }
 .sheet-spread [data-role=front] { grid-column: 1/-1 }
 .sheet-product[data-kind=pouch] { --cap: 380px }
-.sheet-product[data-kind=pouch] :is(.sheet-pouches, .sheet-extras) { width: 70%; justify-self: center }
+.sheet-product[data-kind=pouch] :is(.sheet-pouches, .sheet-extras) { width: 70%; max-width: 440px; justify-self: center }
 .sheet-product[data-kind=pouch] .sheet-face {
   width: min(100%, calc(var(--cap) * var(--ratio))); justify-self: center; text-align: center;
 }
-.sheet-product[data-kind=pouch] .sheet-face:only-child { grid-column: 1/-1 }
+.sheet-product[data-kind=pouch] .sheet-face:only-child { grid-column: 1/-1; width: min(50%, calc(var(--cap) * var(--ratio))) }
 .sheet-product[data-kind=pouch] .sheet-art { max-height: var(--cap); aspect-ratio: var(--ratio) }
 .sheet-product[data-kind=pouch] .sheet-art:not(.sheet-seam) img { height: 100%; object-fit: contain }
 @media (max-width: 767px) { .sheet-product[data-kind=pouch] { --cap: 240px } }

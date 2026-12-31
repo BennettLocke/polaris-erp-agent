@@ -680,6 +680,7 @@ export default {
 .banner-btn::after{border:none}
 .banner-btn[disabled]{opacity:.65}
 .binding{display:flex;align-items:center;justify-content:space-between;gap:10px;box-sizing:border-box;width:100%;margin-top:10px;padding:8px 10px 8px 12px;border-radius:12px;background:$sj-surface-subtle;color:$sj-text-secondary;font-size:13px;line-height:19px}
+.binding>text{max-width:13em}
 .binding .banner-btn{background:$sj-foreground;color:$sj-surface;border-radius:9px;font-size:13px}
 .legacy-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px}
 .legacy-banner-title{line-height:22px;font-weight:600;font-size:17px}

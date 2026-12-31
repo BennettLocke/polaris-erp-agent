@@ -17,7 +17,7 @@
       <view v-else-if="!busy && !orders.length" class="empty">暂无已发布的历史设计稿</view>
       <view v-for="order in orders" :key="order.key" class="order" @tap="open(order)">
         <view class="row">
-          <image v-if="order.cover" class="cover" :src="order.cover" mode="aspectFit" />
+          <image v-if="order.cover" class="cover" :src="order.cover" mode="aspectFit" @error="order.cover = ''" />
           <view v-else class="cover pending">设计稿</view>
           <view class="info">
             <view class="line">

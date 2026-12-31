@@ -331,3 +331,28 @@ def test_cover_prefers_any_box_front_over_back_or_bags(monkeypatch):
     for group, expected in [([pouch], "pouchfront"), ([pouch, bag], "bagfront"),
                             ([pouch, bag, back, front], "gift_boxfront"), ([pouch, back], "gift_boxback")]:
         assert sharing.cover_url(None, iter(group)).startswith(expected + "?")
+
+
+def test_customer_history_sorts_before_pagination(env, monkeypatch):
+    monkeypatch.setattr(mini_designs, "_require_bound_customer_id", lambda: 33)
+    image = env.store.stage("a", env.png, "image/png")["uploadId"]
+    for i, kind in enumerate(("gift_box", "bag", "pouch")):
+        env.store.publish_studio("a", "designer", dict(
+            requestId=f"history-{i}", title=kind, productCode=kind, templateId="spu:9",
+            productKind=kind, designRevision="r", faces=dict(front=image)),
+            dict(customerId=33, name="茶庄"))
+    for page, title in enumerate(("gift_box", "bag", "pouch"), 1):
+        response = env.client.get("/api/mini/customer/designs", headers=ADMIN,
+                                  query_string=dict(page=page, page_size=1))
+        row, = response.json["data"]["items"]
+        assert row["title"] == title
+        assert "customerId" not in row and "note" not in row
+
+
+def test_legacy_cover_skips_blank_front(monkeypatch):
+    from design_orders import sharing
+    monkeypatch.setattr(sharing.storage, "location", lambda c, spec: spec["sha256"])
+    legacy = dict(faceToBoard=dict(front="a", back="b"),
+                  boards=dict(a=dict(flat="f", blank=True), b=dict(flat="b")),
+                  resources=dict(f=dict(bytes=123, sha256="blank"), b=dict(bytes=123, sha256="printed")))
+    assert sharing.cover_url(None, [legacy]).startswith("printed?")

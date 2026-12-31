@@ -173,20 +173,23 @@ def cover_url(c, snapshots):
     has_non_pouch = False
     for m in snapshots:
         rank = product_rank(m)
-        has_non_pouch |= rank < 2
+        has_non_pouch = has_non_pouch or rank < 2
         if m.get("schema") == "studio-v1":
             faces = {k: rid for k, rid in m.get("faces", {}).items()
                      if not PLATE.search(k) and rid == "face_" + k}
         else:
             mapping = m.get("faceToBoard", {})
-            faces = {side: m.get("boards", {}).get(mapping.get(side), {}).get("flat")
-                     for side in ("front", "back")}
+            faces = {}
+            for side in ("front", "back"):
+                board = m.get("boards", {}).get(mapping.get(side), {})
+                if not board.get("blank"):
+                    faces[side] = board.get("flat")
         for key, rid in faces.items():
             spec = m.get("resources", {}).get(rid)
             if not spec or not spec.get("bytes") or spec.get("sha256") == (m.get("source") or {}).get("sha256"):
                 continue
             name = re.sub("[-_]", "", key.lower())
-            if not rank and name.startswith(("pouch", "bag", "carrybag", "handbag")):
+            if rank == 0 and name.startswith(("pouch", "bag", "carrybag", "handbag")):
                 continue
             side = re.sub("^(pouch|carrybag|handbag|bag)", "", name)
             candidates.append((rank, _face_order(side), spec))
@@ -974,7 +977,7 @@ def build_styles(snapshots, sign_item, db=None, *, confirmed=False):
         group = raw.get("style_group_name") or ""
         item.update(
             style_group_name=group,
-            product_kind=raw.get("product_kind") or "",
+            product_kind=raw.get("product_kind") or ("", "bag", "pouch")[product_rank(raw)],
             bag_diff_sides=bool(raw.get("bag_diff_sides", False)),
             pouch_shared_side=raw.get("pouch_shared_side") is not False,
             has_3d_model=bool(model["glb_url"]),

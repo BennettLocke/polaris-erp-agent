@@ -113,3 +113,21 @@ test('main row includes first inner, other panels never duplicate or disappear',
     assert.deepEqual(card.inner.map(f => f.images[0].key), rest);
   }
 });
+
+test('heading omits missing parts, detail rows skip empty products without losing the label', async () => {
+  const { sheetHeading } = await import('../src/utils/design-sheet.js');
+  assert.equal(sheetHeading('初见', '满庭芳'), '初见 · 满庭芳');
+  assert.equal(sheetHeading('初见', '', '单品'), '初见');
+  assert.equal(sheetHeading('', '满庭芳'), '满庭芳');
+  assert.deepEqual(sheetDetails({products:[{}, {title:'茶礼'}]}), [['礼盒 / 产品','茶礼']]);
+});
+
+test('shared inner is beside the bag, while a single pouch face stands alone', () => {
+  const keys = ['inner1','inner2','inner3'];
+  const shared = item('盒', ['front','back','bagFront',...keys], {face_shas:Object.fromEntries(keys.map(k => [k, 'same']))});
+  const [gift, single] = map(item('袋', ['pouchFront']), shared);
+  assert.equal(gift.columns, 3);
+  assert.equal(gift.main.at(-1).name, '小盒（×3 共用）');
+  assert.equal(gift.inner.length, 0);
+  assert.deepEqual(single.pouches.map(f => f.name), ['泡袋正面']);
+});

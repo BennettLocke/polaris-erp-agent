@@ -140,7 +140,8 @@ export function suiteStyle(style) {
   }));
   const effects = items.filter(item => item.render3d && item.resources?.[item.render3d]?.url)
     .map(item => ({ version: item.versionId, url: item.resources[item.render3d].url, name: '效果图', key: 'render3d' }));
-  return { name: style.name, styleName: items[0]?.style_group_name ?? style.name, versionId: items[0]?.versionId, displayTitle, products, effects, specs: specTags(items), hasPouch: items.some(isPouch),
+  return { name: style.name, styleName: items[0]?.style_group_name ?? style.name, versionId: items[0]?.versionId,
+    displayTitle, products, effects, specs: specTags(items), hasPouch: items.some(isPouch),
     hasCustomBox: items.some(item => item.templateId === 'custom:gift-box'), tiles, pouches, cards, models, renders,
     tabs: Object.keys(tabs).filter(id => types.has(id)).map(id => ({ id, name: tabs[id] })) };
 }
