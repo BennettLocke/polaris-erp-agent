@@ -26,7 +26,7 @@ class AdminOrderPageContractTest(unittest.TestCase):
         self.assertLess(order_source.index("包茶工单"), order_source.index("提袋印刷"))
         self.assertIn('"orders"', app_source)
         self.assertIn('route === "workflow"', app_source)
-        self.assertIn('label: "订单"', app_source)
+        self.assertIn('{ key: "orders", label: "制作工单"', app_source)
         self.assertNotIn('label: "工作流"', app_source)
         self.assertIn('export { OrdersPage } from "./orders-page"', order_index)
 
