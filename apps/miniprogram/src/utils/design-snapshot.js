@@ -102,7 +102,7 @@ function studioSnapshot(client, manifest, api) {
       const name = typeof label === 'string' && /[\u3400-\u9fff]/.test(label) ? label : faceName(key);
       return card(key, id, name || '设计面 ' + (i + 1));
     });
-  const proof = { studio: true, title: manifest.title, version: manifest.versionNo, label: manifest.boxLabel || '',
+  const proof = { studio: true, title: manifest.title, displayTitle: manifest.displayTitle || manifest.title, version: manifest.versionNo, label: manifest.boxLabel || '',
     colorName: manifest.color?.label || '', boards, missingFlat: !boards.length,
     render: rendered ? card('render3d', 'render3d', '效果图') : null,
     product: { title: product.title || manifest.title, image: product.image || '',
@@ -140,7 +140,7 @@ export function designSnapshot(client, manifest, api) {
     if (!validId(sheet) || !validId(b?.flat) || !image(resources[b.flat]) || !size(b.sizeMm)) throw failure();
     return { id, name:id === 'front' ? '正面' : '背面', size:b.sizeMm, src:'' };
   });
-  const proof = { studio: false, title:manifest.title, version:manifest.versionNo, label:manifest.boxLabel, colorName:color.label,
+  const proof = { studio: false, title:manifest.title, displayTitle: manifest.displayTitle || manifest.title, version:manifest.versionNo, label:manifest.boxLabel, colorName:color.label,
     skuKey:color.skuKey, boards:entries, model:{ id:model.assetId, config:{} } };
   const files = temporaryFiles(api);
   const save = (id, suffix) => files.save(id, async () => {

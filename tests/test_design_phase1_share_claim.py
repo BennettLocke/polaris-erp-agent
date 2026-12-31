@@ -606,6 +606,8 @@ def test_first_external_claim_scheme_y_multi_wechat_conflict_and_unbind(env, mon
     assert cust_detail.status_code == 200
     detail_data = cust_detail.json["data"]
     assert detail_data["readOnly"] is True
+    style = detail_data["styles"][0]
+    assert style["displayTitle"] == style["items"][0]["displayTitle"] == detail_data["manifest"]["displayTitle"]
     assert "source" not in detail_data["manifest"]
     assert "source" not in detail_data["manifest"]["resources"]
     assert len(detail_data["styles"]) == 1
@@ -620,6 +622,7 @@ def test_first_external_claim_scheme_y_multi_wechat_conflict_and_unbind(env, mon
     assert pt.startswith("adm1.")
     resolved_3d = c.post(f"{SHARE_BASE}/resolve", json={"previewToken": pt})
     assert resolved_3d.status_code == 200
+    assert resolved_3d.json["data"]["manifest"]["displayTitle"] == style["displayTitle"]
     assert resolved_3d.json["data"]["styles"][0]["items"][0]["has_3d_model"] is True
     model_face = resolved_3d.json["data"]["styles"][0]["items"][0]["face_urls"]["front"]
     assert c.get(model_face).status_code == 200

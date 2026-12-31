@@ -7,7 +7,7 @@ import './src/styles/tokens.generated.css';
 import './src/styles/design-share.css';
 
 function sheets(style) {
-  const { tiles, pouches, specs, models } = suiteStyle(style);
+  const { tiles, pouches, models } = suiteStyle(style);
   const resources = new Map(style.items.map(item => [item.versionId, item.resources]));
   const url = f => resources.get(f.version)[f.id].url;
   const faces = tiles.map(f => ({ name: f.name, urls: [url(f)] }));
@@ -19,7 +19,7 @@ function sheets(style) {
   for (const item of style.items) {
     if (item.render3d) faces.push({ name: '效果图', urls: [item.resources[item.render3d].url] });
   }
-  return { faces, specs, hasModel: models.length > 0 };
+  return { faces, hasModel: models.length > 0 };
 }
 
 function legacy(m) {
@@ -32,7 +32,7 @@ function legacy(m) {
   if (m.render3d) faces.push({ name: '效果图', urls: [m.resources[m.render3d].url] });
   const hasModel = m.schemaVersion === 1 && [m.model?.glb, m.render?.profile, m.render?.environment]
     .every(id => m.resources[id]?.url);
-  return { faces, specs: [], hasModel };
+  return { faces, hasModel };
 }
 
 function LegacyModel({ manifest }) {
@@ -70,8 +70,8 @@ function Gallery({ data }) {
   const [zoom, enlarge] = useState(null);
   const { manifest, styles = [] } = data;
   const style = styles[index];
-  const { faces, specs, hasModel } = style ? sheets(style) : legacy(manifest);
-  const title = style?.name || manifest.title;
+  const { faces, hasModel } = style ? sheets(style) : legacy(manifest);
+  const title = style?.displayTitle || style?.items[0]?.displayTitle || style?.name || manifest.displayTitle || manifest.title;
   return <main>
     <header>
       <div className="brand">肆计包装 <span>设计稿预览</span></div>
@@ -92,7 +92,6 @@ function Gallery({ data }) {
           }, location.origin)} />
       : <LegacyModel manifest={manifest} />
     : <section key={index}>
-      {specs.map((spec, i) => <p key={i}>{spec}</p>)}
       {!faces.length && <p>该历史版本缺少完整平面预览图，请联系分享人重新发布。</p>}
       <div className="gallery">{faces.map((face, i) =>
         <button key={i} className="face" onClick={() => enlarge(face)}>

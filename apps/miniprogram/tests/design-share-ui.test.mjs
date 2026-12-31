@@ -446,6 +446,11 @@ test('flat studio share only downloads full-resolution faces and displays produc
     assert.equal(key,'face_bagFront'); return png;
   } }, manifest, fs.api);
   assert.equal(snap.proof.render,null);
+  assert.equal(snap.proof.displayTitle, '设计');
+  const named = designSnapshot({ active:true }, { ...manifest, displayTitle:'商品 · 红色 · 6 套' }, fs.api);
+  assert.equal(named.proof.displayTitle, '商品 · 红色 · 6 套');
+  assert.equal(named.proof.title, '设计');
+  named.dispose();
   assert.equal(snap.proof.product.dimensions,'280 × 205 × 46 mm');
   assert.equal(snap.proof.boards[0].name,'提袋正面');
   assert.equal(fs.files.get(await snap.flat(0)),png);

@@ -91,7 +91,8 @@ export function suiteStyle(style) {
   const types = new Set(['all', ...tiles.map(t => t.type)]);
   if (pouches.length) types.add('pouch');
   if (models.length) types.add('model');
-  return { name: style.name, specs: specTags(style.items), hasPouch: style.items.some(isPouch),
+  const displayTitle = style.displayTitle || style.items[0]?.displayTitle || style.items[0]?.title;
+  return { name: style.name, displayTitle, specs: specTags(style.items), hasPouch: style.items.some(isPouch),
     hasCustomBox: style.items.some(item => item.templateId === 'custom:gift-box'), tiles, pouches, models, renders,
     tabs: Object.keys(tabs).filter(id => types.has(id)).map(id => ({ id, name: tabs[id] })) };
 }

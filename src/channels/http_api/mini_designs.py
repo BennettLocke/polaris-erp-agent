@@ -142,7 +142,7 @@ def detail(oid):
     principal = actor()
     styles = sharing.build_styles([raw], lambda item: sign(item, principal, until), get_settings_service().db)
     # Do not issue Studio source credentials to a miniapp session.
-    manifest = data["manifest"] = viewer_manifest(raw)
+    manifest = data["manifest"] = dict(viewer_manifest(raw), displayTitle=sharing.display_title(raw))
     manifest.pop("source", None)
     if styles:
         manifest["face_shas"] = styles[0]["items"][0]["face_shas"]

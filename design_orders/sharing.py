@@ -543,9 +543,54 @@ def _face_order(key):
     return {"front": 0, "back": 1}.get(name, 2)
 
 
+def display_title(m):
+    """Compose public text from the frozen snapshot before projecting away Studio metadata."""
+    def label(value):
+        return value.strip() if isinstance(value, str) else ""
+
+    def field(obj, key):
+        return label(obj.get(key)) if isinstance(obj, dict) else ""
+
+    def contains(text, part):
+        # Ignore spacing within a label, but keep "款式 1" distinct from "款式 10".
+        pattern = r"\s*".join(map(re.escape, re.findall(r"\d+|[^\d\s]", part)))
+        if part[-1].isdigit():
+            pattern += r"(?!\d)"
+        return re.search(pattern, text)
+
+    product = m.get("productPreview") or {}
+    template = m.get("templateId") or ""
+    name = field(product, "title")
+    parts = [label(m.get("title"))]
+    structured = (name and m.get("schema") == "studio-v1" and template != CUSTOM_BOX
+                  and not product.get("isCustom2d") and not m.get("alias"))
+    if structured:
+        parts = [name]
+        sku = m.get("sku") or {}
+        if m.get("product_kind") == "pouch" or template.startswith("pouch:") or product.get("packageType") == "pouch":
+            color = (field(m.get("pouch_color"), "name") or field(sku.get("pouch_color"), "name")
+                     or field(product.get("pouch_color"), "name"))
+        else:
+            color = (field(sku, "label") or field(product, "color") or field(product.get("color"), "label")
+                     or field(m.get("color"), "label"))
+        for part in (color, label(m.get("style_group_name") or m.get("styleGroupName"))):
+            if part and not any(contains(previous, part) for previous in parts):
+                parts.append(part)
+
+    quantity = m.get("planned_quantity")
+    unit = label(m.get("planned_unit"))
+    if type(quantity) is int and quantity > 0 and (structured or unit):
+        # A style number alone is not a quantity. Match a bare number only as its own segment.
+        text = " · ".join(parts)
+        if not (re.search(r"\d+\s*(?:套|个)", text) or re.search(rf"(?:^|·)\s*{quantity}$", text)):
+            parts.append(f"{quantity} {unit}".strip())
+    return " · ".join(filter(None, parts))
+
+
 def preview(m):
     """Project both metadata and allowed downloads from the same immutable snapshot."""
     out = pick(m, "title versionId versionNo publishedAt planned_quantity planned_unit product_kind dimensions")
+    out["displayTitle"] = display_title(m)
     if "dimensions" in (m.get("productPreview") or {}):
         out["dimensions"] = m["productPreview"]["dimensions"]
     allowed = {}
@@ -776,6 +821,8 @@ def build_styles(snapshots, sign_item, db=None, *, confirmed=False):
         if item["face_urls"].get("bagFront") or item["face_urls"].get("bagBack"):
             if bag := suite_bag(product):
                 item["bag"] = bag
-        style = styles.setdefault(group or i, dict(name=group or item["title"], items=[]))
+        # The first item leads the style. Each model keeps its own title when switching.
+        style = styles.setdefault(group or i, dict(name=group or item["title"],
+                                                  displayTitle=item["displayTitle"], items=[]))
         style["items"].append(item)
     return list(styles.values())
