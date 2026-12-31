@@ -2,6 +2,7 @@
 import hmac
 import os
 import re
+import sqlite3
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -276,6 +277,9 @@ def dispatch(db, user, route, params, reply, session_id):
             return reply(**customer(db, number(params["customer_id"])))
         actor = "studio:"+str(user["id"])
         store = archive(os.environ.get("SJAGENT_STUDIO_ARCHIVE"))
+        if route == "designs/approve-order":
+            from design_orders.checkout import approve
+            return reply(**approve(store, user, request.get_json(silent=True), lambda cid: customer(db, cid)))
         if route == "designs/upload":
             return reply(**upload(store, actor, session_id))
         if route == "designs/publish":
@@ -291,7 +295,13 @@ def dispatch(db, user, route, params, reply, session_id):
         if "resource_id" in params:
             return download(store, actor, params["version_id"], params["resource_id"])
         return reply(**detail(store, actor, params["version_id"]))
+    except sqlite3.OperationalError:
+        if route == "designs/approve-order":
+            return reply(503, "设计归档暂时不可用，请稍后重试", error="UNAVAILABLE")
+        raise
     except Rejected as exc:
+        if route == "designs/approve-order":
+            return reply(exc.status, str(exc), error=exc.code)
         return reply(exc.status, str(exc))
     except (ValueError, RecursionError):
         return reply(400, "请求格式错误")

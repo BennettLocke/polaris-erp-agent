@@ -131,3 +131,23 @@ CREATE TABLE IF NOT EXISTS design_share_audit (
   occurred_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS design_share_audit_history ON design_share_audit(share_id,occurred_at);
+
+CREATE TABLE IF NOT EXISTS design_internal_approval (
+  id TEXT PRIMARY KEY,
+  actor_user_id INTEGER NOT NULL,
+  actor_name TEXT NOT NULL,
+  approved_at TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  request_id TEXT NOT NULL UNIQUE,
+  payload_digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS design_internal_approval_item (
+  approval_id TEXT NOT NULL REFERENCES design_internal_approval(id),
+  order_id TEXT NOT NULL,
+  version_id TEXT NOT NULL,
+  PRIMARY KEY (approval_id, order_id, version_id),
+  FOREIGN KEY (order_id, version_id) REFERENCES design_version(order_id, id)
+);
+CREATE INDEX IF NOT EXISTS approval_by_version ON design_internal_approval_item(version_id);
+CREATE INDEX IF NOT EXISTS share_by_version ON design_share(issued_version);
+CREATE INDEX IF NOT EXISTS member_by_version ON design_share_member(version_id);

@@ -66,8 +66,7 @@ def normalize(raw):
     for i, lamp in enumerate(s["lights"]):
         if not isinstance(lamp, dict):
             raise ValueError("灯光参数无效")
-        if not toggle(lamp.get("enabled", True)):
-            continue
+        enabled = toggle(lamp.get("enabled", True))
         kind = lamp.get("type", "directional")
         follow = lamp.get("follow", "horizontal" if i == 0 and "name" in lamp else "fixed")
         if kind not in ("directional", "spot", "point") or follow not in ("fixed", "horizontal", "full"):
@@ -75,13 +74,13 @@ def normalize(raw):
         kelvin = number(lamp.get("kelvin", 0), 0, 12000)
         if 0 < kelvin < 1000:
             raise ValueError("色温无效")
-        lights.append(dict(type=kind, follow=follow, azimuth=number(lamp.get("azimuth")),
+        lights.append(dict(enabled=enabled, type=kind, follow=follow, azimuth=number(lamp.get("azimuth")),
                            elevation=number(lamp.get("elevation"), -90, 90), color=color(lamp.get("color")),
                            intensity=number(lamp.get("intensity"), 0, 5), distance=number(lamp.get("distance"), 3, 18),
                            cone=number(lamp.get("cone", 30), 5, 85), kelvin=kelvin,
                            anchorYaw=number(lamp.get("anchorYaw", (front + view["yaw"] + 180) % 360 - 180)),
                            anchorPitch=number(lamp.get("anchorPitch", view["pitch"]), -75, 90)))
-    if not (any(l["intensity"] for l in lights) or any(x["enabled"] and x["intensity"] for x in (reflection, fill))):
+    if not (any(l["enabled"] and l["intensity"] for l in lights) or any(x["enabled"] and x["intensity"] for x in (reflection, fill))):
         raise ValueError("无法发布完全无光的方案")
     settings = {**DEFAULT["settings"], "shadows": shadow_settings(s), "lights": lights, "view": view, "fill": fill, "reflection": reflection,
                 "environment": {"type": "SoftStudio" if mode == "soft" else "RoomEnvironment", "sigma": .04},

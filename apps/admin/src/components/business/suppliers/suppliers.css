@@ -405,3 +405,27 @@
   .sa-page:has(.sa-receipts) .sa-search input { width: 100%; }
   .sa-receipts :is(th, td) { padding: 10px 6px; }
 }
+
+.sa-page .sa-balances {
+  max-height: none;
+  overflow: visible;
+}
+.sa-balances table {
+  table-layout: fixed;
+}
+.sa-balances :is(td, th) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sa-page .sj-button,
+.sa-dialog .sj-button {
+  flex-shrink: 0;
+}
+@media (min-width: 721px) {
+  .sa-balances th:last-child {
+    width: 140px;
+  }
+  .sa-balances :is(th, td) {
+    padding-inline: 8px;
+  }
+}

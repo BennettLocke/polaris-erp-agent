@@ -43,7 +43,7 @@ export async function loadProofLayers(item, load) {
   if (proof?.version !== 1) return {};
   const sheets = new Map();
   async function read(sheet) {
-    if (!sheet || !['dual', 'rgba'].includes(sheet.mode)) return;
+    if (!sheet || !['dual', 'rgba', 'baked'].includes(sheet.mode)) return;
     async function channel(id, color) {
       const url = id && item.resources?.[id]?.url;
       if (!url) return;
@@ -57,10 +57,14 @@ export async function loadProofLayers(item, load) {
         return map;
       } catch { return undefined; }
     }
-    const [art, white, grain, uv] = await Promise.all([
+    const foils = Array.isArray(sheet.foilLayers) ? sheet.foilLayers.slice(0, 8) : [];
+    const [art, white, grain, uv, loaded] = await Promise.all([
       channel(sheet.art, true), channel(sheet.white, true), channel(sheet.grain), channel(sheet.uv),
+      Promise.all(foils.map(async foil => ({ ...foil, mask: await channel(foil.mask) }))),
     ]);
-    if (art && (sheet.mode === 'rgba' || white)) return { mode: sheet.mode, art, white, grain, uv };
+    const foilLayers = loaded.filter(foil => foil.mask);
+    if (sheet.mode === 'baked') return foilLayers.length ? { mode: 'baked', foilLayers } : undefined;
+    if (art && (sheet.mode === 'rgba' || white)) return { mode: sheet.mode, art, white, grain, uv, foilLayers };
   }
   const layers = item.schemaVersion === 4 ? Object.create(null) : {};
   await Promise.all(Object.keys(item.faces || {}).map(async face => {
@@ -71,15 +75,72 @@ export async function loadProofLayers(item, load) {
   return layers;
 }
 
+// A baked sheet has no separate art resource. Reuse each face's flat PNG.
+export function withArtwork(layers, map) {
+  return layers?.mode === 'baked' && layers.foilLayers?.length ? { ...layers, mode: 'rgba', art: map } : layers;
+}
+
 function layered(layers) {
   return !!layers?.art && (layers.mode === 'rgba' || (layers.mode === 'dual' && !!layers.white));
+}
+
+// Enable the physical BRDF only when at least one mask loaded. Preserve the
+// original paper's maps, and restore its clearcoat outside the printed area.
+function physicalPaper(source) {
+  if (source.isMeshPhysicalMaterial) return source;
+  const paper = new T.MeshPhysicalMaterial();
+  T.MeshStandardMaterial.prototype.copy.call(paper, source);
+  paper.defines.PHYSICAL = '';
+  return paper;
+}
+
+function applyFoils(shader, foils, coated) {
+  let declarations = '';
+  let blend = '';
+  let coat = coated ? '' : 'material.clearcoat = 0.0;\n';
+  foils.forEach(({ mask, baseHex, metalness, roughness, clearcoat, holoIntensity }, i) => {
+    shader.uniforms['foilMask' + i] = { value: mask };
+    shader.uniforms['foilBase' + i] = { value: new T.Color(baseHex) };
+    shader.uniforms['foilParams' + i] = { value: new T.Vector4(metalness, roughness, clearcoat, holoIntensity) };
+    declarations += `
+      uniform sampler2D foilMask${i};
+      uniform vec3 foilBase${i};
+      uniform vec4 foilParams${i};
+    `;
+    blend += `
+      vec4 foilSample${i} = texture2D(foilMask${i}, vProofUv);
+      float coverage${i} = foilSample${i}.r * foilSample${i}.a;
+      vec3 tint${i} = mix(foilBase${i}, foilSpectrum, foilParams${i}.w);
+      diffuseColor.rgb = mix(diffuseColor.rgb, tint${i}, coverage${i});
+      metalnessFactor = mix(metalnessFactor, foilParams${i}.x, coverage${i});
+      roughnessFactor = mix(roughnessFactor, foilParams${i}.y, coverage${i});
+    `;
+    coat += `
+      material.clearcoat = mix(material.clearcoat, foilParams${i}.z, coverage${i});
+      material.clearcoatRoughness = mix(material.clearcoatRoughness, max(.053, foilParams${i}.y * .6), coverage${i});
+    `;
+  });
+  shader.fragmentShader = declarations + shader.fragmentShader.replace('#include <lights_physical_fragment>', `
+    float foilAngle = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+    float phase = 6.2831853 * (dot(vProofUv, vec2(2.25, 1.55)) + foilAngle * 2.4);
+    vec3 foilSpectrum = .54 + .46 * cos(phase + vec3(0.0, -2.094395, 2.094395));
+    ${blend}
+    #include <lights_physical_fragment>
+    ${coat}
+  `);
 }
 
 // Three decodes sRGB textures before filtering. Compose in linear working space,
 // after baseColorFactor * paper.map and before the unchanged V3 PBR lighting.
 export function printLayers(paper, layers, coords = 'uv') {
   const { mode, art, white, grain, uv } = layers;
-  paper.customProgramCacheKey = () => ['proof3d-v1', mode, coords, !!grain, !!uv].join('/');
+  const foils = layers.foilLayers?.filter(layer => layer.mask) ?? [];
+  const coated = !!paper.clearcoat;
+  if (foils.length) {
+    paper = physicalPaper(paper);
+    if (!coated) paper.clearcoat = 1; // Three only includes USE_CLEARCOAT for positive values.
+  }
+  paper.customProgramCacheKey = () => ['proof3d-v1', mode, coords, !!grain, !!uv, foils.length, coated].join('/');
   paper.onBeforeCompile = shader => {
     let declarations = 'varying vec2 vProofUv;\n';
     shader.vertexShader = declarations + `
@@ -126,13 +187,16 @@ export function printLayers(paper, layers, coords = 'uv') {
       float det = dot(dx, rx) * faceDirection;
       normal = normalize(normal - .32 * sign(det) * (dFdx(relief)*rx + dFdy(relief)*ry));
     `);
+    if (foils.length) applyFoils(shader, foils, coated);
   };
+  return paper;
 }
 
 // The closed lid and guide share world X/Z, but their UVs have different scales.
 // Keep ink on its own channel and sample paper at the same points as the rim.
 export function suiteArtworkMaterial(mesh, map, closed, layers) {
-  const paper = closed?.cover?.isMeshStandardMaterial ? closed.cover.clone() : new T.MeshStandardMaterial();
+  layers = withArtwork(layers, map);
+  let paper = closed?.cover?.isMeshStandardMaterial ? closed.cover.clone() : new T.MeshStandardMaterial();
   const basis = closed?.basis?.uv;
   const proof = layered(layers) && mesh.geometry.attributes.uv;
   if (basis && mesh.geometry.attributes.uv) {
@@ -157,7 +221,7 @@ export function suiteArtworkMaterial(mesh, map, closed, layers) {
     }
   }
   // Ink coverage affects colour only. The sheet itself always stays opaque.
-  if (proof) printLayers(paper, layers, basis ? 'uv1' : 'uv');
+  if (proof) paper = printLayers(paper, layers, basis ? 'uv1' : 'uv');
   else {
     paper.map = map;
     paper.onBeforeCompile = compositeInk;
@@ -210,7 +274,7 @@ export function prepareSuitePouch(root, meta, item) {
   return { panels };
 }
 
-export function applyLegacyPouch(mesh, panels, maps, parser, item) {
+export function applyLegacyPouch(mesh, panels, maps, parser, item, layers = {}) {
   if (mesh.userData.guideOnly) return;
   const key = panels.get(mesh);
   const face = key === 'right' && item.pouch_shared_side !== false ? 'left' : key;
@@ -221,8 +285,10 @@ export function applyLegacyPouch(mesh, panels, maps, parser, item) {
     const material = base === original ? original.clone() : base;
     map.channel = 0;
     map.flipY = false;
-    material.map = map;
     material.vertexColors = false;
+    const proof = withArtwork(layers[face.toLowerCase()], map);
+    if (proof?.foilLayers?.length) return printLayers(material, proof);
+    material.map = map;
     material.onBeforeCompile = compositeInk;
     return material;
   };
@@ -250,10 +316,9 @@ export function createSuiteBag(item, closed, sweep, artwork, layers = {}) {
   const front = item.face_urls?.bagFront ? layers.bagfront : layers.bagback;
   for (const [i, name] of ['正面设计区域', '背面设计区域'].entries()) {
     const material = panels[i];
-    const proof = i && item.bag_diff_sides && item.face_urls?.bagBack ? layers.bagback : front;
+    const proof = withArtwork(i && item.bag_diff_sides && item.face_urls?.bagBack ? layers.bagback : front, artwork[i]);
     if (layered(proof)) {
-      printLayers(material, proof, 'vec2(uv1.x, 1.0 - uv1.y)');
-      group.getObjectByName(name).material = material;
+      group.getObjectByName(name).material = printLayers(material, proof, 'vec2(uv1.x, 1.0 - uv1.y)');
       continue;
     }
     const map = artwork[i];

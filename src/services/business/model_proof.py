@@ -475,15 +475,23 @@ def catalog(db, *, workspace=False):
                           materials=materials, **family,
                           config=render_config(decode(row["model_config"], {}) or {})))
         if workspace:
-            items[-1]["skuColors"] = flat_design.palette(row.get("palette") or row.get("flat"),
-                                                         decode(row["model_config"], {}), (s["id"] for s in skus))
+            # Legacy bound proofs can contain a frozen v2 profile. V3 always uses the
+            # global profile, matching design_orders.sharing.build_styles.
+            item = items[-1]
+            if item.get("schemaVersion") != 3 and template.get("lighting"):
+                try:
+                    item["renderSettings"] = model_render.normalize(template["lighting"])["settings"]
+                except ValueError:
+                    pass  # Invalid historical profiles fall back to the global setting.
+            item["skuColors"] = flat_design.palette(
+                row.get("palette") or row.get("flat"), decode(row["model_config"], {}), (s["id"] for s in skus))
             if family["modelFamily"] == "pouch":
-                cfg = pouch_config.resolve(row, skus, items[-1]["skuColors"])
-                items[-1]["pouchConfig"] = dict(sealStyle=cfg.seal_style,
-                                                 smallMachine=cfg.small_machine.model_dump(),
-                                                 factoryPrint=cfg.factory_print.model_dump())
+                cfg = pouch_config.resolve(row, skus, item["skuColors"])
+                item["pouchConfig"] = dict(sealStyle=cfg.seal_style,
+                                           smallMachine=cfg.small_machine.model_dump(),
+                                           factoryPrint=cfg.factory_print.model_dump())
             meta = _bound_settings(row).get("_studio", {})
-            studio_design.enrich(items[-1], row, meta, decode(row.get("previous_ids"), []))
+            studio_design.enrich(item, row, meta, decode(row.get("previous_ids"), []))
     render = model_render.read(db)
     result = dict(items=items, profile=render["current"], renderRevision=render["revision"])
     if workspace:

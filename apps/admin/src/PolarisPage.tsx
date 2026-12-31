@@ -1,12 +1,11 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   History, Link2, MessagesSquare, Monitor, Pause, Play, Radio, RefreshCw,
   Settings2, ShieldAlert, ShieldCheck,
 } from "lucide-react";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { PurchaseContent } from "./PurchasePage";
+import { PurchaseContent, reminders } from "./PurchasePage";
 import { ThreadPanel } from "./components/business/polaris/thread-panel";
 import { BrainCapabilitiesPanel } from "./components/business/polaris/brain-capabilities-panel";
 import { ChannelsOverviewPanel } from "./components/business/polaris/channels-overview-panel";
@@ -242,7 +241,6 @@ function DevicePanel({
   const online = d.seen > 0 && now - d.seen <= 45;
   const valid = Number.isInteger(+minutes) && +minutes >= 1 && +minutes <= 120;
   const paused = !!d.paused;
-  const version = notify?.client_version || d.version;
   function change(m: number, p: boolean) {
     if (
       !window.confirm(
@@ -250,8 +248,8 @@ function DevicePanel({
           d.station +
           " · 新问题等待 " +
           m +
-          " 分钟，网站" +
-          (p ? "暂停" : "允许模拟演练") +
+          " 分钟，网站端客服等待规则" +
+          (p ? "暂停" : "恢复") +
           "。确认发布？"
       )
     )
@@ -266,7 +264,7 @@ function DevicePanel({
           站点 {d.station}
         </h2>
         <div className="pl-line">
-          <span className={online ? "pl-green" : "pl-warn"}>{online ? "在线" : "离线"}</span>
+          {!notify && <span className={online ? "pl-green" : "pl-warn"}>{online ? "在线" : "离线"}</span>}
           <button
             type="button"
             disabled={active}
@@ -274,15 +272,15 @@ function DevicePanel({
             onClick={() => change(d.minutes, !paused)}
           >
             {paused ? <Play size={14} /> : <Pause size={14} />}
-            {paused ? "解除网站暂停" : "网站暂停"}
+            {paused ? "恢复客服等待规则" : "暂停客服等待规则"}
           </button>
         </div>
       </div>
       <div className="pl-grid">
-        <div>
+        {(!notify || !notify.client_version) && <div>
           <small>应用版本</small>
-          <strong>{version ? "v" + version : "等待首次连接"}</strong>
-        </div>
+          <strong>{d.version ? "v" + d.version : "等待首次连接"}</strong>
+        </div>}
         <div>
           <small>员工桌面</small>
           <strong>
@@ -309,13 +307,13 @@ function DevicePanel({
         </div>
       </div>
       {!!d.local_pause && (
-        <p className="pl-alert">本机已暂停，只能在 B 电脑解除。网站恢复不会解除本机暂停。</p>
+        <p className="pl-alert">本机已暂停，只能在智能体客户端解除。网站恢复不会解除本机暂停。</p>
       )}
       {!!d.error && (
         <p className="pl-alert">
           {d.error === "invalid"
             ? "规则校验失败，已保留上个可用版本。"
-            : "请检查 B 电脑的凭据或本机存储。"}
+            : "请检查智能体客户端的凭据或本机存储。"}
         </p>
       )}
       <p>
@@ -411,25 +409,30 @@ function DevicePanel({
 
 const KnowledgePage = lazy(() => import("./KnowledgePage"));
 
-const operations = [
-  { hash: "#purchase", label: "消息队列", tab: 0 },
-  { hash: "#uv", label: "UV 定时提醒", tab: 5 },
-  { hash: "#bag-silkscreen", label: "提袋丝印提醒", tab: 9 },
-  { hash: "#qianniu-print", label: "千牛清单", tab: 10 },
-  { hash: "#devices", label: "B 机设备与规则", tab: 6 },
-  { hash: "#knowledge", label: "知识库" },
+const clientRoutes = [
+  { hash: "#purchase", tab: 0 },
+  ...reminders,
+  { hash: "#qianniu-print", tab: 10 },
+  { hash: "#devices", tab: 6 },
+];
+const sharedRoutes = [
   { hash: "#brain", label: "权限与能力" },
+  { hash: "#knowledge", label: "知识库" },
 ];
 
 function routeFor(hash: string, tab?: number) {
-  const operation = operations.find(item => item.hash === hash);
-  const section = operation ? "operations" : hash === "#audit" ? "audit" : "overview";
-  return { section, hash: hash === "#controls" ? "#channels" : hash, tab: tab ?? operation?.tab };
+  if (!hash && /\/admin\/purchase\/?$/.test(location.pathname)) hash = "#purchase";
+  const client = clientRoutes.find(item => item.hash === hash);
+  const section = sharedRoutes.some(item => item.hash === hash) ? "shared" : hash === "#audit" ? "audit" : "overview";
+  if (hash === "#controls" || (!client && section === "overview")) hash = "#channels";
+  return { section, hash, tab: tab ?? client?.tab };
 }
 
 export function PolarisPage({ visible = true }: { visible?: boolean } = {}) {
   const [route, setRoute] = useState(() => routeFor(location.hash));
   const [busy, setBusy] = useState(false);
+  const dirty = useRef(false);
+  const shell = useRef<HTMLDivElement>(null);
   const [knowledgeMounted, setKnowledgeMounted] = useState(route.hash === "#knowledge");
   const [purchaseMounted, setPurchaseMounted] = useState(route.tab !== undefined);
   const [purchaseTab, setPurchaseTab] = useState(route.tab ?? 0);
@@ -441,35 +444,41 @@ export function PolarisPage({ visible = true }: { visible?: boolean } = {}) {
     enabled: visible && (route.hash === "#brain" || route.hash === "#knowledge"),
   });
 
-  function follow(next: ReturnType<typeof routeFor>) {
+  function navigate(hash: string, tab?: number) {
+    const next = routeFor(hash, tab);
+    const leaving = next.tab !== undefined && next.tab !== purchaseTab;
+    if (busy || (leaving && dirty.current && !window.confirm("当前提醒有未保存的修改，确定放弃修改并切换吗？"))) {
+      window.history.replaceState(window.history.state, "", location.pathname + location.search + route.hash);
+      return;
+    }
     if (next.hash === "#knowledge") setKnowledgeMounted(true);
     if (next.tab !== undefined) {
       setPurchaseMounted(true);
       setPurchaseTab(next.tab);
     }
+    if ((route.tab === undefined) !== (next.tab === undefined)) {
+      shell.current?.scrollIntoView?.({ block: "nearest" });
+    }
     setRoute(next);
+    window.history.replaceState(window.history.state, "", location.pathname + location.search + next.hash);
   }
 
   useEffect(() => {
-    const changed = () => follow(routeFor(location.hash));
+    if (!visible) return;
+    const changed = () => navigate(location.hash);
+    if (location.hash !== route.hash) changed();
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
-  }, []);
-
-  function navigate(hash: string, tab?: number) {
-    if (busy) return;
-    follow(routeFor(hash, tab));
-    window.history.replaceState(window.history.state, "", location.pathname + location.search + hash);
-  }
+  }, [visible, route.hash, purchaseTab, busy]);
 
   const primary = [
     { key: "overview", hash: "#channels", label: "总览与开关", icon: Radio },
     { key: "audit", hash: "#audit", label: "对话记录", icon: MessagesSquare },
-    { key: "operations", hash: "#purchase", label: "运营与配置", icon: Settings2 },
+    { key: "shared", hash: "#brain", label: "权限与知识库", icon: Settings2 },
   ];
   const boundaries = capabilities.data?.knowledge_boundaries;
   return (
-    <div className="pac-shell">
+    <div ref={shell} className="pac-shell">
       <div role="navigation" className="pac-primary-tabs" aria-label="北极星智能体板块">
         {primary.map(({ key, hash, label, icon: Icon }) => (
           <Button key={key} className="whitespace-nowrap shrink-0"
@@ -482,32 +491,24 @@ export function PolarisPage({ visible = true }: { visible?: boolean } = {}) {
         ))}
       </div>
 
-      {route.section === "overview" && (
-        <ChannelsOverviewPanel overview={overview.data ?? null} loading={overview.isFetching}
+      {route.section === "overview" && route.tab === undefined && (
+        <ChannelsOverviewPanel navigate={navigate} overview={overview.data ?? null} loading={overview.isFetching}
           error={overview.error?.message ?? ""} onRefresh={() => void overview.refetch()} />
       )}
       {route.section === "audit" && <ThreadPanel />}
-      {route.section === "operations" && (
-        <>
-          <div role="navigation" className="pac-subnav" aria-label="运营与配置子页">
-            {operations.map(({ hash, label }) => (
+      {route.section === "shared" && (
+          <div role="navigation" className="pac-subnav" aria-label="权限与知识库子页">
+            {sharedRoutes.map(({ hash, label }) => (
               <Button key={hash} size="sm" className="whitespace-nowrap shrink-0"
                 variant={hash === route.hash ? "default" : "ghost"} aria-pressed={hash === route.hash}
                 onClick={() => navigate(hash)} disabled={busy}>{label}</Button>
             ))}
           </div>
-          <Select value={route.hash} onValueChange={navigate} disabled={busy}>
-            <SelectTrigger className="pac-ops-menu whitespace-nowrap shrink-0" aria-label="选择运营子页"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {operations.map(({ hash, label }) => <SelectItem key={hash} value={hash}>{label}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </>
       )}
       {purchaseMounted && (
         <div hidden={route.tab === undefined} className="pl-shell">
-          <PurchaseContent visible={visible && route.tab !== undefined} tab={purchaseTab}
-            view={tab => navigate(operations.find(item => item.tab === tab)?.hash ?? "#purchase", tab)}
+          <PurchaseContent dirty={dirty} back={() => navigate("#channels")} visible={visible && route.tab !== undefined} tab={purchaseTab}
+            view={tab => navigate(clientRoutes.find(item => item.tab === tab)?.hash ?? "#purchase", tab)}
             setBusy={setBusy} management={notify => <DeviceManagement notify={notify} />} />
         </div>
       )}
@@ -616,7 +617,7 @@ function DeviceManagement({ notify }: { notify?: NotifyDevice }) {
         </div>
         {code && (
           <div className="pl-card">
-            <b>5 分钟内在 B 电脑输入一次性配对码</b>
+            <b>5 分钟内在智能体客户端输入一次性配对码</b>
             <div className="pl-line">
               <code>{code}</code>
               <button type="button" onClick={() => setCode("")}>

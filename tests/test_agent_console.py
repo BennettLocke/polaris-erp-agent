@@ -116,6 +116,16 @@ def test_dynamic_capabilities_introspection_and_policy_matrix(admin_client, monk
         data = body["data"]
 
         tool_map = {t["name"]: t for t in data["tools"]}
+        stats = data["tool_stats"]
+        assert set(tool_map) == set(ToolRegistry.list_tools())
+        assert len(data["tools"]) == len(tool_map) == stats["total"] == stats["core_registered"]
+        assert stats["readonly"] + stats["controlled_write"] == stats["total"]
+        assert {
+            "run_print_task", "get_simple_desc", "db_query", "config_query", "config_update",
+            "product_add", "workflow_order_status_update", "sales_print", "sales_print_task_list",
+            "sales_print_task_done", "oss_upload", "get_warehouse_list", "inventory_query_format",
+            "find_product_by_name", "purchase_add",
+        }.isdisjoint(tool_map)
         assert temp_tool in tool_map
         assert tool_map[temp_tool]["description"] == "临时动态只读探针工具"
         assert tool_map[temp_tool]["access"] == "readonly"
@@ -135,6 +145,9 @@ def test_dynamic_capabilities_introspection_and_policy_matrix(admin_client, monk
         )
 
         rows_by_tool = {row["tool"]: row for row in matrix["rows"]}
+        assert stats["channel_facade"] == len(rows_by_tool.keys() - tool_map.keys())
+        for policy in matrix["policies"]:
+            assert policy["allowed_count"] + policy["blocked_count"] == len(tool_map.keys() | rows_by_tool.keys())
         assert rows_by_tool["search_knowledge"]["allowed_by"]["external_customer"] is True
         assert rows_by_tool["query_inventory"]["allowed_by"]["external_customer"] is False
         assert rows_by_tool["query_inventory"]["allowed_by"]["internal_readonly"] is True
@@ -442,10 +455,11 @@ def test_polaris_console_frontend_contract():
     assert 'if (route === "purchase") return "polaris";' in app_src
 
     # Three sections, preserving existing operating views and deep links
-    for label in ("总览与开关", "对话记录", "运营与配置"):
+    for label in ("总览与开关", "对话记录", "权限与知识库"):
         assert label in polaris_src
+    purchase_src = (ROOT / "apps/admin/src/PurchasePage.tsx").read_text(encoding="utf-8")
     for legacy_hash in ("#audit", "#controls", "#brain", "#purchase", "#uv", "#bag-silkscreen", "#qianniu-print", "#devices", "#knowledge"):
-        assert legacy_hash in polaris_src
+        assert legacy_hash in polaris_src + purchase_src
     for preserved_symbol in ("PurchaseContent", "DeviceManagement", "KnowledgePage"):
         assert preserved_symbol in polaris_src
 
@@ -453,6 +467,17 @@ def test_polaris_console_frontend_contract():
     assert "AlertDialog" in controls_src
     assert "确认紧急暂停" in controls_src
     assert "确认恢复通道" in controls_src
+
+
+def test_client_display_names():
+    import re
+
+    assert agent_console.CHANNEL_LABELS["external_inbound"] == "智能体客户端"
+    assert agent_console.THREAD_LABELS["external_inbound"] == "智能体客户端"
+    sources = [ROOT / "src/core/agent_console.py", *(ROOT / "apps/admin/src").rglob("*.ts*")]
+    for source in sources:
+        assert not re.search(r"\bB\s*(?:机|工位|端|电脑|心跳|已同步|暂无回执)", source.read_text(encoding="utf-8")), source
+
 
 THREADS = "/api/agent-console/threads"
 

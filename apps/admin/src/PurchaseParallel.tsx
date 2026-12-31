@@ -32,7 +32,7 @@ export default function Suppliers(props:Props){
       <span>{!r?"—":r.inherit?"通用":"独立"}</span>
       <span>{r&&!r.pending?<button className="o-switch" role="switch" aria-checked={on(r)} disabled={busy}
         aria-label={name+"自动通知"} onClick={()=>save({op:"supplier31",base:d.base,vendor:id,enabled:!on(r),group:r.group,inherit:r.inherit,note:r.note,arrival:r.arrival},
-        "已更新"+name+"的自动通知",(on(r)?"暂停":"开启")+name+"发往「"+r.group+"」的进货通知？恢复后仅处理新进货。")}><i/>{kind(r)}</button>:<small>{r?.pending?"等待 B 核实":"—"}</small>}</span>
+        "已更新"+name+"的自动通知",(on(r)?"暂停":"开启")+name+"发往「"+r.group+"」的进货通知？恢复后仅处理新进货。")}><i/>{kind(r)}</button>:<small>{r?.pending?"等待客户端核实":"—"}</small>}</span>
       <button className="o-link" aria-label={name+(r?"编辑":"绑定")} onClick={()=>select(id)}>{r?"编辑":"绑定"}<ChevronRight size={15}/></button>
     </div>)}
     {!rows.length&&<div className="o-empty">未找到匹配的厂家</div>}
@@ -50,7 +50,7 @@ function Editor({id,close,data:d,save,busy}:Props&{id:number;close:()=>void}){
   const problem=base!==d.base?"配置已更新，请关闭后重新打开":reserved?"请选择厂家群，不能使用内部群或原试发群":id&&!name?"请填写企业微信群全名":!inherit&&note.length+arrival.length>8?"备注和到货时间合计最多 8 个字":"";
   useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape"&&!busy)close()};document.addEventListener("keydown",key);return ()=>document.removeEventListener("keydown",key)},[close,busy]);
   async function submit(){
-    const message=!id?"通用模板已更新":replacing?"已保存，B 会自动核实群聊。核实前的进货请人工处理。":"厂家设置已保存";
+    const message=!id?"通用模板已更新":replacing?"已保存，客户端会自动核实群聊。核实前的进货请人工处理。":"厂家设置已保存";
     const prompt=replacing&&r?"将「"+r.group+"」替换为「"+name+"」？旧绑定立即停止，核实后仅处理新进货。":!id?"将更新所有沿用通用模板的厂家，确认保存？":undefined;
     if(await save({op:"supplier31",base,vendor:id,group:name,enabled,inherit,note,arrival},message,prompt))close()
   }
@@ -58,7 +58,7 @@ function Editor({id,close,data:d,save,busy}:Props&{id:number;close:()=>void}){
     <div className="o-bar"><h3>{id?d.vendors[id]:"通用进货模板"}</h3><button aria-label="关闭" disabled={busy} onClick={close}><X size={17}/></button></div>
     {!!id&&<>
       <label>企业微信群全名<input autoFocus value={group} onChange={e=>choose(e.target.value)} maxLength={24} placeholder="填写厂家群全名"/></label>
-      <small>{!replacing&&r&&!r.formal?"原群继续使用试发标记。改填正式群名并保存即可切换。":"B 将自动搜索核实。仅处理核实后的开单补货和单独进货，进货群不参与下班回复。"}</small>
+      <small>{!replacing&&r&&!r.formal?"原群继续使用试发标记。改填正式群名并保存即可切换。":"客户端将自动搜索核实。仅处理核实后的开单补货和单独进货，进货群不参与下班回复。"}</small>
       <label className="o-check"><input type="checkbox" checked={enabled} onChange={e=>enable(e.target.checked)}/>自动发送新进货通知</label>
       <label className="o-check"><input type="checkbox" checked={inherit} onChange={e=>useGeneral(e.target.checked)}/>沿用通用模板</label>
     </>}

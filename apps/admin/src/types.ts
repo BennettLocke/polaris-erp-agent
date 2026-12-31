@@ -404,6 +404,8 @@ export type CustomerItem = {
   latest_order_at?: string;
   latest_order_amount?: string;
   year_amount?: string;
+  debt_amount?: string;
+  opening_remaining?: string;
   balance_amount?: string;
   sales_count?: number;
 };
@@ -474,6 +476,7 @@ export type CustomerBalanceLedgerItem = {
 };
 
 export type CustomerBalanceSummary = {
+  opening_remaining?: string;
   customer_id: number;
   customer_name: string;
   wallet_amount: string;
@@ -900,6 +903,9 @@ export type SalesPrintTask = {
 };
 
 export type SalesOrderLinePayload = {
+  design?:{order_id:string;version_id:string};
+  screen_print?:boolean;
+  tea_packing?:boolean;
   product_id: number;
   unit_id: number;
   warehouse_id: number;
@@ -989,6 +995,8 @@ export type CustomerWechatBindingsResult = {
 };
 
 export type SalesOrderPayload = {
+  request_id?:string;
+  confirm_new_version?:boolean;
   customer_id: number;
   note?: string;
   customer_name?: string;

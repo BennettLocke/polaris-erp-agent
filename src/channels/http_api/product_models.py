@@ -25,6 +25,28 @@ def register_product_model_routes(app):
                 return None, http_api._permission_denied(permission)
         return user.get("native_user_id") or user["id"], None
 
+    @app.get("/api/foil-swatches")
+    @app.route("/api/making/foil-swatches", methods=["GET", "POST"])
+    @app.put("/api/making/foil-swatches/<code>")
+    def foil_api(code=None):
+        from src.services.business import foil_swatches
+
+        admin = request.path.startswith("/api/making/")
+        user = http_api._current_web_user() if admin else http_api._request_user_for_permission()
+        if not user:
+            return jsonify(code=401, msg="请先登录"), 401
+        if admin and not http_api._has_permission("设置", user):
+            return http_api._permission_denied("设置")
+        db = get_product_service().db
+        if request.method in ("POST", "PUT"):
+            if not request.content_length or request.content_length > 8192:
+                return jsonify(code=400, msg="请检查色卡数据大小"), 400
+            try:
+                foil_swatches.save(db, request.get_json(silent=True), code)
+            except ValueError as exc:
+                return jsonify(code=400, msg=str(exc)), 400
+        return jsonify(code=0, data=foil_swatches.swatches(db, all_rows=admin)), 200, {"Cache-Control": "no-store"}
+
     @app.get("/api/making/projects")
     @app.put("/api/making/projects/<project_code>")
     @app.post("/api/making/quote")

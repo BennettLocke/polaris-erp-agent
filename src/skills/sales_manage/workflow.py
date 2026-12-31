@@ -1,6 +1,7 @@
 """销售单管理流程（删除订单等）- LLM理解意图"""
 import re
 from src.skills.base import BaseWorkflow
+from src.skills.workflow_deletion import delete_confirmed_workflow_orders
 from src.core.tools.caller import get_tool_caller
 from src.core.session import SessionManager, get_current_session_id
 from src.utils import get_logger
@@ -193,28 +194,7 @@ class SalesManageWorkflow(BaseWorkflow):
             if not self._is_confirmation(user_input):
                 return self._reply("已取消删除操作。")
 
-            results = []
-            errors = []
-            for wid in workflow_ids:
-                try:
-                    result = self.caller.call("workflow_order_delete", ids=str(wid))
-                    if isinstance(result, dict) and result.get("error"):
-                        errors.append(f"{wid}: {result['error']}")
-                    elif isinstance(result, dict) and result.get("code") not in (None, 0):
-                        errors.append(f"{wid}: {result.get('msg', result)}")
-                    else:
-                        results.append(str(wid))
-                except Exception as e:
-                    errors.append(f"{wid}: {str(e)}")
-
-            lines = []
-            if results:
-                ids_str = "、".join(results)
-                lines.append(f"已删除 {len(results)} 个工作流订单：{ids_str}。")
-            if errors:
-                lines.append("以下删除失败：")
-                lines.extend(errors)
-            return self._reply("\n".join(lines))
+            return self._reply(delete_confirmed_workflow_orders(self.caller, workflow_ids))
 
         sales_ids = state.get("sales_ids", [])
         if not sales_ids:

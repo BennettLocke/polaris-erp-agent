@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { anchors, overlay, poseFraction } from '../shared/packaging-v4.js';
 import { suiteMaterial } from './suite-art.js';
-import { printLayers } from './suite-scene.js';
+import { printLayers, withArtwork } from './suite-scene.js';
 
 // Resolve the signed artwork URLs by exact regionKey, sharing texture loads per print sheet.
 export async function loadV4Maps(item, load) {
@@ -61,9 +61,10 @@ export function applyV4(root, parser, item, maps, layers) {
     const physical = item.designAreas.find(a => a.regionKey === key);
     const clipped = JSON.stringify([area.outline,area.holes]) !== JSON.stringify([physical.outline,physical.holes]);
     const mask = clipped ? clipMask(area) : null;
+    const proof = withArtwork(layers[key], map);
     for (const source of meshes) {
-      const material = source.parent.material.clone();
-      if (layers[key]?.art) printLayers(material, layers[key]);
+      let material = source.parent.material.clone();
+      if (proof?.art) material = printLayers(material, proof);
       else {
         material.map = map;
         material.color.set(0xffffff);

@@ -33,7 +33,7 @@ _WECOM_STATUS_LOCK = threading.RLock()
 CHANNEL_LABELS: dict[str, str] = {
     "mcp": "远程 MCP 通道",
     "wecom": "企微官方机器人",
-    "external_inbound": "B 机 / 对外自动通道",
+    "external_inbound": "智能体客户端",
     "web_chat": "网站对话框",
 }
 
@@ -62,7 +62,7 @@ CONTROL_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
         "channel": "external_inbound",
         "label": "对外自动通道",
-        "description": "暂停后立即拦截 /api/channel/inbound（B 机桌面与对外自动客服通道）请求。",
+        "description": "暂停后立即拦截 /api/channel/inbound（智能体客户端与对外自动客服通道）请求。",
         "policy": "external_customer / qianniu_cs / external_admin",
         "endpoint": "/api/channel/inbound",
     },
@@ -494,7 +494,7 @@ THREAD_LABELS = {
     "wecom_group": "企微内部群",
     "web_chat": "网站对话框",
     "mcp": "远程 MCP",
-    "external_inbound": "B 机通道",
+    "external_inbound": "智能体客户端",
 }
 
 
@@ -982,34 +982,16 @@ def get_capabilities_snapshot(agent: Any = None) -> dict[str, Any]:
                 seen_restricted.add(t_name)
                 restricted_tool_union.append(t_name)
 
-    # Combine core ToolRegistry tools + restricted-channel readonly facade tools
-    combined_tools: list[dict[str, Any]] = []
+    # Channel-only facades belong to the policy matrix, not the registry listing.
     for item in core_tools:
-        in_restricted = item["name"] in seen_restricted
-        combined_tools.append({
-            **item,
-            "scope": "both" if in_restricted else "core",
-            "restricted_policies": [
-                p for p in ordered_policy_keys if item["name"] in raw_policies[p]
-            ],
-        })
-    for t_name in restricted_tool_union:
-        if t_name in core_by_name:
-            continue
-        combined_tools.append({
-            "name": t_name,
-            "description": policy_tool_descriptions.get(t_name, "受限通道只读查询工具"),
-            "access": "readonly",
-            "module": "channel_policy",
-            "scope": "channel_readonly",
-            "restricted_policies": [
-                p for p in ordered_policy_keys if t_name in raw_policies[p]
-            ],
-        })
+        name = item["name"]
+        item["scope"] = "both" if name in seen_restricted else "core"
+        item["restricted_policies"] = [p for p in ordered_policy_keys if name in raw_policies[p]]
+    facade_count = len(seen_restricted - core_by_name.keys())
 
     # Dynamically compute write tools that are physically excluded from every restricted policy
     write_tools = [t["name"] for t in core_tools if t["access"] == "controlled_write"]
-    total_tool_universe = len(combined_tools)
+    total_tool_universe = len(core_tools) + facade_count
 
     policies_summary: list[dict[str, Any]] = []
     for policy_key in ordered_policy_keys:
@@ -1055,13 +1037,13 @@ def get_capabilities_snapshot(agent: Any = None) -> dict[str, Any]:
         wiki_readable = False
 
     return {
-        "tools": combined_tools,
+        "tools": core_tools,
         "tool_stats": {
-            "total": len(combined_tools),
-            "readonly": sum(1 for t in combined_tools if t["access"] == "readonly"),
-            "controlled_write": sum(1 for t in combined_tools if t["access"] == "controlled_write"),
+            "total": len(core_tools),
+            "readonly": sum(1 for t in core_tools if t["access"] == "readonly"),
+            "controlled_write": sum(1 for t in core_tools if t["access"] == "controlled_write"),
             "core_registered": len(core_tools),
-            "channel_facade": len(combined_tools) - len(core_tools),
+            "channel_facade": facade_count,
         },
         "skills": skills,
         "skill_stats": {
@@ -1237,7 +1219,7 @@ def get_channels_overview(agent: Any = None) -> dict[str, Any]:
         },
         {
             "key": "external_inbound",
-            "name": "B 机桌面客户端",
+            "name": "智能体客户端",
             "status": "paused" if ext_paused else ("online" if read_token_info["configured"] else "standby"),
             "paused": ext_paused,
             "policy": " / ".join(ext_policies),

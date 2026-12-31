@@ -275,6 +275,7 @@ def _pay_type_text(value: Any) -> str:
         "monthly": "月结",
         "account": "账户",
         "bank": "转账",
+        "transfer": "转账",
         "alipay": "支付宝",
         "receipt": "收款",
         "recharge": "充值",
@@ -289,6 +290,8 @@ def _balance_entry_type_text(value: Any) -> str:
         "recharge": "充值",
         "settlement": "结款",
         "adjustment": "余额调整",
+        "opening_debt": "设置期初欠款",
+        "opening_receipt": "期初回款",
         "balance_pay": "余额付款",
         "balance_refund": "余额退回",
         "settlement_refund": "月结取消转余额",
@@ -3894,7 +3897,9 @@ class NativeDBClient:
     def _customer_balance_join_sql(self) -> str:
         return """
             LEFT JOIN (
-                SELECT customer_id, SUM(balance_delta) AS wallet_amount
+                SELECT customer_id, SUM(balance_delta) AS wallet_amount,
+                       SUM(CASE WHEN entry_type IN ('opening_debt','opening_receipt')
+                                THEN -balance_delta ELSE 0 END) AS opening_remaining
                 FROM customer_balance_ledger
                 GROUP BY customer_id
             ) wallet ON wallet.customer_id = p.id
@@ -3928,6 +3933,7 @@ class NativeDBClient:
             "year_order_count": int(row.get("year_order_count") or 0),
             "month1_amount": _money(row.get("month1_amount")),
             "month3_amount": _money(row.get("month3_amount")),
+            "opening_remaining": _money(row.get("opening_remaining")),
             "wallet_amount": _money(row.get("wallet_amount")),
             "debt_amount": _money(row.get("debt_amount")),
             "balance_amount": _money(row.get("balance_amount")),
@@ -3978,8 +3984,9 @@ class NativeDBClient:
                 COALESCE(yearly.year_order_count, 0) AS year_order_count,
                 COALESCE(month1.month_amount, 0) AS month1_amount,
                 COALESCE(month3.month3_amount, 0) AS month3_amount,
-                COALESCE(wallet.wallet_amount, 0) AS wallet_amount,
-                COALESCE(debt.debt_amount, 0) AS debt_amount,
+                COALESCE(wallet.wallet_amount, 0) + COALESCE(wallet.opening_remaining, 0) AS wallet_amount,
+                COALESCE(wallet.opening_remaining, 0) AS opening_remaining,
+                COALESCE(debt.debt_amount, 0) + COALESCE(wallet.opening_remaining, 0) AS debt_amount,
                 COALESCE(wallet.wallet_amount, 0) - COALESCE(debt.debt_amount, 0) AS balance_amount,
                 COALESCE(total.sales_count, 0) AS sales_count
             FROM party p
@@ -4204,7 +4211,7 @@ class NativeDBClient:
         receipt_amount = sum(
             _num(row.get("amount"))
             for row in ledger_rows
-            if str(row.get("entry_type") or "") in {"receipt", "recharge"}
+            if str(row.get("entry_type") or "") in {"receipt", "recharge", "opening_receipt"}
         )
         settlement_amount = sum(
             _num(row.get("amount"))
@@ -5058,24 +5065,14 @@ class NativeDBClient:
         page = max(1, int(page or 1))
         page_size = max(1, min(int(page_size or 100), 200))
         summary_rows = self.query(
-            """
+            f"""
             SELECT p.id, p.name,
-                   COALESCE(wallet.wallet_amount, 0) AS wallet_amount,
-                   COALESCE(debt.debt_amount, 0) AS debt_amount,
+                   COALESCE(wallet.wallet_amount, 0) + COALESCE(wallet.opening_remaining, 0) AS wallet_amount,
+                   COALESCE(wallet.opening_remaining, 0) AS opening_remaining,
+                   COALESCE(debt.debt_amount, 0) + COALESCE(wallet.opening_remaining, 0) AS debt_amount,
                    COALESCE(wallet.wallet_amount, 0) - COALESCE(debt.debt_amount, 0) AS balance_amount
             FROM party p
-            LEFT JOIN (
-                SELECT customer_id, SUM(balance_delta) AS wallet_amount
-                FROM customer_balance_ledger
-                GROUP BY customer_id
-            ) wallet ON wallet.customer_id = p.id
-            LEFT JOIN (
-                SELECT customer_id, SUM(receivable_amount) AS debt_amount
-                FROM sales_order
-                WHERE status NOT IN ('canceled', 'deleted')
-                  AND pay_status IN ('unpaid', 'monthly', 'partial')
-                GROUP BY customer_id
-            ) debt ON debt.customer_id = p.id
+            {self._customer_balance_join_sql()}
             WHERE p.id=%s AND p.kind='customer' AND p.deleted_at IS NULL
             LIMIT 1
             """,
@@ -5123,6 +5120,7 @@ class NativeDBClient:
         summary = {
             "customer_id": int(customer_id),
             "customer_name": summary_row.get("name") or "",
+            "opening_remaining": _money(summary_row.get("opening_remaining")),
             "wallet_amount": _money(summary_row.get("wallet_amount")),
             "debt_amount": _money(summary_row.get("debt_amount")),
             "balance_amount": _money(summary_row.get("balance_amount")),
@@ -6506,6 +6504,7 @@ class NativeDBClient:
         date_from: str = "",
         date_to: str = "",
         customer_id: int | None = None,
+        operator_id: int | None = None,
     ) -> tuple[list[dict], int]:
         self._ensure_operator_columns()
         self._ensure_sales_delete_columns()
@@ -6532,6 +6531,9 @@ class NativeDBClient:
         if customer_id:
             where.append("s.customer_id=%s")
             params.append(int(customer_id))
+        if operator_id is not None:
+            where.append("s.created_by_user_id=%s")
+            params.append(int(operator_id))
         from src.core.sales_search import sales_search
 
         condition, search_args, matched, match_args = sales_search(keyword)
@@ -7438,7 +7440,7 @@ class NativeDBClient:
         }
         return {"code": 0, "data": data}
 
-    def sales_merge_candidates(self, sales_id: int) -> dict:
+    def sales_merge_candidates(self, sales_id: int, *, operator_id: int | None = None) -> dict:
         base_rows = self.query(
             """
             SELECT s.id, s.customer_id, s.customer_name_snapshot, s.status, s.sales_at,
@@ -7472,13 +7474,18 @@ class NativeDBClient:
         date_to = date_to_value.isoformat()
 
         scope_params = (customer_id, date_from, date_to)
+        owner_sql = ""
+        if operator_id is not None:
+            scope_params += (operator_id,)
+            owner_sql = "AND s.created_by_user_id=%s"
         total_rows = self.query(
-            """
+            f"""
             SELECT COUNT(*) AS total
             FROM sales_order s
             WHERE s.customer_id=%s
               AND s.status NOT IN ('canceled', 'deleted')
               AND DATE(s.sales_at) BETWEEN %s AND %s
+              {owner_sql}
             """,
             scope_params,
         )
@@ -7487,7 +7494,7 @@ class NativeDBClient:
             raise DBError("7天内销售单超过200张，暂不能合并预览")
 
         order_rows = self.query(
-            """
+            f"""
             SELECT s.id, s.sales_no, s.customer_id, s.customer_name_snapshot,
                    s.status, s.pay_status, s.pay_type, s.total_quantity,
                    s.goods_amount, s.discount_amount, s.receivable_amount,
@@ -7499,6 +7506,7 @@ class NativeDBClient:
             WHERE s.customer_id=%s
               AND s.status NOT IN ('canceled', 'deleted')
               AND DATE(s.sales_at) BETWEEN %s AND %s
+              {owner_sql}
             ORDER BY s.sales_at ASC, s.id ASC
             """,
             scope_params,
@@ -9288,6 +9296,7 @@ class NativeDBClient:
         operator_user_id: Any = None,
         allow_negative_stock: Any | None = None,
         note: str | None = None,
+        design_checkout=None,
     ) -> dict:
         self._ensure_operator_columns()
         self._ensure_party_columns()
@@ -9312,6 +9321,8 @@ class NativeDBClient:
             customer = cursor.fetchone()
             if not customer:
                 raise DBError("客户不存在")
+            if design_checkout:
+                design_checkout.reserve(cursor, products, warehouse_id or default_out_warehouse_id, now)
             customer_is_monthly = int(customer.get("is_monthly_customer") or 0) == 1
             explicit_pay_status = pay_status not in (None, "")
             explicit_pay_type = pay_type not in (None, "")
@@ -9498,7 +9509,7 @@ class NativeDBClient:
                 available_amount = wallet_amount - debt_amount
                 total_amount = total_amount.quantize(Decimal("0.01"))
                 if available_amount < total_amount:
-                    raise DBError(f"客户余额不足，当前可用余额{_money(available_amount)}")
+                    raise DBError("客户余额不足，请联系管理员核对")
                 cursor.execute(
                     """
                     INSERT INTO customer_balance_ledger
@@ -9518,6 +9529,8 @@ class NativeDBClient:
                         now,
                     ),
                 )
+            if design_checkout:
+                design_checkout.finish(cursor, sales_id, customer_id, customer["name"], products, now)
         return {"code": 0, "data": {"id": sales_id, "sales_id": sales_id, "sales_no": sales_no}}
 
     def update_sales_order_prices(
@@ -9685,7 +9698,7 @@ class NativeDBClient:
                     debt_amount = Decimal(str(wallet_row.get("debt_amount") or "0")).quantize(Decimal("0.01"))
                     available_amount = wallet_amount - debt_amount
                     if available_amount < adjustment:
-                        raise DBError(f"客户余额不足，改单还需补扣{_money(adjustment)}，当前可用余额{_money(available_amount)}")
+                        raise DBError(f"客户余额不足，改单还需补扣{_money(adjustment)}，请联系管理员核对")
                     entry_type = "balance_pay"
                     ledger_delta = -adjustment
                     ledger_note = f"销售单 {sale.get('sales_no')} 改价补扣余额"
@@ -9874,7 +9887,7 @@ class NativeDBClient:
                 debt_amount = Decimal(str(wallet_row.get("debt_amount") or "0")).quantize(Decimal("0.01"))
                 available_amount = wallet_amount - debt_amount
                 if available_amount < amount:
-                    raise DBError(f"客户余额不足，当前可用余额{_money(available_amount)}")
+                    raise DBError("客户余额不足，请联系管理员核对")
                 ledger_note = f"销售单 {sales_no} 改为余额付款"
                 if clean_note:
                     ledger_note = f"{ledger_note}；{clean_note}"

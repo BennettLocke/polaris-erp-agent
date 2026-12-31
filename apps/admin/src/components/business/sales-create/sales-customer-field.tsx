@@ -34,7 +34,7 @@ function SalesCustomerField({
         <FieldLabel>客户</FieldLabel>
         {selectedCustomer && <>
           <Badge variant="secondary">{Number(selectedCustomer.is_monthly_customer) ? "月结客户" : "普通客户"}</Badge>
-          <Badge variant="outline">{balance < 0 ? "欠款" : "余额"} ¥{Math.abs(balance).toFixed(2)}</Badge>
+          {selectedCustomer.balance_amount != null && <Badge variant="outline">{balance < 0 ? "欠款" : "余额"} ¥{Math.abs(balance).toFixed(2)}</Badge>}
         </>}
       </div>
       <FieldContent>

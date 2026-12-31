@@ -151,14 +151,20 @@ def _overview(suppliers, rows, entries, month):
                 daily[day]["pending"] += 1
         reversed_ids = {e["reversed_entry_id"] for e in events if e["reversed_entry_id"]}
         paid = [e for e in events if e["event_type"] == "payment" and e["id"] not in reversed_ids]
+        opening = Decimal("0.00")
         for e in events:
+            if e["event_type"] in ("opening", "opening_revision"):
+                e["opening_before"] = opening
+                opening += e["delta"]
+                e["opening_after"] = opening
             e["reversed"] = e["id"] in reversed_ids
         result.append(
             dict(
                 id=sid,
                 name=party["name"],
                 start=start,
-                opening=events[0]["delta"] if events else None,
+                opening=opening if events else None,
+                active=party["status"] == "active",
                 due=events[-1]["balance_after"] if events else None,
                 purchases=sum((d["amount"] for d in daily.values()), Decimal(0)),
                 pending=sum(d["pending"] for d in daily.values()),
@@ -195,16 +201,26 @@ def _record(cur, account, body, user, entries):
     if body.get("token") != account["token"]:
         raise ValueError("供货商账目已变化，请刷新核对后再操作")
     event = body.get("event")
-    if event not in ("opening", "payment", "increase", "decrease", "reverse"):
+    if event not in ("opening", "opening_revision", "payment", "increase", "decrease", "reverse"):
         raise ValueError("不支持的账务操作")
     start = account["start"]
     if (event == "opening") != (start is None):
-        raise ValueError("每家供货商只能设置一次期初，后续请登记调整")
+        raise ValueError("请先设置期初，已建账厂家请使用修订期初")
+    opening = event in ("opening", "opening_revision")
+    if opening:
+        cur.execute("""SELECT id FROM party WHERE id=%s AND kind IN ('supplier','both')
+                       AND status='active' AND deleted_at IS NULL FOR UPDATE""", (sid,))
+        if not cur.fetchone():
+            raise ValueError("请选择启用的供货商")
     note = body.get("note", "")
-    if not isinstance(note, str) or len(note) > 300 or not note.strip():
+    if not isinstance(note, str) or len(note) > 300 or (not opening and not note.strip()):
         raise ValueError("请填写凭证或原因，最多 300 字")
     today = _now()[:10]
-    day = body.get("date") if event in ("opening", "payment") else today
+    day = body.get("date") if event == "payment" else today
+    if opening:
+        day = body.get("date", start or today)
+    if event == "opening_revision" and day != start:
+        raise ValueError("修订期初不能改变进货起算日")
     if not isinstance(day, str) or not re.fullmatch(r"20\d\d-\d\d-\d\d", day):
         raise ValueError("请选择有效日期")
     try:
@@ -232,8 +248,10 @@ def _record(cur, account, body, user, entries):
         if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,2})?", raw):
             raise ValueError("请输入有效金额，最多两位小数")
         delta = _cash(raw)
-        if not delta and event != "opening":
+        if not delta and not opening:
             raise ValueError("金额必须大于零")
+        if event == "opening_revision":
+            delta -= account["opening"]
         if event == "payment":
             method = body.get("method")
             if method not in ("银行转账", "微信", "支付宝", "现金", "其他"):

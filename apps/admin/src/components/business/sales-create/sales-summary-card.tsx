@@ -59,7 +59,7 @@ function SalesSummaryCard({
           <div>数量<strong>{totalQty} · {lineCount} 行</strong></div>
           <div>商品小计<strong>{currency(totalAmount-makingAmount)}</strong></div>
           <div>加工服务小计<strong>{currency(makingAmount)}</strong></div>
-          {payType === "balance" && <div>客户余额<strong>{currency(Number(selectedCustomer?.balance_amount || 0))}</strong></div>}
+          {payType === "balance" && selectedCustomer?.balance_amount != null && <div>客户余额<strong>{currency(Number(selectedCustomer?.balance_amount || 0))}</strong></div>}
         </div>
         <div className="sale-due">本单应收<strong>{currency(totalAmount)}</strong></div>
         <label className="sale-note">备注 <span>随销售单打印</span>

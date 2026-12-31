@@ -1,7 +1,7 @@
 import { specTags } from './design-terms.js';
 
 const tabs = { all: '全部', box: '礼盒', bag: '提袋', pouch: '泡袋', model: '3D立体' };
-const clean = key => key.replace(/[-_]/g, '').toLowerCase();
+const clean = (key = "") => key.replace(/[-_]/g, '').toLowerCase();
 
 function pouchProduct(item) {
   const keys = Object.keys(item.faces || {});
@@ -28,9 +28,11 @@ export function suiteStyle(style) {
     const pouch = pouchProduct(item);
     const bag = {}, parts = {}, innerByHash = new Map();
     const itemTiles = [];
-    for (const [key, id] of Object.entries(item.faces)) {
+    for (const [key, id] of Object.entries(item.faces || {})) {
       const k = clean(key);
-      const face = { id, key, version: item.versionId, hash: item.resources[id].sha256, ratio: item.resources[id].width / item.resources[id].height,
+      const resource = item.resources?.[id] || {};
+      const face = { id, key, version: item.versionId, hash: resource.sha256, url: resource.url,
+        ratio: resource.width > 0 && resource.height > 0 ? resource.width / resource.height : 1,
         name: item.productPreview?.names?.[key] || '', src: '' };
       if (/^(bag|carrybag|handbag)/.test(k) || kind === 'bag') {
         bag[k.replace(/^(carrybag|handbag|bag)/, '') || 'front'] = face;
@@ -48,7 +50,7 @@ export function suiteStyle(style) {
         face.type = 'box';
         face.name ||= ({ front: '主盒正面', back: '主盒背面', lid: '盒盖', top: '顶面', bottom: '底面',
           left: '左侧', right: '右侧', inner: '内衬' })[k] || (/small|inner/.test(k) ? '小盒' + k.replace(/[^0-9]/g, '') : '礼盒 · ' + key);
-        if (/^inner[123]$/.test(k)) {
+        if (/^(inner|innerbox|smallbox|small)\d+$/.test(k)) {
           const hash = item.face_shas?.[key]?.trim() || face.hash?.trim();
           if (hash) {
             const shared = innerByHash.get(hash);
@@ -64,12 +66,17 @@ export function suiteStyle(style) {
         itemTiles.push(face);
       }
     }
-    const front = bag.front || bag.back || bag.side;
+    const front = bag.front || bag.back;
     if (front) {
-      const diff = custom ? bag.front && bag.back : item.bag_diff_sides === true && bag.back && bag.back.hash !== front.hash;
-      const name = custom && !bag.front ? '提袋背面' : diff ? '提袋正面' : '提袋';
+      const distinct = item.bag_diff_sides === true || (item.schemaVersion === 2 && item.bag_diff_sides == null);
+      const diff = bag.front && bag.back && (custom || (distinct && (!bag.back.hash || bag.back.hash !== front.hash)));
+      const name = !bag.front ? '提袋背面' : diff ? '提袋正面' : '提袋';
       itemTiles.push({ ...front, type: 'bag', name });
       if (diff) itemTiles.push({ ...bag.back, type: 'bag', name: '提袋背面' });
+    }
+    for (const [key, face] of Object.entries(bag)) {
+      if (!['front', 'back'].includes(key))
+        itemTiles.push({ ...face, type: 'bag', name: face.name || (key === 'side' ? '手提袋侧面' : face.key) });
     }
     itemTiles.sort((a, b) => rank(a) - rank(b));
     if (itemTiles.length) {
@@ -92,12 +99,13 @@ export function suiteStyle(style) {
     column('正面', parts.front);
     if (parts.back) column('完整背面', parts.back);
     else column('完整背面', parts.backleft || parts.leftback, parts.backright || parts.rightback);
-    const shared = item.pouch_shared_side !== false;
-    column(shared ? '侧面 · 左右相同' : '左侧', parts.side || parts.sideleft || parts.sharedside || parts.left || (shared && parts.sideright));
+    const shared = item.pouch_shared_side ?? (item.schemaVersion !== 2);
+    column(shared ? '侧面 · 左右相同' : '左侧', parts.side || parts.sideleft || parts.sharedside || parts.left || (shared && (parts.sideright || parts.right)));
     if (!shared) column('右侧', parts.sideright || parts.right);
     const used = columns.flatMap(c => c.images);
     for (const f of Object.values(parts)) {
-      if (!used.includes(f) && !/side|gusset|right|left/i.test(f.key)) column(f.name || f.key, f);
+      const mirrored = shared && /^(pouch)?(side|gusset)?(left|right)(side|gusset)?$/.test(clean(f.key));
+      if (!used.includes(f) && !mirrored) column(f.name || f.key, f);
     }
     if (columns.length) {
       const pouchTitle = item.displayTitle || item.productPreview?.title || item.title || '泡袋';
@@ -119,7 +127,14 @@ export function suiteStyle(style) {
   if (pouches.length) types.add('pouch');
   if (models.length) types.add('model');
   const displayTitle = style.displayTitle || style.items[0]?.displayTitle || style.items[0]?.title;
-  return { name: style.name, displayTitle, specs: specTags(style.items), hasPouch: style.items.some(isPouch),
+  const products = style.items.map(item => ({
+    title: item.productPreview?.title || item.title || item.displayTitle,
+    quantity: item.planned_quantity, unit: item.planned_unit,
+    publishedAt: item.publishedAt, remark: item.publicRemark,
+  }));
+  const effects = style.items.filter(item => item.render3d && item.resources?.[item.render3d]?.url)
+    .map(item => ({ version: item.versionId, url: item.resources[item.render3d].url, name: '效果图', key: 'render3d' }));
+  return { name: style.name, displayTitle, products, effects, specs: specTags(style.items), hasPouch: style.items.some(isPouch),
     hasCustomBox: style.items.some(item => item.templateId === 'custom:gift-box'), tiles, pouches, cards, models, renders,
     tabs: Object.keys(tabs).filter(id => types.has(id)).map(id => ({ id, name: tabs[id] })) };
 }

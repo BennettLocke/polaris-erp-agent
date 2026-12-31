@@ -56,15 +56,18 @@ def opaque():
     return secrets.token_hex(16)
 
 
-def png(data, spec):
+def png(data, spec, *, allow_gray=False):
     resource(len(data) == spec["bytes"] and sha(data) == spec["sha256"])
     try:
         with Image.open(BytesIO(data), formats=["PNG"]) as im:
-            resource(im.size == (spec["width"], spec["height"]) and im.mode in ("RGB", "RGBA")
+            mode = im.mode
+            resource(im.size == (spec["width"], spec["height"]) and
+                     (mode in ("RGB", "RGBA") or (allow_gray and mode in ("1", "L", "LA", "I;16")))
                      and not im.is_animated)
             im.verify()
         with Image.open(BytesIO(data)) as im:
             im.load()
+        return mode
     except (Image.DecompressionBombError, UnidentifiedImageError, OSError, SyntaxError, ValueError):
         resource(False)
 

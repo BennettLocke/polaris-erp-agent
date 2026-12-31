@@ -21,36 +21,36 @@
         <button v-if="remoteError" class="action" @tap="resolveRemote">重新读取</button>
       </view>
     </view>
-    <DesignSuite v-else-if="styles.length" :styles="styles" :customer-name="customerName" :title="proof.title || '设计稿预览'" :confirmed="confirmed" :has-pouch="hasPouch" :has-custom-box="hasCustomBox"
+    <DesignSuite v-else-if="flat && styles.length" :styles="styles" :customer-name="customerName" :title="proof.title || '设计稿预览'" :confirmed="confirmed" :note="note"
       :busy="confirming" :error="paperError" :loaded="suiteReady" :internal="mode !== 'share'"
       :versions="mode === 'admin' && history.length > 1 ? versionLabels : []" :version-index="versionIndex"
       :active-tab="suiteTab" :active-style="suiteStyleIndex" @select="loadStyle" @model="openModel"
       @render="openRender" @confirm="confirmVersion" @retry="resolveRemote" @pick-version="pickVersion"
       @tab-change="suiteTab = $event">
       <template v-if="mode === 'admin' && proof">
-        <button v-if="canForward" class="banner-btn" open-type="share">转发给客户</button>
-        <button v-else-if="prefetchingShare" class="banner-btn" disabled>准备中…</button>
-        <button v-else class="banner-btn" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享' }}</button>
+        <button v-if="canForward" class="banner-btn whitespace-nowrap shrink-0" open-type="share">转发给客户</button>
+        <button v-else-if="prefetchingShare" class="banner-btn whitespace-nowrap shrink-0" disabled>准备中…</button>
+        <button v-else class="banner-btn whitespace-nowrap shrink-0" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享' }}</button>
       </template>
       <template v-else-if="mode === 'share' && proof && !gone && showAuthButton">
-        <view v-if="claimAuthStatus === 'authorized'" class="banner-badge">已授权</view>
-        <button v-else class="banner-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
+        <view v-if="claimAuthStatus === 'authorized'" class="banner-badge whitespace-nowrap shrink-0">已授权</view>
+        <button v-else class="banner-btn whitespace-nowrap shrink-0" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
           {{ authorizingClaim ? '授权中…' : '一键授权' }}
         </button>
       </template>
     </DesignSuite>
     <template v-else>
       <view class="legacy-banner">
-        <text class="legacy-banner-title">{{ customerName || proof.title || '设计稿预览' }}</text>
+        <text class="legacy-banner-title">肆计包装 · 定制设计稿确认单</text>
         <view class="legacy-banner-actions">
           <template v-if="mode === 'admin' && proof">
-            <button v-if="canForward" class="banner-btn" open-type="share">转发给客户</button>
-            <button v-else-if="prefetchingShare" class="banner-btn" disabled>准备中…</button>
-            <button v-else class="banner-btn" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享' }}</button>
+            <button v-if="canForward" class="banner-btn whitespace-nowrap shrink-0" open-type="share">转发给客户</button>
+            <button v-else-if="prefetchingShare" class="banner-btn whitespace-nowrap shrink-0" disabled>准备中…</button>
+            <button v-else class="banner-btn whitespace-nowrap shrink-0" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享' }}</button>
           </template>
           <template v-else-if="mode === 'share' && proof && !gone && showAuthButton">
-            <view v-if="claimAuthStatus === 'authorized'" class="banner-badge">已授权</view>
-            <button v-else class="banner-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
+            <view v-if="claimAuthStatus === 'authorized'" class="banner-badge whitespace-nowrap shrink-0">已授权</view>
+            <button v-else class="banner-btn whitespace-nowrap shrink-0" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
               {{ authorizingClaim ? '授权中…' : '一键授权' }}
             </button>
           </template>
@@ -64,10 +64,7 @@
           </picker>
           <view v-else class="muted">{{ subtitle }}</view>
         </view>
-        <view v-if="!proof.missingFlat && (!proof.studio || proof.render)" class="switch">
-          <button class="mode" :class="{ chosen: flat }" @tap="switchView(true)">设计稿</button>
-          <button class="mode" :class="{ chosen: !flat }" @tap="switchView(false)">{{ proof.studio ? '效果图' : '3D 预览' }}</button>
-        </view>
+        <button v-if="!proof.missingFlat" class="banner-btn whitespace-nowrap shrink-0" @tap="switchView(true)">平面稿</button>
       </view>
       <view class="proof-stage">
         <sj-three-scene v-if="proof.model && scenePath && size.width" :key="generation" :data-generation="generation"
@@ -76,11 +73,12 @@
           :antialias="size.antialias" :postprocessing="postprocessing" :scene-hidden="flat || !visible"
           :active="visible && !flat" :controls-visible="false" :command="command" :openness="0"
           @ready="loaded" @state="state" @loaderror="failed" @colorerror="failed" />
-        <view v-if="flat || proof.studio" class="paper" @touchstart="start" @touchmove.stop.prevent="move" @touchend="end" @touchcancel="cancel">
+        <view v-if="proof.missingFlat" class="paper">
           <view v-if="!board" class="notice">该历史版本缺少完整平面预览图，请在肆界重新发布新版</view>
-          <image v-else-if="board.src && !paperError" class="print" :style="paperStyle" :src="board.src" mode="aspectFit" :show-menu-by-longpress="false" @error="paperError = '设计稿显示失败'" />
+          <image v-else-if="board.src && !paperError" class="print" :src="board.src" mode="aspectFit"
+            :show-menu-by-longpress="false" @tap="showRender" @error="paperError = '设计稿显示失败'" />
           <view v-else class="notice"><text class="muted">{{ paperError || '正在读取设计稿' }}</text>
-            <button v-if="paperError" class="action" @tap="reloadPaper">重新加载</button>
+            <button v-if="paperError" class="action" @tap="resolveRemote">重新加载</button>
           </view>
         </view>
         <view v-else-if="error" class="notice">
@@ -95,15 +93,6 @@
       </view>
       <view v-if="proof.missingFlat">
         <view v-if="proof.render" class="caption">仅展示效果图，完整平面预览请在肆界重新发布新版</view>
-      </view>
-      <view v-else-if="flat" class="toolbar">
-        <view class="choices">
-          <button v-for="(item,i) in proof.boards" :key="item.id" class="choice"
-            :class="{ selected: i === index }" @tap="choose(i)">{{ item.name }}</button>
-        </view>
-      </view>
-      <view v-else-if="proof.studio" class="toolbar">
-        <view class="caption">效果仅供参考，颜色与工艺以实物为准</view>
       </view>
       <view v-else class="toolbar">
         <view class="views">
@@ -125,16 +114,6 @@
         </view>
         <view class="caption">效果仅供参考，颜色与工艺以实物为准</view>
       </view>
-      <view v-if="proof.studio && !proof.render && !proof.missingFlat" class="product-info">
-        <image v-if="proof.product.image" :src="proof.product.image" mode="aspectFill"
-          @error="proof.product.image = ''" @tap="showPhoto" />
-        <view><view>{{ proof.product.title }}</view><text class="muted">高清 2D 平面设计稿</text></view>
-      </view>
-      <scroll-view v-if="!proof.missingFlat" class="legacy-tips" scroll-y>
-        <DesignTerms :has-pouch="hasPouch" :has-custom-box="hasCustomBox" />
-      </scroll-view>
-      <button v-if="mode === 'share' && !proof.missingFlat" class="action main finalize" :disabled="!!confirmed || confirming || !!paperError || !board.src"
-        @tap="confirmVersion">{{ confirmed ? '已确认定稿' : '确认定稿' }}</button>
     </template>
     <DesignConfirm v-if="dialog && proof && !gone && mode === 'share'" :busy="confirming" :version="proof.version"
       :summary="summary" :has-pouch="hasPouch" :has-custom-box="hasCustomBox" @cancel="dialog = false" @submit="submitConfirmation" />
@@ -143,7 +122,7 @@
 
 <script>
 import DesignConfirm from '../../components/DesignConfirm.vue';
-import DesignTerms from '../../components/DesignTerms.vue';
+import { legacyItem } from '../../utils/design-sheet.js';
 import { specTags, TERMS_VERSION } from '../../utils/design-terms.js';
 import DesignSuite from '../../components/DesignSuite.vue';
 import { consumePendingSuiteTab, normalizeSuiteTab, suiteStyle, isPouch } from '../../utils/design-suite.js';
@@ -159,15 +138,8 @@ import { designSnapshot } from '../../utils/design-snapshot.js';
 import { acquireModelScene } from '../../utils/model-resource.js';
 import { buildModelRenderConfig, buildModelRenderRetry } from '../../utils/model-render.js';
 
-const clamp = (x, max) => Math.max(-max, Math.min(x, max));
-function gesture(points) {
-  const [a, b = a] = points;
-  return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2,
-    distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), count: points.length };
-}
-
 export default {
-  components: { SjModelLoading, DesignSuite, DesignConfirm, DesignTerms },
+  components: { SjModelLoading, DesignSuite, DesignConfirm },
   data() {
     return { styles: [], suiteReady: false, suiteTab: 'all', suiteStyleIndex: 0, dialog: false,
       customerName: '', confirmedTime: '', termsLabel: '', spec: '', hasPouch: false, hasCustomBox: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
@@ -175,7 +147,7 @@ export default {
       showAuthButton: false, claimAuthStatus: '', authorizingClaim: false,
       mode: 'share', remoteError: '', gone: '', paperError: '', history: [], versionId: '',
       command: {}, open: false, ready: false, error: '', generation: 0, postprocessing: true, compatibility: false,
-      index: 0, scale: 1, x: 0, y: 0, preset: '',
+      note: '', preset: '',
       views: [['front', '正面'], ['back', '背面'], ['left', '左前'], ['right', '右前'], ['top', '俯视'], ['inside', '内部']]
         .map(([id, name]) => ({ id, name, icon: '/static/icons/lucide/' + (id === 'inside' ? 'model-box-open' : 'proof-' + id) + '.svg' })) };
   },
@@ -185,8 +157,7 @@ export default {
       if (!this.styles.length) return [this.proof.title, this.spec].filter(Boolean).join(' · ');
       return this.styles.map(s => [s.name, ...s.specs].join(' · ')).join('；');
     },
-    board() { return this.proof?.studio && !this.flat ? this.proof.render : this.proof?.boards[this.index]; },
-    paperStyle() { return { transform: 'translate(' + this.x + 'px,' + this.y + 'px) scale(' + this.scale + ')' }; },
+    board() { return this.proof?.render; },
     subtitle() {
       const p = this.proof || {};
       return [p.label, p.colorName, 'V' + p.version, { staff: '员工测试', admin: '管理员预览', customer: '历史设计稿' }[this.mode]].filter(Boolean).join(' · ');
@@ -238,7 +209,7 @@ export default {
     if (!this.gone && (!this.proof || stale)) this.resolveRemote();
     else this.watchExpiry();
   },
-  onHide() { this.visible = false; this.cancel(); clearTimeout(this.expiryTimer); },
+  onHide() { this.visible = false; clearTimeout(this.expiryTimer); },
   onUnload() {
     if (typeof uni.$off === 'function') uni.$off('design-suite:tab', this.applySuiteTab);
     this.stop();
@@ -247,7 +218,7 @@ export default {
     clearTimeout(this.expiryTimer);
     this.client?.close();
   },
-  onResize() { this.measureNav(); this.resetPaper(); this.measure(); },
+  onResize() { this.measureNav(); this.measure(); },
   methods: {
     updateShare(share) {
       this.grant = share;
@@ -428,6 +399,7 @@ export default {
     },
     async openModel(style) {
       if (!this.styles[style]?.models?.length) return;
+      if (this.proof.model) return this.switchView(false);
       if (this.mode === 'share') {
         uni.navigateTo({ url: '/pages/design/model?s=' + encodeURIComponent(this.params.s) + '&style=' + style });
         return;
@@ -461,6 +433,7 @@ export default {
           const snapshot = this.suiteFiles.get(f.version);
           f.original = await snapshot.flat(snapshot.proof.boards.findIndex(b => b.id === f.key));
           f.src = designThumbnail(f.original);
+          if (snapshot.proof.model && f.key === 'front') snapshot.proof.boards[0].src = f.src;
         }));
         if (this.generation !== id) return;
         this.reviewed.add(index);
@@ -493,6 +466,7 @@ export default {
         const { grant, customerName = '', manifest, viewer, viewerFor, styles, history = [] } = await this.source();
         if (this.generation !== id) return;
         this.customerName = customerName;
+        this.note = this.mode === 'admin' && !this.members ? manifest.note || '' : '';
         this.setReceipt(manifest);
         this.spec = specTags([manifest]).join('');
         this.hasPouch = isPouch(manifest);
@@ -514,14 +488,20 @@ export default {
           if (this.mode === 'admin' && !this.canForward) this.prefetchAdminShare(id);
           if (this.mode === 'customer') this.prepareCustomerForwardShare(id);
           if (this.mode === 'share') this.checkFirstExternalClaim(id);
-          this.loadStyle(0);
+          this.loadStyle(this.styles[this.suiteStyleIndex] ? this.suiteStyleIndex : 0);
           this.watchExpiry();
           return;
         }
         this.snapshot = designSnapshot(viewer, manifest);
         const proof = this.snapshot.proof;
-        if (proof.boards.length) proof.boards[0].src = await this.snapshot.flat(0);
-        if (this.generation !== id) return;
+        if (proof.boards.length) {
+          const item = legacyItem(manifest);
+          const style = suiteStyle({ name: manifest.title, items: [item] });
+          if (proof.model) style.models = [manifest.versionId];
+          this.suiteFiles = new Map([[manifest.versionId, this.snapshot]]);
+          this.reviewed = new Set();
+          this.styles = [style];
+        }
         this.versionId = manifest.versionId;
         this.history = history;
         this.proof = proof;
@@ -530,13 +510,16 @@ export default {
         if (this.mode === 'customer') this.prepareCustomerForwardShare(id);
         if (this.mode === 'share') this.checkFirstExternalClaim(id);
         if (proof.missingFlat) {
-          this.resetPaper();
-          if (proof.render) this.switchView(false);
-        } else this.choose(0);
-        this.measure();
+          if (proof.render) {
+            const src = await this.snapshot.render();
+            if (this.generation !== id) return;
+            this.proof.render.src = src;
+          }
+        } else this.loadStyle(0);
         this.watchExpiry();
       } catch (e) {
         if (this.generation !== id) return;
+        this.proof = null;
         this.snapshot?.dispose();
         this.snapshot = null;
         if (this.mode === 'share' && isShareGone(e)) this.gone = designMessage(e);
@@ -572,7 +555,7 @@ export default {
       this.navTop = menu?.height ? Math.max(status, menu.top + menu.height / 2 - 22) : status;
       this.navHeight = this.navTop + 44;
     },
-    showPhoto() { uni.previewImage({ urls: [this.proof.product.image] }); },
+    showRender() { uni.previewImage({ urls: [this.board.src] }); },
     setReceipt(data) {
       this.confirmedTime = formatTime(data.confirmedAt);
       this.termsLabel = data.termsVersion ? ' · 条款 ' + data.termsVersion.toUpperCase() + ' 已留痕' : '';
@@ -596,19 +579,10 @@ export default {
       } finally { this.confirming = false; }
     },
     switchView(flat) {
-      if (!flat && this.proof?.studio && !this.proof.render) return;
-      if (!this.proof || this.flat === flat) return;
-      this.cancel();
+      if (!this.proof?.model || this.flat === flat) return;
       this.flat = flat;
-      if (this.proof.studio) {
-        this.paperError = '';
-        this.resetPaper();
-        if (!flat) this.fill(this.proof.render, () => this.snapshot.render());
-        return;
-      }
-      // A lease covers both the in-flight download and the mounted scene.
-      if (!flat && !this.releaseScene && !this.error) this.load();
-      else this.measure();
+      if (flat) this.stop();
+      else this.load();
     },
     leave() {
       if (this.managed && followsDesignManager(getCurrentPages())) {
@@ -624,7 +598,6 @@ export default {
       this.$nextTick(() => {
         uni.createSelectorQuery().in(this).select('.proof-stage').boundingClientRect().exec(([rect]) => {
           if (!rect || generation !== this.generation) return;
-          this.center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
           if (this.proof?.studio) return;
           const info = uni.getWindowInfo ? uni.getWindowInfo() : uni.getSystemInfoSync();
           const render = buildModelRenderConfig({ width: rect.width, height: rect.height, pixelRatio: info.pixelRatio, compatibility: this.compatibility });
@@ -688,140 +661,56 @@ export default {
       this.preset = event.detail.preset || '';
     },
     send(type, value = '') { this.command = { id: (this.command.id || 0) + 1, type, value }; },
-    choose(i) {
-      this.index = i;
-      this.paperError = '';
-      this.resetPaper();
-      if (this.board) this.fill(this.board, () => this.snapshot.flat(i));
-    },
-    reloadPaper() {
-      this.paperError = '';
-      if (this.proof?.studio && !this.flat) this.fill(this.proof.render, () => this.snapshot.render());
-      else this.choose(this.index);
-    },
-    async fill(target, read) {
-      if (!this.snapshot || target.src) return;
-      const proof = this.proof;
-      try {
-        const src = await read();
-        if (this.proof === proof) target.src = src;
-      } catch (e) {
-        if (this.proof !== proof) return;
-        if (this.lost(e)) return this.resolveRemote();
-        if (this.board === target) this.paperError = this.message(e);
-      }
-    },
-    resetPaper() { this.scale = 1; this.x = 0; this.y = 0; this.cancel(); },
-    zoom(step, prev = this.center, now = prev) {
-      if (!this.center || !this.board) return;
-      const scale = Math.max(1, Math.min(4, this.scale + step));
-      const ratio = scale / this.scale;
-      // Keep the point under the pinch midpoint, clamping to the fitted artwork, not its letterbox.
-      const [w, h] = this.board.size;
-      const { displayWidth: width, displayHeight: height } = this.size;
-      const fit = .94 * Math.min(width / w, height / h) * scale;
-      this.x = clamp(now.x - this.center.x - (prev.x - this.center.x - this.x) * ratio, Math.max(0, (w * fit - width) / 2));
-      this.y = clamp(now.y - this.center.y - (prev.y - this.center.y - this.y) * ratio, Math.max(0, (h * fit - height) / 2));
-      this.scale = scale;
-    },
-    start(e) {
-      this.last = gesture(e.touches);
-      this.origin = this.last.count === 1 ? this.last : null;
-      this.tapStart = this.origin ? Date.now() : 0;
-      if (!this.origin) this.lastTap = null;
-    },
-    move(e) {
-      if (!e.touches.length || !this.last) return;
-      const now = gesture(e.touches), prev = this.last;
-      if (now.count !== prev.count) return this.start(e);
-      if (this.origin && Math.hypot(now.x - this.origin.x, now.y - this.origin.y) > 10) this.tapStart = 0;
-      this.zoom(prev.distance ? this.scale * (now.distance / prev.distance - 1) : 0, prev, now);
-      this.last = now;
-    },
-    end(e) {
-      // A remaining finger can pan, but must not turn the pinch into a swipe or tap.
-      if (e?.touches?.length) {
-        this.cancel();
-        this.last = gesture(e.touches);
-        return;
-      }
-      const start = this.origin, last = this.last, tap = this.lastTap;
-      const time = Date.now(), elapsed = time - this.tapStart;
-      this.cancel();
-      if (start && last) {
-        const dx = last.x - start.x, dy = last.y - start.y;
-        if (elapsed < 260 && Math.hypot(dx, dy) <= 10) {
-          if (tap && time - tap.time < 330 && Math.hypot(last.x - tap.x, last.y - tap.y) < 30) this.resetPaper();
-          else this.lastTap = { x: last.x, y: last.y, time };
-        } else if (this.flat && this.scale === 1 && Math.abs(dx) > Math.max(40, Math.abs(dy))) {
-          const next = this.index - Math.sign(dx);
-          if (this.proof.boards[next]) this.choose(next);
-        }
-      }
-    },
-    cancel() { this.origin = this.last = this.lastTap = null; this.tapStart = 0; },
   },
 };
 </script>
 
 <style lang="scss" scoped>
 .receipt{flex:none;text-align:center;background:$sj-success-soft;color:$sj-success-foreground;padding:9px 5px;font-size:12px;line-height:18px;font-weight:600}
-.banner-btn{flex:none;flex-shrink:0;width:auto;margin:0;padding:0 12px;height:28px;line-height:28px;border-radius:999px;background:$sj-surface;color:$sj-foreground;font-size:12px;font-weight:600;white-space:nowrap}
+.banner-btn{flex:none;flex-shrink:0;width:auto;margin:0;padding:0 12px;line-height:44px;border-radius:999px;background:$sj-surface-subtle;color:$sj-foreground;font-size:12px;font-weight:600;white-space:nowrap}
 .banner-btn::after{border:none}
 .banner-btn[disabled]{opacity:.65}
-.banner-badge{flex:none;flex-shrink:0;padding:0 10px;height:26px;line-height:26px;border-radius:999px;background:$sj-primary-hover;color:$sj-primary-foreground;font-size:12px;font-weight:500;white-space:nowrap}
-.legacy-banner{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 10px 0;padding:10px 14px;min-height:46px;box-sizing:border-box;border-radius:11px;background:$sj-primary;color:$sj-surface;font-weight:600;font-size:15px}
-.legacy-banner-title{min-width:0;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
-.legacy-banner-actions{display:flex;align-items:center;gap:6px;flex:none;flex-shrink:0}
-.legacy-tips{height:20vh;flex:none}
+.banner-badge{flex:none;flex-shrink:0;padding:0 10px;line-height:44px;border-radius:999px;background:$sj-success-soft;color:$sj-success-foreground;font-size:12px;font-weight:500;white-space:nowrap}
+.legacy-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px}
+.legacy-banner-title{padding-left:8px;line-height:22px;border-left:3px solid $sj-success-foreground;font-weight:600;font-size:17px}
+.legacy-banner-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
 .proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:$sj-surface;color:$sj-foreground;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
 .proof-nav{position:relative;flex:none;box-sizing:border-box;text-align:center;font-size:16px;font-weight:600;line-height:44px;background:$sj-surface;color:$sj-foreground}
 .proof-nav-title{display:inline-block;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:top}
 .proof-back{position:absolute;bottom:0;left:6px;display:flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;margin:0;background:transparent}
 .proof-back::after{border:0}
 .back-icon{width:24px;height:24px}
-.heading,.commands,.choices,.views,.switch,.action,.preset{display:flex;align-items:center}
+.heading,.commands,.views,.action,.preset{display:flex;align-items:center}
 .heading{padding:15px 16px;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .loading-art{width:75%;height:45%;max-width:440px}
 .heading>view:first-child{min-width:0;max-width:100%}
 .heading .title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .title{font-size:19px;font-weight:600;line-height:28px}
-.muted,.caption{font-size:12px;color:#71717a;line-height:20px}
-.switch{background:#f1f1f2;padding:3px;border-radius:7px}
-.mode,.action,.choice,.preset{background:transparent;margin:0;padding:0;color:inherit;font-size:14px;line-height:44px;border-radius:5px}
-.mode::after,.action::after,.choice::after,.preset::after{border:0}
-.mode{padding:0 12px;line-height:38px;color:#60606a;font-size:13px}
-.chosen{background:#fff;color:#161619;box-shadow:0 1px 3px rgba(0,0,0,.09);font-weight:600}
-.proof-stage{position:relative;flex:1;min-height:0;overflow:hidden;background:#edf0f2}
+.muted,.caption{font-size:12px;color:$sj-muted;line-height:20px}
+.action,.preset{background:transparent;margin:0;padding:0;color:inherit;font-size:14px;line-height:44px;border-radius:5px}
+.action::after,.preset::after{border:0}
+.proof-stage{position:relative;flex:1;min-height:0;overflow:hidden;background:$sj-surface-subtle}
 .surface,.paper,.notice{position:absolute;inset:0;width:100%;height:100%;display:block}
 .gone .title{font-size:17px}
 .version-pick{display:inline-block}
-.notice{display:flex;flex-direction:column;justify-content:center;gap:14px;align-items:center;background:#edf0f2}
-.paper{display:flex;align-items:center;justify-content:center;touch-action:none}
-.print{width:94%;height:94%;display:block;pointer-events:none}
+.notice{display:flex;flex-direction:column;justify-content:center;gap:14px;align-items:center;background:$sj-surface-subtle}
+.paper{display:flex;align-items:center;justify-content:center}
+.print{width:94%;height:94%;display:block;}
 .toolbar{width:100%;max-width:580px;margin:0 auto;box-sizing:border-box;padding:12px 16px 8px}
 .commands{gap:12px}
-.action{height:46px;padding:0 18px;gap:7px;justify-content:center;border-radius:7px;box-shadow:inset 0 0 0 1px #dedee2;background:white;white-space:nowrap}
+.action{height:46px;padding:0 18px;gap:7px;justify-content:center;border-radius:7px;box-shadow:inset 0 0 0 1px $sj-border;background:$sj-surface;white-space:nowrap}
 .commands .action{flex:1;padding:0}
 .icon{width:19px;height:19px}
-.main{background:#19191c;color:white;box-shadow:none}
+.main{background:$sj-primary;color:$sj-primary-foreground;box-shadow:none}
 .main .icon{filter:brightness(0) invert(1)}
 .caption{text-align:center;padding:8px 0 3px}
-.choices{gap:4px;overflow-x:auto}
-.product-info{display:flex;align-items:center;gap:12px;padding:6px 16px;font-size:14px}
-.product-info image{width:56px;height:56px;border-radius:8px;flex:none}
-.action.finalize{margin:6px 16px 10px;flex:none}
-.finalize[disabled]{background:#e9edef;color:#516067}
-.choice{flex:1 0 auto;padding:0 12px;font-size:13px;white-space:nowrap}
-.selected{background:#18181b;color:#fff}
 .views{gap:3px;margin-bottom:10px}
-.preset{flex:1;min-width:44px;height:54px;justify-content:center;flex-direction:column;gap:4px;font-size:12px;line-height:17px;color:#46464e;white-space:nowrap}
+.preset{flex:1;min-width:44px;height:54px;justify-content:center;flex-direction:column;gap:4px;font-size:12px;line-height:17px;color:$sj-text-secondary;white-space:nowrap}
 .cube{width:21px;height:21px;opacity:.78}
-.current{background:#edf0f2;color:#18181b;font-weight:600}
+.current{background:$sj-surface-subtle;color:$sj-foreground;font-weight:600}
 .current .cube{opacity:1}
 @media (max-width:355px){
   .heading,.toolbar{padding:10px;gap:4px}
-  .mode{padding:0 8px}
   .heading .muted{font-size:11px}
 }
 @media (max-height:480px){
@@ -832,7 +721,7 @@ export default {
 }
 @media (max-height:480px) and (min-width:600px){
   .toolbar{display:flex;justify-content:center;gap:12px;max-width:none;align-items:center}
-  .choices,.views{flex:1;margin-bottom:0}
+  .views{flex:1;margin-bottom:0}
   .commands{width:46%;max-width:360px}
 }
 </style>

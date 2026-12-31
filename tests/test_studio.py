@@ -106,7 +106,10 @@ def test_products(client, monkeypatch):
     assert post("products").status_code == 401
     assert post("products", key, device="b"*32).status_code == 401
     assert post("products", session["refresh"]).status_code == 401
-    assert post("products", key).json["data"] == dict(
+    response = post("products", key).json["data"]
+    assert [f["code"] for f in response.pop("foilSwatches")] == [
+        "matte_gold", "gloss_gold", "red_gold", "silver", "holo_silver", "black_gold"]
+    assert response == dict(
         giftBoxCategories=[dict(id=12,parentId=0,name="空分类",sortOrder=30),
                            dict(id=5,parentId=0,name="半斤礼盒",sortOrder=10),
                            dict(id=6,parentId=5,name="子类",sortOrder=10),

@@ -458,7 +458,7 @@
   flex-shrink: 0;
 }
 
-.pac-shell .pac-ops-menu, .pac-timeline .pac-back {
+.pac-timeline .pac-back {
   display: none;
 }
 
@@ -482,10 +482,6 @@
   text-align: center;
 }
 
-@media (max-width: 1000px) {
-  .pac-shell > .pac-subnav { display: none; }
-  .pac-shell .pac-ops-menu { display: inline-flex; }
-}
 
 @media (max-width: 900px) {
   .pac-thread-filters .pac-subnav {
@@ -593,4 +589,57 @@
   .pac-channel-title {
     font-size: 14px;
   }
+}
+
+.pac-channel-grid { align-items: start; }
+.pac-client-links, .pac-reminder-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.pac-client-links {
+  border-top: 1px solid var(--sj-border);
+  padding-top: 12px;
+}
+.pac-shell .pac-client-links button, .pac-shell .ops31 .pac-reminder-card {
+  display: grid;
+  justify-content: stretch;
+  align-content: start;
+  text-align: left;
+  color: var(--sj-foreground);
+  background: var(--sj-surface);
+  border: 1px solid var(--sj-border);
+  border-radius: var(--sj-button-radius-md);
+  padding: 10px 12px;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.pac-client-links span { color: var(--sj-muted); font-size: 12px; }
+.pac-shell .pac-client-links button:hover, .pac-shell .ops31 .pac-reminder-card:hover,
+.pac-shell .ops31 .pac-reminder-card[aria-pressed=true] {
+  border-color: var(--sj-foreground);
+  background: var(--sj-surface);
+}
+.pac-shell .ops31 .pac-reminder-card[aria-pressed=true] {
+  box-shadow: inset 0 0 0 1px var(--sj-foreground);
+}
+.pac-shell .ops31 .pac-reminder-card { padding: 16px; gap: 10px; }
+.pac-reminder-card strong { font-size: 16px; }
+.ops31 .pac-reminder-card .o-bar { margin: 0; }
+.pac-reminder-cards { margin-bottom: 14px; }
+.ops31 .o-head { margin: 10px 0; }
+.pac-client-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.ops31 .pac-client-tabs button { border: 0; }
+.ops31 .pac-client-tabs button[aria-pressed=true] {
+  background: var(--sj-button-primary);
+  color: var(--sj-surface);
+}
+.ops31 > small { display: block; margin: 10px 0 14px; }
+@media (max-width: 760px) {
+  .pac-reminder-cards, .pac-client-links { grid-template-columns: minmax(0, 1fr); }
+  .ops31 .pac-client-tabs button { padding: 0 6px; font-size: 12px; }
 }

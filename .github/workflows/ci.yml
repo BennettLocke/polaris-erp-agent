@@ -89,3 +89,5 @@ jobs:
           cache-dependency-path: apps/miniprogram/package-lock.json
       - run: npm ci --legacy-peer-deps
       - run: npm run test:unit
+      - run: npm run build:mp-weixin
+      - run: node scripts/verify-model-package.mjs

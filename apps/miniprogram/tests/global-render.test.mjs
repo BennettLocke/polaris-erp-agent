@@ -171,3 +171,15 @@ test('reset uses global initial view, resume and resize retain manual view and s
   assert.ok(Math.abs(THREE.MathUtils.radToDeg(view.getState().pitch) - 20) < 1e-6);
   assert.equal(controls.autoRotate, true);
 });
+
+test('individual disabled lamps survive validation and do not illuminate the product', () => {
+  const raw = profile();
+  raw.settings.lights[1].enabled = false;
+  const {settings} = resolveProfile(raw);
+  assert.equal(settings.lights[1].enabled, false);
+  const scene = new THREE.Scene();
+  const rig = setupLights(scene, settings);
+  assert.equal(scene.children.filter(l => l.isLight).length, 2);
+  assert.ok(!scene.children.some(l => l.isPointLight));
+  rig.dispose();
+});

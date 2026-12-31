@@ -4,15 +4,19 @@ The module name is historical. Runtime business operations use sjagent_core
 through NativeDBClient and no longer call the old ERP API.
 """
 
+from collections.abc import Callable
+
 from src.core.customer_name import normalize_customer_name
 from src.core.product_name import PRODUCT_SPECS, normalize_product_name
 from src.core.tools.registry import tool
 from src.services.business import (
+    InventoryService,
     get_customer_service,
     get_inventory_service,
     get_product_service,
     get_sales_service,
 )
+from src.services.business.visibility import operational_payload
 from src.utils import get_logger
 
 logger = get_logger("sjagent.tools.erp")
@@ -41,26 +45,23 @@ def query_product_price(query: str) -> str:
     return wecom_readonly.query_product_price(query)
 
 
+def _inventory_rows(query: Callable[[InventoryService], list[dict]]) -> list[dict]:
+    """Keep the service's full rows, including zero balances and legacy field names."""
+    try:
+        return query(_inventory_service())
+    except Exception as e:
+        logger.error(f"native inventory query failed: {e}")
+        return []
+
+
 @tool("inventory_query_by_id", "按商品ID查询库存")
 def inventory_query_by_id(product_id: int) -> list[dict]:
-    try:
-        rows = _inventory_service().product_inventory(product_id)
-        logger.info(f"native inventory by product: product_id={product_id}, rows={len(rows)}")
-        return rows
-    except Exception as e:
-        logger.error(f"native inventory by product failed: {e}")
-        return []
+    return _inventory_rows(lambda service: service.product_inventory(product_id))
 
 
 @tool("inventory_query_by_warehouse", "查询某仓库全部库存")
 def inventory_query_by_warehouse(warehouse_id: int) -> list[dict]:
-    try:
-        rows = _inventory_service().warehouse_inventory(warehouse_id)
-        logger.info(f"native inventory by warehouse: warehouse_id={warehouse_id}, rows={len(rows)}")
-        return rows
-    except Exception as e:
-        logger.error(f"native inventory by warehouse failed: {e}")
-        return []
+    return _inventory_rows(lambda service: service.warehouse_inventory(warehouse_id))
 
 
 @tool("inventory_search", "按商品名/颜色查询库存")
@@ -72,28 +73,35 @@ def inventory_search(
     limit: int = 100,
 ) -> list[dict]:
     keyword = normalize_product_name(keyword, specs=PRODUCT_SPECS)
-    try:
-        rows = _inventory_service().search(
+    return _inventory_rows(
+        lambda service: service.search(
             keyword=keyword,
             color=color,
             warehouse_id=warehouse_id,
             only_in_stock=only_in_stock,
             limit=limit,
         )
-        logger.info(f"native inventory search: keyword={keyword}, color={color}, warehouse_id={warehouse_id}, rows={len(rows)}")
-        return rows
-    except Exception as e:
-        logger.error(f"native inventory search failed: {e}")
-        return []
+    )
 
 
 @tool("product_search", "搜索商品")
-def product_search(keyword: str) -> list[dict]:
+def product_search(keyword: str, limit: int = 80) -> list[dict]:
     keyword = normalize_product_name(keyword, specs=PRODUCT_SPECS)
     try:
-        rows = _product_service().search(keyword)
+        rows = _product_service().search(keyword, limit=limit)
         logger.info(f"native product search: keyword={keyword}, rows={len(rows)}")
-        return rows
+        # Retain the order matching fields, including unit and purchase policy.
+        return [
+            {
+                **operational_payload(row),
+                "title": row.get("title") or row.get("name"),
+                "spec": row.get("spec") or row.get("color", "默认颜色"),
+                "simple_desc": row.get("simple_desc") or row.get("piece_text") or "",
+                "sku_no": row.get("sku_no") or row.get("coding") or "",
+                "unit_name": row.get("unit_name") or "",
+            }
+            for row in rows
+        ]
     except Exception as e:
         logger.error(f"native product search failed: {e}")
         return []
@@ -105,7 +113,7 @@ def product_info(product_id: int) -> dict | None:
         info = _product_service().info(product_id)
         if info:
             logger.info(f"native product info: product_id={product_id}, title={info.get('title')}")
-        return info
+        return operational_payload(info)
     except Exception as e:
         logger.error(f"native product info failed: {e}")
         return None
@@ -116,7 +124,7 @@ def customer_query(keyword: str) -> list[dict]:
     try:
         rows = _customer_service().list(keyword)
         logger.info(f"native customer query: keyword={keyword}, rows={len(rows)}")
-        return rows
+        return operational_payload(rows)
     except Exception as e:
         logger.error(f"native customer query failed: {e}")
         return []
@@ -184,9 +192,25 @@ def sales_delete(ids: str) -> dict:
         return {"error": str(e)}
 
 
-@tool("other_enter_add", "其他入库")
-def other_enter_add(warehouse_id: int, products: list[dict], note: str = "智能体进货") -> dict:
+@tool("other_enter_add", "进货入库（指定仓库或供应商）")
+def other_enter_add(
+    warehouse_id: int | None = None,
+    products: list[dict] | None = None,
+    note: str | None = None,
+    *,
+    company_id: int | None = None,
+) -> dict:
+    if not products:
+        return {"error": "缺少入库商品"}
+    if warehouse_id is None and company_id is None:
+        return {"error": "缺少入库仓库或供应商"}
     try:
+        if company_id is not None:
+            if warehouse_id is None:
+                warehouse_id = next((int(p["warehouse_id"]) for p in products if p.get("warehouse_id")), 2)
+            note = note or f"供应商#{company_id} 采购入库"
+        elif note is None:
+            note = "智能体进货"
         result = _inventory_service().create_stock_in(warehouse_id=warehouse_id, products=products, note=note)
         logger.info(f"native stock-in created: {result}")
         return result
@@ -227,10 +251,29 @@ def inventory_sync(warehouse_id: int, products: list[dict], note: str = "智能�
         return {"error": str(e)}
 
 
+def _sales_scope():
+    """Limit operational tools to orders of the current web operator."""
+    from src.engine.native_db import current_native_operator_user_id
+    from src.services.business.auth import get_auth_service
+
+    uid = current_native_operator_user_id()
+    if uid:
+        auth = get_auth_service()
+        if not auth.is_admin(auth.current_web_user(uid)):
+            return uid
+    return None
+
+
 @tool("sales_detail", "销售单详情")
 def sales_detail(sales_id: int) -> dict:
     try:
-        return _sales_service().detail(sales_id)
+        owner = _sales_scope()
+        service = _sales_service()
+        if owner and not service.db.query(
+            "SELECT id FROM sales_order WHERE id=%s AND created_by_user_id=%s", (sales_id, owner)
+        ):
+            return {"error": "仅可查看本人销售单"}
+        return service.detail(sales_id)
     except Exception as e:
         logger.error(f"native sales detail failed: {e}")
         return {"error": str(e)}
@@ -239,7 +282,9 @@ def sales_detail(sales_id: int) -> dict:
 @tool("sales_list", "销售单列表")
 def sales_list(keyword: str = None, customer_id: int = None, status: int = None, page: int = 1, page_size: int = 20) -> dict:
     try:
+        owner = _sales_scope()
         cards, total = _sales_service().cards(
+            **({"operator_id": owner} if owner else {}),
             keyword=keyword or "",
             page=page,
             page_size=page_size,
@@ -259,27 +304,3 @@ def warehouse_list() -> list[dict]:
     except Exception as e:
         logger.error(f"native warehouse list failed: {e}")
         return []
-
-
-@tool("product_add", "添加商品")
-def product_add(title: str, spec: str = "", unit_id: int = 1, simple_desc: str = "", brand_name: str = "") -> dict:
-    try:
-        return _product_service().save({
-            "title": title,
-            "simple_desc": simple_desc,
-            "base": {
-                "new_0": {
-                    "spec": spec,
-                    "unit": {
-                        "new_0": {
-                            "unit_id": unit_id,
-                            "price": 0,
-                            "cost_price": 0,
-                        }
-                    },
-                }
-            },
-        })
-    except Exception as e:
-        logger.error(f"native product add failed: {e}")
-        return {"error": str(e)}

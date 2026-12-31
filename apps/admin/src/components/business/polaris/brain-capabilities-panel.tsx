@@ -27,9 +27,7 @@ const MODULE_LABELS: Record<string, string> = {
   order_tools: "订单与打印",
   db_tools: "只读库查询",
   script_tools: "外部脚本",
-  config_tools: "规则配置",
   wiki_tools: "私有 Wiki",
-  channel_policy: "受限通道封装",
 };
 
 export function BrainCapabilitiesPanel({ data, loading, error, onRefresh }: Props) {
@@ -66,7 +64,7 @@ export function BrainCapabilitiesPanel({ data, loading, error, onRefresh }: Prop
   return (
     <div className="pac-stack">
       <div className="pac-toolbar">
-        <strong>渠道权限矩阵总表</strong>
+        <strong>渠道权限矩阵总表（含 {data?.tool_stats.channel_facade ?? 0} 项通道专用查询）</strong>
         <Button
           size="sm"
           variant="outline"
@@ -189,7 +187,7 @@ export function BrainCapabilitiesPanel({ data, loading, error, onRefresh }: Prop
       </details>
       <details className="pac-disclosure">
         <summary>
-          底层工具清单（{data?.tool_stats.total ?? 0} 项）
+          底层注册工具清单（{data?.tool_stats.total ?? 0} 项）
           <ChevronDown size={16} />
         </summary>
         <div className="pac-stack">

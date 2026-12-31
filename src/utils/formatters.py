@@ -2,20 +2,22 @@
 from typing import Any
 
 
-def fmt_inventory(inventory_list: list[dict]) -> str:
+def fmt_inventory(inventory_list: list[dict], *, product_id: int | None = None) -> str:
     """
     格式化库存查询结果
     必须输出格式：产品名称 | 【颜色】 | 【仓库】 | 库存数量
     """
     if not inventory_list:
+        if product_id is not None:
+            return f"product_id={product_id} 未查到库存数据"
         return "未查询到库存数据"
 
     lines = []
     for item in inventory_list:
-        title = item.get("产品名称", item.get("title", ""))
-        spec = item.get("【颜色】", item.get("spec", ""))
-        warehouse = item.get("【仓库】", item.get("warehouse", ""))
-        inventory = item.get("库存数量", item.get("inventory", 0))
+        title = item.get("title") or item.get("产品名称") or item.get("商品名称") or ""
+        spec = item.get("color") or item.get("spec") or item.get("【颜色】") or "默认颜色"
+        warehouse = item.get("warehouse_name") or item.get("【仓库】") or item.get("warehouse") or ""
+        inventory = item.get("库存数量", item.get("inventory", item.get("stock", 0)))
         lines.append(f"{title} | 【{spec}】 | 【{warehouse}】 | {inventory}")
 
     return "\n".join(lines)

@@ -54,7 +54,7 @@ export function useGlobalRender() {
   function bar(ready: boolean, editable = true) {
     return <div className="global-render-controls">
       <strong>{draft ? (draft.action === "rollback" ? "上一版 · 仅预览" : "导入方案 · 仅预览") : "全局渲染"}</strong>
-      <span>{mode} · {lights.length} 灯 · 曝光 {exposure} · 水平 {+view.yaw.toFixed(2)}° · 俯视 {+view.pitch.toFixed(2)}°</span>
+      <span>{mode} · {lights.filter(lamp => !("enabled" in lamp) || lamp.enabled !== false).length} 灯 · 曝光 {exposure} · 水平 {+view.yaw.toFixed(2)}° · 俯视 {+view.pitch.toFixed(2)}°</span>
       <div role="status">{busy ? "处理中…" : message}</div>
       {state?.can_edit && (editable || draft) && (draft ? <>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setDraft(undefined); setMessage(""); }}>取消</Button>

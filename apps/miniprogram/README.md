@@ -60,10 +60,14 @@ npm run dev:mp-weixin
 
 ```bash
 npm run test:unit
+npm run check:ui-colors
 npm run build:mp-weixin
+node scripts/verify-model-package.mjs
 ```
 
 构建产物在 `dist/build/mp-weixin`，该目录为生成文件，不提交到仓库。
+
+CI 按构建产物 `app.json` 排除各分包目录，主包其余文件合计不得超过 1850 KB（每 KB 为 1024 字节），为微信二次编译预留余量。超限时打印最大的 10 个主包文件。
 
 ## 发布前注意
 
@@ -73,5 +77,7 @@ npm run build:mp-weixin
 - `docs/`、`dist/`、`node_modules/`、`.tmp/`、本地环境文件和开发工具私有配置不提交。
 
 ## 设计预览脚本
+
+虚构的打样图片放在 `tests/fixtures/static/proof/`，由本机预览服务映射到 `/static/proof/`。正式设计预览通过设计快照加载资源。不要把演示图片放回会被整目录打包的 `src/static/`。
 
 本机浏览器验证需单独安装 Playwright，可在本目录执行 `npm install --no-save --package-lock=false --legacy-peer-deps playwright`。运行需要两个样例的预览时，用环境变量 DESIGN_HALF、DESIGN_THREE 分别指定本机 GLB 文件路径，脚本会核对摘要。离线预览不需要这两个变量。

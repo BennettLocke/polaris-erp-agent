@@ -11,7 +11,10 @@ export const photoId=signature;
 
 // Match historical Flask responses even if a proxy reorders JSON object keys.
 export function lightingId(settings:object) {
-  return signature(JSON.stringify(settings, (_,value) =>
+  // Historical calibration IDs described active lamps only, without an enabled flag.
+  return signature(JSON.stringify(settings, (key,value) =>
+    key==="lights" && Array.isArray(value)
+      ? value.filter(lamp=>lamp.enabled!==false).map(({enabled,...lamp})=>lamp) :
     value && typeof value==="object" && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])) : value));
 }

@@ -357,6 +357,11 @@ def test_dual_layer_blocks_all_write_tools_even_when_llm_hallucinates(catalogue,
     """Layer-1 omits write tools; Layer-2 ToolCaller physically blocks them if hallucinated."""
     write_tools = [
         "sales_print_task",
+        "run_print_task",
+        "sales_print_task_done",
+        "oss_upload",
+        "workflow_order_status_update",
+        "config_query",
         "send_group",
         "sales_update_prices",
         "sales_add",

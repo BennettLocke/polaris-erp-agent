@@ -65,7 +65,7 @@ class TestGlobalRender(unittest.TestCase):
         self.assertEqual(render.read(db), state)
         self.assertNotIn("motion", state["current"]["settings"])
         self.assertNotIn("invalid", json.dumps(state))
-        self.assertEqual(len(state["current"]["settings"]["lights"]), 2)
+        self.assertEqual([l["enabled"] for l in state["current"]["settings"]["lights"]], [True, False, True])
         self.assertEqual(state["current"]["settings"]["environment"]["type"], "RoomEnvironment")
         self.assertEqual(db.logs, 1)
         with self.assertRaises(render.Conflict):
@@ -84,6 +84,14 @@ class TestGlobalRender(unittest.TestCase):
                 render.normalize(raw)
         with self.assertRaises(ValueError):
             render.normalize({"version": 9})
+
+    def test_disabled_lamps_cannot_light_a_dark_profile(self):
+        raw = copy.deepcopy(render.DEFAULT)
+        settings = raw["settings"]
+        for source in [*settings["lights"], settings["fill"], settings["reflection"]]:
+            source["enabled"] = False
+        with self.assertRaises(ValueError):
+            render.normalize(raw)
 
     def test_shadow_profile_round_trip_and_legacy(self):
         raw = copy.deepcopy(render.DEFAULT)

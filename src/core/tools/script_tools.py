@@ -88,20 +88,3 @@ def script_call(script_name: str, args: list = None, kwargs: dict = None) -> dic
     except Exception as e:
         logger.error(f"脚本执行异常: {e}")
         return {"error": str(e)}
-
-
-@tool("oss_upload", "上传图片到OSS")
-def oss_upload(local_path: str) -> dict:
-    """
-    上传本地图片到 OSS
-
-    Returns:
-        {"url": "https://...", "path": "order/xxx.jpg"}
-    """
-    return script_call("ops/oss_uploader.py", args=[local_path])
-
-
-@tool("run_print_task", "执行打印任务")
-def run_print_task(sales_id: int) -> dict:
-    """执行打印任务脚本"""
-    return script_call("print/print_task.py", args=[str(sales_id)])

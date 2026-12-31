@@ -388,7 +388,9 @@ class SalesService(BusinessService):
     def detail(self, sales_id: int) -> dict:
         return self.db.sales_detail(sales_id)
 
-    def merge_candidates(self, sales_id: int) -> dict:
+    def merge_candidates(self, sales_id: int, *, operator_id: int | None = None) -> dict:
+        if operator_id is not None:
+            return self.db.sales_merge_candidates(sales_id, operator_id=operator_id)
         return self.db.sales_merge_candidates(sales_id)
 
     def cards(
@@ -403,8 +405,10 @@ class SalesService(BusinessService):
         date_from: str = "",
         date_to: str = "",
         customer_id: int | None = None,
+        operator_id: int | None = None,
     ) -> tuple[list[dict], int]:
         return self.db.sales_cards(
+            **({"operator_id": operator_id} if operator_id else {}),
             keyword=keyword,
             page=page,
             page_size=page_size,

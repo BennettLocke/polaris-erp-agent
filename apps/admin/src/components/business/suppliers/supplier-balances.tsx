@@ -1,11 +1,15 @@
 import { useEffect, useState, useRef } from "react";
 import { ArrowLeft, Banknote, ListFilter, SlidersHorizontal, Undo2 } from "lucide-react";
+import { DatePicker } from "@/components/ui/date-picker";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { money, post } from "./accounts";
 
 const labels = {
   opening: "设置期初",
+  opening_revision: "修订期初",
   receipt: "进货入账",
   reprice: "进货变动",
   payment: "登记结款",
@@ -19,6 +23,8 @@ type Entry = {
   event_type: keyof typeof labels;
   business_date: string;
   delta: string;
+  opening_before?: string;
+  opening_after?: string;
   balance_before: string;
   balance_after: string;
   actor_id: number | null;
@@ -33,6 +39,7 @@ type Entry = {
 type Account = {
   id: number;
   name: string;
+  active: boolean;
   token: string;
   start: string | null;
   opening: string | null;
@@ -46,7 +53,7 @@ type Account = {
   days: Record<string, { amount: string; pending: number }>;
 };
 type Books = { accounts: Account[]; today: string; unknown: number };
-type Action = "opening" | "payment" | "increase" | "decrease" | "reverse";
+type Action = "opening" | "opening_revision" | "payment" | "increase" | "decrease" | "reverse";
 type Draft = { action: Action; entry?: Entry };
 const cents = (v: string | null) => Math.round(Number(v) * 100);
 const display = (n: number) => (n < 0 ? "预付 " + money(-n / 100) : money(n / 100));
@@ -72,12 +79,13 @@ function RecordDialog({
 }) {
   const [action, mode] = useState(draft.action);
   const entry = draft.entry;
-  const initial = action === "opening",
+  const revision = action === "opening_revision",
+    initial = action === "opening" || revision,
     pay = action === "payment",
     undo = action === "reverse";
-  const title = undo ? "冲销流水" : initial ? "设置期初欠款" : pay ? "登记结款" : "调整欠款";
-  const [day, date] = useState(initial ? today.slice(0, 8) + "01" : today);
-  const [amount, setAmount] = useState("");
+  const title = undo ? "冲销流水" : revision ? "修订期初应付" : initial ? "设置期初应付" : pay ? "登记结款" : "调整欠款";
+  const [day, date] = useState(revision ? a.start! : today);
+  const [amount, setAmount] = useState(revision ? a.opening! : "");
   const [method, setMethod] = useState("银行转账");
   const [note, text] = useState("");
   const [accepted, accept] = useState(false);
@@ -89,11 +97,12 @@ function RecordDialog({
   const included = Object.entries(a.days).filter(([d]) => d >= day);
   const purchases = included.reduce((n, [, r]) => n + cents(r.amount), 0);
   const pending = included.reduce((n, [, r]) => n + r.pending, 0);
-  const delta = entry ? -cents(entry.delta) : valid ? cents(amount) * (pay || action === "decrease" ? -1 : 1) : 0;
+  const delta = entry ? -cents(entry.delta) : revision ? cents(amount) - cents(a.opening)
+    : valid ? cents(amount) * (pay || action === "decrease" ? -1 : 1) : 0;
   const after = cents(a.due) + delta + purchases;
   const credit = after < 0 && delta < 0;
   const allowed =
-    valid && note.trim() && day && day <= today && day >= (a.start || "2000-01-01") && (!credit || accepted);
+    valid && (initial || note.trim()) && day && day <= today && day >= (a.start || "2000-01-01") && (!credit || accepted);
   async function submit() {
     if (!allowed || sending.current) return;
     sending.current = true;
@@ -130,20 +139,19 @@ function RecordDialog({
       <DialogContent className="sa-dialog">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>
-          {a.name} · {initial ? "期初为起算日前一天结束时的欠款" : "当前余额 " + due(a)}
+          {a.name} · {revision ? "原期初 " + money(a.opening) : initial ? "期初为起算日前一天结束时的欠款" : "当前余额 " + due(a)}
+          {initial && <><br />仅计入厂家应付余额，不影响礼盒进货额，操作留痕可追溯。</>}
         </DialogDescription>
         <fieldset disabled={busy} className="sa-form sa-fields" onChange={() => accept(false)}>
           {(initial || pay) && (
-            <label>
-              {initial ? "进货起算日（含当天）" : "结款日期"}
-              <input
-                type="date"
-                value={day}
-                min={a.start || "2000-01-01"}
-                max={today}
-                onChange={(e) => date(e.target.value)}
-              />
-            </label>
+            <Field>
+              <FieldLabel>{initial ? "进货起算日（含当天）" : "结款日期"}</FieldLabel>
+              {revision ? <strong>{day}</strong> :
+                <DatePicker className="whitespace-nowrap shrink-0" value={day}
+                  onChange={value => { date(value || today); accept(false); }} />}
+              {(day > today || day < (a.start || "2000-01-01")) &&
+                <span className="sa-warn">日期不能早于{a.start || "2000-01-01"}或晚于今天</span>}
+            </Field>
           )}
           {!initial && !pay && !undo && (
             <div className="sa-tabs">
@@ -171,7 +179,8 @@ function RecordDialog({
           ) : (
             <label>
               {initial ? "期初欠款" : pay ? "实际已付金额" : "调整金额"}（元）
-              <input
+              <Input
+                aria-invalid={!!amount && !valid}
                 value={amount}
                 placeholder={initial ? "此前无欠款填 0" : "0.00"}
                 inputMode="decimal"
@@ -190,8 +199,8 @@ function RecordDialog({
             </label>
           )}
           <label>
-            {pay ? "凭证号 / 备注" : "依据 / 原因"}（必填）
-            <input
+            {initial ? "备注（选填）" : pay ? "凭证号 / 备注（必填）" : "依据 / 原因（必填）"}
+            <Input
               value={note}
               maxLength={300}
               placeholder={initial ? "如：双方确认的上月月底欠款" : pay ? "如：转账流水号" : "填写本次变动原因"}
@@ -199,9 +208,11 @@ function RecordDialog({
             />
           </label>
         </fieldset>
-        {initial && (
+        {revision ? (
+          <p>起算日保持不变，已入账进货和付款保留。期初差额 {valid ? money(delta / 100) : "—"}。</p>
+        ) : initial && (
           <p>
-            起算日起已核价进货 {money(purchases / 100)}，待核价 {pending} 行。期初只设置一次，后续差额走调整。
+            起算日起已核价进货 {money(purchases / 100)}，待核价 {pending} 行。
           </p>
         )}
         {pay && <p>仅登记已支付的款项，不发起转账。</p>}
@@ -219,11 +230,11 @@ function RecordDialog({
           </p>
         )}
         <div className="sa-actions">
-          <Button variant="outline" disabled={busy} onClick={close}>
+          <Button className="whitespace-nowrap shrink-0" variant="outline" disabled={busy} onClick={close}>
             取消
           </Button>
-          <Button disabled={busy || !allowed} onClick={submit}>
-            {busy ? "登记中" : initial ? "确认建账" : undo ? "确认冲销" : pay ? "确认登记" : "确认调整"}
+          <Button className="whitespace-nowrap shrink-0" disabled={busy || !allowed} onClick={submit}>
+            {busy ? "登记中" : revision ? "确认修订" : initial ? "确认建账" : undo ? "确认冲销" : pay ? "确认登记" : "确认调整"}
           </Button>
         </div>
       </DialogContent>
@@ -282,7 +293,7 @@ export function SupplierBalances({
     <>
       {a && (
         <div className="sa-tools">
-          <Button variant="outline" size="sm" onClick={() => go(0)}>
+          <Button className="whitespace-nowrap shrink-0" variant="outline" size="sm" onClick={() => go(0)}>
             <ArrowLeft />
             全部厂家
           </Button>
@@ -296,18 +307,21 @@ export function SupplierBalances({
           {a.start ? (
             <>
               <span>{a.start} 起算</span>
-              <Button className="sa-end" variant="outline" onClick={() => edit({ action: "increase" })}>
+              {a.active && <Button className="sa-end whitespace-nowrap shrink-0" variant="outline" onClick={() => edit({ action: "opening_revision" })}>
+                修订期初应付
+              </Button>}
+              <Button className="whitespace-nowrap shrink-0" variant="outline" onClick={() => edit({ action: "increase" })}>
                 <SlidersHorizontal />
                 调整欠款
               </Button>
-              <Button onClick={() => edit({ action: "payment" })}>
+              <Button className="whitespace-nowrap shrink-0" onClick={() => edit({ action: "payment" })}>
                 <Banknote />
                 登记结款
               </Button>
             </>
           ) : (
-            <Button className="sa-end" onClick={() => edit({ action: "opening" })}>
-              设置期初欠款
+            <Button className="sa-end whitespace-nowrap shrink-0" disabled={!a.active} onClick={() => edit({ action: "opening" })}>
+              设置期初应付
             </Button>
           )}
         </div>
@@ -343,7 +357,7 @@ export function SupplierBalances({
               仅统计已建账厂家。起算后待核价 {unpriced} 行，全部历史未分配厂家 {data.unknown} 行，均未计入。
             </p>
           )}
-          <div className="sa-scroll sa-month">
+          <div className="sa-scroll sa-month sa-balances">
             <table>
               <thead>
                 <tr>
@@ -375,15 +389,16 @@ export function SupplierBalances({
                       {!!r.start && !!r.pending && <small>待核价 {r.pending} 行</small>}
                     </td>
                     <td>
-                      <Button
+                      <Button className="whitespace-nowrap shrink-0"
                         variant="outline"
                         size="sm"
+                        disabled={!r.active && !r.start}
                         onClick={() => {
                           go(r.id);
                           if (!r.start) edit({ action: "opening" });
                         }}
                       >
-                        {r.start ? "账户明细" : "设置期初"}
+                        {r.start ? "账户明细" : r.active ? "设置期初应付" : "已停用"}
                       </Button>
                     </td>
                   </tr>
@@ -434,7 +449,7 @@ export function SupplierBalances({
               只看 {month} 业务
             </label>
           </div>
-          <div className="sa-scroll sa-month">
+          <div className="sa-scroll sa-month sa-balances">
             <table>
               <thead>
                 <tr>
@@ -458,6 +473,7 @@ export function SupplierBalances({
                       {labels[e.event_type]}
                       {e.reversed ? "（已冲销）" : ""}
                       <small>
+                        {e.opening_after != null && <>期初 {money(e.opening_before!)} → {money(e.opening_after)}</>}
                         {e.method}
                         {e.reversed_entry_id ? "原流水 #" + e.reversed_entry_id : ""}
                         {e.receipt_item_id ? "明细 #" + e.receipt_item_id : ""}
@@ -479,7 +495,7 @@ export function SupplierBalances({
                     </td>
                     <td>
                       {canUndo(e) && (
-                        <Button variant="outline" size="sm" onClick={() => edit({ action: "reverse", entry: e })}>
+                        <Button className="whitespace-nowrap shrink-0" variant="outline" size="sm" onClick={() => edit({ action: "reverse", entry: e })}>
                           <Undo2 />
                           冲销
                         </Button>
