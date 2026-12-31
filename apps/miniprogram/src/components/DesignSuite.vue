@@ -3,13 +3,10 @@
     <scroll-view scroll-y class="body">
       <view class="body-inner" :class="{ 'is-internal': internal }">
       <view class="banner">
-        <text class="banner-title">{{ title }}</text>
+        <text class="banner-title">{{ active.displayTitle || title }}</text>
         <picker v-if="internal && versions.length > 1" :range="versions" :value="versionIndex" @change="$emit('pick-version', $event)">
           <view class="ver-btn">切换版本 ▾</view>
         </picker>
-      </view>
-      <view v-if="active.specs.length" class="specs">
-        <text v-for="(spec,i) in active.specs" :key="i">{{ spec }}</text>
       </view>
       <scroll-view v-if="styles.length > 1" scroll-x class="selector">
         <view class="segments">
@@ -136,8 +133,6 @@ export default {
 .body-inner{box-sizing:border-box;padding:1px 0 calc(134px + constant(safe-area-inset-bottom));padding:1px 0 calc(134px + env(safe-area-inset-bottom))}
 .body-inner.is-internal{padding-bottom:calc(82px + constant(safe-area-inset-bottom));padding-bottom:calc(82px + env(safe-area-inset-bottom))}
 .tips{margin:9px 10px}
-.specs{display:flex;flex-wrap:wrap;gap:6px;margin:0 12px;font-size:12px;line-height:18px;color:$sj-text-secondary}
-.specs text{padding:4px 10px;background:$sj-surface;border-radius:9px;word-break:break-all}
 .banner,.card,.selector{margin:9px 10px;border-radius:13px;box-sizing:border-box}
 .banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-radius:11px;background:$sj-primary;color:$sj-surface;font-weight:600;font-size:15px}
 .banner-title{min-width:0;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}

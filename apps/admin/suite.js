@@ -217,7 +217,7 @@ function buildTopbar(style, models) {
   if (models.length <= 1) {
     const title = document.createElement('span');
     title.className = 'topbar-title';
-    title.textContent = models[0]?.productPreview?.title || models[0]?.title || style.name || '3D立体预览';
+    title.textContent = models[0]?.displayTitle || style.displayTitle || models[0]?.productPreview?.title || models[0]?.title || style.name || '3D立体预览';
     topbar.append(title);
     show(models[0]);
     return;
@@ -226,7 +226,7 @@ function buildTopbar(style, models) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'topbar-pill';
-    button.textContent = m.productPreview?.title || m.title || ('款式 ' + (i + 1));
+    button.textContent = m.displayTitle || m.productPreview?.title || m.title || ('款式 ' + (i + 1));
     button.onclick = () => {
       topbar.querySelector('.topbar-pill.selected')?.classList.remove('selected');
       button.classList.add('selected');

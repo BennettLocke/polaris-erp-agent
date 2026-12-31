@@ -185,7 +185,7 @@ def test_link_isolation_and_revocation(env):
     body = dict(token=token, versionId=env.old["versionId"])
     response = c.post(RESOLVE, json=body, headers={"X-SJ-Client":"miniapp"})
     m = response.json["data"]["manifest"]
-    assert set(m) == set("schema title versionId versionNo publishedAt templateId designRevision render3d faces resources face_shas".split())
+    assert set(m) == set("schema title displayTitle versionId versionNo publishedAt templateId designRevision render3d faces resources face_shas".split())
     assert m["title"] == "First" and "private" not in str(m) and token not in str(m)
     assert set(m["resources"]) == {"render3d", "face_front"}
     url = m["resources"]["face_front"]["url"]
@@ -268,6 +268,7 @@ def test_flat_share_and_version_confirmation(env, terms):
     assert c.post(confirm, json=dict(body, versionId="wrong")).status_code == 409
     item = c.post(RESOLVE, json=body).json["data"]["styles"][0]["items"][0]
     for snapshot in (manifest, item):
+        assert snapshot["displayTitle"] == "礼盒 · 200 套" and snapshot["title"] == "A"
         assert snapshot["planned_quantity"] == 200 and snapshot["planned_unit"] == "套"
         assert snapshot["dimensions"] == [280,205,46] and snapshot["product_kind"] == "box"
     assert c.post(confirm, json=dict(body, termsVersion="invalid")).status_code == 400

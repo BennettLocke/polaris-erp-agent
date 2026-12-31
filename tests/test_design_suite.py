@@ -1,3 +1,6 @@
+import pytest
+
+from design_orders.sharing import display_title
 from tests.test_mini_designs import ADMIN, BASE, RESOLVE, env
 from src.channels.http_api import mini_designs
 
@@ -9,10 +12,11 @@ def test_suite_is_pinned_scoped_and_revocable(env):
 
     def publish(key, customer):
         body = dict(requestId=key, productCode="tea", title="配套泡袋", templateId="spu:1",
-                    designRevision="r", styleGroupName="马头岩", pouchSharedSide=True,
+                    designRevision="r", styleGroupName="马头岩", pouchSharedSide=True, productKind="pouch",
+                    pouch_color=dict(name="金色" if key == "a" else "银色"), planned_quantity=500, planned_unit="个",
                     faces=dict(front=image, backLeft=image, backRight=image, left=image), source=source)
         return env.store.publish_studio("a", "private", body, dict(customerId=customer, name="private"),
-            product_preview=dict(hasModel=True, glb_url="https://example.org/m.glb", colorHex="#ff0000"))
+            product_preview=dict(title="泡袋", hasModel=True, glb_url="https://example.org/m.glb", colorHex="#ff0000"))
 
     other = publish("other", 12)
     path = env.path+"/shares"
@@ -22,8 +26,12 @@ def test_suite_is_pinned_scoped_and_revocable(env):
     body = dict(token=link["token"])
     data = client.post(RESOLVE, json=body).json["data"]
     assert len(data["styles"]) == 2
+    assert data["styles"][0]["displayTitle"] == data["manifest"]["displayTitle"] == "Second"
+    assert data["styles"][1]["displayTitle"] == "泡袋 · 金色 · 马头岩 · 500 个"
     items = data["styles"][1]["items"]
     assert [m["versionId"] for m in items] == ids
+    assert [m["displayTitle"] for m in items] == ["泡袋 · 金色 · 马头岩 · 500 个", "泡袋 · 银色 · 马头岩 · 500 个"]
+    assert all(m["title"] == "配套泡袋" for m in items)
     assert items[0]["style_group_name"] == "马头岩" and items[0]["has_3d_model"]
     assert not items[0]["bag_diff_sides"] and items[0]["pouch_shared_side"]
     assert items[0]["base_color_hex"] == "#ff0000" and "private" not in str(data)
@@ -71,6 +79,7 @@ def test_admin_detail_returns_v3_styles_and_keeps_legacy_fallback(env):
     assert len(detail["styles"]) == 1
     style = detail["styles"][0]
     assert style["name"] == "大红袍套装"
+    assert style["displayTitle"] == detail["manifest"]["displayTitle"] == "茶礼盒 V2"
     item = style["items"][0]
     assert item["versionId"] == v2["versionId"]
     assert item["product_kind"] == "box"
@@ -94,6 +103,7 @@ def test_admin_detail_returns_v3_styles_and_keeps_legacy_fallback(env):
     legacy = client.get(f"{BASE}/{env.old['orderId']}", headers=ADMIN).json["data"]
     assert legacy["manifest"]["schemaVersion"] == 1
     assert legacy["styles"] == []
+    assert legacy["manifest"]["displayTitle"] == legacy["manifest"]["title"]
 
 
 def test_admin_3d_preview_token_auth_scoping_and_expiry(env):
@@ -104,10 +114,10 @@ def test_admin_3d_preview_token_auth_scoping_and_expiry(env):
         "a", "privateDesigner",
         dict(requestId="admin-3d", productCode="tea", title="3D 预览单", templateId="spu:2",
              designRevision="r1", styleGroupName="肉桂礼盒", productKind="pouch",
-             pouchSharedSide=True, note="privateNote",
+             pouchSharedSide=True, note="privateNote", pouch_color={"name": "金色"},
              faces=dict(front=image, backLeft=image, backRight=image, left=image), source=source),
         dict(customerId=10, name="privateCustomer"),
-        product_preview=dict(hasModel=True, glb_url="https://example.org/pouch.glb", colorHex="#123456"),
+        product_preview=dict(title="泡袋", hasModel=True, glb_url="https://example.org/pouch.glb", colorHex="#123456"),
     )
     token_path = f"{BASE}/{rec['orderId']}/preview-token"
 
@@ -131,6 +141,7 @@ def test_admin_3d_preview_token_auth_scoping_and_expiry(env):
     assert "source" not in resolved["manifest"] and "source" not in resolved["manifest"]["resources"]
     item = resolved["styles"][0]["items"][0]
     assert "source" not in item["resources"]
+    assert item["displayTitle"] == resolved["manifest"]["displayTitle"] == "泡袋 · 金色 · 肉桂礼盒"
     assert item["glb_url"] == "https://example.org/pouch.glb" and item["has_3d_model"] is True
     face_url = item["face_urls"]["front"]
     assert "/api/mini/design-share/preview-file/" in face_url
@@ -209,3 +220,29 @@ def test_resolve_uses_frozen_then_current_lighting(env):
     assert item()["lighting"] == model_render.normalize(legacy)
     assert not item()["lighting"]["settings"]["shadows"]["enabled"]
     assert item()["material_indices"] == [2, 3]
+
+
+@pytest.mark.parametrize("change, expected", [
+    ({}, "【发财】半斤 · 黄色 · 款式 1 · 6 套"),
+    (dict(sku={}), "【发财】半斤 · 白色 · 款式 1 · 6 套"),
+    (dict(sku={}, productPreview=dict(title="礼盒")), "礼盒 · 红色 · 款式 1 · 6 套"),
+    (dict(planned_quantity=None), "【发财】半斤 · 黄色 · 款式 1"),
+    (dict(planned_quantity=0), "【发财】半斤 · 黄色 · 款式 1"),
+    (dict(planned_unit=None), "【发财】半斤 · 黄色 · 款式 1 · 6"),
+    (dict(style_group_name=""), "【发财】半斤 · 黄色 · 6 套"),
+    (dict(templateId="custom:gift-box"), "原题 · 6 套"),
+    (dict(alias="别名", title="手写黄色 款式1 6套"), "手写黄色 款式1 6套"),
+    (dict(alias="别名", planned_unit=None), "原题"),
+    (dict(productPreview=dict(title="礼盒 款式 10")), "礼盒 款式 10 · 黄色 · 款式 1 · 6 套"),
+    (dict(alias="别名"), "原题 · 6 套"),
+    (dict(productPreview=dict(title="黄色礼盒 款式1 6套")), "黄色礼盒 款式1 6套"),
+    (dict(schemaVersion=1, schema=None), "原题 · 6 套"),
+    (dict(product_kind="pouch", productPreview=dict(title="泡袋")), "泡袋 · 款式 1 · 6 套"),
+    (dict(templateId="pouch:tea", productPreview=dict(title="泡袋"), pouch_color=dict(name="金色"),
+          planned_quantity=500, planned_unit="个"), "泡袋 · 金色 · 款式 1 · 500 个"),
+])
+def test_display_title(change, expected):
+    raw = dict(schema="studio-v1", title="原题", productPreview=dict(title="【发财】半斤", color="白色"),
+               color=dict(label="红色"), sku=dict(label="黄色"), style_group_name="款式 1",
+               planned_quantity=6, planned_unit="套")
+    assert display_title({**raw, **change}) == expected

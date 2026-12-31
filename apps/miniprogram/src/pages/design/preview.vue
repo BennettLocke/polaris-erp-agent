@@ -36,7 +36,7 @@
         <button v-if="remoteError" class="action" @tap="resolveRemote">重新读取</button>
       </view>
     </view>
-    <DesignSuite v-else-if="styles.length" :styles="styles" :title="proof.title" :confirmed="confirmed" :has-pouch="hasPouch" :has-custom-box="hasCustomBox"
+    <DesignSuite v-else-if="styles.length" :styles="styles" :title="proof.displayTitle || proof.title" :confirmed="confirmed" :has-pouch="hasPouch" :has-custom-box="hasCustomBox"
       :busy="confirming" :error="paperError" :loaded="suiteReady" :internal="mode !== 'share'"
       :versions="mode === 'admin' && history.length > 1 ? versionLabels : []" :version-index="versionIndex"
       :active-tab="suiteTab" :active-style="suiteStyleIndex" @select="loadStyle" @model="openModel"
@@ -45,7 +45,7 @@
     <template v-else>
       <view class="heading">
         <view>
-          <view class="title">{{ proof.title }}</view>
+          <view class="title">{{ proof.displayTitle || proof.title }}</view>
           <picker v-if="mode === 'admin' && history.length > 1" :range="versionLabels" :value="versionIndex" @change="pickVersion">
             <view class="muted version-pick">{{ subtitle }} ▾</view>
           </picker>
@@ -56,7 +56,6 @@
           <button class="mode" :class="{ chosen: !flat }" @tap="switchView(false)">{{ proof.studio ? '效果图' : '3D 预览' }}</button>
         </view>
       </view>
-      <view v-if="spec" class="legacy-spec">{{ spec }}</view>
       <view class="proof-stage">
         <sj-three-scene v-if="proof.model && scenePath && size.width" :key="generation" :data-generation="generation"
           class="surface" :src="scenePath" :config="proof.model.config" :sku-key="proof.skuKey"
@@ -89,7 +88,6 @@
           <button v-for="(item,i) in proof.boards" :key="item.id" class="choice"
             :class="{ selected: i === index }" @tap="choose(i)">{{ item.name }}</button>
         </view>
-        <view v-if="!proof.studio" class="dimensions muted">{{ board.size[0] }} × {{ board.size[1] }} mm</view>
       </view>
       <view v-else-if="proof.studio" class="toolbar">
         <view class="caption">效果仅供参考，颜色与工艺以实物为准</view>
@@ -117,7 +115,7 @@
       <view v-if="proof.studio && !proof.render && !proof.missingFlat" class="product-info">
         <image v-if="proof.product.image" :src="proof.product.image" mode="aspectFill"
           @error="proof.product.image = ''" @tap="showPhoto" />
-        <view><view>{{ proof.product.title }}</view><text class="muted">{{ proof.product.dimensions || '高清 2D 平面设计稿' }}</text></view>
+        <view><view>{{ proof.product.title }}</view><text class="muted">高清 2D 平面设计稿</text></view>
       </view>
       <scroll-view v-if="!proof.missingFlat" class="legacy-tips" scroll-y>
         <DesignTerms :has-pouch="hasPouch" :has-custom-box="hasCustomBox" />
@@ -732,7 +730,6 @@ export default {
 .first-claim-btn::after{border:none}
 .first-claim-btn[disabled]{opacity:.55}
 .first-claim-done{flex:none;padding:4px 12px;border-radius:999px;background:$sj-surface-subtle;color:$sj-foreground;font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0}
-.legacy-spec{padding:0 16px 8px;color:$sj-text-secondary;font-size:12px}
 .legacy-tips{height:20vh;flex:none}
 .proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:#fff;color:#18181b;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
 .forward{margin:5px auto;padding:0 10px;width:fit-content;line-height:34px;font-size:14px;white-space:nowrap;color:var(--sj-surface);background:var(--sj-foreground)}
@@ -743,6 +740,8 @@ export default {
 .heading,.commands,.choices,.views,.switch,.action,.preset{display:flex;align-items:center}
 .heading{padding:15px 16px;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .loading-art{width:75%;height:45%;max-width:440px}
+.heading>view:first-child{min-width:0;max-width:100%}
+.heading .title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .title{font-size:19px;font-weight:600;line-height:28px}
 .muted,.caption{font-size:12px;color:#71717a;line-height:20px}
 .switch{background:#f1f1f2;padding:3px;border-radius:7px}
@@ -772,7 +771,6 @@ export default {
 .finalize[disabled]{background:#e9edef;color:#516067}
 .choice{flex:1 0 auto;padding:0 12px;font-size:13px;white-space:nowrap}
 .selected{background:#18181b;color:#fff}
-.dimensions{padding-top:5px;text-align:center}
 .views{gap:3px;margin-bottom:10px}
 .preset{flex:1;min-width:44px;height:54px;justify-content:center;flex-direction:column;gap:4px;font-size:12px;line-height:17px;color:#46464e;white-space:nowrap}
 .cube{width:21px;height:21px;opacity:.78}
@@ -785,7 +783,7 @@ export default {
 }
 @media (max-height:480px){
   .heading,.toolbar{padding:4px 12px}
-  .caption,.heading .muted,.dimensions{display:none}
+  .caption,.heading .muted{display:none}
   .preset{height:44px;gap:1px}
   .views{margin-bottom:4px}
 }

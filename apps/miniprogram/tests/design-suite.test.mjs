@@ -265,3 +265,20 @@ test('six service pouches keep five UV0 panels and tint only the approved slots'
     }
   }
 });
+
+test('preview uses the active display title and keeps specs only for confirmation', () => {
+  assert.equal(style().displayTitle, '茶礼');
+  const displayTitle = '茶礼 · 黄色 · 款式 1 · 6 套';
+  const active = style({ displayTitle, dimensions:[370,250,75], planned_quantity:6, planned_unit:'套' });
+  assert.equal(active.displayTitle, displayTitle);
+  assert.equal(active.name, '茶礼');
+  assert.match(active.specs[0], /370 × 250 × 75 mm.*6 套/);
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const suite = read('../src/components/DesignSuite.vue');
+  const preview = read('../src/pages/design/preview.vue');
+  assert.match(suite, /active\.displayTitle/);
+  assert.doesNotMatch(suite, /active\.specs|class="specs"/);
+  assert.doesNotMatch(preview, /legacy-spec|class="dimensions|proof\.product\.dimensions/);
+  assert.match(preview, /s\.name, \.\.\.s\.specs/);
+  assert.match(preview, /shareCard\(\{ title: this\.proof\?\.title/);
+});

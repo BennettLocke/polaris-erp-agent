@@ -153,6 +153,11 @@ class StudioArchive(Archive):
                         title=title, boxLabel=product, color={"label": ""}, sku=body.get("sku", {}),
                         process=body.get("process", {}), note=note,
                         faces={k: "face_"+k for k in faces}, resources={})
+        if isinstance(body.get("alias"), str) and body["alias"].strip():
+            manifest["alias"] = body["alias"].strip()
+        pouch_color = body.get("pouch_color")
+        if isinstance(pouch_color, dict) and isinstance(pouch_color.get("name"), str):
+            manifest["pouch_color"] = {"name": pouch_color["name"].strip()}
         group = body.get("publish_group_id", body.get("publishGroupId"))
         if group is not None:
             require(isinstance(group, str))
