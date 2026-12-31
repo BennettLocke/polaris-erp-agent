@@ -124,6 +124,8 @@ function CustomerBalanceActionDialog({ action, customer, onClose, onSaved }: Pro
           </DialogDescription>
         </DialogHeader>
 
+        {Number(customer?.opening_remaining) > 0 && (isSettlement || action === "receipt") &&
+          <DialogDescription>期初未收 {money(customer?.opening_remaining)}。本次{isSettlement ? "仅结清所选月份订单" : "仅增加钱包余额"}，旧账请在「设置期初欠款 / 核销」中单独收款。</DialogDescription>}
         <FieldGroup>
           {isSettlement ? (
             <Field>

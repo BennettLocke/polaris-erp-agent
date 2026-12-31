@@ -9,10 +9,11 @@ def register_supplier_accounts(app):
 
     @app.post("/api/supplier-accounts/<action>")
     def supplier_accounts(action):
-        user = http_api._current_web_user()
+        user = (http_api._request_user_for_permission() if action in ("balances", "record")
+                else http_api._current_web_user())
         if not user or not http_api._has_permission("供货商对账", user):
             return http_api._permission_denied("供货商对账")
-        body = request.get_json(silent=True)
+        body = http_api._ledger_json() if action == "record" else request.get_json(silent=True)
         if not isinstance(body, dict):
             return jsonify(code=400, msg="请求格式无效"), 400
         try:

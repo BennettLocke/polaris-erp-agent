@@ -404,6 +404,8 @@ export type CustomerItem = {
   latest_order_at?: string;
   latest_order_amount?: string;
   year_amount?: string;
+  debt_amount?: string;
+  opening_remaining?: string;
   balance_amount?: string;
   sales_count?: number;
 };
@@ -474,6 +476,7 @@ export type CustomerBalanceLedgerItem = {
 };
 
 export type CustomerBalanceSummary = {
+  opening_remaining?: string;
   customer_id: number;
   customer_name: string;
   wallet_amount: string;

@@ -546,7 +546,8 @@ def _business_report(path):
     return (
         path.startswith("/api/analytics/")
         or path in {"/api/dashboard/summary", "/api/mini/analytics/hot-products"}
-        or re.fullmatch(r"/api/customers/\d+/(sales|statement(?:\.pdf)?|balance-ledger)", path)
+        or path in {"/api/supplier-accounts/balances", "/api/supplier-accounts/record"}
+        or re.fullmatch(r"/api/customers/\d+/(opening|sales|statement(?:\.pdf)?|balance-ledger)", path)
     )
 
 
@@ -5031,7 +5032,10 @@ def mini_customer_summary_api():
     if not user:
         return jsonify({"code": 401, "msg": "请先登录账号"}), 401
     try:
-        return jsonify({"code": 0, "data": _safe_json(get_miniapp_service().customer_summary(user))})
+        summary = get_miniapp_service().customer_summary(user)
+        if user.get("role") != "customer" and not get_auth_service().is_admin(user):
+            summary["balance"] = None
+        return jsonify({"code": 0, "data": _safe_json(summary)})
     except Exception as e:
         logger.error(f"mini customer summary failed: {e}")
         return _api_exception_response(e)
@@ -6651,6 +6655,33 @@ def native_customer_statement_pdf_api(customer_id: int):
     except Exception as e:
         logger.error(f"customer statement pdf failed: customer_id={customer_id}, error={e}")
         return _api_exception_response(e)
+
+
+def _ledger_json():
+    """Preserve the supplied decimal places until the ledger validates the amount."""
+    if request.is_json:
+        try:
+            return json.loads(request.get_data(), parse_float=Decimal)
+        except (ValueError, InvalidOperation):
+            pass
+    return None
+
+
+@app.route("/api/customers/<int:customer_id>/opening", methods=["GET", "POST"])
+def customer_opening_api(customer_id: int):
+    from src.services.business.customer_opening import CustomerOpening
+
+    body = None
+    if request.method == "POST":
+        body = _ledger_json()
+        if not isinstance(body, dict):
+            return jsonify(code=400, msg="请求格式无效"), 400
+    user = request.native_user
+    try:
+        data = CustomerOpening().account(customer_id, user.get("native_user_id") or user["id"], body)
+        return jsonify(code=0, data=data)
+    except ValueError as exc:
+        return jsonify(code=400, msg=str(exc)), 400
 
 
 @app.route("/api/customers/<int:customer_id>/balance-ledger", methods=["GET"])

@@ -162,11 +162,11 @@ class Cockpit(BusinessService):
                 """
             SELECT entry_type,SUM(CASE WHEN entry_type='adjustment' THEN balance_delta ELSE amount END) amount
             FROM customer_balance_ledger WHERE created_at>=%s AND created_at<%s
-            AND entry_type IN ('receipt','recharge','adjustment','settlement') GROUP BY entry_type""",
+            AND entry_type IN ('receipt','recharge','adjustment','settlement','opening_receipt') GROUP BY entry_type""",
                 bounds,
             )
         }
-        kpi["cash"] = kpi["direct"] + flows.get("settlement", 0)
+        kpi["cash"] = kpi["direct"] + flows.get("settlement", 0) + flows.get("opening_receipt", 0)
         result["flows"] = flows
         purchases = self.db.query(
             """
@@ -255,6 +255,13 @@ class Cockpit(BusinessService):
             SUM(CASE WHEN pay_status IN ('monthly','partial','unpaid') THEN receivable_amount ELSE 0 END) debt
             FROM sales_order s WHERE {VALID} GROUP BY s.customer_id""")
         }
+        for opening in self.db.query("""
+            SELECT l.customer_id,-SUM(l.balance_delta) AS remaining
+            FROM customer_balance_ledger l JOIN party p ON p.id=l.customer_id
+            WHERE l.entry_type IN ('opening_debt','opening_receipt') AND p.deleted_at IS NULL
+            GROUP BY l.customer_id"""):
+            account = accounts.setdefault(opening["customer_id"], {"debt": 0})
+            account["debt"] = money(account["debt"]) + money(opening["remaining"])
         result["debt"] = sum(money(r["debt"]) for r in accounts.values())
         for row in result["customers"]:
             account = accounts.get(row["id"], {})
