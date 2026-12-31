@@ -1,4 +1,4 @@
-"""Version- and owner-scoped archive reads. Only Studio can write internal receipts."""
+"""Version- and owner-scoped archive reads. Shared internal approval receipts for Studio and ERP."""
 
 import json
 import re
@@ -53,7 +53,7 @@ def current(row, ref, cid):
     require(row["customer_id"] and row["customer_id"] == cid, "请仅选择同一客户的设计稿", "CUSTOMER_MISMATCH")
 
 
-def approve(store, user, body, check_customer):
+def approve(store, user, body, check_customer, *, own_only=True):
     require(user["role"] in ("admin", "designer"), "无核准权限", "FORBIDDEN", 403)
     require(isinstance(body, dict) and set(body) <= {"request_id", "customer_id", "items", "reason"})
     items = references(body.get("items"))
@@ -61,7 +61,7 @@ def approve(store, user, body, check_customer):
     require(type(cid) is int and 0 < cid < 2**63 and isinstance(reason, str) and len(reason) <= 500)
     key, digest = identity(body, user["id"])
     with store.connection(True) as c:
-        orders = [authorized(c, user, ref["order_id"], own_only=True) for ref in items]
+        orders = [authorized(c, user, ref["order_id"], own_only=own_only) for ref in items]
         prior = c.execute("SELECT * FROM design_internal_approval WHERE request_id=?", (key,)).fetchone()
         if prior:
             require(prior["payload_digest"] == digest, "request_id 已用于其他请求", "REQUEST_CONFLICT", 409)
@@ -121,6 +121,21 @@ def faces(manifest):
     }
 
 
+FACE_NAMES = {
+    "front": "正面", "back": "背面", "backLeft": "左背面", "backRight": "右背面",
+    "left": "左侧面", "right": "右侧面", "bottom": "底面",
+    "bagFront": "提袋正面", "bagBack": "提袋背面",
+}
+
+
+def face_name(key):
+    if key.startswith("inner"):
+        return "内小盒" + key[5:]
+    if key.startswith("side"):
+        return "侧面" + key[4:]
+    return FACE_NAMES[key]
+
+
 def describe(c, row):
     item = dict(row)
     item.pop("owner")
@@ -131,6 +146,7 @@ def describe(c, row):
     urls = {k: url for k, spec in specs.items() if (url := storage.location(c, spec))}
     item["artwork_urls"] = urls
     item["previews"] = {k: f"/api/my-designs/{row['order_id']}/{row['version_id']}/faces/{k}" for k in specs}
+    item["requires_manual_sku"] = m.get("templateId") == "custom:gift-box"
     item["planned_quantity"] = m.get("planned_quantity")
     item["planned_unit"] = m.get("planned_unit")
     item["product_name"] = m.get("productPreview", {}).get("title") or m.get("boxLabel", "")
@@ -144,6 +160,17 @@ def describe(c, row):
         )
         else "gift_box"
     )
+    names = m.get("productPreview", {}).get("names") or {}
+    order = ["front", "back", "backLeft", "backRight", "left", "right", "bottom"]
+    inner = sorted(k for k in specs if k not in order and k not in ("bagFront", "bagBack"))
+    item["faces"] = []
+    for key in order + inner + ["bagFront", "bagBack"]:
+        if key not in specs:
+            continue
+        label = face_name(key)
+        if item["kind"] == "gift_box" and key in ("front", "back"):
+            label = "礼盒" + label
+        item["faces"].append(dict(key=key, name=names.get(key) or label, url=item["previews"][key]))
     item["screen_print"] = bool(
         {"bagFront", "bagBack"} & specs.keys() or m.get("process", {}).get("is_screen_print")
     )
