@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { groupKey, selectDesigns, type Design } from "./design-state";
 import type { SalesDraft, SalesDraftSession } from "./sales-draft-state";
 import type { SalesFormLine } from "./types";
+import { DesignSheet, type SheetData } from "../../../../design-sheet.jsx";
 import "./my-designs.css";
 
 const base = "/api/my-designs";
@@ -181,12 +182,27 @@ export function MyDesigns({
   const [customer, setCustomer] = useState("all");
   const [tab, setTab] = useState<number>(0);
   const [list, setList] = useState(false);
-  const [face, setFace] = useState(0);
+  const [sheet, setSheet] = useState<SheetData>();
+  const [sheetError, setSheetError] = useState("");
   const [approvalKeys] = useState(() => new Map<string, string>());
   const [selected, setSelected] = useState<Design[]>([]);
   const [review, setReview] = useState<Design[]>();
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<Design>();
+  useEffect(() => {
+    if (!preview) return;
+    const controller = new AbortController();
+    const path = base + "/" + preview.order_id + "/" + preview.version_id + "/preview";
+    request<SheetData>(path, { signal: controller.signal })
+      .then((data) => { if (!controller.signal.aborted) setSheet(data); })
+      .catch((e) => { if (!controller.signal.aborted) setSheetError(e.message); });
+    return () => controller.abort();
+  }, [preview]);
+  function openSheet(item: Design) {
+    setSheet(undefined);
+    setSheetError("");
+    setPreview(item);
+  }
   const [lifecycle] = useState(() => ({ active: true }));
   useEffect(() => {
     lifecycle.active = true;
@@ -239,6 +255,12 @@ export function MyDesigns({
       if (selectedSet.has(d)) group.selected++;
     }
     groups.set(key, group);
+  }
+  const siblings = preview ? visible.filter(d => groupKey(d) === groupKey(preview)) : [];
+  const batch = siblings.filter(d => eligible(d, admin));
+  function orderFromSheet(rows: Design[]) {
+    setPreview(undefined);
+    start(rows);
   }
   const chosen = selected.filter((d) => visible.includes(d));
   function choose(batch: Design[], checked: boolean) {
@@ -369,15 +391,12 @@ export function MyDesigns({
                   className={"design-cover " + compact}
                   variant="ghost"
                   disabled={!d.faces.length}
-                  onClick={() => {
-                    setFace(0);
-                    setPreview(d);
-                  }}
+                  onClick={() => openSheet(d)}
                   aria-label={"预览 " + d.title}
                 >
                   {d.faces.length ? (
                     <>
-                      <img alt={d.title} loading="lazy" src={d.faces[0].url} />
+                      <img alt={d.title} loading="lazy" src={d.faces[0].url + "?thumbnail=1"} />
                       <span>
                         <ZoomIn />
                         点击查看大图
@@ -470,25 +489,37 @@ export function MyDesigns({
         </aside>
       )}
       <Dialog open={!!preview} onOpenChange={() => setPreview(undefined)}>
-        <DialogContent className="design-lightbox" aria-describedby={undefined}>
-          <DialogTitle>
-            {preview?.title} · V{preview?.seq} · {preview?.faces[face].name}
-          </DialogTitle>
-          {preview && <img src={preview.faces[face].url} alt={preview.faces[face].name} />}
-          <div>
-            {preview?.faces.map((f, i) => (
-              <Button
-                key={f.key}
-                className={compact}
-                size="sm"
-                variant={i === face ? "default" : "outline"}
-                aria-pressed={i === face}
-                onClick={() => setFace(i)}
-              >
-                {f.name}
+        <DialogContent className="design-lightbox" aria-describedby={undefined}
+          onEscapeKeyDown={event => {
+            if (document.querySelector(".sheet-zoom[open]")) event.preventDefault();
+          }}>
+          <DialogTitle className="sj-sr-only">{preview?.title} · V{preview?.seq}</DialogTitle>
+          {preview && sheet ? (
+            <DesignSheet key={preview.version_id} data={sheet} actions={<>
+              {siblings.length > 1 && (
+                <Select value={preview.version_id} onValueChange={id => {
+                  const next = siblings.find(d => d.version_id === id);
+                  if (next) openSheet(next);
+                }}>
+                  <SelectTrigger aria-label="同批款式" className={"sheet-batch " + compact}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {siblings.map(d => <SelectItem key={d.version_id} value={d.version_id}>{d.title}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              )}
+              {batch.length > 1 && (
+                <Button variant="outline" className={compact} disabled={busy} onClick={() => orderFromSheet(batch)}>
+                  {action(batch)}（{batch.length} 款）
+                </Button>
+              )}
+              <Button className={compact} disabled={busy || !eligible(preview, admin)}
+                onClick={() => orderFromSheet([preview])}>
+                {preview.sales_no ? "已锁定" : action([preview])}
               </Button>
-            ))}
-          </div>
+            </>} />
+          ) : <p role="status">{sheetError || "正在读取设计稿…"}</p>}
         </DialogContent>
       </Dialog>
       <AlertDialog open={!!review} onOpenChange={() => setReview(undefined)}>

@@ -17,9 +17,9 @@ export default {
 };
 </script>
 <style lang="scss" scoped>
-.terms{padding:13px 14px;border-radius:13px;background:$sj-surface;color:$sj-text-secondary;font-size:13px;line-height:20px}
+.terms{padding:14px 0;background:$sj-surface;color:$sj-foreground;font-size:13px;line-height:20px}
 .section+.section{border-top:1px solid $sj-border;margin-top:12px;padding-top:12px}
-.heading{font-weight:600;font-size:14px;color:$sj-foreground}
+.heading{font-weight:500;font-size:15px;color:mix($sj-success-foreground, $sj-info-foreground, 78%)}
 .line{display:flex;gap:7px;margin-top:6px}
-.number{flex:none;color:$sj-muted}
+.number{flex:none}
 </style>

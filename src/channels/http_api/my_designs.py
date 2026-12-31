@@ -3,10 +3,11 @@
 import json
 import os
 import sqlite3
+import time
 
 from flask import Blueprint, jsonify, request, send_file, redirect
 
-from design_orders import checkout as archive
+from design_orders import checkout as archive, sharing
 from design_orders.archive import Rejected, require
 from src.engine.exceptions import DBError
 from src.services.business import design_checkout as sales
@@ -42,6 +43,7 @@ def listing(db, c, user, oid):
 @design_checkout.get("")
 @design_checkout.get("/<oid>")
 @design_checkout.get("/<oid>/<vid>/faces/<face>")
+@design_checkout.get("/<oid>/<vid>/preview")
 @design_checkout.post("/approve-order")
 @design_checkout.post("/prefill")
 @design_checkout.post("/checkout")
@@ -70,12 +72,30 @@ def designs(oid=None, vid=None, face=None):
         sales.ensure_schema(service.db)
         # Serialize publication against the final version check through ERP commit.
         with store.connection(write=request.path.endswith("/checkout")) as c:
-            if face:
+            if vid:
                 row = archive.authorized(c, user, oid)
                 require(
                     row["status"] == "published" and row["current_version"] == vid, "版本不可用", "NOT_FOUND", 404
                 )
-                spec = archive.faces(json.loads(store.version(c, oid, vid)["manifest"])).get(face)
+                raw = json.loads(store.version(c, oid, vid)["manifest"])
+                if not face:
+                    from .mini_designs import PREVIEW_TOKEN_TTL, sign_preview
+
+                    until = int(time.time()) + PREVIEW_TOKEN_TTL
+
+                    def sign(item):
+                        sign_preview(item, until)
+
+                    styles = sharing.build_styles([raw], sign, service.db)
+                    manifest = {}
+                    if not styles:
+                        manifest = sharing.preview(raw)
+                        sign(manifest)
+                    return jsonify(code=0, data=dict(
+                        styles=styles, manifest=manifest, expiresAt=until,
+                        customerName=sharing.clean_customer_name(row["customer"], raw), note=raw.get("note", ""),
+                    ))
+                spec = archive.faces(raw).get(face)
                 require(spec, "面图不存在", "NOT_FOUND", 404)
                 if store.local_valid(spec):
                     return send_file(
@@ -83,6 +103,8 @@ def designs(oid=None, vid=None, face=None):
                     )
                 url = store.object_url(spec)
                 require(url, "面图不存在", "NOT_FOUND", 404)
+                if request.args.get("thumbnail") == "1":
+                    url += "?x-oss-process=image/resize,w_800/format,webp"
                 return redirect(url)
             if request.method == "GET":
                 return jsonify(code=0, data=listing(service.db, c, user, oid))

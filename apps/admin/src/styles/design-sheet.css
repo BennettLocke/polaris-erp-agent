@@ -1,0 +1,84 @@
+.design-sheet {
+  --ink: color-mix(in srgb, var(--sj-success-foreground) 78%, var(--sj-info-foreground));
+  --gap: clamp(10px, 1.5vw, 20px);
+  --pair: repeat(2, minmax(0, 1fr));
+  color: var(--sj-foreground);
+  font: 14px/1.65 var(--sj-font-sans);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.design-sheet :is(p,h1,h2,dd) { margin: 0 }
+.sheet-heading, .sheet-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.sheet-heading { padding-bottom: 12px; justify-content: space-between; border-bottom: 1px solid var(--sj-border-strong) }
+.sheet-heading h1 { font-size: clamp(17px, 2vw, 28px); font-weight: 500; line-height: 1.4; display: flex; align-items: center; gap: .5em; color: var(--sj-heading) }
+.sheet-heading h1::before { content: ''; width: .18em; height: 1em; background: var(--ink) }
+.sheet-heading p { color: var(--ink); font-size: clamp(14px, 1.3vw, 18px); margin-top: 6px }
+.sheet-actions { justify-content: flex-end; margin-left: auto }
+.sheet-actions:empty { display: none }
+.sheet-actions .sj-button, .sheet-control { flex-shrink: 0; white-space: nowrap; border-radius: 999px }
+.sheet-control {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 12px; min-height: var(--sj-control-height); cursor: pointer;
+  font: 500 13px/1.5 var(--sj-font-sans); color: var(--sj-foreground);
+  background: var(--sj-surface); border: 1px solid var(--sj-border-strong);
+}
+.sheet-control:hover { background: var(--sj-soft) }
+.sheet-control:focus-visible, .sheet-face:focus-visible { outline: none; box-shadow: var(--sj-focus-ring) }
+.sheet-control svg { width: 16px; height: 16px }
+.sheet-control[aria-pressed=true] { background: var(--sj-button-primary); color: var(--sj-button-primary-foreground) }
+nav.sheet-actions { justify-content: flex-start; margin-top: 12px }
+nav.sheet-actions button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: block }
+.sheet-product { margin-top: var(--gap); display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr) }
+.sheet-product + .sheet-product { padding-top: var(--gap); border-top: 1px solid var(--sj-border) }
+.design-sheet h2 { color: var(--ink); font-weight: 500; font-size: clamp(15px, 1.3vw, 18px); line-height: 1.5 }
+.sheet-spread, .sheet-pouches, .sheet-inner, .sheet-extras { display: grid; grid-template-columns: var(--pair); gap: var(--gap); align-items: start }
+.sheet-primary, .sheet-secondary { display: contents }
+.sheet-secondary h2, .sheet-pouches, .sheet-spread[data-count="1"] .sheet-primary .sheet-face { grid-column: 1/-1 }
+.sheet-pouches { width: 100%; max-width: 600px; justify-self: center }
+.sheet-pouches .sheet-face:only-child { grid-column: 1/-1; width: 50%; justify-self: center }
+.sheet-face {
+  display: grid; gap: 5px; align-content: start; background: none; border: 0; padding: 0; width: 100%;
+  min-width: 0; cursor: zoom-in; text-align: left; color: var(--sj-text-secondary);
+  font: 400 clamp(12px, 1vw, 15px)/1.5 var(--sj-font-sans);
+}
+.sheet-art { display: flex; width: 100%; min-width: 0 }
+.sheet-face .sheet-art { position: relative; align-self: start }
+.sheet-face .sheet-art::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px var(--sj-border-strong); pointer-events: none }
+.sheet-art img { display: block; width: 100%; height: auto }
+.sheet-seam img { width: 0; min-width: 0; height: 100% }
+.sheet-extras { grid-template-columns: repeat(auto-fit, minmax(min(40%, 170px), 1fr)) }
+.sheet-extras .sheet-face { max-width: 420px }
+.sheet-extras .sheet-art { max-width: calc(420px * var(--ratio)) }
+.sheet-details, .sheet-terms { margin: var(--gap) 0 0; padding-top: var(--gap); border-top: 1px solid var(--sj-border-strong) }
+.sheet-details > div { display: grid; grid-template-columns: 6em minmax(0,1fr); gap: 12px; line-height: 1.85 }
+.sheet-details dt { color: var(--sj-text-secondary) }
+.sheet-details dd { white-space: pre-line }
+.sheet-terms section + section { margin-top: var(--gap) }
+.sheet-terms p { display: flex; gap: .4em; margin-top: .25em }
+.sheet-terms h2 { margin-bottom: 6px }
+.sheet-model { position: relative; width: 100%; height: 68dvh; border: none; margin-top: var(--gap) }
+.sheet-model .stage { position: absolute; inset: 0 }
+.sheet-model output { position: absolute; inset: 40% 0 auto; text-align: center }
+.sheet-zoom { padding: 0; width: 100vw; max-width: none; height: 100dvh; max-height: none; border: 0; background: var(--sj-surface); overflow: hidden }
+.sheet-zoom[open] { display: flex; flex-direction: column }
+.sheet-zoom .sheet-actions { padding: max(12px, env(safe-area-inset-top)) 12px 12px }
+.sheet-pan { display: flex; flex: 1; overflow: auto; cursor: zoom-in }
+.sheet-pan > div { flex: none; width: min(100%, calc((100dvh - 76px) * var(--ratio))); margin: auto }
+.sheet-pan[data-large=true] { cursor: zoom-out }
+.sheet-pan[data-large=true] > div { width: max(150%, 1100px) }
+@media (min-width: 420px) {
+  .sheet-inner[data-many=true] { grid-template-columns: repeat(3,minmax(0,1fr)) }
+}
+@media (max-width: 959px) {
+  .sheet-primary [data-role=front] { grid-column: 1/-1 }
+  .sheet-spread[data-count="2"] .sheet-primary:has([data-role=front]) .sheet-face { grid-column: 1/-1 }
+  .sheet-control { min-height: 44px }
+  .design-sheet { font-size: 13px }
+}
+@media (min-width: 960px) {
+  .sheet-spread[data-count="3"] { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .sheet-spread[data-split=true] { grid-template-columns: minmax(0, var(--balance)) minmax(0,1fr) }
+  .sheet-spread[data-split=true] > div { display: grid; gap: var(--gap); grid-template-columns: minmax(0,1fr) }
+  .sheet-inner { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .sheet-inner[data-many=true] { grid-template-columns: repeat(5,minmax(0,1fr)) }
+}
