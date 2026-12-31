@@ -25,6 +25,8 @@ from src.core.channel_policy import (
     DENIED,
     MCP,
     WEB_ADMIN,
+    WEB_ADMIN_CONTROLLED_TOOLS,
+    WEB_ADMIN_READONLY_TOOLS,
     WEB_ADMIN_TOOLS,
     allowed_tools,
     contains_sensitive_leak,
@@ -37,6 +39,7 @@ from src.core.channel_policy import (
     is_web_admin_policy,
     normalize_policy,
     sanitize_web_admin_text,
+    strip_tool_xml,
 )
 from src.core.config import get_config
 from src.core.session import SessionManager, session_operation_lock
@@ -88,16 +91,12 @@ WEB_ADMIN_SYSTEM_PROMPT = """你是肆计包装的北极星智能体主脑，当
    - 凡涉及生产/UV/丝印工单、销售单摘要、进货/未打单/发货/包茶/泡袋/客户/设计记录，分别调用 query_workflow_orders、query_sales_orders、query_business_records。
    - 凡涉及静态业务规则、加工厂实操、客服 SOP、定价例外条款等，先调用 read_wiki_index 读取 index.md 定位文档，再调用 read_wiki_doc 整篇读取目标 .md 文档全文后作答，避免遗漏末尾例外条款；也可按需调用 search_knowledge。
    - 用户一句话同时问多个问题（如「查库存 + 查售价 + 查今日工单 + 查业务规则」）时，请主动在同轮或连续工具轮次中调用所需的全部只读工具，最后综合整理成清晰完整的回复。
-2. 截图设计稿开单与待确认草稿规范（硬性防呆红线）：
-   - 截图识别后的设计稿会暂存为待确认草稿（未落库）。
-   - 用户在确认前可自由对话修改数量、颜色、客户、商品或备注（调用 update_design_order_draft，可同时顺便调用 query_inventory 查库存），此时绝不落库，也不要让用户重传图片。
-   - 仅当用户在新一轮明确回复「确认」「好的」「确认创建」等确认指令时，才能调用 confirm_design_order_draft 正式落库创建工作流订单；用户说取消时调用 cancel_design_order_draft。
-3. 受控写操作二次确认红线：
-   - 开销售单、创建/删除工作流订单、进货、调货、盘点、删单/改单、新建客户、打印等写操作，必须先调用 prepare_erp_write_action 生成待确认单并清晰展示给用户核对。
-   - 严禁未经用户明确二次确认直接写入或修改数据库；仅当用户在后续轮次明确确认后才调用 execute_pending_write_action(decision='confirm')。
-4. 密钥与系统安全红线：
+2. 受控写操作二次确认红线：
+   - 开销售单、创建/删除工作流订单、进货、调货、盘点、删单/改单、新建客户、打印等写操作，必须先调用 prepare_erp_write_action 生成待确认单。
+   - 用户的确认、取消和修改由系统接管，禁止代替用户确认或重复提交。
+3. 密钥与系统安全红线：
    - 严禁泄露任何密码、API Key、Token、.env 配置、WECOM_BOT_SECRET 或数据库凭据。
-5. 表达清晰高效：
+4. 表达清晰高效：
    - 结合多轮上下文自然理解追问，给出准确、条理清晰、无冗余套话的业务回复。"""
 
 
@@ -235,11 +234,15 @@ class ChannelAgent:
                 canonical_policy, max_turns=self._history_window()
             )
             if is_web_admin:
-                from src.services.design_order_draft import format_pending_context_for_prompt
-
-                system_prompt = WEB_ADMIN_SYSTEM_PROMPT + format_pending_context_for_prompt(session)
-                tool_schemas = get_web_admin_tool_schemas()
-                allowed = WEB_ADMIN_TOOLS
+                system_prompt = WEB_ADMIN_SYSTEM_PROMPT
+                if had_pending_before_turn:
+                    # Only side queries reach the model with an active web pending.
+                    system_prompt += "\n本轮仅允许只读查询，保留原待办。"
+                    tool_schemas = get_policy_tool_schemas(MCP)
+                    allowed = WEB_ADMIN_READONLY_TOOLS
+                else:
+                    tool_schemas = get_web_admin_tool_schemas()
+                    allowed = WEB_ADMIN_TOOLS
             else:
                 system_prompt = (
                     CUSTOMER_PUBLIC_SYSTEM_PROMPT
@@ -267,6 +270,8 @@ class ChannelAgent:
                 tool_calls = _extract_tool_calls(ai_msg)
                 if not tool_calls:
                     final_text = _extract_text(ai_msg)
+                    if not blocked_tools and set(tools_called) == {"query_product_price"}:
+                        final_text = "\n\n".join(dict.fromkeys(price_results))
                     break
 
                 # Ensure every tool call has a non-empty ID for Anthropic ToolMessage correlation.
@@ -285,6 +290,10 @@ class ChannelAgent:
                     t_name = tc["name"]
                     t_args = _coerce_tool_args(t_name, tc["args"])
                     if is_web_admin:
+                        if had_pending_before_turn and t_name in WEB_ADMIN_CONTROLLED_TOOLS:
+                            blocked_tools.append(t_name)
+                            final_text = "已有待确认操作，本轮只允许查询，原操作已保留。"
+                            break
                         tool_output, is_blocked = dispatch_web_admin_tool(
                             t_name,
                             session_id=session_id,
@@ -304,6 +313,10 @@ class ChannelAgent:
                                 "args": t_args,
                                 "result": tool_output[:MAX_STORED_TOOL_RESULT_CHARS],
                             })
+                        if t_name in WEB_ADMIN_CONTROLLED_TOOLS:
+                            # Return the card verbatim. Ignore even sibling calls in this response.
+                            final_text = "请先核对待办并明确确认或取消。" if is_blocked else tool_output
+                            break
                     else:
                         allowed_call = is_tool_allowed(canonical_policy, t_name)
                         raw_result = self.tool_caller.call(
@@ -337,16 +350,12 @@ class ChannelAgent:
                     )
                 if step_events:
                     tool_steps.append(step_events)
+                if final_text:
+                    break
             else:
-                # Reached tool-step cap: request one final summary without tools.
-                final_msg = llm_module.llm_chat_with_tools(messages, tools=None)
-                final_text = _extract_text(final_msg)
+                final_text = "本次查询步骤较多，暂时无法完成，请缩小查询范围后重试。"
 
-            # Keep catalog quotes verbatim after the Agent finishes tool calling.
-            # Mixed requests still need the Agent's synthesis across tools.
-            if not blocked_tools and set(tools_called) == {"query_product_price"}:
-                final_text = "\n\n".join(dict.fromkeys(price_results))
-
+            final_text = strip_tool_xml(final_text)
             denied = False
             if is_web_admin:
                 final_text = sanitize_web_admin_text(final_text).strip()
@@ -383,7 +392,7 @@ class ChannelAgent:
                     else:
                         final_text = mcp_readonly.spoken(final_text)
 
-            # Reload session from disk so pending draft/write-state updates made by tools
+            # Reload session from disk so pending write-state updates made by tools
             # during this turn are preserved when persisting conversation history.
             session = SessionManager(session_id)
             session.save_channel_turn(

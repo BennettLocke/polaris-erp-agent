@@ -2396,19 +2396,81 @@ def _workflow_params_from_image_result(result: dict) -> list[dict]:
 
 def _build_image_workflow_correction_state(result: dict) -> dict:
     """Build an all-or-nothing correction form for an incomplete image batch."""
-    from src.services.design_order_draft import build_correction_state
+    result_files = result.get("files") or []
+    files_by_index = {
+        index: row for index, row in enumerate(result_files) if isinstance(row, dict)
+    }
+    batch_id = str(result.get("correction_batch_id") or uuid.uuid4().hex)
+    rows = []
+    customers = []
 
-    return build_correction_state(result)
+    for index, item in enumerate(_image_items(result)):
+        parsed = item.get("parsed") or {}
+        payload = item.get("workflow_order_payload") or {}
+        source_index = int(item.get("source_image_index") or 0)
+        file_result = files_by_index.get(source_index, result if not result_files else {})
+        customer = _pending_text(parsed.get("customer_name"), payload.get("customer"))
+        if customer and customer not in customers:
+            customers.append(customer)
+        product_id = parsed.get("product_id") or (parsed.get("product_info") or {}).get("id")
+        status = "success" if product_id and str(parsed.get("color") or "").strip() and payload.get("goods_name") and not item.get("error") else "failed"
+        error = _pending_text(
+            item.get("error"),
+            file_result.get("error") if status == "failed" else "",
+        )
+        if status == "failed" and not error:
+            error = "未匹配到商品或颜色，请搜索选择"
+        filename = str(file_result.get("filename") or f"设计稿-{source_index + 1}").strip()
+        if sum(1 for row in rows if row.get("source_filename") == filename):
+            filename = f"{filename} · 设计稿 {index + 1}"
+        row = {
+            "correction_id": uuid.uuid5(uuid.NAMESPACE_URL, f"{batch_id}:{index}").hex,
+            "original_goods_name": str(parsed.get("original_goods_name", parsed.get("goods_name") or payload.get("goods_name") or "")),
+            "original_color": str(parsed.get("original_color", parsed.get("color") or payload.get("color") or "")),
+            "customer": customer,
+            "customer_name": customer,
+            "goods_name": _pending_text(parsed.get("goods_name"), payload.get("goods_name")),
+            "color": _pending_text(parsed.get("color"), payload.get("color")),
+            "quantity": _pending_number(parsed.get("quantity", payload.get("quantity")), 0),
+            "unit": _pending_text(parsed.get("unit"), "套"),
+            "raw_quantity": _pending_number(parsed.get("raw_quantity", parsed.get("quantity", payload.get("quantity"))), 0),
+            "raw_unit": _pending_text(parsed.get("raw_unit"), parsed.get("unit"), "套"),
+            "remark": _pending_text(parsed.get("craft"), payload.get("remark")),
+            "is_screen_print": bool(payload.get("is_screen_print")),
+            "order_images": list(payload.get("order_images") or []),
+            "source_filename": filename,
+            "preview_url": _pending_text(item.get("preview_url"), file_result.get("preview_url")),
+            "source_image_path": _pending_text(item.get("source_image_path"), file_result.get("image_path")),
+            "recognition_status": status,
+            "recognition_error": error,
+        }
+        if product_id and status == "success":
+            row["product_id"] = product_id
+            row["selected_sku_id"] = product_id
+        rows.append(row)
+
+    return {
+        "pending_action": "confirm_image_workflow_correction",
+        "correction_batch_id": batch_id,
+        "customer_name": customers[0] if len(customers) == 1 else "",
+        "customer_candidates": customers,
+        "parsed_list": rows,
+        "correction_required": True,
+    }
 
 
 def _image_correction_prompt(state: dict) -> str:
-    from src.services.design_order_draft import format_correction_prompt
-
-    return format_correction_prompt(state)
-
-
-def _image_has_open_order_marker(result: dict) -> bool:
-    return any((item.get("parsed") or {}).get("has_kaipiao") for item in _image_items(result))
+    rows = state.get("parsed_list") or []
+    lines = ["本批设计稿尚未全部识别完整，暂未创建任何订单。"]
+    for index, row in enumerate(rows, 1):
+        if row.get("recognition_status") != "failed":
+            continue
+        filename = row.get("source_filename") or f"设计稿 {index}"
+        error = row.get("recognition_error") or "信息不完整"
+        lines.append(f"第 {index} 张（{filename}）：{error}")
+    lines.append("请在校准弹窗中逐张搜索并选择商品及颜色，核对客户、数量和备注；全部确认后才会统一创建订单。")
+    lines.append("取消校准则本批工作流订单和销售单都不会创建。")
+    return "\n".join(lines)
 
 
 def _handle_image_auto_workflow_sales_flow(
@@ -2418,15 +2480,94 @@ def _handle_image_auto_workflow_sales_flow(
     *,
     allow_sales: bool = True,
 ) -> str:
-    """Stage recognized design-image results as a pending draft (ZERO DB writes before confirm)."""
-    from src.services.design_order_draft import stage_design_order_draft
+    """Create workflow orders immediately, then pause only for sales confirmation."""
+    result.setdefault("correction_batch_id", uuid.uuid4().hex)
+    if any(not (item.get("parsed") or {}).get("product_id")
+           or not str((item.get("parsed") or {}).get("color") or "").strip()
+           or item.get("error") for item in _image_items(result)):
+        correction_state = _build_image_workflow_correction_state(result)
+        correction_state["correction_session_id"] = getattr(session, "session_id", "")
+        session.save_pending("workflow", correction_state)
+        return response_text + "\n\n" + _image_correction_prompt(correction_state)
+    parsed_list = _workflow_params_from_image_result(result)
+    created_ids = []
+    lines = [response_text]
 
-    return stage_design_order_draft(
-        session,
-        result,
-        response_text,
-        allow_sales=allow_sales,
-    )
+    if parsed_list:
+        from src.skills.workflow_order.workflow import WorkflowOrderWorkflow
+
+        for index, (row, item) in enumerate(zip(parsed_list, _image_items(result))):
+            parsed = item.get("parsed") or {}
+            row.update({
+                "product_id": parsed.get("product_id"),
+                "raw_quantity": parsed.get("raw_quantity", parsed.get("quantity")),
+                "raw_unit": parsed.get("raw_unit", parsed.get("unit") or "套"),
+                "correction_id": uuid.uuid5(uuid.NAMESPACE_URL, f"{result['correction_batch_id']}:{index}").hex,
+            })
+        create_result = WorkflowOrderWorkflow()._create_many(parsed_list, atomic=True, batch_id=result["correction_batch_id"])
+        created_ids = create_result.get("workflow_order_ids") or []
+        create_reply = create_result.get("reply", "")
+        if create_reply:
+            lines.extend(["", create_reply])
+        if create_result.get("already_saved"):
+            return "\n".join(lines)
+
+        if len(created_ids) != len(parsed_list):
+            correction_state = _build_image_workflow_correction_state(result)
+            correction_state["correction_session_id"] = getattr(session, "session_id", "")
+            session.save_pending("workflow", correction_state)
+            lines.extend(["", "工作流订单没有全部创建成功，未进入销售单确认。请先检查识别结果。"])
+            return "\n".join(lines)
+
+    if not allow_sales:
+        lines.extend(["", "本批有设计稿未完整识别，成功项目的工作流订单已保留；为避免漏开商品，本次未生成销售单确认。"])
+        return "\n".join(lines)
+
+    params = _order_params_from_image_result(result)
+    products = params.get("products") or []
+    customers = params.get("customers") or []
+    if not products:
+        return "\n".join(lines)
+    if len(customers) > 1:
+        lines.extend([
+            "",
+            "开单提示：识别到多个客户，不能合并成一张销售单。工作流订单已保留，请分别开单。",
+        ])
+        return "\n".join(lines)
+
+    if created_ids:
+        params = dict(params)
+        params.setdefault("workflow_order_id", created_ids[0])
+        params.setdefault("workflow_order_ids", created_ids)
+        session.save_pending("workflow", {"pending_action": "image_workflows_created", "workflow_order_ids": created_ids})
+
+    from src.skills.order_flow.workflow import OrderFlowWorkflow
+
+    try:
+        order_result = OrderFlowWorkflow().execute("图片识别结果确认开单", params=params)
+    except Exception:
+        logger.exception("工作流已创建，但销售单准备失败")
+        session.clear_pending()
+        lines.append("工作流订单已创建，销售单准备失败；请到订单页核对后继续开单。")
+        return "\n".join(lines)
+    if order_result.get("status") == "ask":
+        state = dict(order_result.get("state") or {})
+        if created_ids:
+            state.setdefault("workflow_order_id", created_ids[0])
+            state.setdefault("workflow_order_ids", created_ids)
+        session.save_pending(order_result.get("intent") or "order", state)
+        intro = "工作流已创建，下面确认是否按识别内容开销售单：" if parsed_list else "下面确认是否按识别内容开销售单："
+        lines.extend([
+            "",
+            intro,
+            order_result.get("question", ""),
+        ])
+        return "\n".join(line for line in lines if line is not None)
+
+    reply = order_result.get("reply", "开单流程已处理。")
+    if reply:
+        lines.extend(["", reply])
+    return "\n".join(lines)
 
 
 def init_api(agent: Agent):
@@ -2796,6 +2937,17 @@ def update_session_pending():
                 or old_state.get("pending_action") != "confirm_image_workflow_correction"
                 or state.get("correction_batch_id") != old_state.get("correction_batch_id")):
             return jsonify({"code": 409, "msg": "这批校正已处理或已变化，请使用最新结果"}), 409
+        from src.core.agent_console import record_audit_event
+        from src.core.channel_policy import WEB_ADMIN, sanitize_web_admin_text
+        from src.core.tools.caller import trace_tool_calls
+
+        started = time.monotonic()
+        user_id = _request_user_id("http_user")
+        question = "确认校正并继续" if execute == "confirm" else "取消本批设计稿校正"
+        paused = _paused_web_chat(user_id, session_id, question, "web_image")
+        if paused:
+            return paused
+        tools_called = []
         saved_batch = get_workflow_service().find_saved_batch(
             old_state.get("parsed_list") or [], str(old_state.get("correction_batch_id") or "")
         )
@@ -2803,14 +2955,9 @@ def update_session_pending():
             session.clear_pending()
             response_text = "本批工作流订单已经创建：" + "、".join(str(row["id"]) for row in saved_batch)
             response_text += "。已结束校正，没有重复创建；请到订单页核对后继续开单。"
-            session.save_turn("核对本批设计稿校正状态", response_text)
-            return jsonify({"code": 0, "data": {
-                "session_id": session_id, "response": response_text, "session": _session_snapshot(session_id),
-            }})
-        if execute == "cancel":
+        elif execute == "cancel":
             session.clear_pending()
             response_text = "已取消本批设计稿校正，没有写入系统。"
-            session.save_turn("取消本批设计稿校正", response_text)
         else:
             try:
                 state = _sanitize_pending_state(intent, state, old_state)
@@ -2820,14 +2967,23 @@ def update_session_pending():
             state.setdefault("correction_batch_id", uuid.uuid4().hex)
             session.save_pending(intent, state)
             from src.skills.workflow_order.workflow import WorkflowOrderWorkflow
-            result = WorkflowOrderWorkflow().resume("确认", state)
+            with trace_tool_calls() as tools_called:
+                result = WorkflowOrderWorkflow().resume("确认", state)
             if result.get("status") == "ask":
                 session.save_pending(result.get("intent") or intent, result.get("state") or state)
                 response_text = result.get("question") or "请继续核对设计稿。"
             else:
                 session.clear_pending()
                 response_text = result.get("reply") or "校正完成。"
-            session.save_turn("确认校正并继续", response_text)
+        response_text = sanitize_web_admin_text(response_text) or "请核对校正结果。"
+        session.save_turn(question, response_text)
+        session.save_channel_turn(WEB_ADMIN, question, response_text)
+        record_audit_event(
+            channel="web_chat", sub_channel="web_image", policy=WEB_ADMIN,
+            actor_id=f"{user_id}:{session_id}", question=question, reply=response_text,
+            tools_called=tools_called, reason="pending:workflow:confirm_image_workflow_correction",
+            elapsed_ms=int((time.monotonic() - started) * 1000),
+        )
         return jsonify({"code": 0, "data": {
             "session_id": session_id, "response": response_text, "session": _session_snapshot(session_id),
         }})

@@ -48,14 +48,8 @@ POLICIES: dict[str, frozenset[str]] = {
 
 # Authenticated website admin workbench tools (intentionally NOT in `POLICIES`
 # so `/api/channel/inbound` and restricted channel policies can never select it).
-WEB_ADMIN_READONLY_TOOLS = INTERNAL_READONLY_TOOLS | {
-    "query_business_records",
-    "get_design_order_draft",
-}
+WEB_ADMIN_READONLY_TOOLS = POLICIES[MCP]
 WEB_ADMIN_CONTROLLED_TOOLS = frozenset({
-    "update_design_order_draft",
-    "confirm_design_order_draft",
-    "cancel_design_order_draft",
     "prepare_erp_write_action",
     "execute_pending_write_action",
 })
@@ -503,12 +497,6 @@ _WEB_ADMIN_ALLOWED_WRITE_SKILLS = frozenset({
 })
 _WEB_ADMIN_TOOL_ALLOWED_ARGS: dict[str, frozenset[str]] = {
     **_TOOL_ALLOWED_ARGS,
-    "get_design_order_draft": frozenset(),
-    "update_design_order_draft": frozenset({
-        "item_index", "customer", "goods_name", "color", "quantity", "unit", "remark",
-    }),
-    "confirm_design_order_draft": frozenset(),
-    "cancel_design_order_draft": frozenset(),
     "prepare_erp_write_action": frozenset({"action_type", "request_text"}),
     "execute_pending_write_action": frozenset({"decision"}),
 }
@@ -528,6 +516,17 @@ def is_explicit_confirmation(text: str) -> bool:
     return bool(_CONFIRM_EXPLICIT_RE.match(clean))
 
 
+# Reject the entire model frame, including truncated tags and any unclosed payload.
+_TOOL_XML = re.compile(
+    r"(?:<|&lt;)\s*/?\s*(?:tool[_-]?calls?|function(?:_calls?)?|parameter|invoke)\b",
+    re.IGNORECASE,
+)
+
+
+def strip_tool_xml(text: str) -> str:
+    return "" if _TOOL_XML.search(text) else text
+
+
 def sanitize_web_admin_text(text: str) -> str:
     """Scrub credentials/secrets while keeping legitimate admin business data intact."""
     import os
@@ -536,7 +535,7 @@ def sanitize_web_admin_text(text: str) -> str:
     raw = str(text or "")
     if not raw:
         return ""
-    cleaned = redact_credentials(raw)
+    cleaned = redact_credentials(strip_tool_xml(raw))
     for var in _WEB_ADMIN_SECRET_ENV_VARS:
         secret = os.getenv(var, "").strip()
         if len(secret) >= 6 and secret in cleaned:
@@ -559,65 +558,12 @@ def get_web_admin_tool_schemas() -> list[dict[str, Any]]:
         {
             "type": "function",
             "function": {
-                "name": "get_design_order_draft",
-                "description": "查看当前会话中待确认的设计稿工作流草稿明细（客户、商品、颜色、数量、备注与库存参考）。只读，不会写入数据库。",
-                "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "update_design_order_draft",
-                "description": (
-                    "修改当前会话待确认设计稿草稿中的客户、商品、颜色、数量、单位或备注，并刷新库存参考。"
-                    "仅更新草稿，绝对不会写入数据库。可在同一轮同时调用 query_inventory 顺便查库存。"
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "item_index": {
-                            "type": "integer",
-                            "description": "要修改的设计稿项索引（从 0 开始，默认 0）。",
-                        },
-                        "customer": {"type": "string", "description": "修改后的客户名称。"},
-                        "goods_name": {"type": "string", "description": "修改后的商品名称。"},
-                        "color": {"type": "string", "description": "修改后的颜色/规格。"},
-                        "quantity": {"type": "integer", "description": "修改后的数量（正整数）。"},
-                        "unit": {"type": "string", "description": "修改后的单位（套/件/个/只/盒/张/捆）。"},
-                        "remark": {"type": "string", "description": "修改后的工艺或备注。"},
-                    },
-                    "additionalProperties": False,
-                },
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "confirm_design_order_draft",
-                "description": (
-                    "正式提交当前会话已核对的设计稿草稿并创建工作流订单落库。"
-                    "严禁在用户未明确回复「确认」前调用！必须在用户新一轮明确确认后才能调用。"
-                ),
-                "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
-            },
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "cancel_design_order_draft",
-                "description": "取消并清空当前待确认的设计稿草稿，不写入任何数据库记录。",
-                "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
-            },
-        },
-        {
-            "type": "function",
-            "function": {
                 "name": "prepare_erp_write_action",
                 "description": (
                     "准备受控 ERP 写操作（开销售单 order、创建/删除工作流工单 workflow、进货 purchase、"
                     "调货 transfer、盘点 stocktaking、删单/改单 sales_manage、新建客户 customer_manage、"
                     "打印销售单 print、1件起订规则 series_manage）。"
-                    "仅生成待确认草稿/确认单，不会未经用户确认直接写入数据库。"
+                    "仅生成确认单，不会未经用户确认直接写入数据库。"
                 ),
                 "parameters": {
                     "type": "object",
@@ -707,7 +653,6 @@ def _execute_legacy_pending_write(session_id: str, decision: str) -> str:
     """Confirm or cancel a staged pending write workflow."""
     from src.core.session import SessionManager
     from src.core.skill_engine import SkillEngine
-    from src.services import design_order_draft
 
     session = SessionManager(session_id)
     if not session.has_pending():
@@ -715,16 +660,9 @@ def _execute_legacy_pending_write(session_id: str, decision: str) -> str:
 
     intent = session.get_pending_intent() or ""
     state = session.get_state() or {}
-    pending_action = str(state.get("pending_action") or "")
-
     if decision == "cancel":
-        if pending_action == "confirm_image_workflow_orders":
-            return design_order_draft.cancel_design_order_draft(session_id)["reply"]
         session.clear_pending()
-        return "已取消当前操作，未写入任何数据。"
-
-    if pending_action == "confirm_image_workflow_orders":
-        return design_order_draft.confirm_design_order_draft(session_id)["reply"]
+        return "已取消当前操作。"
 
     engine = SkillEngine()
     workflow = engine.workflows.get(intent)
@@ -750,12 +688,11 @@ def dispatch_web_admin_tool(
 ) -> tuple[str, bool]:
     """Layer-2 execution gate for unified `web_admin` Agent. Returns (output, blocked)."""
     from src.core import mcp_readonly, wecom_readonly as readonly
-    from src.services import design_order_draft
 
     if tool_name not in WEB_ADMIN_TOOLS:
         logger.warning(f"web_admin blocked unlisted tool={tool_name!r}")
         return (
-            f"[POLICY_DENIED] 工具 '{tool_name}' 禁止在网站对话中直接调用，所有写操作必须走待确认草稿流程。",
+            f"[POLICY_DENIED] 工具 '{tool_name}' 禁止在网站对话中直接调用，所有写操作必须走确认流程。",
             True,
         )
 
@@ -795,33 +732,9 @@ def dispatch_web_admin_tool(
         raw = readonly.read_wiki_index()
     elif tool_name == "read_wiki_doc":
         raw = readonly.read_wiki_doc(path=str(kwargs.get("path") or ""))
-    elif tool_name == "get_design_order_draft":
-        raw = design_order_draft.get_design_order_draft(session_id)["summary_text"]
-    elif tool_name == "update_design_order_draft":
-        res = design_order_draft.update_design_order_draft(
-            session_id,
-            item_index=int(kwargs.get("item_index") or 0),
-            customer=kwargs.get("customer"),
-            goods_name=kwargs.get("goods_name"),
-            color=kwargs.get("color"),
-            quantity=kwargs.get("quantity"),
-            unit=kwargs.get("unit"),
-            remark=kwargs.get("remark"),
-        )
-        raw = res.get("summary_text") if res.get("ok") else res.get("message", "更新草稿失败。")
-    elif tool_name == "confirm_design_order_draft":
-        if not had_pending_before_turn or not is_explicit_confirmation(user_input):
-            logger.warning(f"web_admin blocked unconfirmed design draft commit session={session_id}")
-            return (
-                "[CONFIRMATION_REQUIRED] 严禁在用户明确确认前创建工作流订单落库！"
-                "请先向用户展示待确认核对草稿，等待用户在新一轮明确回复「确认」后再调用本工具。",
-                True,
-            )
-        res = design_order_draft.confirm_design_order_draft(session_id)
-        raw = res.get("reply") or "设计稿确认处理完成。"
-    elif tool_name == "cancel_design_order_draft":
-        raw = design_order_draft.cancel_design_order_draft(session_id)["reply"]
     elif tool_name == "prepare_erp_write_action":
+        if had_pending_before_turn:
+            return ("已有待确认操作，请先处理当前待办。", True)
         raw = _prepare_legacy_write_skill(
             session_id,
             str(kwargs.get("action_type") or ""),
@@ -831,7 +744,10 @@ def dispatch_web_admin_tool(
         decision = str(kwargs.get("decision") or "").strip().lower()
         if decision not in {"confirm", "cancel"}:
             return ("[POLICY_DENIED] decision 必须为 confirm 或 cancel。", True)
-        if decision == "confirm" and (not had_pending_before_turn or not is_explicit_confirmation(user_input)):
+        if not had_pending_before_turn or (
+            not is_explicit_confirmation(user_input) if decision == "confirm"
+            else user_input.strip() not in {"取消", "算了", "不用了"}
+        ):
             logger.warning(f"web_admin blocked unconfirmed write execution session={session_id}")
             return (
                 "[CONFIRMATION_REQUIRED] 受控写操作必须经用户在新一轮明确回复「确认」后才能执行，本次未写入数据库。"

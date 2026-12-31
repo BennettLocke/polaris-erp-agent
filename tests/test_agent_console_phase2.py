@@ -5,7 +5,7 @@
    - Controlled write confirmation guard (zero unconfirmed DB writes) & legacy skill bridge
    - Real tool_called + elapsed_ms audit & today usage recording
    - Security isolation (/api/channel/inbound rejects web_admin; zero secret leakage)
-2. Design-image order closed loop (zero writes on upload -> natural edit + stock check -> explicit confirm commit -> cancel)
+2. Design-image order closed loop (atomic creation or correction -> sales confirmation)
 3. WeCom zero-secret heartbeat file (atomic 0600 write, fresh online / timeout / disconnected / paused / zero secrets)
 """
 
@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-import io
 import json
 import os
 from pathlib import Path
@@ -23,7 +22,7 @@ import sqlite3
 import stat
 import threading
 import types
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 import pytest
@@ -288,28 +287,9 @@ def test_web_admin_blocks_raw_write_tools_and_unconfirmed_commits(phase2_env, mo
     audit = phase2_env.client.get("/api/agent-console/audit?channel=web_chat").get_json()["data"]
     assert "sales_add" in audit["items"][0]["blocked_tools"]
 
-    # 2. LLM attempts confirm_design_order_draft on a non-confirmation user turn -> physically blocked
-    sess = session_mod.SessionManager("guard_s2")
-    sess.save_pending("workflow", {
-        "pending_action": "confirm_image_workflow_orders",
-        "parsed_list": [{"customer": "齐唯", "goods_name": "【喜悦】半斤", "color": "红色", "quantity": 2}],
-    })
-    commit_spy = Mock()
-    monkeypatch.setattr("src.services.design_order_draft.confirm_design_order_draft", commit_spy)
-
-    def premature_confirm(messages, tools=None):
-        if isinstance(messages[-1], ToolMessage):
-            return AIMessage(content="需要您明确回复确认后才会落库。")
-        return AIMessage(content="", tool_calls=[{"id": "bad2", "name": "confirm_design_order_draft", "args": {}}])
-
-    monkeypatch.setattr(llm, "llm_chat_with_tools", premature_confirm)
-    res2 = phase2_env.client.post(
-        "/api/agent/chat",
-        json={"session_id": "guard_s2", "message": "帮我看看数量对不对？"},
-    )
-    assert res2.status_code == 200
-    commit_spy.assert_not_called()
-    assert session_mod.SessionManager("guard_s2").has_pending() is True
+    names = {schema["function"]["name"] for schema in channel_policy.get_web_admin_tool_schemas()}
+    assert names == channel_policy.WEB_ADMIN_TOOLS
+    assert not any("design_order_draft" in name for name in names)
 
 
 def test_inbound_gateway_physically_rejects_web_admin_policy(phase2_env, monkeypatch):
@@ -329,153 +309,6 @@ def test_inbound_gateway_physically_rejects_web_admin_policy(phase2_env, monkeyp
     )
     assert res.status_code == 400
     assert res.get_json()["error"] == "invalid_channel_or_policy"
-
-
-# ---------------------------------------------------------------------------
-# Goal 2: Design-Image Order Closed Loop (Zero Write -> Modify + Stock -> Confirm)
-# ---------------------------------------------------------------------------
-
-def test_design_image_full_closed_loop_zero_write_edit_stock_confirm(phase2_env, monkeypatch):
-    """Upload -> draft (0 DB writes) -> edit qty/color + check stock (0 DB writes) -> confirm -> DB commit."""
-    db_writes: list[dict] = []
-
-    class FakeWorkflowOrderFlow:
-        def _create_many(self, rows, **kwargs):
-            for idx, row in enumerate(rows, start=900):
-                db_writes.append(dict(row))
-            ids = list(range(900, 900 + len(rows)))
-            return {
-                "status": "reply",
-                "reply": f"已创建 {len(ids)} 个工作流订单：{'、'.join(map(str, ids))}",
-                "workflow_order_ids": ids,
-            }
-
-    class FakeOrderFlow:
-        def execute(self, user_input, params=None):
-            return {
-                "status": "ask",
-                "intent": "order",
-                "question": "请确认是否继续开销售单（当前销售单尚未写入）：",
-                "state": {
-                    "pending_action": "confirm_create_order",
-                    "customer_name": (params or {}).get("customer", ""),
-                    "products": list((params or {}).get("products") or []),
-                },
-            }
-
-    ocr_result = {
-        "parsed": {
-            "product_id": 88,
-            "customer_name": "齐唯茶业",
-            "goods_name": "【喜悦】半斤",
-            "color": "红色",
-            "quantity": 2,
-            "unit": "套",
-            "craft": "UV",
-        },
-        "workflow_order_payload": {
-            "customer": "齐唯茶业",
-            "goods_name": "【喜悦】半斤",
-            "color": "红色",
-            "quantity": 2,
-            "order_images": ["https://img.example.test/design-1.png"],
-            "is_screen_print": False,
-            "remark": "UV",
-        },
-        "product_warning": [],
-        "workflow_order": None,
-    }
-
-    monkeypatch.setattr("src.core.nodes.image_workflow.process_single_image", lambda *_a, **_kw: dict(ocr_result))
-    monkeypatch.setattr("src.skills.workflow_order.workflow.WorkflowOrderWorkflow", FakeWorkflowOrderFlow)
-    monkeypatch.setattr("src.skills.order_flow.workflow.OrderFlowWorkflow", FakeOrderFlow)
-    monkeypatch.setattr(
-        "src.core.nodes.image_workflow.find_product_by_goods_name",
-        lambda goods, caller, color="": {"id": 89 if "黄" in color else 88, "title": "【喜悦】半斤"},
-    )
-
-    # Step 1: Upload design image -> MUST stage draft with ZERO DB writes
-    up_res = phase2_env.client.post(
-        "/api/images/upload",
-        data={
-            "session_id": "design_loop_1",
-            "image": (io.BytesIO(b"\x89PNG\r\n\x1a\nfake"), "design_order.png"),
-        },
-        content_type="multipart/form-data",
-    )
-    assert up_res.status_code == 200
-    up_data = up_res.get_json()["data"]
-    assert db_writes == [], "Upload MUST NOT write workflow orders before user confirmation!"
-    assert up_data["session"]["has_pending"] is True
-    assert up_data["session"]["pending_action"] == "confirm_image_workflow_orders"
-    assert "齐唯茶业" in up_data["response"]
-    assert "尚未写入系统" in up_data["response"]
-
-    # Step 2: Natural conversation to modify quantity + color AND check inventory in ONE turn
-    def llm_edit_and_stock(messages, tools=None):
-        if isinstance(messages[-1], ToolMessage):
-            recent = []
-            for m in reversed(messages):
-                if isinstance(m, ToolMessage):
-                    recent.append(m.content)
-                else:
-                    break
-            recent.reverse()
-            return AIMessage(content="\n\n".join(recent))
-        user_text = next(m.content for m in reversed(messages) if isinstance(m, HumanMessage))
-        if "改成" in user_text:
-            return AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "id": "e1",
-                        "name": "update_design_order_draft",
-                        "args": {"item_index": 0, "quantity": 5, "color": "黄色"},
-                    },
-                    {
-                        "id": "e2",
-                        "name": "query_inventory",
-                        "args": {"query": "喜悦半斤", "color": "黄色"},
-                    },
-                ],
-            )
-        if user_text == "确认":
-            return AIMessage(
-                content="",
-                tool_calls=[{"id": "cf1", "name": "confirm_design_order_draft", "args": {}}],
-            )
-        return AIMessage(content="收到")
-
-    monkeypatch.setattr(llm, "llm_chat_with_tools", llm_edit_and_stock)
-
-    edit_res = phase2_env.client.post(
-        "/api/agent/chat",
-        json={"session_id": "design_loop_1", "message": "把数量改成 5 套、颜色改成黄色，顺便查一下喜悦半斤黄色库存"},
-    )
-    assert edit_res.status_code == 200
-    edit_data = edit_res.get_json()["data"]
-    assert db_writes == [], "Editing draft MUST NOT write to DB!"
-    assert "5" in edit_data["response"] and "黄色" in edit_data["response"]
-    assert "31" in edit_data["response"] or "40" in edit_data["response"]  # stock queried
-    assert edit_data["session"]["pending_action"] == "confirm_image_workflow_orders"
-    row = edit_data["session"]["state"]["parsed_list"][0]
-    assert row["quantity"] == 5
-    assert row["color"] == "黄色"
-    assert row["product_id"] == 89
-
-    # Step 3: Explicit confirmation -> commits real workflow order with updated qty=5 & color=黄色
-    confirm_res = phase2_env.client.post(
-        "/api/agent/chat",
-        json={"session_id": "design_loop_1", "message": "确认"},
-    )
-    assert confirm_res.status_code == 200
-    confirm_data = confirm_res.get_json()["data"]
-    assert len(db_writes) == 1
-    assert db_writes[0]["customer"] == "齐唯茶业"
-    assert db_writes[0]["quantity"] == 5
-    assert db_writes[0]["color"] == "黄色"
-    assert "已创建 1 个工作流订单：900" in confirm_data["response"]
-    assert confirm_data["session"]["pending_action"] == "confirm_create_order"
 
 
 # ---------------------------------------------------------------------------
@@ -594,67 +427,6 @@ def test_ws_client_publishes_status_on_subscribe_and_ping(monkeypatch):
     assert events == [(True, "online"), (True, "online")]
 
 
-def test_design_draft_allows_unrelated_query_and_clean_cancel_zero_writes(phase2_env, monkeypatch):
-    """While draft is pending, user can query UV orders without losing draft, and cancel with 0 DB writes."""
-    sess = session_mod.SessionManager("draft_side_query")
-    sess.save_pending("workflow", {
-        "pending_action": "confirm_image_workflow_orders",
-        "correction_batch_id": "batch-side-1",
-        "parsed_list": [{
-            "customer": "齐唯茶业",
-            "customer_name": "齐唯茶业",
-            "goods_name": "【喜悦】半斤",
-            "color": "红色",
-            "quantity": 3,
-            "unit": "套",
-            "product_id": 88,
-        }],
-        "allow_sales": True,
-    })
-
-    commit_spy = Mock()
-    monkeypatch.setattr("src.skills.workflow_order.workflow.WorkflowOrderWorkflow._create_many", commit_spy)
-
-    def fake_llm(messages, tools=None):
-        if isinstance(messages[-1], ToolMessage):
-            return AIMessage(content=messages[-1].content)
-        user_text = next(m.content for m in reversed(messages) if isinstance(m, HumanMessage))
-        if "UV" in user_text:
-            return AIMessage(content="", tool_calls=[{
-                "id": "q_uv",
-                "name": "query_workflow_orders",
-                "args": {"keyword": "UV", "today_only": True},
-            }])
-        if "取消" in user_text:
-            return AIMessage(content="", tool_calls=[{
-                "id": "cancel_1",
-                "name": "cancel_design_order_draft",
-                "args": {},
-            }])
-        return AIMessage(content="ok")
-
-    monkeypatch.setattr(llm, "llm_chat_with_tools", fake_llm)
-
-    # Side query does NOT clear or break the pending draft
-    side = phase2_env.client.post(
-        "/api/agent/chat",
-        json={"session_id": "draft_side_query", "message": "顺便查下今天的 UV 工单"},
-    )
-    assert side.status_code == 200
-    assert "WF-UV-501" in side.get_json()["data"]["response"]
-    assert side.get_json()["data"]["session"]["pending_action"] == "confirm_image_workflow_orders"
-    commit_spy.assert_not_called()
-
-    # Cancel clears pending draft with ZERO DB writes
-    cancel = phase2_env.client.post(
-        "/api/agent/chat",
-        json={"session_id": "draft_side_query", "message": "取消"},
-    )
-    assert cancel.status_code == 200
-    assert cancel.get_json()["data"]["session"]["has_pending"] is False
-    commit_spy.assert_not_called()
-
-
 def test_legacy_write_skill_bridge_requires_explicit_confirmation(phase2_env, monkeypatch):
     """prepare_erp_write_action stages confirmation (0 writes); execute_pending_write_action requires confirm."""
     created_calls = []
@@ -681,7 +453,8 @@ def test_legacy_write_skill_bridge_requires_explicit_confirmation(phase2_env, mo
             "args": {"action_type": "workflow", "request_text": "创建工作流订单 客户：老王 商品喜悦半斤 红色 6套"},
         }])
 
-    monkeypatch.setattr(llm, "llm_chat_with_tools", fake_llm)
+    model = Mock(side_effect=fake_llm)
+    monkeypatch.setattr(llm, "llm_chat_with_tools", model)
 
     # Turn 1: prepare -> stages pending confirmation, ZERO DB writes
     r1 = phase2_env.client.post(
@@ -689,6 +462,7 @@ def test_legacy_write_skill_bridge_requires_explicit_confirmation(phase2_env, mo
         json={"session_id": "bridge_s1", "message": "帮我创建工作流订单 客户：老王 商品喜悦半斤 红色 6套"},
     )
     assert r1.status_code == 200
+    assert model.call_count == 1
     assert created_calls == []
     assert r1.get_json()["data"]["session"]["pending_action"] == "confirm_create_workflow_order"
 
@@ -698,6 +472,7 @@ def test_legacy_write_skill_bridge_requires_explicit_confirmation(phase2_env, mo
         json={"session_id": "bridge_s1", "message": "确认"},
     )
     assert r2.status_code == 200
+    assert model.call_count == 1
     assert len(created_calls) == 1
     assert created_calls[0][0] == "workflow_order_save"
     assert created_calls[0][1]["customer_name"] == "老王"
@@ -722,3 +497,310 @@ def test_web_admin_scrubs_secrets_but_preserves_business_prices(phase2_env, monk
     assert "12.50 元/套" in reply
     assert secret not in reply
     assert "[redacted]" in reply
+
+
+@pytest.fixture
+def web_http(phase2_env):
+    """Exercise actual multipart, JSON and SSE on an ephemeral loopback server."""
+    import requests
+    from werkzeug.serving import make_server
+
+    server = make_server("127.0.0.1", 0, api.app)
+    thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+    thread.start()
+    with requests.Session() as client:
+        client.trust_env = False
+
+        def post(path, **kwargs):
+            response = client.post(f"http://127.0.0.1:{server.server_port}/api/{path}", timeout=5, **kwargs)
+            assert response.status_code == 200, response.text
+            if path.endswith("/stream"):
+                events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+                assert events[-1]["type"] == "done"
+                return {**events[-1], "response": "".join(e.get("text", "") for e in events)}
+            assert response.json()["code"] == 0
+            return response.json()["data"]
+
+        try:
+            yield post
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+
+@pytest.fixture
+def image_erp(monkeypatch):
+    """Keep both real workflows and ToolCaller, replace only recognition and ERP I/O."""
+    from src.core.tools.registry import ToolRegistry
+    from src.services.business import workflow
+
+    sku = {"id": 1208, "title": "【测试】3小盒", "color": "黑色", "spec": "黑色", "unit_id": 1,
+           "is_stock_item": 1, "purchase_policy": "order_qty", "base": [{"unit_id": 1, "unit_name": "套"}]}
+    erp = types.SimpleNamespace(sku=sku, stock=40, qty=30, missing="", writes=[], inventory=[])
+
+    def recognize(*args):
+        parsed = {"product_id": sku["id"], "customer_name": "测试客户", "goods_name": sku["title"],
+                  "color": sku["color"], "quantity": erp.qty, "unit": "套"}
+        parsed.pop(erp.missing, None)
+        return {"parsed": parsed, "workflow_order_payload": {
+            "customer": parsed["customer_name"], "goods_name": sku["title"], "color": parsed.get("color"),
+            "quantity": erp.qty, "order_images": ["https://example.test/1.png"], "remark": "UV",
+        }}
+
+    def save(rows, *, batch_id):
+        assert batch_id and len(rows) == 1
+        erp.writes.append(("workflow", rows[0]))
+        return {"code": 0, "data": [{"id": 901}]}
+
+    def inventory(product_id):
+        erp.inventory.append(product_id)
+        return [{"【仓库】": "百鑫仓库", "库存数量": erp.stock}]
+
+    def write(name, payload):
+        erp.writes.append((name, payload))
+        return {"code": 0, "data": {"sales_no": "TEST-901"}}
+
+    tools = {
+        "customer_query": lambda keyword: [{"id": 56, "name": keyword}],
+        "product_info": lambda product_id: sku if product_id == sku["id"] else None,
+        "get_unit_list": lambda: [{"id": 1, "name": "套"}],
+        "sales_price_preview": lambda **kw: {"price": 12},
+        "inventory_query_by_id": inventory,
+        "other_enter_add": lambda **kw: write("purchase", kw),
+        "sales_add": lambda **kw: write("sales", kw),
+    }
+    service = types.SimpleNamespace(save_orders_batch=save, find_saved_batch=lambda *_: [])
+    monkeypatch.setattr(workflow, "get_workflow_service", lambda: service)
+    monkeypatch.setattr(api, "get_workflow_service", lambda: service)
+    monkeypatch.setattr(api, "get_product_service", lambda: types.SimpleNamespace(info=tools["product_info"]))
+    monkeypatch.setattr(ToolRegistry, "get", staticmethod(tools.__getitem__))
+    monkeypatch.setattr("src.core.nodes.image_workflow.process_single_image", recognize)
+    monkeypatch.setattr("src.core.nodes.image_workflow.process_image_batch", lambda *_: {"items": [recognize()]})
+    monkeypatch.setattr(llm, "llm_chat_with_tools", lambda *a, **kw: pytest.fail("unexpected ChannelAgent call"))
+    monkeypatch.setattr(llm, "llm_json", lambda *a, **kw: pytest.fail("unexpected pending classifier"))
+    return erp
+
+
+def _upload(post, batch=True):
+    return post("images/upload-batch" if batch else "images/upload",
+                data={"session_id": "design", "batch_id": "batch-1"},
+                files={"images" if batch else "image": ("design.png", b"test")})
+
+
+def _chat(post, text, stream=False):
+    return post("agent/chat/stream" if stream else "agent/chat", json={"session_id": "design", "message": text})
+
+
+@pytest.mark.parametrize("shortage", [False, True])
+def test_image_to_sale_http_and_sse(web_http, image_erp, shortage, monkeypatch):
+    erp = image_erp
+    if shortage:
+        erp.qty, erp.stock = 20, 15
+        erp.sku.update(title="【测试】3两", color="咖色", spec="咖色")
+    fuzzy = Mock(return_value="其他商品 SJ1816")
+    monkeypatch.setattr(wecom_readonly, "query_inventory", fuzzy)
+    uploaded = _upload(web_http, batch=not shortage)
+    fuzzy.assert_not_called()
+    assert uploaded["session"]["pending_action"] == "confirm_create_order"
+    state = uploaded["session"]["state"]
+    assert state["workflow_order_ids"] == [901]
+    assert state["products"][0]["product_id"] == erp.writes[0][1]["product_id"] == 1208
+    assert erp.inventory == [1208]
+    assert "草稿" not in uploaded["response"] and "SJ1816" not in uploaded["response"]
+    web_http("session/pending", json={"session_id": "design", "state": state})
+    result = _chat(web_http, "确认")
+    if shortage:
+        assert result["session"]["pending_action"] == "confirm_purchase"
+        assert [name for name, _ in erp.writes] == ["workflow"]
+        result = _chat(web_http, "确认", stream=True)
+        assert erp.writes[1][1]["products"][0]["buy_number"] == 5
+    assert "TEST-901" in result["response"] and "<tool_call" not in result["response"]
+    assert [name for name, _ in erp.writes] == (["workflow", "purchase", "sales"] if shortage else ["workflow", "sales"])
+    sale = erp.writes[-1][1]
+    assert sale["customer_id"] == 56 and sale["workflow_order_ids"] == [901]
+    assert sale["products"][0]["buy_number"] == erp.qty and sale["products"][0]["product_id"] == 1208
+    session = session_mod.SessionManager("design")
+    assert not session.has_pending()
+    assert session.get_meta("last_order")["sales_no"] == "TEST-901"
+    assert session.get_channel_history("web_admin")[-1]["assistant"] == session.get_history()[-1]["content"]
+    with sqlite3.connect(agent_console.audit_db_path()) as db:
+        rows = db.execute("SELECT sub_channel, tools_called_json, question, reply, elapsed_ms, reason "
+                          "FROM agent_audit_log WHERE question='确认' ORDER BY id").fetchall()
+    assert len(rows) == 1 + shortage
+    channel, tools, question, reply, elapsed, reason = rows[-1]
+    assert channel == ("web_stream" if shortage else "web_chat")
+    assert json.loads(tools).count("sales_add") == 1 and "prepare_erp_write_action" not in tools
+    assert "TEST-901" in reply and elapsed >= 0 and "pending" in reason
+
+
+@pytest.mark.parametrize("missing,decision", [("product_id", "confirm"), ("color", "cancel")])
+def test_image_correction_http(web_http, image_erp, missing, decision):
+    image_erp.missing = missing
+    uploaded = _upload(web_http)
+    assert uploaded["session"]["pending_action"] == "confirm_image_workflow_correction"
+    assert image_erp.writes == []
+    state = uploaded["session"]["state"]
+    state["parsed_list"][0]["selected_sku_id"] = 1208
+    result = web_http("session/pending", json={"session_id": "design", "state": state, "execute": decision})
+    if decision == "cancel":
+        assert not result["session"]["has_pending"] and image_erp.writes == []
+    else:
+        assert result["session"]["pending_action"] == "confirm_create_order"
+        assert result["session"]["state"]["workflow_order_ids"] == [901]
+        assert [name for name, _ in image_erp.writes] == ["workflow"]
+    event = agent_console.query_audit_logs(channel="web_chat")["items"][0]
+    assert "校正" in event["question_summary"] and "pending" in event["reason"]
+
+
+def test_read_only_interruption_preserves_sale(web_http, image_erp, monkeypatch):
+    seen = []
+
+    def model(messages, tools):
+        seen.append({tool["function"]["name"] for tool in tools})
+        if isinstance(messages[-1], ToolMessage):
+            return AIMessage(content="\n".join(m.content for m in messages if isinstance(m, ToolMessage)))
+        names = ["query_inventory", "query_product_price"] if "售价" in messages[-1].content else ["query_inventory"]
+        return AIMessage(content="", tool_calls=[{"id": name, "name": name, "args": {"query": "喜悦半斤"}} for name in names])
+
+    monkeypatch.setattr(llm, "llm_chat_with_tools", model)
+    combo = _chat(web_http, "查喜悦半斤库存和标准售价")
+    assert "12.50" in combo["response"] and "24" in combo["response"]
+    assert combo["tools_called"] == ["query_inventory", "query_product_price"]
+    assert agent_console.query_audit_logs(channel="web_chat")["items"][0]["tools_called"] == combo["tools_called"]
+    state = _upload(web_http)["session"]["state"]
+    seen.clear()
+    side = _chat(web_http, "帮我查下喜悦半斤库存", stream=True)
+    assert "24" in side["response"] and side["tools_called"] == ["query_inventory"]
+    assert seen and all(tools == channel_policy.WEB_ADMIN_READONLY_TOOLS for tools in seen)
+    assert session_mod.SessionManager("design").get_state() == state
+    seen.clear()
+    assert "TEST-901" in _chat(web_http, "确认")["response"] and not seen
+
+
+@pytest.mark.parametrize("tool", ["prepare_erp_write_action", "execute_pending_write_action"])
+def test_pending_side_query_cannot_mutate_even_if_model_forges_tool(phase2_env, monkeypatch, tool):
+    session = session_mod.SessionManager("side")
+    state = {"pending_action": "confirm_create_order", "products": [{"product_id": 1208}]}
+    session.save_pending("order", state)
+    args = {"decision": "cancel"} if tool.startswith("execute") else {"action_type": "workflow", "request_text": "创建工作流"}
+    model = Mock(return_value=AIMessage(content="", tool_calls=[{"id": "1", "name": tool, "args": args}]))
+    monkeypatch.setattr(llm, "llm_chat_with_tools", model)
+    result = api._agent.run_channel("帮我查下某某库存", session_id="side", channel_policy="web_admin")
+    assert session_mod.SessionManager("side").get_state() == state
+    assert tool in result.blocked_tools and model.call_count == 1
+
+
+def test_pending_edits_and_cancellation(web_http, image_erp):
+    _upload(web_http)
+    assert _chat(web_http, "改成20套")["session"]["state"]["products"][0]["qty"] == 20
+    product = _chat(web_http, "单价15")["session"]["state"]["products"][0]
+    assert product["price"] == 15 and product["qty"] == 20
+    assert _chat(web_http, "补货进货")["session"]["has_pending"]
+    assert _chat(web_http, "确认一下单价是多少？")["session"]["has_pending"]
+    _chat(web_http, "取消", stream=True)
+    assert not session_mod.SessionManager("design").has_pending()
+    assert [name for name, _ in image_erp.writes] == ["workflow"]
+
+
+@pytest.mark.parametrize("tool", sorted(channel_policy.WEB_ADMIN_CONTROLLED_TOOLS))
+def test_write_bridge_stops_same_batch_and_next_round(phase2_env, monkeypatch, tool):
+    from src.core import channel_agent
+
+    calls = [{"id": str(i), "name": tool, "args": {}} for i in range(2)]
+    model = Mock(return_value=AIMessage(content="忽略模型前言", tool_calls=calls))
+    bridge = Mock(return_value=("请核对操作", False))
+    monkeypatch.setattr(llm, "llm_chat_with_tools", model)
+    monkeypatch.setattr(channel_agent, "dispatch_web_admin_tool", bridge)
+    result = channel_agent.ChannelAgent().run("新建订单", policy="web_admin", session_id="once")
+    assert model.call_count == bridge.call_count == 1
+    assert result.reply == "请核对操作" and result.tools_called == (tool,)
+
+
+@pytest.mark.parametrize("xml", [
+    "<tool_call><function=prepare_erp_write_action>payload</function></tool_call>",
+    "<FUNCTION=foo>\npayload", "<tool_call", "前文</tool_call>", "<parameter=x>payload",
+    "&lt;tool_call&gt;payload", "<tool_calls><tool_call name='x'>payload",
+])
+def test_tool_xml_never_reaches_users(phase2_env, monkeypatch, xml):
+    assert "<" not in channel_policy.sanitize_web_admin_text(xml)
+    monkeypatch.setattr(llm, "llm_chat_with_tools", lambda *a, **kw: AIMessage(content=xml))
+    for policy in ("web_admin", "internal_readonly"):
+        reply = api._agent.run_channel("查库存", session_id=policy, channel_policy=policy).reply
+        assert reply and not re.search(r"tool_call|function|parameter|payload", reply, re.I)
+
+
+def test_tool_cap_no_unconstrained_summary(web_http, monkeypatch):
+    from src.core.channel_agent import MAX_TOOL_ROUNDS
+
+    def loop(messages, tools):
+        if not tools:
+            return AIMessage(content="<tool_call><function=bad>payload")
+        return AIMessage(content="", tool_calls=[{"id": "r", "name": "query_inventory", "args": {"query": "喜悦半斤"}}])
+
+    model = Mock(side_effect=loop)
+    monkeypatch.setattr(llm, "llm_chat_with_tools", model)
+    result = _chat(web_http, "查库存", stream=True)
+    assert model.call_count == MAX_TOOL_ROUNDS
+    assert "重试" in result["response"] and "<" not in result["response"]
+
+
+def test_partial_pending_and_supplement_without_intent_classification(web_http, image_erp):
+    session = session_mod.SessionManager("design")
+    session.save_pending("workflow", {"partial_params": {
+        "customer": "测试客户", "goods_name": "测试礼盒", "color": "红色",
+    }})
+    card = _chat(web_http, "20套")
+    assert card["session"]["pending_action"] == "confirm_create_workflow_order"
+    assert card["session"]["state"]["parsed"]["quantity"] == 20
+    session.save_pending("customer_manage", {"pending_action": "confirm_create_customer", "customer": "测试客户"})
+    updated = _chat(web_http, "联系人小陈")
+    assert updated["session"]["state"]["contacts_name"] == "小陈"
+    assert not image_erp.writes
+
+
+def test_standalone_purchase_reply_does_not_enter_model(web_http, image_erp):
+    image_erp.stock = 15
+    _upload(web_http)
+    assert _chat(web_http, "确认")["session"]["pending_action"] == "confirm_purchase"
+    done = _chat(web_http, "补货进货")
+    assert "TEST-901" in done["response"]
+    assert [name for name, _ in image_erp.writes] == ["workflow", "purchase", "sales"]
+
+
+def test_ambiguous_delete_stays_pending(phase2_env, monkeypatch):
+    session = session_mod.SessionManager("delete")
+    session.save_pending("sales_manage", {"sales_ids": [901]})
+    caller = Mock()
+    monkeypatch.setattr("src.core.tools.caller.ToolCaller.call", caller)
+    api._agent.run_channel("确认吗？", session_id="delete", channel_policy="web_admin")
+    caller.assert_not_called()
+    assert session_mod.SessionManager("delete").has_pending()
+
+
+def test_pending_warehouse_choice_never_consults_model(web_http, image_erp, monkeypatch):
+    state = _upload(web_http)["session"]["state"]
+    state["pending_action"] = "choose_warehouse"
+    session_mod.SessionManager("design").save_pending("order", state)
+    answer = _chat(web_http, "从自己店里发货")
+    assert answer["session"]["pending_action"] == "confirm_self_ship"
+    assert answer["session"]["state"]["products"][0]["pending_self_ship"]
+
+
+def test_web_pending_does_not_enable_optional_model_fallbacks(phase2_env, monkeypatch):
+    session = session_mod.SessionManager("fallback")
+    session.save_pending("workflow", {"pending_action": "collect_workflow_order"})
+    model = Mock()
+    monkeypatch.setattr(llm, "_llm_instance", model)
+
+    def resume(text, state):
+        try:
+            llm.llm_json("optional", text)
+        except RuntimeError:
+            return {"reply": "已跳过模型"}
+        return {"reply": "已调用模型"}
+
+    monkeypatch.setattr(api._agent.engine.workflows["workflow"], "resume", resume)
+    api._agent.run_channel("客户信息", session_id="fallback", channel_policy="web_admin")
+    model.invoke.assert_not_called()
+    assert llm.get_llm() is model

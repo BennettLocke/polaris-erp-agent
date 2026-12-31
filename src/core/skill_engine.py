@@ -13,7 +13,7 @@ from src.core.learning import match_learned, parse_correction, record_example
 from src.core.colors import extract_color_from_text as extract_known_color
 from src.core.colors import known_colors
 from src.core.product_name import PRODUCT_SPECS, normalize_product_name
-from src.core.session import CURRENT_SESSION_ID, SessionManager, set_current_session_id
+from src.core.session import CURRENT_SESSION_ID, SessionManager, session_operation_lock, set_current_session_id
 from src.skills.base import BaseWorkflow
 from src.utils import get_logger
 
@@ -106,14 +106,101 @@ class SkillEngine:
 
     def run_channel(self, user_input: str, session_id: str = "default", *,
                     channel_policy: str):
-        """Run restricted-channel traffic through the true multi-turn ChannelAgent."""
+        """Resume web pending work deterministically. Other traffic uses ChannelAgent."""
         token = set_current_session_id(session_id)
         try:
-            # Never resume pending writes, enter admin handlers or learn from restricted channels.
             from src.core.channel_agent import ChannelAgent
+            from src.core.channel_policy import is_web_admin_policy
+
+            if is_web_admin_policy(channel_policy):
+                with session_operation_lock(session_id):
+                    session = SessionManager(session_id)
+                    if session.has_pending() and not self._is_pending_side_query(user_input):
+                        return self._run_web_pending(session, user_input)
+                    return ChannelAgent().run(user_input, session_id=session_id, policy=channel_policy)
+            # Restricted channels never resume website writes or enter admin handlers.
             return ChannelAgent().run(user_input, session_id=session_id, policy=channel_policy)
         finally:
             CURRENT_SESSION_ID.reset(token)
+
+    @staticmethod
+    def _is_pending_side_query(text: str) -> bool:
+        """Only an unambiguous read may interrupt a pending workflow."""
+        if re.search(r"确认|确定|取消|算了|不要|不用|改|换|调整|补货|进货|入库|开单|下单|执行|删除|作废|"
+                     r"单价\s*[:：]?\s*\d|数量\s*[:：]?\s*\d", text):
+            return False
+        return bool(
+            re.search(r"查|看看|看下|看一下|多少|有没有|有货吗|够不够|还有|怎么|规则|[?？]", text)
+            and re.search(r"库存|有货|售价|价格|单价|工单|销售单|知识库|规则|订单|仓库", text)
+        )
+
+    def _web_pending_result(self, intent: str, state: dict, text: str) -> dict:
+        from src.core.channel_policy import is_explicit_confirmation
+
+        action = str(state.get("pending_action") or "")
+        workflow = self.workflows.get(intent)
+        if self._is_cancel_request(text) and not self._route_cancel_to_pending(intent, state, text):
+            return {"reply": "已取消当前操作。"}
+        if not workflow or not state or action == "image_workflows_created":
+            return {"reply": "待办状态已变化，请先核对订单记录。"}
+
+        # Selections and partial forms require the original answer. For final writes,
+        # legacy substring checks (e.g. 是 in a question) are too permissive on their own.
+        selection = action in {
+            "confirm_product_name", "confirm_self_ship", "confirm_sales_query_customer", "confirm_print_customer",
+        }
+        deleting = intent == "sales_manage" and (state.get("sales_ids") or state.get("workflow_ids"))
+        if not selection and (action.startswith("confirm_") or deleting):
+            if is_explicit_confirmation(text):
+                text = "确认"
+            elif action in {"confirm_purchase", "confirm_purchase_enter"} and re.fullmatch(
+                r"(?:确认)?(?:补货|进货|补货进货|先进货)(?:再开单|并开单)?[。！!]*", text
+            ):
+                text = "确认"
+            elif text in {"否", "不", "不用", "不要", "不要了", "不确认", "先不弄了"}:
+                return {"reply": "已取消当前操作。"}
+            elif action == "confirm_create_order" and re.search(r"修改|改成|改为|换成|单价\s*\d|改价\s*\d", text):
+                return self._resume_pending(workflow, intent, state, text)
+            elif intent == "customer_manage" and action == "confirm_create_customer" and not workflow._is_yes(text):
+                return self._resume_pending(workflow, intent, state, text)
+            else:
+                return {"status": "ask", "state": state,
+                        "question": "请在弹窗中核对或修改，回复「确认」执行，或回复「取消」停止。"}
+        return self._resume_pending(workflow, intent, state, text)
+
+    def _run_web_pending(self, session: SessionManager, user_input: str):
+        """Resume directly under the session lock, bypassing both intent classifiers."""
+        from src.core.channel_agent import ChannelRunResult
+        from src.core.channel_policy import WEB_ADMIN, sanitize_web_admin_text
+        from src.core.llm import without_model_calls
+        from src.core.tools.caller import trace_tool_calls
+
+        intent = session.get_pending_intent()
+        state = session.get_state() or {}
+        action = state.get("pending_action", "")
+        with without_model_calls(), trace_tool_calls() as calls:
+            result = self._web_pending_result(intent, state, user_input.strip())
+        key = "question" if result.get("status") == "ask" else "reply"
+        result[key] = sanitize_web_admin_text(result.get(key) or "处理完成。") or "请核对当前操作结果。"
+        # The workflow may have persisted last_order or an image-batch checkpoint.
+        session = SessionManager(session.session_id)
+        reply = self._handle_result(session, intent, user_input, result)
+        session.save_channel_turn(WEB_ADMIN, user_input, reply)
+        return ChannelRunResult(reply=reply, tools_called=tuple(calls), reason=f"pending:{intent}:{action}")
+
+    def _resume_pending(self, workflow, intent: str, state: dict, text: str) -> dict:
+        try:
+            if "partial_params" in state:
+                partial = state["partial_params"]
+                merged = {**partial, **self._extract_answer_params(intent, text, partial)}
+                check = self._validate_params(intent, merged, text)
+                if check:
+                    return {"status": "ask", "state": check.get("state", {}), "question": check["question"]}
+                return workflow.execute(text, params=merged)
+            return workflow.resume(text, state)
+        except Exception:
+            logger.exception("恢复待办失败: %s", intent)
+            return {"reply": "处理出错，请先核对操作记录再继续。"}
 
     def run(self, user_input: str, session_id: str = "default", *,
             channel_policy: str | None = None) -> str:
@@ -200,39 +287,8 @@ class SkillEngine:
                 elif pending_action != "answer_pending" and self._is_new_request(user_input, state):
                     logger.info(f"[SkillEngine] 检测到新请求，清除 pending: {intent}")
                     session.clear_pending()
-                elif "partial_params" in state:
-                    # 参数验证阶段的追问 → 直接合并用户回答，不重新分类意图
-                    logger.info(f"[SkillEngine] 合并追问回答: {intent}")
-                    partial = state["partial_params"]
-                    # 根据意图类型，从用户回答中提取对应参数
-                    new_params = self._extract_answer_params(intent, user_input, partial)
-                    # 合并：旧 params + 新 params（新的覆盖旧的）
-                    merged = {**partial, **new_params}
-                    logger.info(f"[SkillEngine] 合并后参数: {merged}")
-
-                    # 重新验证
-                    check = self._validate_params(intent, merged, user_input)
-                    if check:
-                        session.save_pending(intent, check.get("state", {}))
-                        return check["question"]
-
-                    # 参数完整 → 执行
-                    session.clear_pending()
-                    try:
-                        result = workflow.execute(user_input, params=merged)
-                    except Exception as e:
-                        logger.error(f"[SkillEngine] skill 执行失败: {e}")
-                        return f"处理出错：{str(e)}"
-                    return self._handle_result(session, intent, user_input, result)
                 else:
-                    logger.info(f"[SkillEngine] 恢复 skill: {intent}")
-                    try:
-                        result = workflow.resume(user_input, state)
-                    except Exception as e:
-                        logger.error(f"[SkillEngine] skill 恢复失败: {e}")
-                        session.clear_pending()
-                        return f"处理出错：{str(e)}"
-
+                    result = self._resume_pending(workflow, intent, state, user_input)
                     return self._handle_result(session, intent, user_input, result)
 
         # 大模型优先理解自然语言；规则只用于高置信加速或兜底，避免关键词规则抢错方向。
