@@ -1,4 +1,5 @@
 """知识问答流程"""
+from src.core.llm import ContextTooLong
 from src.skills.base import BaseWorkflow
 from src.utils import get_logger
 
@@ -45,7 +46,9 @@ class KnowledgeWorkflow(BaseWorkflow):
         try:
             answer = llm_chat(prompt, user_input)
             return self._reply(answer)
-        except Exception as e:
+        except ContextTooLong:
+            raise
+        except Exception:
             # fallback: 直接返回知识库内容
             lines = [f"【{c.get('title', '')}】\n{c.get('content', '')[:300]}" for c in chunks[:3]]
             return self._reply("\n\n".join(lines))

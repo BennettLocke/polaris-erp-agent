@@ -12,8 +12,15 @@ from src.core.tool_agent import classify_and_extract
 from src.core.learning import match_learned, parse_correction, record_example
 from src.core.colors import extract_color_from_text as extract_known_color
 from src.core.colors import known_colors
+from src.core.llm import ContextTooLong
 from src.core.product_name import PRODUCT_SPECS, normalize_product_name
-from src.core.session import CURRENT_SESSION_ID, SessionManager, session_operation_lock, set_current_session_id
+from src.core.session import (
+    CURRENT_SESSION_ID,
+    EXPIRED_PENDING_REPLY,
+    SessionManager,
+    session_operation_lock,
+    set_current_session_id,
+)
 from src.skills.base import BaseWorkflow
 from src.utils import get_logger
 
@@ -208,7 +215,10 @@ class SkillEngine:
             return self.run_channel(user_input, session_id, channel_policy=channel_policy).reply
         token = set_current_session_id(session_id)
         try:
-            return self._run_default(user_input, session_id)
+            with session_operation_lock(session_id):
+                return self._run_default(user_input, session_id)
+        except ContextTooLong as exc:
+            return str(exc)
         finally:
             CURRENT_SESSION_ID.reset(token)
 
@@ -224,6 +234,9 @@ class SkillEngine:
             回复文本
         """
         session = SessionManager(session_id)
+        if session.expired_confirmation(user_input):
+            session.save_turn(user_input, EXPIRED_PENDING_REPLY)
+            return EXPIRED_PENDING_REPLY
         history = session.get_history()
 
         if self._is_bag_upload_request(user_input) or (session.has_pending() and session.get_pending_intent() == "bag_upload"):
@@ -346,6 +359,8 @@ class SkillEngine:
             if intent in {"chat", "unknown", "help"}:
                 params = {**params, "history": history}
             result = workflow.execute(user_input, params=params)
+        except ContextTooLong:
+            raise
         except Exception as e:
             logger.error(f"[SkillEngine] skill 执行失败: {e}")
             return f"处理出错：{str(e)}"
@@ -1514,6 +1529,8 @@ class SkillEngine:
             action = result.get("action", "")
             if action in {"answer_pending", "new_request", "cancel"}:
                 return action
+        except ContextTooLong:
+            raise
         except Exception as e:
             logger.warning(f"[SkillEngine] pending 上下文判断失败: {e}")
         return "answer_pending"

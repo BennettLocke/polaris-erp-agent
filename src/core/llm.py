@@ -2,12 +2,15 @@
 LLM 客户端模块
 提供统一的大模型调用接口，支持对话上下文
 """
-from contextlib import contextmanager
-from contextvars import ContextVar
 import json
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from itertools import chain
+
 from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
 from src.core.config import get_config
 from src.utils import get_logger
 
@@ -16,8 +19,60 @@ logger = get_logger("sjagent.llm")
 _llm_instance = None
 _model_disabled = ContextVar("model_disabled", default=False)
 
-# 最多保留的历史轮数
-MAX_HISTORY_TURNS = 10
+CONTEXT_LIMIT_REPLY = "本次输入、引用文档或对话历史过长，请缩小查询范围、分段发送或新开会话。"
+_CONTEXT_LIMIT = re.compile(
+    r"context_length_exceeded|prompt (?:is )?too long|maximum context length|"
+    r"(?:input|request) (?:tokens?|length) exceeds? (?:the )?(?:maximum|context)|"
+    r"context (?:length|window) (?:is )?exceeded",
+    re.IGNORECASE,
+)
+
+
+class ContextTooLong(Exception):
+    """The current request cannot be shortened further within the retry budget."""
+
+
+def _is_context_limit(exc: Exception) -> bool:
+    message = str(exc)
+    if isinstance(exc, (TimeoutError, ConnectionError)) or re.search(
+        r"timeout|timed out|connection|rate[ _-]?limit|authentication|unauthorized|invalid api key",
+        f"{type(exc).__name__} {message}", re.IGNORECASE,
+    ):
+        return False
+    status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
+    if status is None:
+        match = re.search(r"(?:^|error code[: ]+|status(?: code)?[: ]+|HTTP +)([45]\d{2})\b", message, re.IGNORECASE)
+        status = match[1] if match else None
+    if status is not None and str(status) != "400":
+        return False
+    return any(_CONTEXT_LIMIT.search(str(value)) for value in (
+        message, getattr(exc, "code", ""), getattr(exc, "body", ""),
+    ))
+
+
+class ModelContext:
+    """Keep reductions across tool steps. Only model generation may be retried."""
+
+    def __init__(self, messages: list):
+        self.messages = messages
+        self.retries = 0
+
+    def invoke(self, generate, **kwargs):
+        while True:
+            try:
+                return generate(self.messages, **kwargs)
+            except Exception as exc:
+                if not _is_context_limit(exc):
+                    raise
+                # A HumanMessage starts a turn. The last one and every tool pair
+                # after it belong to the current request and must stay together.
+                starts = [i for i, m in enumerate(self.messages) if isinstance(m, HumanMessage)]
+                if self.retries >= 2 or len(starts) <= 1:
+                    raise ContextTooLong(CONTEXT_LIMIT_REPLY) from exc
+                drop = min(2, len(starts) - 1)
+                self.messages = [self.messages[0], *self.messages[starts[drop]:]]
+                self.retries += 1
+                logger.info(f"模型上下文超长，移除最早 {drop} 轮历史，重试 {self.retries}/2")
 
 
 @contextmanager
@@ -65,7 +120,7 @@ def _build_messages(
 
     # 加入历史对话（只保留最近 N 轮）
     if history:
-        recent = history[-(MAX_HISTORY_TURNS * 2):]
+        recent = history[-(get_config().max_history_turns * 2):]
         for turn in recent:
             role = turn.get("role", "")
             content = turn.get("content", "")
@@ -98,7 +153,7 @@ def llm_chat(
     try:
         llm = get_llm()
         messages = _build_messages(system_prompt, user_prompt, history)
-        response = llm.invoke(messages)
+        response = ModelContext(messages).invoke(llm.invoke)
         content = response.content
         # 处理 content blocks 格式（MIMO 返回数组）
         if isinstance(content, list):
@@ -145,7 +200,19 @@ def llm_stream(
     """
     llm = get_llm()
     messages = _build_messages(system_prompt, user_prompt, history)
-    for chunk in llm.stream(messages):
+
+    def start_stream(window):
+        chunks = iter(llm.stream(window))
+        return chain([next(chunks)], chunks)
+
+    try:
+        chunks = ModelContext(messages).invoke(start_stream)
+    except ContextTooLong:
+        yield CONTEXT_LIMIT_REPLY
+        return
+    except StopIteration:
+        return
+    for chunk in chunks:
         text = chunk.content
         if isinstance(text, list):
             text = "".join(
