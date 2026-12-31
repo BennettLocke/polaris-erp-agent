@@ -8,13 +8,15 @@ import time
 
 from flask import Blueprint, current_app, jsonify, request, send_file, url_for
 
-from src.services.business import get_settings_service
+from src.services.business import get_auth_service, get_settings_service
+from src.services.business.auth import is_internal_user, token_hash
 from design_orders import sharing
 from design_orders.studio_archive import CUSTOM_BOX, viewer_manifest
 from design_orders.archive import Rejected, require, resource
 from .studio_publish import archive, number, pagination
 
 designs = Blueprint("mini_designs", __name__, url_prefix="/api/mini/designs")
+customer_designs = Blueprint("mini_customer_designs", __name__, url_prefix="/api/mini/customer/designs")
 public_preview = Blueprint("design_preview", __name__, url_prefix="/api/mini/design-share")
 PREVIEW_TOKEN_TTL = 600
 
@@ -37,8 +39,11 @@ def _preview_token_sig(encoded):
     return hmac.digest(_secret_bytes(), message, "sha256").hex()
 
 
-def issue_preview_token(oid, vid, until):
-    raw = json.dumps([oid, vid, until], separators=(",", ":")).encode("utf-8")
+def issue_preview_token(oid, vid, until, *, customer=None):
+    payload = [oid, vid, until]
+    if customer:
+        payload.append(customer)
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     return f"adm1.{encoded}.{_preview_token_sig(encoded)}"
 
@@ -53,14 +58,18 @@ def verify_preview_token(token):
             "预览签名无效，请重新打开设计稿", "RESOURCE_INVALID", 403)
     try:
         padded = parts[1] + "=" * (-len(parts[1]) % 4)
-        oid, vid, until = json.loads(base64.urlsafe_b64decode(padded))
+        oid, vid, until, *scope = json.loads(base64.urlsafe_b64decode(padded))
     except (ValueError, TypeError):
         raise Rejected("预览签名无效，请重新打开设计稿", "RESOURCE_INVALID", 403) from None
     require(isinstance(oid, str) and isinstance(vid, str) and type(until) is int
             and 0 < until <= time.time() + PREVIEW_TOKEN_TTL + 1,
             "预览签名无效，请重新打开设计稿", "RESOURCE_INVALID", 403)
     require(until > time.time(), "预览已过期，请返回重新打开", "RESOURCE_EXPIRED", 410)
-    return oid, vid, until
+    if scope:
+        cid, session_id = scope[0]
+        _check_customer_session(cid, session_id)
+        _customer_order_or_forbid(store(), cid, oid)
+    return oid, vid, until, scope[0] if scope else None
 
 
 def preview_file_signature(vid, rid, until):
@@ -81,14 +90,17 @@ def sign_preview(manifest, until):
 
 
 @designs.after_request
+@customer_designs.after_request
 @public_preview.after_request
 def private(response):
-    response.headers["Cache-Control"] = "private, no-store"
+    if not response.headers.get("Cache-Control"):
+        response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 
 @designs.errorhandler(Rejected)
+@customer_designs.errorhandler(Rejected)
 @public_preview.errorhandler(Rejected)
 def rejected(exc):
     return jsonify(code=exc.status, error=exc.code, msg=str(exc), data={}), exc.status
@@ -166,6 +178,330 @@ def revoke(oid, sid):
     return reply(sharing.revoke(store(), actor(), oid, sid))
 
 
+def _no_cache_reply(data):
+    resp = reply(data)
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
+@designs.post("/<oid>/shares/<sid>/reveal")
+def reveal(oid, sid):
+    return _no_cache_reply(sharing.reveal(store(), actor(), oid, sid))
+
+
+def _require_bound_customer_id() -> int:
+    user = getattr(request, "native_user", None)
+    if not isinstance(user, dict) or str(user.get("role") or "").strip().lower() != "customer":
+        raise Rejected("仅已绑定客户账号可查看历史设计稿", "FORBIDDEN", 403)
+    try:
+        cid = int(user.get("linked_party_id") or 0)
+    except (TypeError, ValueError):
+        cid = 0
+    require(cid > 0, "当前账号未绑定客户档案", "CUSTOMER_NOT_BOUND", 403)
+    rows = get_auth_service().db.query(
+        "SELECT id FROM party WHERE id = %s AND kind = 'customer' AND deleted_at IS NULL LIMIT 1",
+        (cid,),
+    )
+    require(rows, "客户档案不存在或已停用", "CUSTOMER_NOT_BOUND", 403)
+    return cid
+
+
+def _check_customer_session(cid, session_id):
+    # The web-view can't send the miniapp bearer. Recheck the signed session
+    # reference on every 3D resolve and file read, including after unbinding.
+    rows = get_auth_service().db.query(
+        """SELECT s.id FROM auth_session s
+           JOIN auth_user u ON u.id = s.user_id
+           JOIN party p ON p.id = u.linked_party_id
+           WHERE s.id = %s AND s.revoked_at IS NULL AND s.expires_at > NOW()
+             AND u.is_active = 1 AND u.approval_status = 'approved'
+             AND u.role = 'customer' AND u.is_admin = 0
+             AND p.id = %s AND p.kind = 'customer' AND p.deleted_at IS NULL""",
+        (session_id, cid),
+    )
+    require(rows, "客户授权已失效，请重新打开设计稿", "FORBIDDEN", 403)
+
+
+def _customer_order_or_forbid(archive_store, cid: int, oid: str):
+    with archive_store.connection() as c:
+        row = archive_store.order(c, oid)
+    require(
+        row["status"] == "published" and row["customer_id"] is not None and int(row["customer_id"]) == cid,
+        "无权查看该设计稿",
+        "FORBIDDEN",
+        403,
+    )
+    return row
+
+
+def _customer_safe_order(c, row, raw_manifest: dict) -> dict:
+    preview_meta = raw_manifest.get("productPreview") or {}
+    dimensions = preview_meta.get("dimensions") or raw_manifest.get("dimensions")
+    is_custom_2d = raw_manifest.get("templateId") == CUSTOM_BOX
+    confirmed_row = c.execute(
+        """SELECT MAX(conf.confirmed_at) AS confirmed_at
+           FROM design_share s
+           JOIN design_share_confirmation conf ON conf.share_id = s.id
+           WHERE s.order_id = ? AND s.issued_version = ?""",
+        (row["id"], raw_manifest["versionId"]),
+    ).fetchone()
+    confirmed_at = confirmed_row["confirmed_at"] if confirmed_row else None
+    has_model = bool(
+        not is_custom_2d
+        and raw_manifest.get("schema") == "studio-v1"
+        and (preview_meta.get("hasModel") or raw_manifest.get("has_3d_model"))
+    )
+    return dict(
+        orderId=row["id"],
+        orderNo=row["number"],
+        title=row["title"],
+        boxLabel=row["box_label"],
+        productCode=row["product_code"],
+        color=row["color_label"],
+        versionId=raw_manifest["versionId"],
+        versionNo=raw_manifest["versionNo"],
+        publishedAt=raw_manifest.get("publishedAt") or row["updated_at"],
+        updatedAt=row["updated_at"],
+        dimensions=dimensions,
+        isCustom2d=is_custom_2d,
+        has3dModel=has_model,
+        confirmedAt=confirmed_at,
+        coverUrl=sharing.cover_url(c, [raw_manifest]),
+    )
+
+
+def customer_file_signature(cid, oid, vid, rid, until, session_id=None):
+    message = json.dumps(["mini-customer-preview-v1", cid, oid, vid, rid, until, session_id]).encode()
+    return hmac.digest(_secret_bytes(), message, "sha256").hex()
+
+
+def sign_customer(manifest: dict, cid: int, oid: str, until: int, session_id=None):
+    vid = manifest["versionId"]
+    endpoint = "design_preview.customer_model_file" if session_id else "mini_customer_designs.customer_file"
+    for rid, spec in manifest["resources"].items():
+        sig = customer_file_signature(cid, oid, vid, rid, until, session_id)
+        spec.update(
+            expiresAt=until,
+            url=url_for(
+                endpoint,
+                cid=cid if session_id else None,
+                session_id=session_id,
+                oid=oid,
+                vid=vid,
+                rid=rid,
+                until=until,
+                sig=sig,
+            ),
+        )
+
+
+@customer_designs.get("")
+def customer_orders():
+    cid = _require_bound_customer_id()
+    page, size = pagination()
+    keyword = str(request.args.get("keyword") or "").strip()[:100]
+    archive_store = store()
+    filters = ["o.status = 'published'", "o.customer_id = ?"]
+    params: list = [cid]
+    if keyword:
+        cols = [
+            "o.number",
+            "v.title",
+            "v.product_code",
+            "v.box_label",
+            "v.color_label",
+            "json_extract(v.manifest, '$.style_group_name')",
+        ]
+        filters.append("(" + " OR ".join(f"instr(lower({col}),lower(?))" for col in cols) + ")")
+        params.extend([keyword] * len(cols))
+    where_sql = " WHERE " + " AND ".join(filters)
+    base_sql = (
+        "SELECT o.*, v.seq, v.product_code, v.color_label, v.title, v.box_label, v.manifest "
+        "FROM design_order o JOIN design_version v ON o.current_version = v.id"
+        + where_sql
+    )
+    with archive_store.connection() as c:
+        c.execute("BEGIN")
+        total = c.execute(f"SELECT COUNT(*) FROM ({base_sql})", params).fetchone()[0]
+        rows = c.execute(
+            base_sql + " ORDER BY o.updated_at DESC, o.id LIMIT ? OFFSET ?",
+            [*params, size, (page - 1) * size],
+        ).fetchall()
+        items = [_customer_safe_order(c, row, json.loads(row["manifest"])) for row in rows]
+    return reply(dict(items=items, total=total, page=page, pageSize=size))
+
+
+@customer_designs.get("/<oid>")
+def customer_detail(oid):
+    cid = _require_bound_customer_id()
+    archive_store = store()
+    row = _customer_order_or_forbid(archive_store, cid, oid)
+    vid_arg = request.args.get("version_id")
+    data = archive_store.detail(dict(orderId=oid, versionId=vid_arg))
+    raw = data["manifest"]
+    until = int(time.time()) + 600
+    manifest = sharing.preview(raw)
+    sign_customer(manifest, cid, oid, until)
+    styles = sharing.build_styles(
+        [raw],
+        lambda item: sign_customer(item, cid, oid, until),
+        get_settings_service().db,
+    )
+    with archive_store.connection() as c:
+        safe_order = _customer_safe_order(c, row, raw)
+        confirmed_row = c.execute(
+            """SELECT MAX(conf.confirmed_at) AS confirmed_at, MAX(conf.terms_version) AS terms_version
+               FROM design_share s
+               JOIN design_share_confirmation conf ON conf.share_id = s.id
+               WHERE s.order_id = ? AND s.issued_version = ?""",
+            (oid, raw["versionId"]),
+        ).fetchone()
+    if confirmed_row and confirmed_row["confirmed_at"]:
+        manifest["confirmedAt"] = confirmed_row["confirmed_at"]
+        if confirmed_row["terms_version"]:
+            manifest["termsVersion"] = confirmed_row["terms_version"]
+    return reply(dict(order=safe_order, manifest=manifest, styles=styles, readOnly=True))
+
+
+@customer_designs.post("/<oid>/preview-token")
+def customer_preview_token(oid):
+    cid = _require_bound_customer_id()
+    archive_store = store()
+    _customer_order_or_forbid(archive_store, cid, oid)
+    body = payload() if request.content_length else {}
+    vid_arg = body.get("versionId")
+    if vid_arg is not None:
+        require(isinstance(vid_arg, str) and bool(vid_arg), "版本编号无效")
+    data = archive_store.detail(dict(orderId=oid, versionId=vid_arg))
+    raw = data["manifest"]
+    require(
+        raw.get("schema") == "studio-v1" and raw.get("templateId") != CUSTOM_BOX and viewer_manifest(raw).get("faces"),
+        "当前版本不支持 V3 立体预览",
+        "VERSION_UNAVAILABLE",
+        400,
+    )
+    vid = raw["versionId"]
+    until = int(time.time()) + PREVIEW_TOKEN_TTL
+    user = request.native_user
+    sessions = get_auth_service().db.query(
+        "SELECT id FROM auth_session WHERE user_id = %s AND token_hash = %s LIMIT 1",
+        (user["id"], token_hash(user["token"])),
+    )
+    require(sessions, "请先登录", "LOGIN_REQUIRED", 401)
+    grant = issue_preview_token(oid, vid, until, customer=[cid, sessions[0]["id"]])
+    return reply(dict(token=grant, versionId=vid, expiresAt=until))
+
+
+@customer_designs.get("/file/<oid>/<vid>/<rid>")
+def customer_file(oid, vid, rid):
+    return _customer_download(_require_bound_customer_id(), oid, vid, rid)
+
+
+@public_preview.get("/customer-file/<int:cid>/<int:session_id>/<oid>/<vid>/<rid>")
+def customer_model_file(cid, session_id, oid, vid, rid):
+    return _customer_download(cid, oid, vid, rid, session_id)
+
+
+def _customer_download(cid, oid, vid, rid, session_id=None):
+    until = request.args.get("until", 0, type=int)
+    require(
+        0 < until <= time.time() + 601
+        and hmac.compare_digest(
+            request.args.get("sig", "").encode(),
+            customer_file_signature(cid, oid, vid, rid, until, session_id).encode(),
+        ),
+        "资源签名无效，请重新打开设计稿",
+        "RESOURCE_INVALID",
+        403,
+    )
+    require(until > time.time(), "资源已过期，请重新打开设计稿", "RESOURCE_EXPIRED", 410)
+    if session_id is not None:
+        _check_customer_session(cid, session_id)
+    archive_store = store()
+    _customer_order_or_forbid(archive_store, cid, oid)
+    with archive_store.connection() as c:
+        version_row = archive_store.version(c, oid, vid)
+    manifest = sharing.preview(json.loads(version_row["manifest"]))
+    spec = manifest["resources"].get(rid)
+    resource(rid != "source" and spec)
+    return send_file(archive_store.download_target(spec), mimetype=spec["mime"], conditional=False, etag=False)
+
+
+def _resolve_wechat_openid(body):
+    login_code = str(body.get("loginCode") or body.get("login_code") or body.get("code") or "").strip()
+    require(bool(login_code), "缺少微信登录凭证", "INVALID_INPUT", 400)
+    appid = str(body.get("appid") or os.environ.get("WECHAT_MINIAPP_APPID") or os.environ.get("WX_MINIAPP_APPID") or "").strip()
+    auth_service = get_auth_service()
+    wx_result = auth_service.wechat_session_from_code(login_code, appid)
+    if int(wx_result.get("code", -1)) != 0:
+        raise Rejected(wx_result.get("msg") or "微信身份校验失败", "WECHAT_AUTH_FAILED", 401)
+    wx_data = wx_result.get("data") or {}
+    openid = str(wx_data.get("openid") or "").strip()
+    unionid = str(wx_data.get("unionid") or "").strip()
+    require(bool(openid), "微信身份校验未返回有效标识", "WECHAT_AUTH_FAILED", 401)
+    return auth_service, openid, unionid
+
+
+@public_preview.post("/claim")
+def claim():
+    body = payload()
+    auth_service, openid, _unionid = _resolve_wechat_openid(body)
+    existing = auth_service.user_by_identity("wechat", openid)
+    internal = is_internal_user(existing)
+    result = sharing.claim_first_external(store(), body.get("token"), openid, is_internal=internal)
+    return reply(result)
+
+
+@public_preview.post("/authorize")
+def authorize():
+    body = payload()
+    auth_service, openid, unionid = _resolve_wechat_openid(body)
+    existing = auth_service.user_by_identity("wechat", openid)
+    if is_internal_user(existing):
+        raise Rejected("内部员工账号不能通过客户设计分享绑定为客户", "INTERNAL_ACCOUNT_FORBIDDEN", 403)
+    archive_store = store()
+    claim_info = sharing.verify_first_claim_for_authorize(archive_store, body.get("token"), openid)
+    profile = body.get("profile") if isinstance(body.get("profile"), dict) else {}
+    auth_result = auth_service.authorize_design_share_wechat(
+        openid=openid,
+        unionid=unionid,
+        customer_id=claim_info["customerId"],
+        profile=profile,
+        ip=(request.remote_addr or ""),
+        user_agent=str(request.headers.get("User-Agent") or ""),
+    )
+    if int(auth_result.get("code") or 0) != 0:
+        status = int(auth_result.get("_http_status") or 400)
+        return jsonify(
+            code=status,
+            error=auth_result.get("error") or "AUTHORIZE_FAILED",
+            msg=auth_result.get("msg") or "一键授权失败",
+            data=auth_result.get("data") or {},
+        ), status
+    data = auth_result.get("data") or {}
+    user = data.get("user") or {}
+    user_id = int(user.get("id") or user.get("user_id") or 0)
+    authorized_at = sharing.mark_claim_authorized(
+        archive_store,
+        claim_info["shareId"],
+        openid,
+        user_id=user_id,
+        party_id=claim_info["customerId"],
+    )
+    return reply(
+        dict(
+            token=data.get("token") or "",
+            user=user,
+            authStatus="authorized",
+            authorizedAt=authorized_at,
+            customerId=claim_info["customerId"],
+            customerName=claim_info.get("customerName") or user.get("linked_party_name") or "",
+            bindStatus=(data.get("bind") or {}).get("bind_status") or "",
+        )
+    )
+
+
 @public_preview.get("/3d")
 def viewer():
     from . import ADMIN_DIST_DIR
@@ -190,12 +526,17 @@ def _resolve_reply(**data):
 def resolve():
     body = payload()
     if "previewToken" in body:
-        oid, vid, until = verify_preview_token(body.get("previewToken"))
+        oid, vid, until, customer = verify_preview_token(body.get("previewToken"))
         data = store().detail(dict(orderId=oid, versionId=vid))
         raw = data["manifest"]
         manifest = sharing.preview(raw)
-        sign_preview(manifest, until)
-        styles = sharing.build_styles([raw], lambda item: sign_preview(item, until), get_settings_service().db)
+        def sign_item(item):
+            if customer:
+                sign_customer(item, customer[0], oid, until, customer[1])
+            else:
+                sign_preview(item, until)
+        sign_item(manifest)
+        styles = sharing.build_styles([raw], sign_item, get_settings_service().db)
         return _resolve_reply(manifest=manifest, expiresAt=until, styles=styles, internalPreview=True)
     snapshots = []
     archive_store = store()

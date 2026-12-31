@@ -30,14 +30,29 @@ export function formatTime(value) {
   return new Date(n + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
 }
 
-/** Display row for one share. Plain tokens are only kept in memory (tokens) right after creation. */
-export function shareRow(item, { versions = {}, tokens, now = Date.now() } = {}) {
+/** Display row for one share. Plain tokens are only kept in memory (tokens), never persisted locally. */
+export function shareRow(item, { versions = {}, tokens, revealing = false, revealFailed = false, now = Date.now() } = {}) {
   const status = item.status === 'active' && Number(item.expiresAt) * 1000 <= now ? 'expired' : item.status;
-  return { shareId: item.shareId, coverUrl: item.coverUrl, versionId: item.versionId, versionNo: versions[item.versionId] || '',
+  const recoverable = item.recoverable !== undefined ? Boolean(item.recoverable) : Boolean(tokens?.has(item.shareId));
+  return {
+    shareId: item.shareId,
+    coverUrl: item.coverUrl,
+    versionId: item.versionId,
+    versionIds: Array.isArray(item.versionIds) && item.versionIds.length ? item.versionIds : [item.versionId],
+    versionNo: versions[item.versionId] || '',
     ...(item.confirmedAt ? { confirmedAt: item.confirmedAt } : {}),
-    status, statusText: SHARE_STATUS[status] || '未知', expires: formatTime(item.expiresAt),
-    created: formatTime(item.createdAt), revoked: formatTime(item.revokedAt),
-    expiresAt: item.expiresAt, forwardable: status === 'active' && !!tokens?.has(item.shareId) };
+    status,
+    statusText: SHARE_STATUS[status] || '未知',
+    expires: formatTime(item.expiresAt),
+    created: formatTime(item.createdAt),
+    revoked: formatTime(item.revokedAt),
+    expiresAt: item.expiresAt,
+    recoverable,
+    revealing: status === 'active' && Boolean(revealing) && !tokens?.has(item.shareId),
+    revealFailed: status === 'active' && Boolean(revealFailed) && !tokens?.has(item.shareId),
+    firstClaim: item.firstClaim || { status: 'unclaimed', claimedAt: null, authorizedAt: null, authorizedPartyId: null },
+    forwardable: status === 'active' && !!tokens?.has(item.shareId),
+  };
 }
 
 const defaultApi = () => ({
@@ -102,6 +117,10 @@ export function createDesignAdmin({ api = defaultApi(), token = getAuthToken } =
     async revokeShare(orderId, shareId) {
       if (!validId(shareId)) throw designError('INVALID_INPUT');
       return request({ path: order(orderId) + '/shares/' + encodeURIComponent(shareId) + '/revoke', method: 'POST', data: {} });
+    },
+    async revealShare(orderId, shareId) {
+      if (!validId(shareId)) throw designError('INVALID_INPUT');
+      return request({ path: order(orderId) + '/shares/' + encodeURIComponent(shareId) + '/reveal', method: 'POST', data: {} });
     },
     /** A snapshot source for one version: downloads renew signatures through the same version's detail. */
     viewer(data) {

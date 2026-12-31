@@ -18,14 +18,14 @@
 
     <scroll-view class="sj-order-page__body" scroll-y :show-scrollbar="false" :style="bodyStyle">
       <view class="sj-order-page__content">
-        <view v-if="showModeSwitch" class="sj-order-page__mode-switch">
+        <view v-if="showModeSwitch" class="sj-order-page__mode-switch" :style="modeSwitchStyle">
           <view
             v-for="item in modeOptions"
             :key="item.value"
             :class="['sj-order-page__mode-option', activeMode === item.value ? 'is-active' : '']"
             @tap="selectMode(item.value)"
           >
-            <text>{{ item.label }}</text>
+            <text class="sj-order-page__mode-label">{{ item.label }}</text>
           </view>
         </view>
 
@@ -207,6 +207,12 @@ export default {
     },
     showModeSwitch() {
       return Array.isArray(this.modeOptions) && this.modeOptions.length > 1;
+    },
+    modeSwitchStyle() {
+      const count = Math.max(2, Array.isArray(this.modeOptions) ? this.modeOptions.length : 2);
+      return {
+        gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))`,
+      };
     },
     isInternalUser() {
       return ["employee", "staff", "admin", "manager"].includes(cleanText(this.role));
@@ -445,13 +451,23 @@ export default {
 
 .sj-order-page__mode-option {
   height: 30px;
-  display: grid;
-  place-items: center;
+  min-width: 0;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 999px;
   color: var(--sj-muted);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 20px;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sj-order-page__mode-label {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sj-order-page__mode-option.is-active {

@@ -6,9 +6,20 @@
       </button>
       <template v-if="mode === 'admin' && proof">
         <button v-if="canForward" class="forward" open-type="share">转发给客户</button>
+        <button v-else-if="prefetchingShare" class="forward" disabled>准备转发…</button>
         <button v-else class="forward" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享 · 7 天' }}</button>
       </template>
       <text v-else>礼盒设计预览</text>
+    </view>
+    <view v-if="mode === 'share' && proof && !gone && showAuthButton" class="first-claim-bar">
+      <view class="first-claim-copy">
+        <text class="first-claim-title">{{ claimAuthStatus === 'authorized' ? '已授权绑定客户账号' : '绑定客户账号查看订单进度' }}</text>
+        <text class="first-claim-sub">{{ claimAuthStatus === 'authorized' ? '可随时在「订单 → 设计稿」查看历史设计稿与订单进度' : '无需输入手机号，一键完成客户身份关联' }}</text>
+      </view>
+      <view v-if="claimAuthStatus === 'authorized'" class="first-claim-done">已授权</view>
+      <button v-else class="first-claim-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
+        {{ authorizingClaim ? '授权中…' : '一键授权' }}
+      </button>
     </view>
     <view v-if="proof && !gone && confirmed" class="receipt">✓ 已确认定稿 · {{ confirmedTime }}{{ termsLabel }}</view>
     <view v-if="isolating" class="proof-stage"></view>
@@ -129,8 +140,10 @@ import SjModelLoading from '../../components/SjModelLoading.vue';
 import { followsDesignManager, previewEntry, previewMode } from '../../utils/design-preview-entry.js';
 import { staffBuild, staffSession, staffMessage, failure } from '../../api/design-staff.js';
 import { createDesignAdmin, formatTime } from '../../api/design-admin.js';
+import { createCustomerDesigns } from '../../api/design-customer.js';
 import { createShareViewer, liveShare, setDesignMenu, shareCard } from '../../api/design-share.js';
 import { designMessage, isShareGone, designThumbnail } from '../../api/design-api.js';
+import { refreshCurrentUser, setAuthSession } from '../../stores/auth.js';
 import { designSnapshot } from '../../utils/design-snapshot.js';
 import { acquireModelScene } from '../../utils/model-resource.js';
 import { buildModelRenderConfig, buildModelRenderRetry } from '../../utils/model-render.js';
@@ -147,7 +160,8 @@ export default {
   data() {
     return { styles: [], suiteReady: false, suiteTab: 'all', suiteStyleIndex: 0, dialog: false,
       confirmedTime: '', termsLabel: '', spec: '', hasPouch: false, hasCustomBox: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
-      canForward: false, issuing: false, managed: false, isolating: false, navTop: 0, navHeight: 0,
+      canForward: false, issuing: false, prefetchingShare: false, managed: false, isolating: false, navTop: 0, navHeight: 0,
+      showAuthButton: false, claimAuthStatus: '', authorizingClaim: false,
       mode: 'share', remoteError: '', gone: '', paperError: '', history: [], versionId: '',
       command: {}, open: false, ready: false, error: '', generation: 0, postprocessing: true, compatibility: false,
       index: 0, scale: 1, x: 0, y: 0, preset: '',
@@ -164,7 +178,7 @@ export default {
     paperStyle() { return { transform: 'translate(' + this.x + 'px,' + this.y + 'px) scale(' + this.scale + ')' }; },
     subtitle() {
       const p = this.proof || {};
-      return [p.label, p.colorName, 'V' + p.version, { staff: '员工测试', admin: '管理员预览' }[this.mode]].filter(Boolean).join(' · ');
+      return [p.label, p.colorName, 'V' + p.version, { staff: '员工测试', admin: '管理员预览', customer: '历史设计稿' }[this.mode]].filter(Boolean).join(' · ');
     },
     versionLabels() { return this.history.map(v => 'V' + v.versionNo + (v.publishedAt ? ' · ' + formatTime(v.publishedAt) : '')); },
     versionIndex() { return Math.max(0, this.history.findIndex(v => v.versionId === this.versionId)); },
@@ -183,6 +197,7 @@ export default {
     this.grants = entry.grants;
     this.mode = previewMode(params, this.managed, staffBuild());
     if (this.mode === 'admin') this.client = createDesignAdmin();
+    if (this.mode === 'customer') this.client = createCustomerDesigns();
     if (this.mode === 'share') this.client = createShareViewer(params.s);
     if (entry.restart) {
       this.isolating = true;
@@ -228,6 +243,89 @@ export default {
       this.canForward = liveShare(share, share?.token);
       if (this.visible) setDesignMenu(this.canForward);
     },
+    async prefetchAdminShare(id) {
+      if (this.mode !== 'admin' || !this.client || !this.params?.orderId || this.canForward) return;
+      if (typeof this.client.listShares !== 'function' || typeof this.client.revealShare !== 'function') return;
+      const scope = JSON.stringify(this.members ? this.members.map(m => m.versionId) : [this.versionId]);
+      this.prefetchingShare = true;
+      try {
+        const list = await this.client.listShares(this.params.orderId, { page: 1, pageSize: 20 });
+        if (this.generation !== id || !this.client.active || this.canForward) return;
+        const match = (list?.items || []).find(item => {
+          if (item.status !== 'active' || !item.recoverable) return false;
+          const itemScope = JSON.stringify(Array.isArray(item.versionIds) && item.versionIds.length
+            ? item.versionIds : [item.versionId]);
+          return itemScope === scope;
+        });
+        if (!match) return;
+        const grant = await this.client.revealShare(this.params.orderId, match.shareId);
+        if (this.generation !== id || !this.client.active || !this.proof) return;
+        this.grants?.remember(grant);
+        this.updateShare(grant);
+      } catch {
+        // Silent prefetch failure falls back cleanly to the create-share button.
+      } finally {
+        if (this.generation === id) this.prefetchingShare = false;
+      }
+    },
+    wechatLoginCode() {
+      const host = typeof wx !== 'undefined' && typeof wx.login === 'function'
+        ? wx
+        : typeof uni !== 'undefined' && typeof uni.login === 'function'
+          ? uni
+          : null;
+      if (!host) return Promise.resolve('');
+      return new Promise(resolve => {
+        host.login({
+          success: res => resolve(String(res?.code || '').trim()),
+          fail: () => resolve(''),
+        });
+      });
+    },
+    async checkFirstExternalClaim(id) {
+      if (this.mode !== 'share' || !this.client || typeof this.client.claim !== 'function') return;
+      try {
+        const code = await this.wechatLoginCode();
+        if (!code || this.generation !== id || !this.client.active) return;
+        const res = await this.client.claim(code);
+        if (this.generation !== id || !this.client.active) return;
+        this.showAuthButton = Boolean(res?.showAuthButton);
+        this.claimAuthStatus = String(res?.authStatus || '');
+      } catch {
+        if (this.generation === id) {
+          this.showAuthButton = false;
+          this.claimAuthStatus = '';
+        }
+      }
+    },
+    async authorizeFirstExternal() {
+      if (this.mode !== 'share' || !this.showAuthButton || this.claimAuthStatus === 'authorized' || this.authorizingClaim) return;
+      if (!this.client || typeof this.client.authorize !== 'function') return;
+      this.authorizingClaim = true;
+      try {
+        const code = await this.wechatLoginCode();
+        if (!code) {
+          uni.showToast({ title: '获取微信登录凭证失败，请重试', icon: 'none' });
+          return;
+        }
+        const res = await this.client.authorize(code);
+        if (!this.client.active) return;
+        if (res?.token || res?.user) {
+          setAuthSession({ token: res.token, user: res.user });
+          refreshCurrentUser().catch(() => {});
+        }
+        this.claimAuthStatus = 'authorized';
+        uni.showToast({ title: '授权成功，已关联客户账号', icon: 'none' });
+      } catch (e) {
+        if (e?.code === 'FIRST_CLAIM_REQUIRED') {
+          this.showAuthButton = false;
+          this.claimAuthStatus = 'locked_other';
+        }
+        uni.showToast({ title: designMessage(e), icon: 'none' });
+      } finally {
+        this.authorizingClaim = false;
+      }
+    },
     async issueShare() {
       if (this.mode !== 'admin' || !this.proof || this.issuing) return;
       const versionId = this.versionId;
@@ -257,15 +355,15 @@ export default {
         const data = await client.detail(this.params);
         return { manifest: data.manifest, styles: data.styles, viewer: client, viewerFor: () => client, history: data.history || [] };
       }
-      if (this.mode === 'admin') {
-        if (this.members) return this.client.batchDetail(this.members);
+      if (this.mode === 'admin' || this.mode === 'customer') {
+        if (this.mode === 'admin' && this.members) return this.client.batchDetail(this.members);
         const data = await this.client.detail({ orderId: this.params.orderId, versionId: this.params.versionId || undefined });
         return {
           manifest: data.manifest,
           styles: data.styles,
           viewer: this.client.viewer(data),
           viewerFor: item => this.client.viewer({ order: data.order, manifest: item }),
-          history: data.history || [],
+          history: this.mode === 'admin' ? data.history || [] : [],
         };
       }
       const data = await this.client.resolve();
@@ -296,7 +394,7 @@ export default {
         uni.navigateTo({ url: '/pages/design/model?s=' + encodeURIComponent(this.params.s) + '&style=' + style });
         return;
       }
-      if (this.mode === 'admin') {
+      if (this.mode === 'admin' || this.mode === 'customer') {
         if (this.openingModel) return;
         this.openingModel = true;
         try {
@@ -343,6 +441,9 @@ export default {
       this.snapshot?.dispose();
       this.snapshot = null;
       this.updateShare(null);
+      this.prefetchingShare = false;
+      this.showAuthButton = false;
+      this.claimAuthStatus = '';
       this.dialog = false;
       this.styles = [];
       this.suiteReady = false;
@@ -370,6 +471,8 @@ export default {
           this.versionId = manifest.versionId;
           this.history = history;
           this.updateShare(grant || this.grants?.find(this.versionId));
+          if (this.mode === 'admin' && !this.canForward) this.prefetchAdminShare(id);
+          if (this.mode === 'share') this.checkFirstExternalClaim(id);
           this.loadStyle(0);
           this.watchExpiry();
           return;
@@ -382,6 +485,8 @@ export default {
         this.history = history;
         this.proof = proof;
         this.updateShare(grant || this.grants?.find(this.versionId));
+        if (this.mode === 'admin' && !this.canForward) this.prefetchAdminShare(id);
+        if (this.mode === 'share') this.checkFirstExternalClaim(id);
         if (proof.missingFlat) {
           this.resetPaper();
           if (proof.render) this.switchView(false);
@@ -619,6 +724,14 @@ export default {
 
 <style lang="scss" scoped>
 .receipt{flex:none;text-align:center;background:$sj-success-soft;color:$sj-success-foreground;padding:9px 5px;font-size:12px;line-height:18px;font-weight:600}
+.first-claim-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;background:$sj-surface;border-bottom:1px solid $sj-border}
+.first-claim-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.first-claim-title{font-size:13px;line-height:18px;font-weight:600;color:$sj-foreground}
+.first-claim-sub{font-size:11px;line-height:16px;color:$sj-muted}
+.first-claim-btn{flex:none;margin:0;padding:0 14px;height:32px;line-height:32px;border-radius:999px;background:$sj-foreground;color:$sj-surface;font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0}
+.first-claim-btn::after{border:none}
+.first-claim-btn[disabled]{opacity:.55}
+.first-claim-done{flex:none;padding:4px 12px;border-radius:999px;background:$sj-surface-subtle;color:$sj-foreground;font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0}
 .legacy-spec{padding:0 16px 8px;color:$sj-text-secondary;font-size:12px}
 .legacy-tips{height:20vh;flex:none}
 .proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:#fff;color:#18181b;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}

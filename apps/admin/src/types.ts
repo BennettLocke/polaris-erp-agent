@@ -967,6 +967,26 @@ export type CustomerPriceHistoryItem = {
   updated_by_username?: string;
 };
 
+export type CustomerWechatBindingItem = {
+  user_id: number;
+  identity_id: number;
+  display_name: string;
+  username: string;
+  phone?: string;
+  role: string;
+  role_text: string;
+  approval_status: string;
+  is_active: number;
+  wechat_masked: string;
+  bound_at: string;
+  last_login_at?: string;
+};
+
+export type CustomerWechatBindingsResult = {
+  list: CustomerWechatBindingItem[];
+  total: number;
+};
+
 export type SalesOrderPayload = {
   customer_id: number;
   note?: string;

@@ -32,10 +32,10 @@ describe('miniapp sharing', () => {
     assert.ok(pagePaths.length >= 10);
     for (const pagePath of pagePaths) {
       const page = read(`src/${pagePath}.vue`);
-      if (pagePath === 'pages/design/index' || pagePath === 'pages/design/preview' || pagePath === 'pages/design/model') {
+      if (pagePath.startsWith('pages/design/')) {
         assert.doesNotMatch(page, /enablePageShare|onShareTimeline/);
         assert.match(page, /setDesignMenu\(false\)/);
-        if (pagePath !== 'pages/design/model') {
+        if (pagePath === 'pages/design/index' || pagePath === 'pages/design/preview') {
           assert.match(page, /open-type="share"/);
           assert.match(page, /onShareAppMessage\((?:event)?\)/);
           assert.match(page, /shareCard\(/);

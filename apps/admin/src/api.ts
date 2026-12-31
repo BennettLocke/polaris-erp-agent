@@ -18,6 +18,7 @@ import type {
   CustomerBalanceActionPayload,
   CustomerBalanceLedgerResult,
   CustomerPriceHistoryItem,
+  CustomerWechatBindingsResult,
   AuthUser,
   CustomerItem,
   CustomerListResult,
@@ -554,6 +555,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload)
     }),
+  customerWechatBindings: (id: number) =>
+    request<CustomerWechatBindingsResult>(`/api/customers/${id}/wechat-bindings`),
+  unbindCustomerWechat: (customerId: number, userId: number) =>
+    request<{ customer_id: number; user_id: number; unbound: boolean }>(
+      `/api/customers/${customerId}/wechat-bindings/${userId}`,
+      { method: "DELETE" }
+    ),
   salesCards: (query: SalesListQuery | string = "", page = 1, pageSize = 20, requestOptions?: ApiRequestOptions) => {
     const salesQuery: SalesListQuery = typeof query === "string" ? { keyword: query, page, pageSize } : query;
     const params = new URLSearchParams();

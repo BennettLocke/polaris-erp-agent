@@ -72,7 +72,9 @@ def test_atomic_restore_clone_and_collision(tmp_path):
     with a.connection(True) as c:
         with pytest.raises(sqlite3.IntegrityError):c.execute("UPDATE design_version SET title='invalid'")
         with pytest.raises(sqlite3.IntegrityError):
-            c.execute("INSERT INTO design_share VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            c.execute("""INSERT INTO design_share
+                       (id,order_id,issued_version,token_digest,scope,created_by,request_id,
+                        created_at,expires_at,revoked_at,revoked_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                       ("s",clone["orderId"],first["versionId"],b"0"*32,"link","a","1",1,2,None,None))
 
 
@@ -245,7 +247,7 @@ def test_customer_upgrade_preserves_legacy_immutable_versions(tmp_path):
         assert reopened.detail(first) == before
         with reopened.connection(True) as db:
             assert db.execute("SELECT customer_id FROM design_order").fetchone()[0] is None
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 5
             for index in ("design_customer", "design_product"):
                 assert db.execute(f"PRAGMA index_info({index})").fetchall()
             for sql in ("UPDATE design_version SET title='changed'", "DELETE FROM design_version"):

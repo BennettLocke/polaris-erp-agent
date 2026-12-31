@@ -1,18 +1,137 @@
 """Version-pinned link grants for the private archive."""
 import hashlib
+import hmac
 import json
+import os
 import re
 import secrets
 import time
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from . import storage
-from .archive import opaque, require, resource
+from .archive import Rejected, opaque, require, resource
 from .studio_archive import CUSTOM_BOX, PLATE, viewer_manifest
 from .studio_layers import layer_ids
+
+TOKEN_KEY_VERSION = "v1"
 
 
 def digest(token):
     return hashlib.sha256(token.encode("ascii")).digest()
+
+
+def _master_secret(store, key_version=TOKEN_KEY_VERSION):
+    version_tag = re.sub(r"[^A-Za-z0-9]", "_", str(key_version or TOKEN_KEY_VERSION)).upper()
+    for env_name in (
+        f"SJAGENT_DESIGN_SHARE_KEY_{version_tag}",
+        "SJAGENT_DESIGN_SHARE_KEY",
+        "SJAGENT_SHARE_TOKEN_KEY",
+    ):
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            return raw.encode("utf-8")
+    key_file = store.root / ".share_key"
+    if not key_file.is_file():
+        key_bytes = secrets.token_bytes(32)
+        tmp_path = store.root / f".share_key.{secrets.token_hex(6)}.tmp"
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(key_bytes)
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Publish only complete keys. All racing workers read the winning file.
+            try:
+                os.link(tmp_path, key_file)
+            except FileExistsError:
+                pass
+        finally:
+            tmp_path.unlink(missing_ok=True)
+    master = key_file.read_bytes()
+    require(len(master) == 32, "归档分享密钥损坏，请恢复原密钥", "INVALID_SHARE_KEY", 503)
+    return master
+
+
+def _aead_key(store, key_version=TOKEN_KEY_VERSION):
+    master = _master_secret(store, key_version)
+    return hmac.digest(master, f"design-share-token-aead:{key_version}".encode("utf-8"), "sha256")
+
+
+def _claim_key(store, key_version=TOKEN_KEY_VERSION):
+    master = _master_secret(store, key_version)
+    return hmac.digest(master, f"design-share-first-claim:{key_version}".encode("utf-8"), "sha256")
+
+
+def _token_aad(sid, oid, vid, key_version=TOKEN_KEY_VERSION):
+    return f"design-share:{key_version}:{sid}:{oid}:{vid}".encode("utf-8")
+
+
+def encrypt_token(store, sid, oid, vid, token, key_version=TOKEN_KEY_VERSION):
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(_aead_key(store, key_version)).encrypt(
+        nonce,
+        token.encode("ascii"),
+        _token_aad(sid, oid, vid, key_version),
+    )
+    return ciphertext, nonce, key_version
+
+
+def decrypt_token(store, sid, oid, vid, ciphertext, nonce, key_version=TOKEN_KEY_VERSION):
+    require(
+        isinstance(ciphertext, (bytes, bytearray))
+        and isinstance(nonce, (bytes, bytearray))
+        and len(nonce) == 12,
+        "历史分享仅存哈希摘要，无法找回原口令，请另签新分享卡",
+        "LEGACY_TOKEN_UNRECOVERABLE",
+        409,
+    )
+    ver = str(key_version or TOKEN_KEY_VERSION)
+    try:
+        plain = AESGCM(_aead_key(store, ver)).decrypt(
+            bytes(nonce),
+            bytes(ciphertext),
+            _token_aad(sid, oid, vid, ver),
+        )
+        return plain.decode("ascii")
+    except (InvalidTag, UnicodeDecodeError, ValueError):
+        raise Rejected("分享口令校验失败，请另签新分享卡", "TOKEN_DECRYPT_FAILED", 500) from None
+
+
+def claim_hmac(store, sid, openid):
+    return hmac.digest(_claim_key(store), f"share:{sid}:openid:{openid}".encode("utf-8"), "sha256")
+
+
+def _audit(c, sid, action, actor=None, detail=None, now=None):
+    c.execute(
+        "INSERT INTO design_share_audit(share_id,action,actor,detail,occurred_at) VALUES(?,?,?,?,?)",
+        (sid, action, actor, json.dumps(detail, ensure_ascii=False, separators=(",", ":")) if detail else None,
+         int(now if now is not None else time.time())),
+    )
+
+
+def _share_version_ids(c, sid, issued_version):
+    extra = [r[0] for r in c.execute(
+        "SELECT version_id FROM design_share_member WHERE share_id=? ORDER BY position", (sid,)
+    )]
+    return [issued_version, *extra]
+
+
+def _first_claim_summary(row):
+    if not row or not row["claim_status"] or row["claim_status"] == "unclaimed":
+        return dict(
+            status="unclaimed",
+            claimedAt=None,
+            authorizedAt=None,
+            authorizedPartyId=None,
+        )
+    return dict(
+        status=row["claim_status"],
+        claimedAt=row["claimed_at"],
+        authorizedAt=row["authorized_at"],
+        authorizedPartyId=row["authorized_party_id"],
+    )
 
 
 def cover_url(c, snapshots):
@@ -51,9 +170,11 @@ def create(store, actor, oid, body):
         require(order["status"] == "published", "设计单已停用", "ORDER_DISABLED", 409)
         vid = store.version(c, oid, body.get("versionId", order["current_version"]))["id"]
         now = int(time.time())
-        c.execute("""INSERT INTO design_share(id,order_id,issued_version,token_digest,scope,
-                     created_by,request_id,created_at,expires_at) VALUES(?,?,?,?,'link',?,?,?,?)""",
-                  (sid, oid, vid, digest(token), actor, opaque(), now, now+ttl))
+        ciphertext, nonce, key_version = encrypt_token(store, sid, oid, vid, token)
+        c.execute("""INSERT INTO design_share(id,order_id,issued_version,token_digest,
+                     token_ciphertext,token_nonce,token_key_version,scope,
+                     created_by,request_id,created_at,expires_at) VALUES(?,?,?,?,?,?,?,'link',?,?,?,?)""",
+                  (sid, oid, vid, digest(token), ciphertext, nonce, key_version, actor, opaque(), now, now+ttl))
         members = body.get("versionIds", [])
         require(isinstance(members, list))
         if body.get("wholeBatch") is True:
@@ -78,7 +199,18 @@ def create(store, actor, oid, body):
                     c.execute("INSERT INTO design_share_member VALUES(?,?,?)", (sid, position, version))
         cover = share_cover(c, sid)
         event(c, sid, vid, "create", now)
-    return dict(shareId=sid, versionId=vid, token=token, coverUrl=cover, createdAt=now, expiresAt=now+ttl, status="active")
+    return dict(
+        shareId=sid,
+        versionId=vid,
+        versionIds=[vid, *members],
+        token=token,
+        coverUrl=cover,
+        createdAt=now,
+        expiresAt=now+ttl,
+        status="active",
+        recoverable=True,
+        firstClaim=dict(status="unclaimed", claimedAt=None, authorizedAt=None, authorizedPartyId=None),
+    )
 
 
 def event(c, sid, vid, action, now):
@@ -92,23 +224,208 @@ def listing(store, oid, page, size):
         order = store.order(c, oid)
         query = " FROM design_share WHERE order_id=? AND scope='link'"
         total = c.execute("SELECT count(*)"+query, (oid,)).fetchone()[0]
-        rows = c.execute("""SELECT id AS shareId,issued_version AS versionId,created_at AS createdAt,
+        rows = c.execute("""SELECT s.id AS shareId,s.issued_version AS versionId,s.created_at AS createdAt,
                             EXISTS(SELECT 1 FROM design_share_member m JOIN design_version v ON v.id=m.version_id
-                                   JOIN design_order o ON o.id=v.order_id WHERE m.share_id=design_share.id
+                                   JOIN design_order o ON o.id=v.order_id WHERE m.share_id=s.id
                                    AND o.status!='published') AS member_disabled,
-                            expires_at AS expiresAt,revoked_at AS revokedAt,
+                            s.expires_at AS expiresAt,s.revoked_at AS revokedAt,
+                            (s.token_ciphertext IS NOT NULL AND s.token_nonce IS NOT NULL) AS recoverable,
                             (SELECT confirmed_at FROM design_share_confirmation
-                             WHERE share_id=design_share.id) AS confirmedAt"""+query+
-                         " ORDER BY created_at DESC,id LIMIT ? OFFSET ?", (oid, size, (page-1)*size))
+                             WHERE share_id=s.id) AS confirmedAt,
+                            fc.auth_status AS claim_status,
+                            fc.claimed_at AS claimed_at,
+                            fc.authorized_at AS authorized_at,
+                            fc.authorized_party_id AS authorized_party_id
+                            FROM design_share s
+                            LEFT JOIN design_share_first_claim fc ON fc.share_id=s.id
+                            WHERE s.order_id=? AND s.scope='link'
+                            ORDER BY s.created_at DESC,s.id LIMIT ? OFFSET ?""", (oid, size, (page-1)*size))
         now = time.time()
         items = []
         for row in rows:
             status = ("revoked" if row["revokedAt"] is not None else
                       "expired" if row["expiresAt"] <= now else
                       "disabled" if order["status"] != "published" or row["member_disabled"] else "active")
-            items.append(dict(row, status=status, coverUrl=share_cover(c, row["shareId"])))
-            items[-1].pop("member_disabled")
+            items.append(dict(
+                shareId=row["shareId"],
+                versionId=row["versionId"],
+                versionIds=_share_version_ids(c, row["shareId"], row["versionId"]),
+                createdAt=row["createdAt"],
+                expiresAt=row["expiresAt"],
+                revokedAt=row["revokedAt"],
+                confirmedAt=row["confirmedAt"],
+                status=status,
+                recoverable=bool(row["recoverable"]),
+                firstClaim=_first_claim_summary(row),
+                coverUrl=share_cover(c, row["shareId"]),
+            ))
     return dict(items=items, total=total, page=page, pageSize=size)
+
+
+def reveal(store, actor, oid, sid):
+    with store.connection(True) as c:
+        row = c.execute("""SELECT s.id,s.order_id,s.issued_version,s.token_digest,
+                                  s.token_ciphertext,s.token_nonce,s.token_key_version,
+                                  s.created_at,s.expires_at,s.revoked_at,o.status AS order_status,
+                                  r.confirmed_at
+                           FROM design_share s
+                           JOIN design_order o ON o.id=s.order_id
+                           LEFT JOIN design_share_confirmation r ON r.share_id=s.id
+                           WHERE s.id=? AND s.order_id=? AND s.scope='link'""", (sid, oid)).fetchone()
+        require(row, "分享不存在", "SHARE_NOT_FOUND", 404)
+        require(row["revoked_at"] is None, "分享已撤销，不会自动重开", "SHARE_REVOKED", 410)
+        now = int(time.time())
+        require(row["expires_at"] > now, "分享已过期，请重新生成", "SHARE_EXPIRED", 410)
+        require(row["order_status"] == "published", "设计稿已停用", "SHARE_DISABLED", 410)
+        members(c, sid)
+        if row["token_ciphertext"] is None or row["token_nonce"] is None:
+            raise Rejected("历史分享仅存哈希摘要，无法找回原口令，请另签新分享卡（原链接仍有效至到期）",
+                           "LEGACY_TOKEN_UNRECOVERABLE", 409)
+        token = decrypt_token(
+            store,
+            sid,
+            oid,
+            row["issued_version"],
+            row["token_ciphertext"],
+            row["token_nonce"],
+            row["token_key_version"] or TOKEN_KEY_VERSION,
+        )
+        if not hmac.compare_digest(digest(token), bytes(row["token_digest"])):
+            raise Rejected("分享口令校验失败，请另签新分享卡", "TOKEN_DECRYPT_FAILED", 500)
+        _audit(c, sid, "reveal", actor=actor, now=now)
+        cover = share_cover(c, sid)
+        version_ids = _share_version_ids(c, sid, row["issued_version"])
+    return dict(
+        shareId=sid,
+        versionId=row["issued_version"],
+        versionIds=version_ids,
+        token=token,
+        coverUrl=cover,
+        createdAt=row["created_at"],
+        expiresAt=row["expires_at"],
+        confirmedAt=row["confirmed_at"],
+        status="active",
+        recoverable=True,
+    )
+
+
+def _active_share_by_token(c, token):
+    require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", token),
+            "分享不存在，请检查链接", "SHARE_NOT_FOUND", 404)
+    row = c.execute("""SELECT s.id,s.order_id,s.issued_version,s.revoked_at,s.expires_at,
+                              o.status AS order_status,o.customer_id,o.customer
+                       FROM design_share s
+                       JOIN design_order o ON o.id=s.order_id
+                       WHERE s.scope='link' AND s.token_digest=?""", (digest(token),)).fetchone()
+    require(row, "分享不存在，请检查链接", "SHARE_NOT_FOUND", 404)
+    require(row["revoked_at"] is None, "分享已撤销，请联系分享人", "SHARE_REVOKED", 410)
+    require(row["expires_at"] > time.time(), "分享已过期，请联系分享人", "SHARE_EXPIRED", 410)
+    require(row["order_status"] == "published", "设计稿已停用，请联系分享人", "SHARE_DISABLED", 410)
+    members(c, row["id"])
+    return row
+
+
+def claim_first_external(store, token, openid, *, is_internal=False):
+    require(isinstance(openid, str) and bool(openid.strip()), "缺少微信身份标识", "INVALID_INPUT", 400)
+    openid = openid.strip()
+    if is_internal:
+        with store.connection() as c:
+            row = _active_share_by_token(c, token)
+            return dict(
+                shareId=row["id"],
+                isInternal=True,
+                isFirstExternal=False,
+                showAuthButton=False,
+                authStatus="internal",
+                hasCustomer=bool(row["customer_id"]),
+            )
+    with store.connection(True) as c:
+        row = _active_share_by_token(c, token)
+        sid = row["id"]
+        now = int(time.time())
+        mac = claim_hmac(store, sid, openid)
+        existing = c.execute("SELECT openid_hmac FROM design_share_first_claim WHERE share_id=?", (sid,)).fetchone()
+        newly_claimed = False
+        if existing is None:
+            c.execute(
+                """INSERT INTO design_share_first_claim
+                   (share_id,openid_hmac,claimed_at,auth_status,updated_at)
+                   VALUES(?,?,?,'claimed',?)
+                   ON CONFLICT(share_id) DO NOTHING""",
+                (sid, mac, now, now),
+            )
+            newly_claimed = True
+        claim_row = c.execute(
+            """SELECT openid_hmac,auth_status,claimed_at,authorized_at,authorized_user_id,authorized_party_id
+               FROM design_share_first_claim WHERE share_id=?""",
+            (sid,),
+        ).fetchone()
+        is_first = bool(claim_row and claim_row["openid_hmac"] and hmac.compare_digest(bytes(claim_row["openid_hmac"]), mac))
+        if newly_claimed and is_first:
+            _audit(c, sid, "claim", actor="external", now=now)
+        has_customer = bool(row["customer_id"])
+        if is_first:
+            auth_status = "authorized" if claim_row["auth_status"] == "authorized" else "pending"
+            return dict(
+                shareId=sid,
+                isInternal=False,
+                isFirstExternal=True,
+                showAuthButton=True,
+                authStatus=auth_status,
+                hasCustomer=has_customer,
+                authorizedAt=claim_row["authorized_at"],
+            )
+        return dict(
+            shareId=sid,
+            isInternal=False,
+            isFirstExternal=False,
+            showAuthButton=False,
+            authStatus="locked_other",
+            hasCustomer=has_customer,
+        )
+
+
+def verify_first_claim_for_authorize(store, token, openid):
+    require(isinstance(openid, str) and bool(openid.strip()), "缺少微信身份标识", "INVALID_INPUT", 400)
+    openid = openid.strip()
+    with store.connection() as c:
+        row = _active_share_by_token(c, token)
+        sid = row["id"]
+        customer_id = row["customer_id"]
+        require(isinstance(customer_id, int) and customer_id > 0,
+                "当前设计稿未关联客户，暂不支持一键授权，请联系设计师", "DESIGN_NO_CUSTOMER", 400)
+        claim_row = c.execute(
+            "SELECT openid_hmac,auth_status FROM design_share_first_claim WHERE share_id=?",
+            (sid,),
+        ).fetchone()
+        mac = claim_hmac(store, sid, openid)
+        is_first = bool(claim_row and claim_row["openid_hmac"] and hmac.compare_digest(bytes(claim_row["openid_hmac"]), mac))
+        require(is_first, "仅首位外部点开者可一键授权，如需授权请联系设计师重发分享", "FIRST_CLAIM_REQUIRED", 403)
+        return dict(
+            shareId=sid,
+            orderId=row["order_id"],
+            customerId=int(customer_id),
+            customerName=row["customer"],
+        )
+
+
+def mark_claim_authorized(store, sid, openid, *, user_id, party_id):
+    with store.connection(True) as c:
+        now = int(time.time())
+        mac = claim_hmac(store, sid, openid)
+        c.execute(
+            """UPDATE design_share_first_claim
+               SET auth_status='authorized',
+                   authorized_at=COALESCE(authorized_at, ?),
+                   authorized_user_id=?,
+                   authorized_party_id=?,
+                   updated_at=?
+               WHERE share_id=? AND openid_hmac=?""",
+            (now, int(user_id), int(party_id), now, sid, mac),
+        )
+        _audit(c, sid, "authorize", actor=f"user:{int(user_id)}", detail={"partyId": int(party_id)}, now=now)
+        row = c.execute("SELECT authorized_at FROM design_share_first_claim WHERE share_id=?", (sid,)).fetchone()
+    return row["authorized_at"] if row else now
 
 
 def revoke(store, actor, oid, sid):

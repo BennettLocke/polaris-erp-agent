@@ -27,6 +27,15 @@ ROLE_CODE_TO_LABEL = {
     "customer": "普通客户",
     "guest": "访客",
 }
+INTERNAL_ROLE_CODES = frozenset({
+    "admin",
+    "designer",
+    "staff",
+    "warehouse",
+    "uv_staff",
+    "screen_staff",
+    "tea_staff",
+})
 WORKORDER_SCOPES = {
     "admin": ("uv", "tea", "bag"),
     "designer": ("uv", "tea", "bag"),
@@ -96,6 +105,44 @@ def role_code(value: Any) -> str:
 
 def role_label(value: Any) -> str:
     return ROLE_CODE_TO_LABEL.get(role_code(value), "访客")
+
+
+def is_internal_user(user: dict | None) -> bool:
+    if not isinstance(user, dict):
+        return False
+    try:
+        if int(user.get("is_admin") or 0) == 1:
+            return True
+    except (TypeError, ValueError):
+        if user.get("is_admin") is True:
+            return True
+    for raw_key in ("role", "role_code"):
+        raw = str(user.get(raw_key) or "").strip()
+        if not raw:
+            continue
+        lower = raw.lower()
+        if lower in INTERNAL_ROLE_CODES or lower == "employee":
+            return True
+        mapped = ROLE_LABEL_TO_CODE.get(raw, "")
+        if mapped in INTERNAL_ROLE_CODES:
+            return True
+    return False
+
+
+def invalidate_user_tokens(user_id: int) -> None:
+    try:
+        target_id = int(user_id or 0)
+    except (TypeError, ValueError):
+        return
+    if target_id <= 0:
+        return
+    stale = [
+        tok
+        for tok, (_exp, cached_user) in list(_TOKEN_CACHE.items())
+        if int((cached_user or {}).get("id") or (cached_user or {}).get("user_id") or 0) == target_id
+    ]
+    for tok in stale:
+        _TOKEN_CACHE.pop(tok, None)
 
 
 def workorder_scopes(user):
@@ -870,6 +917,49 @@ class AuthService(BusinessService):
         user = self.user_public(user_row, token=token)
         _TOKEN_CACHE[token] = (time.time() + _TOKEN_CACHE_TTL, user)
         return {"code": 0, "data": {"token": token, "user": user}}
+
+    def authorize_design_share_wechat(
+        self,
+        *,
+        openid: str,
+        customer_id: int,
+        unionid: str = "",
+        profile: dict | None = None,
+        ip: str = "",
+        user_agent: str = "",
+    ) -> dict:
+        openid = str(openid or "").strip()
+        unionid = str(unionid or "").strip()
+        safe_profile = self._profile_without_untrusted_phone(profile)
+        if not openid:
+            return {"code": 400, "error": "INVALID_INPUT", "msg": "缺少微信身份标识", "_http_status": 400}
+        from .identity import IdentityLinkService
+
+        link_result = IdentityLinkService(db=self.db).authorize_design_share_wechat(
+            openid=openid,
+            unionid=unionid,
+            customer_id=int(customer_id),
+            profile=safe_profile,
+        )
+        if int(link_result.get("code") or 0) != 0:
+            return {**link_result, "_http_status": int(link_result.get("_http_status") or 400)}
+        user_id = int((link_result.get("data") or {}).get("user_id") or 0)
+        user_row = self.user_by_id(user_id)
+        if not user_row:
+            return {"code": 404, "error": "USER_NOT_FOUND", "msg": "授权后未找到客户账号", "_http_status": 404}
+        if is_internal_user(user_row):
+            return {"code": 403, "error": "INTERNAL_ACCOUNT_FORBIDDEN", "msg": "内部员工账号不能绑定为客户", "_http_status": 403}
+        token = self.issue_session(int(user_row["id"]), client_type="miniapp", ip=ip, user_agent=user_agent)
+        user = self.user_public(user_row, token=token)
+        _TOKEN_CACHE[token] = (time.time() + _TOKEN_CACHE_TTL, user)
+        return {
+            "code": 0,
+            "data": {
+                "token": token,
+                "user": user,
+                "bind": link_result.get("data") or {},
+            },
+        }
 
 
 def get_auth_service() -> AuthService:

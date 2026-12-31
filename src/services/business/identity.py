@@ -41,6 +41,21 @@ class IdentityLinkService(BusinessService):
             operator_user_id=operator_user_id,
         )
 
+    def authorize_design_share_wechat(
+        self,
+        *,
+        openid: str,
+        customer_id: int,
+        unionid: str = "",
+        profile: dict | None = None,
+    ) -> dict:
+        return self.db.identity_authorize_design_share_wechat(
+            openid=str(openid or "").strip(),
+            unionid=str(unionid or "").strip(),
+            customer_id=int(customer_id),
+            profile=profile if isinstance(profile, dict) else {},
+        )
+
 
 def get_identity_link_service() -> IdentityLinkService:
     return IdentityLinkService()

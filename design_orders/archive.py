@@ -197,10 +197,17 @@ class Archive:
             if "terms_accepted" not in columns:
                 c.execute("""ALTER TABLE design_share_confirmation ADD COLUMN terms_accepted
                              INTEGER NOT NULL DEFAULT 0 CHECK(terms_accepted IN (0,1))""")
+            share_columns = {row["name"] for row in c.execute("PRAGMA table_info(design_share)")}
+            if "token_ciphertext" not in share_columns:
+                c.execute("ALTER TABLE design_share ADD COLUMN token_ciphertext BLOB")
+            if "token_nonce" not in share_columns:
+                c.execute("ALTER TABLE design_share ADD COLUMN token_nonce BLOB")
+            if "token_key_version" not in share_columns:
+                c.execute("ALTER TABLE design_share ADD COLUMN token_key_version TEXT")
             c.execute("CREATE INDEX IF NOT EXISTS design_customer ON design_order(customer_id,id)")
             c.execute("CREATE INDEX IF NOT EXISTS design_product ON design_version(product_code,order_id,seq)")
-            if c.execute("PRAGMA user_version").fetchone()[0] < 4:
-                c.execute("PRAGMA user_version=4")
+            if c.execute("PRAGMA user_version").fetchone()[0] < 5:
+                c.execute("PRAGMA user_version=5")
 
     @contextmanager
     def connection(self, write=False):

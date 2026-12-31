@@ -627,14 +627,9 @@ class MiniAppService(BusinessService):
         }
 
     def _user_is_internal(self, user: dict) -> bool:
-        try:
-            if int(user.get("is_admin") or 0) == 1:
-                return True
-        except Exception:
-            if user.get("is_admin") is True:
-                return True
-        role = str(user.get("role") or user.get("role_code") or "").strip().lower()
-        return role in {"admin", "staff", "employee", "warehouse", "designer"}
+        from .auth import is_internal_user
+
+        return is_internal_user(user)
 
     def _linked_customer_id(self, user: dict) -> int | None:
         for key in ("linked_party_id", "linkedPartyId", "customer_id", "customerId"):

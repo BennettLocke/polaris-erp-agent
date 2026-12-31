@@ -74,14 +74,14 @@
           <template v-else>
             <view class="label">历史版本{{ staff ? '' : ' · 选择要分享的版本' }}</view>
             <view v-if="historyMessage" class="detail">{{ historyMessage }}</view>
-            <scroll-view scroll-y class="history">
+            <view class="history">
               <view v-for="v in history" :key="v.versionId" class="option" :class="{ chosen: v.versionId === pickedVersion }"
                 @tap="pickVersion(v)">
                 <view class="info">V{{ v.versionNo }} · {{ v.title }}<view class="detail">{{ v.designer }} · {{ v.publishedAt }}</view></view>
                 <text class="status">{{ v.versionId === latest ? '当前版' : '' }}</text>
                 <button v-if="!staff" class="preview" @tap.stop="open(selected, v.versionId)">预览</button>
               </view>
-            </scroll-view>
+            </view>
           </template>
           <template v-if="!staff">
             <template v-if="!selected.batch">
@@ -97,14 +97,14 @@
                   <button v-for="n in ttlDays" :key="n" class="period" :class="{ picked: days === n }" @tap="days = n">{{ n }} 天</button>
                 </view>
                 <button class="primary" :disabled="shareBusy || !pickedVersion || selected.status !== 'published'" @tap="createShare">
-                  生成 V{{ pickedNo }} 分享</button>
+                  {{ hasActiveShare ? '生成新分享' : '生成 V' + pickedNo + ' 分享' }}</button>
               </view>
               <view v-if="selected.status !== 'published'" class="detail revoke">设计单已停用，不能创建分享</view>
             </template>
             <view v-if="shareMessage" class="detail">{{ shareMessage }}</view>
             <view v-for="s in shares" :key="s.shareId" class="share">
               <view class="line">
-                <text>V{{ s.versionNo || '?' }} · <text :class="'st-' + s.status">{{ s.statusText }}</text>{{ s.confirmedAt ? ' · 已确认定稿' : '' }}</text>
+                <text>V{{ s.versionNo || '?' }} · <text :class="'st-' + s.status">{{ s.statusText }}</text>{{ s.confirmedAt ? ' · 已确认定稿' : '' }}{{ claimSummaryText(s) }}</text>
                 <text class="detail">{{ s.status === 'revoked' ? s.revoked + ' 撤销' : s.expires + ' 到期' }}</text>
               </view>
               <view v-if="s.status === 'active'" class="actions">
@@ -114,7 +114,16 @@
                   <button class="preview" @tap="visit(s)">客户视角</button>
                   <button class="primary" :data-share-id="s.shareId" open-type="share">转发</button>
                 </template>
-                <text v-else class="detail">口令仅在创建时显示，如需转发请重新生成</text>
+                <text v-else-if="s.revealing" class="detail">正在准备分享链接…</text>
+                <template v-else-if="s.revealFailed">
+                  <text class="detail">分享口令读取失败</text>
+                  <button class="preview" @tap="retryReveal(s)">重试读取</button>
+                </template>
+                <template v-else-if="!s.recoverable">
+                  <text class="detail">历史分享无法找回原口令（旧卡仍有效至到期）</text>
+                  <button class="primary" :disabled="shareBusy || selected.status !== 'published'" @tap="reissueLegacy(s)">另签新卡</button>
+                </template>
+                <button v-else class="preview" @tap="retryReveal(s)">读取链接</button>
               </view>
             </view>
             <button v-if="shares.length < shareTotal" class="manage more" @tap="loadShares(sharePage + 1)">更多分享记录</button>
@@ -158,6 +167,7 @@ export default {
     },
     selected() { return this.orders.find(o => o.key === this.current); },
     pickedNo() { return this.history.find(v => v.versionId === this.pickedVersion)?.versionNo || ''; },
+    hasActiveShare() { return this.shares.some(s => s.status === 'active'); },
   },
   watch: {
     menuShare(share) { if (this.shown) setDesignMenu(!!share); },
@@ -167,6 +177,7 @@ export default {
   created() {
     // Plain share tokens exist only in memory on this page, never in page data, storage or logs.
     this.tokens = new Map();
+    this.sheetSeq = 0;
   },
   onLoad() {
     setDesignMenu(false);
@@ -223,6 +234,7 @@ export default {
     reset() {
       clearTimeout(this.debounce);
       this.requestId = null;
+      this.sheetSeq = (this.sheetSeq || 0) + 1;
       this.files?.dispose();
       this.admin?.close();
       this.admin = null;
@@ -306,12 +318,19 @@ export default {
       };
       await Promise.all([worker(), worker()]);
     },
-    close() { this.current = ''; },
+    close() { this.sheetSeq = (this.sheetSeq || 0) + 1; this.current = ''; },
     pickVersion(v) {
       if (this.staff) this.open(this.selected, v.versionId);
       else this.pickedVersion = v.versionId;
     },
+    claimSummaryText(share) {
+      const st = share?.firstClaim?.status;
+      if (st === 'authorized') return ' · 首位已授权';
+      if (st === 'claimed') return ' · 首位待授权';
+      return '';
+    },
     async manage(order) {
+      this.sheetSeq = (this.sheetSeq || 0) + 1;
       this.bundleIds = [];
       this.current = order.key;
       Object.assign(this, { history: [], historyMessage: '加载中…', latest: '', pickedVersion: '',
@@ -337,23 +356,76 @@ export default {
       const versions = this.versionNumbers();
       this.shares = this.shares.map(s => ({ ...s, versionNo: versions[s.versionId] || s.versionNo }));
     },
+    async prefetchShares(orderId, rows, seq) {
+      const client = this.admin;
+      if (!client || typeof client.revealShare !== 'function') return;
+      const targets = rows.filter(s => s.status === 'active' && s.recoverable && !this.tokens.has(s.shareId));
+      await Promise.all(targets.map(s => this.revealOneShare(orderId, s, seq)));
+    },
+    async revealOneShare(orderId, share, seq) {
+      const client = this.admin;
+      if (!client || typeof client.revealShare !== 'function') return;
+      this.shares = this.shares.map(row => row.shareId === share.shareId
+        ? { ...row, revealing: true, revealFailed: false } : row);
+      try {
+        const revealed = await client.revealShare(orderId, share.shareId);
+        if (seq !== this.sheetSeq || this.current !== orderId || !client.active) return;
+        const versions = Array.isArray(revealed.versionIds) && revealed.versionIds.length
+          ? revealed.versionIds : [revealed.versionId || share.versionId];
+        this.remember(revealed, versions);
+        this.shares = this.shares.map(row => row.shareId === share.shareId
+          ? { ...row, forwardable: row.status === 'active' && this.tokens.has(row.shareId),
+              revealing: false, revealFailed: false, recoverable: true,
+              coverUrl: revealed.coverUrl || row.coverUrl } : row);
+      } catch (e) {
+        if (seq !== this.sheetSeq || this.current !== orderId) return;
+        if (e?.code === 'LEGACY_TOKEN_UNRECOVERABLE') {
+          this.shares = this.shares.map(row => row.shareId === share.shareId
+            ? { ...row, recoverable: false, revealing: false, revealFailed: false, forwardable: false } : row);
+        } else if (['SHARE_REVOKED', 'SHARE_EXPIRED', 'SHARE_DISABLED'].includes(e?.code)) {
+          this.tokens.delete(share.shareId);
+          const nextStatus = e.code === 'SHARE_REVOKED' ? 'revoked' : e.code === 'SHARE_EXPIRED' ? 'expired' : 'disabled';
+          this.shares = this.shares.map(row => row.shareId === share.shareId
+            ? { ...row, status: nextStatus, statusText: nextStatus === 'revoked' ? '已撤销' : nextStatus === 'expired' ? '已过期' : '已停用',
+                revealing: false, revealFailed: false, forwardable: false } : row);
+        } else {
+          this.shares = this.shares.map(row => row.shareId === share.shareId
+            ? { ...row, revealing: false, revealFailed: true } : row);
+        }
+      }
+    },
+    retryReveal(share) {
+      if (!this.current || !this.admin) return;
+      return this.revealOneShare(this.current, share, this.sheetSeq);
+    },
+    reissueLegacy(share) {
+      if (!share || this.shareBusy) return;
+      if (share.versionId) this.pickedVersion = share.versionId;
+      return this.createShare();
+    },
     async loadShares(page) {
-      const key = this.current, client = this.admin;
+      const key = this.current, client = this.admin, seq = this.sheetSeq;
       if (!client || !key) return;
       this.shareMessage = page === 1 ? '正在读取分享记录…' : '';
       try {
         const data = await client.listShares(key, { page });
-        if (this.current !== key) return;
+        if (this.current !== key || seq !== this.sheetSeq) return;
         for (const item of data.items || []) {
           if (item.status !== 'active') this.tokens.delete(item.shareId);
         }
+        const canReveal = typeof client.revealShare === 'function';
         const rows = (data.items || []).filter(s => validId(s.shareId))
-          .map(s => shareRow(s, { versions: this.versionNumbers(), tokens: this.tokens }));
+          .map(s => shareRow(s, {
+            versions: this.versionNumbers(),
+            tokens: this.tokens,
+            revealing: canReveal && s.status === 'active' && Boolean(s.recoverable) && !this.tokens.has(s.shareId),
+          }));
         this.shares = page === 1 ? rows : [...this.shares, ...rows.filter(r => !this.shares.some(s => s.shareId === r.shareId))];
         this.shareTotal = data.total || 0;
         this.sharePage = page;
         this.shareMessage = this.shares.length ? '' : '还没有分享记录';
-      } catch (e) { if (this.current === key) this.shareMessage = designMessage(e); }
+        if (canReveal) this.prefetchShares(key, rows, seq);
+      } catch (e) { if (this.current === key && seq === this.sheetSeq) this.shareMessage = designMessage(e); }
     },
     async shareBatch(order) {
       if (!order.shareable || this.shareBusy) return;
@@ -498,7 +570,9 @@ export default {
 .share .actions{border-top:0;margin-top:4px;padding-top:0}
 .login{padding:40px 20px;max-width:430px;margin:auto}
 .access{height:44px;background:var(--sj-surface);padding:0 12px;border-radius:6px;margin:18px 0}
-.history{max-height:36vh}
+.sheet button{white-space:nowrap;flex-shrink:0}
+.sheet .option{flex-wrap:wrap}
+.share .actions button{font-size:13px;padding:0 9px;min-width:0}
 .exit{margin:0}
 .more{margin:auto;display:block}
 .pending{background:var(--sj-surface-subtle);text-align:center;font-size:12px;line-height:85px;color:var(--sj-muted)}

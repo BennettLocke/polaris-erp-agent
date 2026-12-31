@@ -50,7 +50,7 @@ from src.services.device_voice import build_device_voice_command_response
 from src.services.device_hotwords import build_device_asr_hotwords_response
 from src.utils import get_logger
 from .studio import studio as studio_api
-from .mini_designs import designs, public_preview
+from .mini_designs import customer_designs, designs, public_preview
 from .mcp import register_mcp
 from .agent_console import register_agent_console
 
@@ -473,6 +473,8 @@ API_PERMISSION_RULES = [
     ({"POST"}, re.compile(r"^/api/inventory/stocktaking$"), "盘点"),
     ({"POST"}, re.compile(r"^/api/inventory/transfer$"), "调拨"),
     ({"POST", "PATCH"}, re.compile(r"^/api/customers/\d+$"), "设置"),
+    ({"DELETE"}, re.compile(r"^/api/customers/\d+/wechat-bindings/\d+$"), "设置"),
+    ({"POST"}, re.compile(r"^/api/customers/\d+/wechat-bindings/\d+/unbind$"), "设置"),
     ({"PATCH", "DELETE"}, re.compile(r"^/api/customers/\d+/price-memories/\d+$"), "设置"),
     ({"POST"}, re.compile(r"^/api/customers/\d+/balance$"), "调余额"),
     ({"POST"}, re.compile(r"^/api/product/upload$"), "图片上传"),
@@ -549,7 +551,7 @@ def _miniapp_auth_guard():
         return None
     token = _auth_token_from_request()
     try:
-        if request.blueprint == designs.name:
+        if request.blueprint in (designs.name, customer_designs.name):
             user = _verify_native_token(token, force=True)
         else:
             user = _verify_native_token(token)
@@ -568,6 +570,7 @@ def _miniapp_auth_guard():
 
 app.register_blueprint(studio_api)
 app.register_blueprint(designs)
+app.register_blueprint(customer_designs)
 app.register_blueprint(public_preview)
 register_mcp(app, lambda: _agent)
 register_agent_console(
@@ -639,8 +642,9 @@ def _api_permission_guard():
             or path in {
                 "/api/mini/user/center", "/api/mini/customer/summary",
                 "/api/mini/orderflow/list", "/api/mini/workflow-order/search",
-                "/api/mini/sales-orders",
+                "/api/mini/sales-orders", "/api/mini/customer/designs",
             }
+            or path.startswith("/api/mini/customer/designs/")
         ):
             return _permission_denied("内部业务")
         if len(workorder_scopes(user)) == 1 and not (
@@ -6428,6 +6432,36 @@ def native_customer_balance_api(customer_id: int):
         return _api_exception_response(e)
     except Exception as e:
         logger.error(f"customer balance action failed: customer_id={customer_id}, action={action}, error={e}")
+        return _api_exception_response(e)
+
+
+@app.route("/api/customers/<int:customer_id>/wechat-bindings", methods=["GET"])
+def native_customer_wechat_bindings_api(customer_id: int):
+    """List WeChat accounts bound to one customer (supports multiple WeChat accounts per customer)."""
+    try:
+        rows = get_customer_service().wechat_bindings(customer_id)
+        return jsonify({"code": 0, "data": {"list": _safe_json(rows), "total": len(rows)}})
+    except Exception as e:
+        logger.error(f"客户绑定微信列表查询异常: customer_id={customer_id}, error={e}")
+        return _api_exception_response(e)
+
+
+@app.route("/api/customers/<int:customer_id>/wechat-bindings/<int:user_id>", methods=["DELETE"])
+@app.route("/api/customers/<int:customer_id>/wechat-bindings/<int:user_id>/unbind", methods=["POST"])
+def native_customer_wechat_unbind_api(customer_id: int, user_id: int):
+    """Unbind one WeChat account from a customer without affecting sibling bindings."""
+    try:
+        user = _current_web_user() or {}
+        operator_user_id = user.get("native_user_id") or user.get("id")
+        result = get_customer_service().unbind_wechat(
+            customer_id,
+            user_id,
+            operator_user_id=operator_user_id,
+        )
+        status = 200 if int(result.get("code") or 0) == 0 else int(result.get("_http_status") or result.get("code") or 400)
+        return jsonify(_safe_json(result)), status
+    except Exception as e:
+        logger.error(f"客户解绑微信异常: customer_id={customer_id}, user_id={user_id}, error={e}")
         return _api_exception_response(e)
 
 

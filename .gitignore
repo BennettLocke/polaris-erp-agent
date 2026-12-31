@@ -1,4 +1,6 @@
 # Local secrets
+.share_key
+.share_key.*.tmp
 .env
 .env.*
 !.env.example

@@ -64,6 +64,9 @@ CREATE TABLE IF NOT EXISTS design_share (
   order_id TEXT NOT NULL REFERENCES design_order(id),
   issued_version TEXT NOT NULL,
   token_digest BLOB NOT NULL UNIQUE CHECK(length(token_digest)=32),
+  token_ciphertext BLOB,
+  token_nonce BLOB,
+  token_key_version TEXT,
   scope TEXT NOT NULL CHECK(scope IN ('link','recipient')),
   created_by TEXT NOT NULL,
   request_id TEXT NOT NULL,
@@ -106,3 +109,24 @@ CREATE TABLE IF NOT EXISTS design_share_confirmation (
   terms_version TEXT,
   terms_accepted INTEGER NOT NULL DEFAULT 0 CHECK(terms_accepted IN (0,1))
 );
+
+CREATE TABLE IF NOT EXISTS design_share_first_claim (
+  share_id TEXT PRIMARY KEY REFERENCES design_share(id),
+  openid_hmac BLOB NOT NULL CHECK(length(openid_hmac)=32),
+  claimed_at INTEGER NOT NULL,
+  auth_status TEXT NOT NULL DEFAULT 'claimed' CHECK(auth_status IN ('claimed','authorized')),
+  authorized_at INTEGER,
+  authorized_user_id INTEGER,
+  authorized_party_id INTEGER,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS design_share_audit (
+  id INTEGER PRIMARY KEY,
+  share_id TEXT NOT NULL REFERENCES design_share(id),
+  action TEXT NOT NULL CHECK(action IN ('reveal','claim','authorize')),
+  actor TEXT,
+  detail TEXT,
+  occurred_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS design_share_audit_history ON design_share_audit(share_id,occurred_at);

@@ -115,6 +115,8 @@
 </template>
 
 <script>
+import { canManageDesigns } from '../../api/design-admin';
+import { canViewCustomerDesigns } from '../../api/design-customer';
 import { getMiniInventoryList } from '../../api/inventory';
 import { completeWorkflowOrderAction, getOrderFlow, saveWorkflowOrder } from '../../api/orders';
 import SjInventoryCard from '../../components/sj-inventory-card/sj-inventory-card.vue';
@@ -131,7 +133,7 @@ import {
   updateWorkflowOrderInPlace,
 } from '../../utils/order';
 import { canLoadOrdersByDefault, canRequestOrderList, getOrderPermissions, hasLinkedCustomer, productionCenter } from '../../utils/permission';
-import { PAGE_ROUTES, syncCustomTabBar, openCustomerService } from '../../utils/route';
+import { PAGE_ROUTES, navigateToPage, syncCustomTabBar, openCustomerService } from '../../utils/route';
 import { buildShareOptions, buildTimelineShareOptions, enablePageShare } from '../../utils/share.js';
 
 const ORDERFLOW_KEYWORD = 'sj_orderflow_keyword';
@@ -236,12 +238,26 @@ export default {
       if (this.workCenter) return ['admin', 'designer'].includes(this.workCenter.role);
       return !this.customerMode && this.permissions.canEdit;
     },
+    canManageDesignOrders() {
+      if (this.customerMode) return false;
+      if (this.workCenter) return ['admin', 'designer'].includes(this.workCenter.role);
+      const authState = getAuthState();
+      return canManageDesigns(authState.token, authState.user);
+    },
+    canViewCustomerDesignOrders() {
+      if (this.workCenter || !this.customerMode) return false;
+      const authState = getAuthState();
+      return canViewCustomerDesigns(authState.token, authState.user);
+    },
+    canViewDesigns() {
+      return this.canManageDesignOrders || this.canViewCustomerDesignOrders;
+    },
     orderModeOptions() {
-      if (!this.canViewInventory) return [];
-      return [
-        { label: '订单与工单', value: 'orders' },
-        { label: '查库存', value: 'inventory' },
-      ];
+      if (!this.canViewInventory && !this.canViewDesigns) return [];
+      const options = [{ label: '订单与工单', value: 'orders' }];
+      if (this.canViewInventory) options.push({ label: '查库存', value: 'inventory' });
+      if (this.canViewDesigns) options.push({ label: '设计稿', value: 'designs' });
+      return options;
     },
     currentKeyword() {
       return this.activeMode === 'inventory' ? this.inventoryKeyword : this.keyword;
@@ -311,7 +327,8 @@ export default {
           const center = await request('/api/mini/user/center');
           if (version !== this.loadVersion || token !== getAuthState().token) return;
           const accountKey = [center.user?.id, center.role, center.user?.linked_party_id].join(':');
-          if (this.accountKey !== accountKey) {
+          const accountChanged = this.accountKey !== accountKey;
+          if (accountChanged) {
             this.keyword = '';
             this.activeStatus = 'all';
             this.line = 'all';
@@ -321,7 +338,6 @@ export default {
           if (center.user) setAuthSession({ user: center.user });
           this.workCenter = productionCenter(center);
           if (this.workCenter) {
-            this.activeStatus = 'all';
             const scopes = this.workCenter.scopes;
             if (scopes.length === 1) this.line = scopes[0];
             else if (!scopes.includes(this.line)) this.line = 'all';
@@ -508,6 +524,18 @@ export default {
       return this.reload();
     },
     async handleModeChange(value) {
+      if (value === 'designs') {
+        if (this.canManageDesignOrders) {
+          navigateToPage(PAGE_ROUTES.designOrders);
+          return;
+        }
+        if (this.canViewCustomerDesignOrders) {
+          navigateToPage(PAGE_ROUTES.customerDesigns);
+          return;
+        }
+        uni.showToast({ title: '当前账号暂不支持查看设计稿', icon: 'none' });
+        return;
+      }
       const nextMode = value === 'inventory' ? 'inventory' : 'orders';
       if (nextMode === 'inventory' && !this.canViewInventory) {
         uni.showToast({ title: '当前账号不能查看库存', icon: 'none' });
