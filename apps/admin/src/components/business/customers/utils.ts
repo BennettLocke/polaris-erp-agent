@@ -65,18 +65,6 @@ export function monthOptions(year = new Date().getFullYear()) {
   });
 }
 
-export function customerMatchesFilter(customer: CustomerItem, filter: CustomerFilter) {
-  const balance = moneyNumber(customer.balance_amount);
-  const isMonthly = Number(customer.is_monthly_customer || 0) === 1;
-  if (filter === "monthly") return isMonthly;
-  if (filter === "normal") return !isMonthly;
-  if (filter === "debt") return balance < 0;
-  if (filter === "normal_debt") return !isMonthly && balance < 0;
-  if (filter === "credit") return balance > 0;
-  if (filter === "no_phone") return !customerPhone(customer);
-  return true;
-}
-
 export function customerSummary(items: CustomerItem[]) {
   return {
     total: items.length,

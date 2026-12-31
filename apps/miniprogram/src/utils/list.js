@@ -33,7 +33,3 @@ export function normalizePageData(payload = {}, itemNormalizer = (item) => item)
     has_more: page < pageTotal,
   };
 }
-
-export function emptyPage(extra = {}) {
-  return normalizePageData({ data: [], total: 0, page_total: 1, ...extra });
-}

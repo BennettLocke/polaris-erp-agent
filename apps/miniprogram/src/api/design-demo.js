@@ -14,7 +14,6 @@ const models = {
 };
 const WEEK = 7 * 86400000;
 const PREFIX = 'sj-design-sample-v1-';
-export const designStatuses = { all: '全部', live: '分享中', draft: '未分享', expired: '已失效' };
 
 export function demoBuild() {
   try {

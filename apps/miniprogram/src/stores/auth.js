@@ -12,7 +12,6 @@ import {
   wechatQuickLogin,
 } from '../api/auth';
 import { getAuthToken } from '../api/request';
-import { PAGE_ROUTES, navigateToPage } from '../utils/route';
 
 const state = {
   token: getAuthToken(),
@@ -147,13 +146,6 @@ export async function bindCurrentUserPhone(payload = {}) {
   } finally {
     state.loading = false;
   }
-}
-
-export function requireLogin(options = {}) {
-  if (isLoggedIn()) return true;
-  if (options.redirect === false) return false;
-  navigateToPage(options.url || PAGE_ROUTES.my);
-  return false;
 }
 
 export async function logout() {
