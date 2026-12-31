@@ -255,8 +255,14 @@ export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof sc
         part.updateWorldMatrix(true,false);
         const m=part.matrixWorld;
         controls.target.copy(part.localToWorld(center.clone()));
-        const dir=z.clone().transformDirection(m).addScaledVector(y.clone().transformDirection(m),-.52)
-          .addScaledVector(x.clone().transformDirection(m),.24).normalize();
+        const dir=z.clone().transformDirection(m);
+        if(parts[next].meshes){
+          // Look along the V4 print normal. A downward tilt can put the front wall in front of an open lid.
+          dir.addScaledVector(y.clone().transformDirection(m),.001).normalize();
+        }else{
+          dir.addScaledVector(y.clone().transformDirection(m),-.52)
+            .addScaledVector(x.clone().transformDirection(m),.24).normalize();
+        }
         const distance=part.getWorldScale(new T.Vector3()).x*Math.max(width/camera.aspect,height)*.75/Math.tan(T.MathUtils.degToRad(camera.fov/2));
         camera.position.copy(controls.target).addScaledVector(dir,distance);
         controls.update(0);
