@@ -12,6 +12,40 @@ from .archive import Rejected, Archive, conflict, encode, opaque, png, require, 
 PLATE = re.compile(r"[-_](?:art|artwork|grain|uv|gold|mask|multiply|foil|roughness|normal)$", re.I)
 
 
+def v4_faces(product, manifest, faces, proof):
+    """Freeze actual print choices. A default-off panel can be selected for this order."""
+    layout = product["modelLayout"]
+    areas = {a["id"]: a for a in layout["surfaces"]}
+    allowed = set(areas)
+    if product.get("bag"):
+        allowed.update(("bagFront", "bagBack"))
+    require(faces.keys() <= allowed, "存在未声明或已清空的设计面")
+    require(all(not s["required"] or k in faces for k, s in areas.items()), "缺少必印面")
+    mapping = {p["face"]: p["sheet"] for p in layout["placements"] if p["face"] in faces}
+    if product["packageType"] == "pouch" and "right" in faces:
+        mapping["right"] = "left" if manifest["pouch_shared_side"] else "right"
+    supplied = proof.get("faceSheets", {}) if isinstance(proof, dict) else {}
+    require(isinstance(supplied, dict), "共板映射无效")
+    owners, uploads, resolved = {}, {}, {}
+    for k in faces:
+        sheet = supplied.get(k, k) if proof is not None else mapping.get(k, k)
+        require(isinstance(sheet, str), "画板编号无效")
+        owner = mapping.get(k, k)
+        # A request may split an existing group but cannot join unrelated plates.
+        require(owners.setdefault(sheet, owner) == owner, "不同画板不能共用同一板号")
+        resolved[k] = sheet
+        require(uploads.setdefault(sheet, faces[k]) == faces[k], "共板面须复用同一上传图片")
+        if proof is not None:
+            require(isinstance(proof, dict) and isinstance(proof.get("faces"), dict)
+                    and sheet in proof["faces"], "请列出所有印刷画板")
+    if product["packageType"] == "pouch" and manifest["pouch_shared_side"] and {"left", "right"} <= faces.keys():
+        require(resolved["left"] == resolved["right"], "泡袋同图两侧须引用同一画板")
+    product.update(printedFaces=list(faces), faceSheets=resolved)
+    if proof is None and len(uploads) < len(faces):
+        manifest["proof3d"] = dict(version=1, faces={k: dict(mode="baked") for k in uploads},
+                                   faceSheets=product["faceSheets"])
+
+
 CUSTOM_BOX = "custom:gift-box"
 CUSTOM_FIELDS = set("""customerId requestId productCode templateId designRevision title dimensions faces
     product_kind productKind custom2d orderId baseVersionId source note planned_quantity planned_unit
@@ -178,7 +212,7 @@ class StudioArchive(Archive):
         if "planned_unit" in body:
             manifest["planned_unit"] = unit or None
         for field, alias, default in (("bag_diff_sides", "bagDiffSides", False),
-                                      ("pouch_shared_side", "pouchSharedSide", (product_preview or {}).get("pouch_shared_side", True))):
+                                      ("pouch_shared_side", "pouchSharedSide", True)):
             manifest[field] = body.get(field, body.get(alias, default))
             require(type(manifest[field]) is bool)
         for field, alias in (("style_group_name", "styleGroupName"), ("product_kind", "productKind"),
@@ -194,8 +228,16 @@ class StudioArchive(Archive):
             if prior:
                 conflict(prior["digest"] == digest and prior["receipt"])
                 return json.loads(prior["receipt"])
-            require(not any(PLATE.search(k) for k in faces),
+            require(not any(PLATE.search(k) or re.search(r"[-_]white$", k, re.I) for k in faces),
                     "不能将工艺分版作为设计面，请更新肆界并发布完整平面预览图")
+            if callable(product_preview):
+                product_preview = product_preview()
+            if product_preview and not {"pouch_shared_side", "pouchSharedSide"}.intersection(body):
+                manifest["pouch_shared_side"] = product_preview.get("pouch_shared_side", True)
+            if product_preview and product_preview.get("schemaVersion") == 4:
+                conflict(product_preview.get("designRevision") == manifest["designRevision"])
+                product_preview = dict(product_preview)
+                v4_faces(product_preview, manifest, faces, body.get("proof3d"))
             current = None
             if "orderId" in body:
                 current = self.order(c, body["orderId"])

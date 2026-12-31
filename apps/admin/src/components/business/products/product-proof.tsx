@@ -26,6 +26,7 @@ type Props={
   onColor:(key:string)=>void;onPick:(i:number)=>void;
 };
 type Draft={faces:Face[];links:string[];cuts:Cut[];mode:Settings["mode"];visible:boolean;enabled:boolean;bag:BagSettings};
+const groupLabels={exterior:"外观",interior:"内面",insert:"内盒",pouch:"泡袋"};
 const actions=["保存展示设置","保存配色","保存设计区域","保存打样设置","","","保存提袋设置"];
 export default function Workbench({uploading,calibrating,settings,model,config,activeColor,comparison,children,progress,title,file,colorDirty,busy,invalid,onOpenChange,onSave,onPersist,onColor,onPick}:Props){
   // Keep the original scan mounted, even when a save returns a new template.
@@ -184,7 +185,7 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
   const rows=faces.map((f,i)=><button type="button" key={f.key} aria-pressed={index===i}
     onClick={()=>{select(i);setView({...view,zoom:1,dx:0,dy:0});}}>
     {f.label}<small>{f.board.join(" × ")}</small></button>);
-  const sheets=own.length;
+  const sheets=new Set(links.filter((_,i)=>faces[i].contract?.enabled!==false)).size;
   const mode=!mapped&&faces.length>2&&<div className="wb-seg">
     <button type="button" disabled={!compatible} aria-pressed={draft.mode==="shared"} onClick={shared}>统一设计</button>
     <button type="button" aria-pressed={draft.mode==="individual"} onClick={()=>update({mode:"individual"})}>独立设计</button>
@@ -204,8 +205,8 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
         <nav>{tabs.map(([label,Icon],i)=><button type="button" key={label} data-dirty={changes[i]} disabled={previewLocked} aria-pressed={tab===i} onClick={()=>{go(i);add("");fail("");}}><Icon/>{label}</button>)}</nav>
         <ModelViewport model={model} config={config} file={file} digest={model.sha256} activeColor={activeColor}
           comparison={{...comparison,visible:tab===1}} compare={tab===1} globalEdit={tab===5}
-          tools={{inspect,calibrating:tab===1,layout:s.layout,choose:tab===3&&adding&&!busy?choose:undefined,occupied:faces.map(f=>f.sourceKey),open:face?.pose==="open",
-            bag:tab===6?bag:undefined,onCoverColor:setCover,
+          tools={{inspect,calibrating:tab===1,layout:s.layout,choose:tab===3&&adding&&!busy?choose:undefined,occupied:faces.map(f=>f.sourceKey),open:typeof face?.pose==="number"?face.pose:face?.pose==="open",
+            followPose:tab===3&&!!face?.contract,bag:tab===6?bag:undefined,onCoverColor:setCover,
             focus:tab===2?face?.sourceKey:undefined,viewport:view,key:face?.sourceKey,mask,pattern:tab===4?pattern:"off",
             pick:tab!==1||busy||calibrating?undefined:(i,n)=>{show("材质 #"+i+" · "+n+" 个部件共用");onPick(i);}}}
           overlay={tab===2&&face&&cut&&<Boundary face={face} cut={cut} change={change} mask={mask} view={view} setView={setView}/>}
@@ -233,13 +234,14 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
           {tab===0&&<>
             <strong>{model.file_name}</strong>
             <span>{(model.byte_size/1048576).toFixed(2)} MB · {model.materials.length} 个材质 · {model.animation_count} 段动画</span>
-            {model.schemaVersion===3 && <>
-              <div className="wb-row"><Badge variant="secondary">V3 自动识别</Badge>
+            {(model.schemaVersion===3||model.schemaVersion===4) && <>
+              <div className="wb-row"><Badge variant="secondary">V{model.schemaVersion} 自动识别</Badge>
                 <span>外纸 {model.auto_material_indices?.join("、")} · 内衬 {model.auto_lining_indices?.join("、")||"无"}</span>
               </div>
               {model.size_mm && <div className="wb-row">标称尺寸<b>{model.size_mm.join(" × ")} mm</b></div>}
             </>}
             <div className="wb-row">模型闭盒尺寸<b>{scan?scan.dimensions.join(" × ")+" mm":"识别中"}</b></div>
+            {settings.migration?.reviews.map(v=><small key={v.regionKey}>{v.regionKey} · {v.reason}</small>)}
             {visibility}
             <div className="wb-row">已配色<b>{Object.keys(config.sku_colors).length} / {comparison.colors.length}</b></div>
             {!!comparison.staleCount&&<div className="wb-row mc-review">灯光已更新<b>{comparison.staleCount} 款需重新校色</b></div>}
@@ -272,23 +274,30 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
             {mode}<span>{sheets} 张画板 · {faces.length} 个设计面 · 版本 {settings.revision}</span>
             {!mapped&&<Button variant="outline" disabled={!scan} onClick={()=>update({mode:"mapped",links})}><Layers/>自定义设计面与画板</Button>}
             {mapped&&scan&&<>
-              <div className="wb-seg">{["上盖","下盖","自定义"].map(name=><button type="button" key={name} disabled={busy||faces.length>=24}
-                aria-pressed={adding===name} onClick={()=>{add(adding===name?"":name);fail("");}}><Plus/>{name}</button>)}</div>
+              {model.schemaVersion!==4&&<div className="wb-seg">{["上盖","下盖","自定义"].map(name=><button type="button" key={name} disabled={busy||faces.length>=24}
+                aria-pressed={adding===name} onClick={()=>{add(adding===name?"":name);fail("");}}><Plus/>{name}</button>)}</div>}
               {adding&&<div className="wb-row wb-pick" role="status"><MousePointer2 size={16}/>点选{adding}平面
                 <Button variant="ghost" size="icon-xs" title="取消选面" onClick={()=>add("")}><X/></Button></div>}
               <div className="wb-plates">{faces.map((f,i)=>{
                 const shared=links.filter(l=>l===links[i]).length>1;
                 return <div className="wb-plate" key={f.key}>
+                {f.contract?.group&&<div className="wb-row">
+                  <Badge variant="secondary">{groupLabels[f.contract.group]} · {f.key}</Badge>
+                  <label>{f.contract.required?"必印":"启用"}<Switch aria-label={"启用"+f.label}
+                    checked={f.contract.enabled} disabled={busy||f.contract.required}
+                    onCheckedChange={enabled=>{select(i);rename(i,{contract:{...f.contract!,enabled}});}}/></label>
+                </div>}
                 <div className="wb-row">
                   <input aria-label={"面名称 "+(i+1)} maxLength={24} value={f.label} onChange={e=>rename(i,{label:e.target.value})}/>
-                  <Button variant="ghost" size="icon-xs" title="上移" disabled={!i} onClick={()=>move(i,-1)}><ArrowUp/></Button>
+                  {!f.contract&&<><Button variant="ghost" size="icon-xs" title="上移" disabled={!i} onClick={()=>move(i,-1)}><ArrowUp/></Button>
                   <Button variant="ghost" size="icon-xs" title="下移" disabled={i===faces.length-1} onClick={()=>move(i,1)}><ArrowDown/></Button>
-                  <Button variant="ghost" size="icon-xs" title="移除设计面" disabled={faces.length===1} onClick={()=>move(i,null)}><Trash2/></Button>
+                  <Button variant="ghost" size="icon-xs" title="移除设计面" disabled={faces.length===1} onClick={()=>move(i,null)}><Trash2/></Button></>}
                 </div>
                 <div className="wb-row">
                   <small>{f.board.join(" × ")} mm</small>
-                  <select aria-label={f.label+"查看状态"} value={f.pose} onChange={e=>rename(i,{pose:e.target.value as Face["pose"]})}>
-                    <option value="closed">闭盒</option><option value="open">开盒</option></select>
+                  <select aria-label={f.label+"查看状态"} value={f.pose} onChange={e=>rename(i,{pose:e.target.value==="closed"||e.target.value==="open"?e.target.value:Number(e.target.value)})}>
+                    <option value="closed">闭盒</option>{(!f.contract||model.animation_count>0)&&<option value="open">开盒</option>}
+                    {typeof f.contract?.pose==="number"&&<option value={f.contract.pose}>{f.contract.pose}°</option>}</select>
                   {"mesh" in f.binding&&<Button variant="ghost" size="icon-xs" title={shared?"请先改为独立画板":"画板转向 90°"} disabled={shared} onClick={()=>rotate(i)}><RotateCw/></Button>}
                 </div>
                 <div className="wb-row">

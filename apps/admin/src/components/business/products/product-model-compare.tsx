@@ -92,7 +92,7 @@ export function PhotoCompare({comparison,config,ready,profile,pose,changePose,ch
   },[view,record,comparison?.visible,ready,stale,moving,processing]);
 
   useEffect(()=>{
-    if(!comparison?.visible || comparison.model.schemaVersion!==3 || locked || !current || !config ||
+    if(!comparison?.visible || (comparison.model.schemaVersion!==3&&comparison.model.schemaVersion!==4) || locked || !current || !config ||
       !indices.length || channel!=="base" || !comparison.spuId || !probe.current ||
       !rows.some(r=>!config.sku_colors[r.key]) || started.current===comparison.model.sha256)return;
     const timer=setTimeout(()=>{

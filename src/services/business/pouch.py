@@ -62,6 +62,9 @@ def metadata(seal_style="center_seal", regions=None):
 
 
 def pack(materials, meta):
+    if isinstance(meta, dict) and meta.get("schemaVersion") == 4:
+        from .packaging_v4 import FIELDS
+        return dict(materials=materials, packaging={key: meta[key] for key in FIELDS if key in meta})
     if isinstance(meta, dict) and meta.get("schemaVersion") == 3:
         from .packaging_v3 import FIELDS
         return dict(materials=materials, packaging={key: meta[key] for key in FIELDS if key in meta})
@@ -73,6 +76,14 @@ def pack(materials, meta):
 
 
 def identify(doc):
+    extras = doc["asset"].get("extras")
+    if isinstance(extras, dict) and extras.get("schemaVersion") is not None:
+        version = extras["schemaVersion"]
+        if type(version) is not int or version not in (1, 2, 3, 4):
+            raise ValueError("不支持的 schemaVersion")
+        if version == 4:
+            from .packaging_v4 import parse
+            return parse(doc)
     from .packaging_v3 import parse
     if contract := parse(doc):
         return contract
@@ -116,7 +127,10 @@ def identify(doc):
 
 def unpack(stored):
     if isinstance(stored, dict) and "packaging" in stored:
-        from .packaging_v3 import expand
+        if stored["packaging"].get("schemaVersion") == 4:
+            from .packaging_v4 import expand
+        else:
+            from .packaging_v3 import expand
         return stored["materials"], expand(stored["packaging"])
     if isinstance(stored, dict) and stored.get("model_family") == "pouch":
         regions = stored.get("design_regions") or stored.get("designRegions")

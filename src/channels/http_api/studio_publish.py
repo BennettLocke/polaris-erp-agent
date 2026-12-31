@@ -156,10 +156,25 @@ def download(store, actor, vid, rid):
     return response
 
 
+def freeze_v4(db, body, product):
+    if product.get("schemaVersion") != 4:
+        return product
+    from src.services.business import model_proof
+    from design_orders.sharing import PACKAGING_V4_FIELDS, pick
+    item = next((i for i in model_proof.catalog(db, workspace=True)["items"]
+                 if i["templateId"] == body["templateId"].strip()), None)
+    require(item and item.get("schemaVersion") == 4 and item["modelSha256"] == product["modelSha256"]
+            and item["assetId"] == product["assetId"] and item["designRevision"] == body.get("designRevision"),
+            "设计模板已更新，请重新读取商品", "CONFLICT", 409)
+    product.update(pick(item, PACKAGING_V4_FIELDS))
+    product.setdefault("names", {}).update({s["id"]: s["label"] for s in item["modelLayout"]["surfaces"]})
+    return product
+
+
 def product_preview(db, body):
     """Snapshot public product data only. Never trust client-supplied image addresses."""
-    template = str(body.get("templateId"))
-    if template.strip() == CUSTOM_BOX:
+    template = str(body.get("templateId")).strip()
+    if template == CUSTOM_BOX:
         # StudioArchive builds this snapshot without consulting inventory or model bindings.
         return None
     if template.startswith("pouch:"):
@@ -187,12 +202,12 @@ def product_preview(db, body):
                         and body.get("planned_quantity", order.qty) == order.qty, "泡袋数量或价格已变化，请重新试算")
         base = body.get("base_color_hex") or body.get("baseColorHex") or row["model_config"]["sku_colors"][str(row["spu_id"])]
         require(isinstance(base, str) and re.fullmatch("#[a-fA-F0-9]{6}", base), "泡袋底色无效")
-        return dict(title=row["title"], dimensions=row["template"]["dimensions_mm"],
+        return freeze_v4(db, body, dict(title=row["title"], dimensions=row["template"]["dimensions_mm"],
                     spuId=row["spu_id"], bag_style=style,
                     hasModel=True, glb_url=row["url"], material_indices=row["model_config"]["material_indices"],
                     colorHex=base, base_color_hex=base, pouch_shared_side=False,
-                    names={a["id"]: a["name"] for a in row["designRegions"]}, **packaging(row))
-    match = re.fullmatch(r"spu:([1-9][0-9]{0,17})", str(body.get("templateId")))
+                    names={a["id"]: a["name"] for a in row["designRegions"]}, **packaging(row)))
+    match = re.fullmatch(r"spu:([1-9][0-9]{0,17})", template)
     if not match:
         return None
     sku = body.get("sku") if isinstance(body.get("sku"), dict) else {}
@@ -249,7 +264,7 @@ def product_preview(db, body):
         draft = resolve(row, decode(row["draft"], {}), product["hasModel"])
         product["names"] = {face["id"]: face["name"] for face in (draft or {}).get("faces", [])
                             if face["id"] in faces}
-    return product
+    return freeze_v4(db, body, product)
 
 
 def dispatch(db, user, route, params, reply, session_id):
@@ -273,7 +288,7 @@ def dispatch(db, user, route, params, reply, session_id):
             require(isinstance(body, dict))
             client = customer(db, body.get("customerId"))
             return reply(**store.publish_studio(actor, user["name"], body, client, session_id=session_id,
-                                                product_preview=product_preview(db, body)))
+                                                product_preview=lambda: product_preview(db, body)))
         if route == "designs/history":
             cid = number(request.args["customer_id"]) if "customer_id" in request.args else None
             return reply(**store.history(cid, request.args.get("product_code"), *pagination()))

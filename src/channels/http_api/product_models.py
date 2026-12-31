@@ -122,8 +122,14 @@ def register_product_model_routes(app):
         from src.services.business import model_proof, model_render
         body = None
         if request.method == "POST":
-            if not request.content_length or request.content_length > (262144 if workbench else 65536) or not request.is_json:
+            if not request.content_length or request.content_length > (16 * 1024 * 1024) or not request.is_json:
                 return jsonify(code=400, msg="打样设置格式无效"), 400
+            if request.content_length > (262144 if workbench else 65536):
+                rows = get_product_service().db.query(
+                    "SELECT materials_json FROM product_model_asset WHERE id=%s", (asset_id,))
+                envelope = model_proof.decode(rows[0]["materials_json"], {}) if rows else {}
+                if not isinstance(envelope, dict) or envelope.get("packaging", {}).get("schemaVersion") != 4:
+                    return jsonify(code=400, msg="打样设置格式无效"), 400
             body = request.get_json(silent=True) or {}
         try:
             save = model_proof.workbench if workbench else model_proof.settings
@@ -337,6 +343,8 @@ def register_product_model_routes(app):
                         http_api.logger.warning("模型上传失败后的 OSS 对象回收未完成")
                 except Exception:
                     http_api.logger.warning("模型上传失败后的 OSS 对象回收异常")
+            if hasattr(exc, "conflicts"):
+                return jsonify(code=409, msg=str(exc), conflicts=exc.conflicts), 409
             if isinstance(exc, ValueError):
                 return template_error(exc)
             http_api.logger.exception("商品模型上传失败")

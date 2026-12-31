@@ -777,13 +777,15 @@ def preview(m):
             allowed.update(dict.fromkeys(layer_ids(m["proof3d"]), "image/png"))
         if m.get("productPreview"):
             out["productPreview"] = pick(m["productPreview"], "title dimensions image names hasModel")
+            if m["productPreview"].get("schemaVersion") == 4:
+                out["productPreview"].update(pick(m["productPreview"], PACKAGING_V4_FIELDS))
             if m.get("templateId") == CUSTOM_BOX:
                 out["productPreview"].update(isCustom2d=True, hasModel=False, faces=out["faces"])
     else:
         resource(m.get("schemaVersion") == 1)
         out.update(pick(m, "schemaVersion boxLabel cover mode faceToBoard"))
         out["color"] = pick(m["color"], "label skuKey hex indices overrides")
-        out["model"] = pick(m["model"], "assetId templateRevision glb closedAt durationSec defaultPose autoOpen autoRotate")
+        out["model"] = pick(m["model"], "schemaVersion modelSha256 assetId templateRevision glb closedAt durationSec defaultPose autoOpen autoRotate")
         out["finish"] = pick(m["finish"], "uvHeightMm uvGlossPct manualGrainPct autoOpacityPct "
                                           "grainContrast manualStrengthBaked multiplyOpacityBaked")
         render = out["render"] = pick(m["render"], "engine renderRevision profile environment")
@@ -793,6 +795,9 @@ def preview(m):
         layout.update(placement(m["layout"]))
         layout["surfaces"] = []
         for face in m["layout"].get("surfaces", []):
+            if out["model"].get("schemaVersion") == 4:
+                layout["surfaces"].append(dict(face, board=[face["widthMm"], face["heightMm"]]))
+                continue
             surface = pick(face, "id board outline holes")
             surface["binding"] = pick(face["binding"], "node mesh primitive nodeName space units center right up normal")
             layout["surfaces"].append(surface)
@@ -892,9 +897,17 @@ def suite_colors(config, key=None):
 PACKAGING_FIELDS = "schemaVersion packageType sealStyle designRegions size_mm frontAxis flat_mm gusset_mm fin"
 
 
+PACKAGING_V4_FIELDS = (PACKAGING_FIELDS + " designAreas animations contractRevision modelSha256 modelLayout"
+                       " assetId designRevision seriesKey specKey designRegionVersion insertCount playOnce"
+                       " paperFinish liningBase faceSheets printedFaces")
+
+
 def packaging(row):
     from src.services.business import model_proof, pouch
     _, family = pouch.unpack(model_proof.decode(row.get("materials_json"), []))
+    if family.get("schemaVersion") == 4:
+        return dict(pick(family, PACKAGING_V4_FIELDS), animations=family.get("animations", {}),
+                    modelSha256=row.get("sha256"), assetId=row.get("model_id", row.get("id")))
     if family.get("schemaVersion") != 3:
         return {}
     return pick(family, PACKAGING_FIELDS)
@@ -913,6 +926,11 @@ def suite_model(db, raw, product, *, confirmed=False):
     archived["glb_url"] = product.get("glb_url", "") if product.get("hasModel") else ""
     archived["base_color_hex"] = (product.get("base_color_hex") or raw.get("base_color_hex")
                                   or product.get("colorHex") or "#ffffff")
+    if product.get("schemaVersion") == 4:
+        archived.update(pick(product, PACKAGING_V4_FIELDS))
+        if not archived.get("modelLayout") or not re.fullmatch("[a-f0-9]{64}", archived.get("modelSha256") or ""):
+            archived["glb_url"] = ""
+        return archived
     if (not confirmed and archived.get("schemaVersion") == 3 and archived.get("packageType") == "pouch"
             and archived["material_indices"] == list(range(6))):
         from src.services.business.making_pouches import STANDARD_ASSETS
@@ -939,6 +957,8 @@ def suite_model(db, raw, product, *, confirmed=False):
     config = decode(row["model_config"], {})
     colors = suite_colors(config, str(row["sku_id"])) if isinstance(config, dict) else {}
     meta = packaging(row)
+    if meta.get("schemaVersion") == 4:
+        return archived  # Older orders have no association with this asset.
     if "base_color_hex" not in colors:
         if not meta:
             return archived
@@ -970,7 +990,7 @@ def build_styles(snapshots, sign_item, db=None, *, confirmed=False):
         product = raw.get("productPreview") or {}
         model = suite_model(db, raw, product, confirmed=confirmed)
         lighting = frozen_lighting(raw.get("proof")) or frozen_lighting(product.get("proof"))
-        if model.get("schemaVersion") == 3:
+        if model.get("schemaVersion") in (3, 4):
             lighting = None
         if not lighting and current is None:
             current = model_render.read(db)["current"] if db is not None else model_render.normalize(model_render.DEFAULT)

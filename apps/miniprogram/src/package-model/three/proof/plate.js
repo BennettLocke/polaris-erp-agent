@@ -1,5 +1,6 @@
 import * as T from 'three';
 import UPNG from 'upng-js';
+import { overlay } from '../../../../../shared/packaging-v4.js';
 import { proofGeometry } from './faces.js';
 
 // Same print shader as the local proof studio. Image preparation (including
@@ -157,7 +158,7 @@ export async function applyProof(faces, proof, resources, signal, api) {
   if (Object.keys(faces).length !== Object.keys(proof.faces).length) throw Error('画板数量不匹配');
   for (const [key, face] of Object.entries(faces)) {
     const name = proof.faces[key];
-    const expected = key.startsWith('inner') ? [64, 150] : proof.board;
+    const expected = face.meshes ? proof.surfaces.find(s => s.id === key).board : key.startsWith('inner') ? [64, 150] : proof.board;
     if (face.region.board.some((v, i) => Math.abs(v - expected[i]) > .1)) throw Error('盒面尺寸不匹配');
     if (!loaded.has(name)) {
       const textures = proof.surfaces
@@ -167,6 +168,28 @@ export async function applyProof(faces, proof, resources, signal, api) {
       resources.push(...Object.values(textures));
     }
     const { map, mask, multiply } = loaded.get(name);
+    if (face.meshes) {
+      for (const tex of [map, mask, multiply].filter(Boolean)) {
+        tex.flipY = false;
+        tex.channel = 0;
+        tex.needsUpdate = true;
+      }
+      for (const source of face.meshes) {
+        const mat = source.parent.material.clone();
+        mat.color.set(0xffffff);
+        mat.map = map;
+        mat.alphaMap = mask;
+        mat.transparent = true;
+        mat.vertexColors = false;
+        mat.onBeforeCompile = shader => {
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <alphamap_fragment>', 'diffuseColor.a *= texture2D(alphaMap, vAlphaMapUv).a;');
+        };
+        overlay(T.Mesh, source, mat);
+        resources.push(mat);
+      }
+      continue;
+    }
     const { part } = face;
     const paper = part.material;
     const mat = paper.isMeshPhysicalMaterial ? paper.clone() : new T.MeshPhysicalMaterial();

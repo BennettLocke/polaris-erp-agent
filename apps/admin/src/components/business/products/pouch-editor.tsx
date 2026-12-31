@@ -37,7 +37,7 @@ export function PouchEditor({model, config, colors, disabled, busy, change, serv
   // The export may already exclude the folded strip from both printable panels.
   const fin=region?.id.startsWith("back") && !region.sealMarginsMm?.backSeam ? model?.fin?.width_mm : 0;
   const face=shared&&active==="right"?"left":active;
-  const v3=model?.schemaVersion===3;
+  const v3=(model?.schemaVersion===3||model?.schemaVersion===4);
   const indices=config?.version===2 ? config.material_indices : model?.linkedMaterialIndices ?? model?.auto_material_indices ?? filmSlots;
   const slotKey=indices.join("、");
   const live=useRef(new Set<string>());

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { isPrintedFace } from '../shared/packaging-v4.js';
 import { DEFAULT_VIEW, suiteMaterial } from './suite-art.js';
 import { bagDimensions, createPaperBag, defaultStrap } from './src/components/business/products/carry-bag/paper-bag.js';
 
@@ -66,11 +67,15 @@ export async function loadProofLayers(item, load) {
     if (sheet.mode === 'baked') return foilLayers.length ? { mode: 'baked', foilLayers } : undefined;
     if (art && (sheet.mode === 'rgba' || white)) return { mode: sheet.mode, art, white, grain, uv, foilLayers };
   }
-  const layers = {};
+  const layers = item.schemaVersion === 4 ? Object.create(null) : {};
   await Promise.all(Object.keys(item.faces || {}).map(async face => {
+    if (item.schemaVersion === 4) {
+      const surface = item.modelLayout?.surfaces.find(s => s.regionKey === face);
+      if (surface && !isPrintedFace(item, surface)) return;
+    }
     const key = proof.faceSheets?.[face] || face;
     if (!sheets.has(key)) sheets.set(key, read(proof.faces?.[key]));
-    layers[face.toLowerCase().replace(/[-_]/g, '')] = await sheets.get(key);
+    layers[item.schemaVersion === 4 ? face : face.toLowerCase().replace(/[-_]/g, '')] = await sheets.get(key);
   }));
   return layers;
 }

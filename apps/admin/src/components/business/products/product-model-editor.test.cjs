@@ -427,3 +427,14 @@ test('inline picked and suggested colors follow the missing SKU and original pho
   assert.deepEqual(plain(colorChoices([{...row,imageUrl:'new'}],choices)),{});
   assert.deepEqual(plain(colorChoices([],choices)),{});
 });
+
+test('V4 replacement preview keeps all calibrated SKU colors and moves the lining to its declared slot', () => {
+  const {replacementPalette} = functions('product-model-editor.tsx',['replacementPalette']);
+  const sku_colors = ['#B11415','#684A43','#FF8400','#A08268','#69696D'];
+  const old = config({sku_colors:{...sku_colors},default_sku_key:'2',lining:{indices:[2],color:'#584236'}});
+  const defaults = {version:2,asset_id:631,material_indices:[0],lining:{indices:[1],color:'#FFFFFF'},
+    sku_colors:{},default_sku_key:null,default_pose:'closed',camera_direction:null};
+  assert.deepEqual(plain(replacementPalette(defaults,old)),{...defaults,sku_colors:old.sku_colors,
+    default_sku_key:'2',lining:{indices:[1],color:'#584236'}});
+  assert.deepEqual(defaults.sku_colors,{});
+});

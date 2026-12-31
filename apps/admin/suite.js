@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { motionClips } from '../shared/packaging-v4.js';
+import { applyV4, faceSelector, loadV4Maps, pinnedGlb } from './suite-v4.js';
 import { animationEnvelope, createModelResources } from './src/components/business/products/product-model-preview.helpers.ts';
 import { bagDimensions, measureClosedBox } from './src/components/business/products/carry-bag/paper-bag.js';
 import { withArtwork, printLayers, loadProofLayers, applyLegacyPouch, prepareSuitePouch, contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
@@ -251,6 +253,11 @@ async function textures(item, resources) {
   const urls = bagArtwork(item);
   const front = urls && load(urls[0]);
   const back = urls && (urls[0] === urls[1] ? front : load(urls[1]));
+  if (item.schemaVersion === 4) {
+    const [maps, layers, artwork] = await Promise.all([loadV4Maps(item, load), loadProofLayers(item, load),
+      urls && Promise.all([front, back])]);
+    return { maps, layers, artwork };
+  }
   const panelKey = name => name.toLowerCase().replace(/[-_]/g, '').replace(/^pouch/, '')
     .replace('gusset', 'side').replace(/^(left|right)(side|back)$/, '$2$1');
   const faces = Object.entries(item.face_urls || {}).map(async ([name, url]) => {
@@ -286,6 +293,7 @@ function release() {
   stopAnimationLoop();
   boxAnim?.dispose();
   boxAnim = null;
+  controlsBar.querySelector('select')?.remove();
   current?.group.removeFromParent();
   current?.resources.dispose();
   current = null;
@@ -300,8 +308,10 @@ async function show(item) {
   const resources = createModelResources();
   let anim;
   try {
-    const [{ scene: root, animations, parser }, { maps, artwork, layers, foiled = {} }] = await Promise.all([
-      new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(item.glb_url).then(gltf => {
+    const v4 = item.schemaVersion === 4;
+    const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+    const [{ scene: root, animations: allClips, parser }, { maps, artwork, layers = {}, foiled = {} }] = await Promise.all([
+      (v4 ? pinnedGlb(loader, item) : loader.loadAsync(item.glb_url)).then(gltf => {
         resources.track(gltf.scene);
         return gltf;
       }),
@@ -310,13 +320,14 @@ async function show(item) {
     if (id !== generation) return resources.dispose();
     const modelYawRad = parser.json.asset.extras?.frontAxis === '-Z' ? Math.PI : 0;
     if (modelYawRad) root.rotateY(modelYawRad);
+    const animations = motionClips(allClips, item);
     anim = createSuiteBoxAnimation(root, animations, T);
     // Capture the unprinted lid material before binding customer artwork.
     const guides = root.getObjectsByProperty('isMesh', true).some(m => m.userData.guideOnly);
     const meta = parser.json.asset.extras;
-    const pouch = prepareSuitePouch(root, meta, item);
+    const pouch = v4 ? (item.packageType === 'pouch' ? {} : null) : prepareSuitePouch(root, meta, item);
     // Only legacy layouts fall back to printing the left artwork on an absent right panel.
-    if (!pouch) {
+    if (!v4 && !pouch) {
       maps.right = item.pouch_shared_side && /pouch|泡袋/i.test((item.product_kind || '') + (item.title || ''))
         ? maps.left : maps.right || maps.left;
       maps.sideleft = maps.left;
@@ -329,10 +340,19 @@ async function show(item) {
       // Bind the same catalogue calibration as the solid lid before cloning its finish.
       closed.cover = suiteMaterial(closed.cover, '顶盖', parser, item, guides);
     }
-    if (maps.backleft || maps.backright) {
+    if (!v4 && (maps.backleft || maps.backright)) {
       if (item.pouch_shared_side) maps.right = maps.left;
     }
-    root.traverse(mesh => {
+    if (v4) {
+      const entries = applyV4(root, parser, item, maps, layers);
+      controlsBar.append(faceSelector(entries, maps, item, anim, direction => {
+        stopAnimationLoop();
+        setSuiteView(current, 'perspective');
+        syncToggleButton();
+        frame(direction);
+        draw();
+      }));
+    } else root.traverse(mesh => {
       if (hideGuide(mesh) || !mesh.isMesh) return;
       if (pouch?.panels) return applyLegacyPouch(mesh, pouch.panels, maps, parser, item, foiled);
       const area = meta?.schemaVersion === 3 && meta.designAreas.find(a => a.node != null

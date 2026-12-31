@@ -101,8 +101,39 @@ function planarFaces(root, {meta, associations}) {
   return faces;
 }
 
+function contractFaces(entries) {
+  const faces = Object.create(null);
+  for (const [id, {part, area, meshes}] of entries) {
+    const w = area.widthMm ?? area.width_mm, h = area.heightMm ?? area.height_mm;
+    const width = w/1000, height = h/1000;
+    const x = new T.Vector3(...(area.rightLocal ?? [1,0,0]));
+    const z = new T.Vector3(...(area.normalLocal ?? [0,0,1]));
+    const y = new T.Vector3().crossVectors(z,x);
+    const center = new T.Vector3();
+    if (area.surfaceMode === 'planar') {
+      let count = 0;
+      for (const {geometry, matrix} of meshes) {
+        const {position,uv} = geometry.attributes;
+        const p = new T.Vector3();
+        for (let i=0; i<position.count; ++i) {
+          p.fromBufferAttribute(position,i).applyMatrix4(matrix);
+          center.add(p.addScaledVector(x,(.5-uv.getX(i))*width).addScaledVector(y,(uv.getY(i)-.5)*height));
+          ++count;
+        }
+      }
+      center.divideScalar(count);
+    } else new T.Box3().setFromBufferAttribute(part.geometry.attributes.position).getCenter(center);
+    const outline = area.outline ?? [[0,0],[w,0],[w,h],[0,h]];
+    // Each source is already triangulated to its own physical boundary, including holes.
+    const region = {board:[w,h],size:[w,h],outline,triangles:new Set(),source:'v4'};
+    faces[id] = {id,part,x,y,z,center,width,height,region,meshes};
+  }
+  return faces;
+}
+
 export function proofFaces(root,strict=false,issues) {
   const contract=boxManifest(root);
+  if(contract?.anchors)return contractFaces(contract.anchors);
   if(contract)return planarFaces(root,contract);
   const helpers=namedRegions(root,strict,issues);
   if(strict){

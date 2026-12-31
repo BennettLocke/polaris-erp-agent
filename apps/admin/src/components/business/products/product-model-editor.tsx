@@ -49,6 +49,13 @@ export function reconcileProductModelConfig(config: ProductModelConfig | null, c
   };
 }
 
+export function replacementPalette(defaults:ProductModelConfig, previous:ProductModelConfig|null) {
+  if(!previous)return defaults;
+  const lining=previous.lining&&defaults.lining?.indices.length===1&&previous.lining.indices.length===1
+    ? {...defaults.lining,color:previous.lining.color}:defaults.lining;
+  return {...defaults,sku_colors:{...previous.sku_colors},default_sku_key:previous.default_sku_key,lining};
+}
+
 export function replaceProductModelConfig(config: ProductModelConfig | null, assetId: number): ProductModelConfig {
   return {
     version: 2,
@@ -216,9 +223,12 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
       onUploaded(asset);
       onChange(asset);
       setMissing([]);
-      if(asset.schemaVersion===3 && asset.auto_config){
-        onConfigChange(asset.auto_config);
-        setLocal({file,id:asset.id});setDraft(asset.auto_config);
+      if((asset.schemaVersion===3||asset.schemaVersion===4) && asset.auto_config){
+        const next=asset.schemaVersion===4
+          ? reconcileProductModelConfig(replacementPalette(asset.auto_config,latestDraft.current.config),latestDraft.current.colors)!
+          : asset.auto_config;
+        onConfigChange(next);
+        setLocal({file,id:asset.id});setDraft(next);
         filter(false);setActiveKey(null);setChannel("base");
         return;
       }
@@ -348,7 +358,7 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
               {uploadError&&local&&<span role="alert">{uploadError}<Button size="sm" type="button" onClick={()=>void upload(local.file)}>重试上传</Button></span>}
               {uploading&&<span>{progress<100?"正在上传 "+progress+"%":"正在校验并保存模型"}</span>}
             </div>}
-            onPick={i=>{if(model.schemaVersion===3)return;if(model.materials.some(m=>m.index===i&&!/设计区域|定位面/.test(m.name))){
+            onPick={i=>{if(model.schemaVersion===3||model.schemaVersion===4)return;if(model.materials.some(m=>m.index===i&&!/设计区域|定位面/.test(m.name))){
               if (draft.lining?.indices.includes(i)) {
                 setChannel("lining");document.getElementById(materialId+"-lining")?.focus();
                 return;
@@ -376,8 +386,8 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
               channel:channel==="lining"?channel:overrideKey,disabled:disabled||uploading }}
             config={draft} activeColor={selectedKey && isProductModelHex(draft.sku_colors[selectedKey] || "") ? draft.sku_colors[selectedKey] : undefined}>
             <FieldGroup className="product-model-config">
-              {model.schemaVersion===3 ? <div className="wb-review">
-                <Badge variant="secondary">V3 自动识别</Badge>
+              {(model.schemaVersion===3||model.schemaVersion===4) ? <div className="wb-review">
+                <Badge variant="secondary">V{model.schemaVersion} 自动识别</Badge>
                 <span>外纸 {selectedMaterials.join("、")} · 内衬 {model.auto_lining_indices?.join("、")||"无"}</span>
               </div> : <>
               <FieldSet className="product-model-materials" disabled={disabled||matching}>

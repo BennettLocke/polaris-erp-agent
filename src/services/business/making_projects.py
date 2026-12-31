@@ -289,7 +289,7 @@ def pouch_catalog(cur, pouch_rows):
         label = " ".join(filter(None, [row["title"], row["size_label"]]))
         # Pre-V3 geometry was always 150 mm. Reserve the original 15 cm codes
         # before filtering unlisted SKUs, so sibling bindings keep their own keys.
-        legacy = family.get("schemaVersion") != 3 or re.search(r"(?<![\d.])(?:15\s*cm|150\s*mm)", label, re.I)
+        legacy = family.get("schemaVersion") not in (3, 4) or re.search(r"(?<![\d.])(?:15\s*cm|150\s*mm)", label, re.I)
         bag_style = f"pouch_spu_{spu}"
         if legacy and seal in STYLES and seal not in reserved:
             bag_style = seal

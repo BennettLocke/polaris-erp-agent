@@ -1,6 +1,6 @@
 """Isolated, bounded GLB2 inspection and product-model OSS storage.
 
-This checks structure and byte ranges, not decoder output or visual correctness.
+V4 also checks decoded geometry, UVs and animation timelines.
 No database, renderer, external-resource fetching, or OSS connection on import.
 """
 
@@ -499,7 +499,7 @@ def _pouch_mesh_slots(doc, regions):
 
 
 def validate_model_bytes(data: bytes, max_bytes: int = MAX_MODEL_BYTES) -> dict:
-    """Validate GLB references before reading V3 asset.extras or legacy pouch guides."""
+    """Validate GLB references before dispatching versioned contracts and legacy guides."""
     from .pouch import identify
     _integer(max_bytes, 1)
     _require(isinstance(data, (bytes, bytearray, memoryview)), "模型必须为二进制数据")
@@ -512,6 +512,9 @@ def validate_model_bytes(data: bytes, max_bytes: int = MAX_MODEL_BYTES) -> dict:
         accessors = _accessors(doc, contents, views)
         animation_count, materials = _geometry_and_metadata(doc, contents, accessors, views)
         family = identify(doc)
+        if family.get("schemaVersion") == 4:
+            from . import packaging_geometry
+            packaging_geometry.validate(doc, contents, family)
         if family.get("packageType") == "pouch":
             family["mesh_slots"] = _pouch_mesh_slots(doc, family["designRegions"])
     except (TypeError, KeyError, IndexError, OverflowError, RecursionError, struct.error):

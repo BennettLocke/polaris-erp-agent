@@ -8,6 +8,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createStudioEnvironment } from './studio-environment.js';
 import approvedProfile from '../../config/model-render-profile.json' with { type: 'json' };
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { poseFraction } from '../../../../shared/packaging-v4.js';
+import { preparePackaging } from './packaging-v4.js';
 import { createBoxAnimation } from './box-animation.js';
 import { createArPlacement } from './ar-placement.js';
 import { animationBounds, frameSphere, frameYawBounds, normalizeBounds } from './scene-math.js';
@@ -376,7 +378,7 @@ export function createViewController({ camera, controls, radius, bounds, model, 
   restore(viewState);
   return {
     getState: presets ? () => ({ ...getState(), preset: presets.id }) : getState,
-    presets,
+    presets, restore,
     reset() { presets?.reset(); restore({ yaw: defaultYaw, pitch: defaultPitch, zoom: 1 }); },
     frameProof(openness) {
       if (!closedFrame) return;
@@ -459,7 +461,8 @@ export async function createBoxScene({
         if (node.userData?.guideOnly || guides.has(node.userData?.name || node.name)) node.visible = false;
       });
     }
-    animation = createBoxAnimation(gltf.scene, gltf.animations);
+    const packaging = preparePackaging(gltf, config.proof?.surfaces);
+    animation = createBoxAnimation(gltf.scene, packaging.clips);
     // Measure in GLB units before display normalization, just like the AR session.
     animation?.seek(animation.getState().duration);
     let dimensionsMm = null;
@@ -471,7 +474,7 @@ export async function createBoxScene({
       if (error.stage !== 'configuration') throw error;
     }
     const normalized = normalizeBounds(animationBounds(gltf.scene, animation));
-    const faces = config.proof && proofFaces(gltf.scene, gltf.parser, config.proof.surfaces);
+    const faces = packaging.faces ?? (config.proof && proofFaces(gltf.scene, gltf.parser, config.proof.surfaces));
     let closedFrame;
     if (faces) {
       const bounds = new THREE.Box3().setFromObject(gltf.scene, true);
@@ -480,6 +483,7 @@ export async function createBoxScene({
       bounds.max.sub(center).multiplyScalar(normalized.scale);
       closedFrame = { bounds, center: center.sub(normalized.center).multiplyScalar(normalized.scale) };
     }
+    packaging.restore?.();
     const defaultOpen = config.default_pose === 'closed' ? 0 : 1;
     let open = Number.isFinite(openness) ? clamp(openness, 0, 1)
       : Number.isFinite(viewState.openness) ? clamp(viewState.openness, 0, 1) : defaultOpen;
@@ -611,6 +615,18 @@ export async function createBoxScene({
       command({ type, value } = {}) {
         if (disposed || signal.aborted) return;
         dirty = true;
+        if (type === 'proof-view' && packaging.faces?.[value]) {
+          const face = packaging.faces[value];
+          view.presets.reset();
+          animation?.seek(poseFraction(face.pose, extras) * animation.getState().duration);
+          face.part.updateWorldMatrix(true, false);
+          if (face.area.normalLocal) {
+            const n = new THREE.Vector3(...face.area.normalLocal).transformDirection(face.part.matrixWorld);
+            view.restore({ yaw: Math.atan2(n.x,n.z), pitch: Math.asin(clamp(n.y,-1,1)), zoom: 1 });
+          }
+          emitState();
+          return;
+        }
         if (type === 'proof-view' && faces) { view.presets.select(value, animation); emitState(); return; }
         if ((view.presets?.id || view.presets?.flipped) && ['open', 'close', 'toggle', 'seek'].includes(type)) {
           if ((type === 'open' || type === 'toggle') && (view.presets.id === 'back' || view.presets.flipped)) {

@@ -23,7 +23,7 @@ def register(app, archive, staff, prefix=""):
         return hmac.digest(app.secret_key,f"{vid}:{rid}:{until}".encode(),"sha256").hex()
 
     def emit(version, specs, ids=None):
-        require(isinstance(ids, list) and 0 < len(ids) <= 67 and
+        require(isinstance(ids, list) and 0 < len(ids) <= 259 and
                 all(isinstance(i,str) and i in specs for i in ids), "资源编号无效")
         expiry = int(time.time()) + 600
         return {i:dict(specs[i], url=f"{prefix}/api/design/file/{version}/{i}?until={expiry}&sig={signature(version,i,expiry)}",
@@ -48,7 +48,8 @@ def register(app, archive, staff, prefix=""):
                 data = archive.listing(body)
                 for row in data["items"]:
                     vid = row["versionId"]
-                    row["thumbnail"] = emit(vid, archive.assets(vid), ["frontFlat"])["frontFlat"]
+                    rid = row["thumbnail"]
+                    row["thumbnail"] = emit(vid, archive.assets(vid), [rid])[rid]
             elif action == "detail":
                 data = archive.detail(body)
                 m = data["manifest"]
