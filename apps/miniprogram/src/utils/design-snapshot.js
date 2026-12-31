@@ -1,4 +1,5 @@
 import { designError as failure, isDesignPng, validId } from '../api/design-api.js';
+import { legacyItem } from './design-sheet.js';
 
 const size = a => Array.isArray(a) && a.length === 2 && a.every(n => Number.isFinite(n) && n > 0);
 const sameSize = (a,b) => size(a) && size(b) && a.every((n,i) => n === b[i]);
@@ -140,6 +141,12 @@ export function designSnapshot(client, manifest, api) {
     if (!validId(sheet) || !validId(b?.flat) || !image(resources[b.flat]) || !size(b.sizeMm)) throw failure();
     return { id, name:id === 'front' ? '正面' : '背面', size:b.sizeMm, src:'' };
   });
+  const { faces } = legacyItem(manifest);
+  for (const [id, rid] of Object.entries(faces)) {
+    if (sides.includes(id)) continue;
+    if (!validId(rid) || !image(resources[rid])) throw failure();
+    entries.push({ id, name: faceName(id) || id, size: [resources[rid].width, resources[rid].height], src: '' });
+  }
   const proof = { studio: false, title:manifest.title, displayTitle: manifest.displayTitle || manifest.title, version:manifest.versionNo, label:manifest.boxLabel, colorName:color.label,
     skuKey:color.skuKey, boards:entries, model:{ id:model.assetId, config:{} } };
   const files = temporaryFiles(api);
@@ -152,7 +159,10 @@ export function designSnapshot(client, manifest, api) {
   return {
     proof,
     dispose:files.dispose,
-    flat: i => save(boards[faceToBoard[sides[i]]].flat, '.png'),
+    flat: i => {
+      const id = faces[entries[i].id], r = resources[id];
+      return client.active && isDesignPng(r.url) && r.url.endsWith('/' + r.sha256 + '.png') ? r.url : save(id, '.png');
+    },
     async scene() {
       if (model.closedAt !== 'end' || model.defaultPose !== 'closed' || render.engine !== 'three@0.186.1' ||
           !Number.isInteger(render.renderRevision) || !finish.manualStrengthBaked || !finish.multiplyOpacityBaked ||

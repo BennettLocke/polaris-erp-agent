@@ -417,6 +417,24 @@ def test_history_and_recheck(env):
     assert client.post(BASE + "/checkout", json=sale(ref)).status_code == 400
 
 
+def test_sheet_is_read_only_scoped_to_current_version_and_owner(env):
+    client, db, store = env
+    ref = design(store, templateId="pouch:center_seal", product_kind="pouch",
+                 faces=("front", "backLeft", "backRight"), note="内部备注",
+                 productPreview=dict(hasModel=True, glb_url="https://img.513sjbz.com/pouch.glb"))
+    url = BASE + "/" + ref["order_id"] + "/" + ref["version_id"] + "/preview"
+    data = client.get(url).json["data"]
+    item = data["styles"][0]["items"][0]
+    assert item["has_3d_model"] and item["face_urls"]["front"].endswith(".png")
+    assert "source" not in item and "customerId" not in item
+    assert data["note"] == "内部备注"
+    assert not client.get(BASE).json["data"]["items"][0]["confirmations"]
+    other = design(store, owner="studio:43")
+    assert client.get(BASE + "/" + other["order_id"] + "/" + other["version_id"] + "/preview").status_code == 403
+    design(store, previous=ref)
+    assert client.get(url).status_code == 404
+
+
 def test_local_preview_and_latest_access(env):
     client, db, store = env
     ref = design(store, permanent=False)
@@ -583,6 +601,13 @@ def test_gallery_browser(env, monkeypatch):
             url = f"http://127.0.0.1:{server.server_port}"
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.context.add_cookies([dict(name=cookie, value=client.get_cookie(cookie).value, url=url)])
+            # Keep this test offline while exercising OSS thumbnail and original URLs.
+            def artwork(route):
+                key = route.request.url.split("?")[0].split("/")[-1].split(".")[0]
+                route.fulfill(content_type="image/png", body=(store.files / key).read_bytes())
+
+            page.route("https://img.513sjbz.com/design_archive/**", artwork)
+            page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("response", lambda r: errors.append(r.url) if r.status >= 400 else None)
             page.goto(url + "/admin/my-designs")
@@ -605,8 +630,20 @@ def test_gallery_browser(env, monkeypatch):
             assert page.locator(".design-list article").count() == 5
             page.get_by_role("button", name="画廊卡片").click()
             page.get_by_role("button", name="预览 秋茶").click()
-            page.get_by_role("button", name="提袋正面").click()
-            assert page.locator(".design-lightbox img").get_attribute("src").endswith("/faces/bagFront")
+            lightbox = page.locator(".design-lightbox")
+            lightbox.get_by_text("肆计包装 · 定制设计稿确认单").wait_for()
+            lightbox.get_by_role("button", name="核准并开单", exact=True).wait_for()
+            bag = lightbox.get_by_role("button", name="手提袋正面")
+            original = storage.DOMAIN + "/design_archive/" + "a" * 32 + "/" + sha(images["bagFront"]) + ".png"
+            assert bag.locator("img").get_attribute("src") == original + "?x-oss-process=image/resize,w_800/format,webp"
+            bag.click()
+            assert lightbox.locator("dialog img").get_attribute("src") == original
+            lightbox.get_by_role("button", name="放大核对").click()
+            assert lightbox.locator(".sheet-pan").get_attribute("data-large") == "true"
+            lightbox.get_by_role("button", name="关闭大图").click()
+            lightbox.get_by_role("button", name="核准并合并开单（3 款）").click()
+            review = page.get_by_role("alertdialog")
+            assert "内部核准" in review.inner_text()
             page.keyboard.press("Escape")
             batch = page.get_by_role("button", name="同批 3 款")
             assert batch.count() == 3

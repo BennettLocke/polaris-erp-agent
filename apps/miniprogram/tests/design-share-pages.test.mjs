@@ -126,3 +126,26 @@ test('button, scoped menu, clipboard and admin preview use the issued grant only
   preview.updateShare(null);
   assert.equal(preview.onShareAppMessage().path, '/pages/design/preview?s=invalid');
 });
+
+test('standalone Studio archive opens the sheet with original zoom and no unreviewed confirmation', async () => {
+  const manifest = {
+    schema: 'studio-v1', title: '历史礼盒', versionId: 'v1', versionNo: 2,
+    faces: { front: 'face_front', inner10: 'face_inner10' },
+    resources: Object.fromEntries(['face_front', 'face_inner10'].map(key => [key,
+      { url: image, sha256: digest, width: 500, height: 400, mime: 'image/png' }])),
+  };
+  const { preview } = await pages({
+    getStorageSync: () => '', getWindowInfo: () => ({}),
+    request(req) { req.success({ statusCode: 200, data: { code: 0, data: { manifest, coverUrl, expiresAt } } }); },
+  });
+  preview.onLoad({ s: token });
+  preview.onShow();
+  preview.confirmVersion();
+  assert.equal(preview.dialog, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(preview.suiteReady, true);
+  assert.equal(preview.styles[0].tiles.length, 2);
+  assert.equal(preview.styles[0].tiles[1].original, image);
+  assert.equal(preview.styles[0].tiles[1].src, image + '?x-oss-process=image/resize,w_800/format,webp');
+  preview.onUnload();
+});

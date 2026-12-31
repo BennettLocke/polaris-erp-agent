@@ -4,7 +4,7 @@
       <view class="headline">确认定稿<text class="version">V{{ version }} 版</text></view>
       <scroll-view scroll-y class="content">
         <view class="summary">款式：{{ summary }}</view>
-        <DesignTerms :has-pouch="hasPouch" :has-custom-box="hasCustomBox" />
+        <view class="terms"><DesignTerms :has-pouch="hasPouch" :has-custom-box="hasCustomBox" /></view>
       </scroll-view>
       <view class="accept" role="checkbox" :aria-checked="checked" @tap="toggle">
         <text class="check" :class="{ selected: checked }">{{ checked ? '✓' : '' }}</text>
@@ -39,6 +39,7 @@ export default {
 .headline{justify-content:space-between;font-size:19px;font-weight:600;margin-bottom:14px}
 .version{font-size:12px;background:$sj-surface-subtle;border-radius:12px;padding:4px 10px}
 .content{max-height:max(90px,calc(94vh - 206px - env(safe-area-inset-bottom)));overflow:auto;border:1px solid $sj-border;box-sizing:border-box;border-radius:13px}
+.terms{padding:0 14px}
 .summary{font-size:13px;line-height:20px;background:$sj-surface-subtle;padding:10px 14px;word-break:break-all}
 .accept{align-items:flex-start;padding:16px 0;font-size:14px;line-height:21px;font-weight:500}
 .check{flex:none;width:18px;height:18px;line-height:18px;text-align:center;border:1px solid $sj-text-faint;border-radius:5px}

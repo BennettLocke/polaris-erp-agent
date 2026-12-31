@@ -303,7 +303,7 @@ test('preview separates customer banner from per-product displayTitle cards for 
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
   const suite = read('../src/components/DesignSuite.vue');
   const preview = read('../src/pages/design/preview.vue');
-  const h5 = read('../../admin/design-share.jsx');
+  const h5 = read('../../admin/design-sheet.jsx');
   const viewer = read('../../admin/suite.js');
   assert.match(suite, /bannerTitle/);
   assert.match(suite, /card\.displayTitle/);
