@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { groupKey, selectDesigns, type Design } from "./design-state";
+import { groupKey, previewMembers, selectDesigns, type Design } from "./design-state";
 import type { SalesDraft, SalesDraftSession } from "./sales-draft-state";
 import type { SalesFormLine } from "./types";
 import { DesignSheet, type SheetData } from "../../../../design-sheet.jsx";
@@ -259,7 +259,7 @@ export function MyDesigns({
     }
     groups.set(key, group);
   }
-  const siblings = preview ? visible.filter(d => groupKey(d) === groupKey(preview)) : [];
+  const siblings = preview ? previewMembers(visible, preview) : [];
   const batch = siblings.filter(d => eligible(d, admin));
   function orderFromSheet(rows: Design[]) {
     setPreview(undefined);
@@ -395,7 +395,7 @@ export function MyDesigns({
                   className={"design-cover " + compact}
                   variant="ghost"
                   disabled={!d.faces.length}
-                  onClick={() => openSheet(d)}
+                  onClick={() => openSheet(previewMembers(visible, d)[0])}
                   aria-label={"预览 " + d.title}
                 >
                   {d.faces.length ? (
@@ -505,10 +505,10 @@ export function MyDesigns({
                   const next = siblings.find(d => d.version_id === id);
                   if (next) openSheet(next);
                 }}>
-                  <SelectTrigger aria-label="同批款式" className={"sheet-batch " + compact}>
+                  <SelectTrigger aria-label="同批款式" title={preview.title} className={"sheet-batch " + compact}>
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="sheet-options">
                     {siblings.map(d => <SelectItem key={d.version_id} value={d.version_id}>{d.title}</SelectItem>)}
                   </SelectContent>
                 </Select>

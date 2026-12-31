@@ -3,7 +3,7 @@ import { Box, Images, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { suiteStyle } from '../miniprogram/src/utils/design-suite.js';
 import { designThumbnail } from '../miniprogram/src/utils/design-public.js';
 import { designTerms } from '../miniprogram/src/utils/design-terms.js';
-import { legacyItem, sheetCards, sheetDetails } from '../miniprogram/src/utils/design-sheet.js';
+import { legacyItem, sheetCards, sheetDetails, sheetHeading } from '../miniprogram/src/utils/design-sheet.js';
 import './src/styles/design-sheet.css';
 
 function LegacyModel({ manifest }) {
@@ -61,27 +61,17 @@ function Product({ card, enlarge, showTitle }) {
     <button key={i} className="sheet-face" data-role={face.role} style={{ '--ratio': face.ratio }} onClick={() => enlarge(face)}>
       <Artwork face={face} /><span>{face.name}</span>
     </button>);
-  const [front, back, bag] = card.main;
-  // Equalize the two column heights using the artwork's physical proportions.
-  const titleHeight = card.pouchTitle ? .1 : 0;
-  const balance = card.split ? (1 / bag.ratio + .48 / Math.min(...card.pouches.map(p => p.ratio)) + titleHeight)
-    / (1 / front.ratio + 1 / back.ratio) : 1;
-  return <article className="sheet-product">
+  return <article className="sheet-product" data-kind={card.kind}>
     {showTitle && <h2>{card.displayTitle}</h2>}
-    {(card.main.length > 0 || card.pouches.length > 0) && <div className="sheet-spread" data-count={card.main.length} data-split={card.split}
-      style={{ '--balance': Math.min(1.65, Math.max(1, balance)) + 'fr' }}>
-      <div className="sheet-primary">{faces(card.main.slice(0, 2))}</div>
-      <div className="sheet-secondary">
-        {faces(card.main.slice(2))}
-        {card.pouchTitle && <h2>{card.pouchTitle}</h2>}
-        {!!card.pouches.length && <div className="sheet-pouches">{faces(card.pouches)}</div>}
-      </div>
+    {!!card.main.length && <div className="sheet-spread" style={{ '--columns': card.columns }}>
+      {faces(card.main)}
     </div>}
-    {!!card.extras.length && <div className="sheet-extras">{faces(card.extras)}</div>}
+    {!!card.pouches.length && <div className="sheet-pouches">{faces(card.pouches)}</div>}
     {!!card.inner.length && <>
       <h2>{card.innerTitle}</h2>
       <div className="sheet-inner" data-many={card.inner.length > 3}>{faces(card.inner)}</div>
     </>}
+    {!!card.extras.length && <div className="sheet-extras">{faces(card.extras)}</div>}
   </article>;
 }
 
@@ -97,17 +87,19 @@ export function DesignSheet({ data, actions }) {
     : manifest.schemaVersion === 1 && [manifest.model?.glb, manifest.render?.profile, manifest.render?.environment]
       .every(id => manifest.resources[id]?.url);
   const details = sheetDetails(active, data.customerName, data.note);
-  const subtitle = [...new Set([data.customerName, style?.name || manifest.title].filter(Boolean))].join(' · ');
+  const heading = sheetHeading(data.customerName, active.styleName, style?.name || manifest.title);
+  const modelButton = hasModel && <button className={compact + ' sheet-model-entry'} onClick={() => showModel(!model)}>
+    {model ? <><Images />平面稿</> : <><Box />{actions ? '3D 预览' : <>3D 立体实物预览<span> · 点击旋转开盒体验 →</span></>}</>}
+  </button>;
   return <section className="design-sheet">
     <header className="sheet-heading">
-      <div><h1>肆计包装 · 定制设计稿确认单</h1>{subtitle && <p>{subtitle}</p>}</div>
+      <h1>{heading}</h1>
       <div className="sheet-actions">
-        {hasModel && <button className={compact} onClick={() => showModel(!model)}>
-          {model ? <Images /> : <Box />}{model ? '平面稿' : '3D 预览'}
-        </button>}
+        {actions && modelButton}
         {actions}
       </div>
     </header>
+    {!actions && modelButton}
     {styles.length > 1 && <nav className="sheet-actions" aria-label="选择款式">{styles.map((s, i) =>
       <button key={i} aria-pressed={index === i} title={s.name} className={compact}
         onClick={() => { select(i); showModel(false); }}>{s.name || ('款式 ' + (i + 1))}</button>)}</nav>}
@@ -120,7 +112,7 @@ export function DesignSheet({ data, actions }) {
     : <div key={index}>
       {!cards.length && <p>该历史版本缺少完整平面预览图，请联系分享人重新发布。</p>}
       {cards.map((card, i) => <Product key={card.id || i} card={card} enlarge={enlarge}
-        showTitle={cards.length > 1 || !!card.pouchTitle || !subtitle.includes(card.displayTitle)} />)}
+        showTitle={cards.length > 1 || !heading.includes(card.displayTitle)} />)}
       <dl className="sheet-details">{details.map(([name, value], i) =>
         <div key={i}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
       <footer className="sheet-terms">{designTerms(active.hasPouch, active.hasCustomBox).map(section =>

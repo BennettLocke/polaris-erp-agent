@@ -525,3 +525,16 @@ test('batch navigation pins all orders in memory and retrieves each version in c
   const batch = await createDesignAdmin({ api, token:'token' }).batchDetail(members);
   assert.deepEqual(batch.styles.map(s => s.name), ['v1','v2']);
 });
+
+test('batch preview places same-style products together without changing the share anchor', async () => {
+  const members = [{orderId:'o1', versionId:'v1'}, {orderId:'o2', versionId:'v2'}];
+  const { api } = mockApi((_, n) => {
+    const { orderId, versionId } = members[n-1];
+    return ok({order:{orderId}, manifest:{versionId}, styles:[{
+      name:'春茶', items:[{versionId, style_group_name:'春茶'}],
+    }]});
+  });
+  const batch = await createDesignAdmin({ api, token:'token' }).batchDetail(members);
+  assert.equal(batch.manifest.versionId, 'v1');
+  assert.deepEqual(batch.styles.map(s => s.items.map(i => i.versionId)), [['v1','v2']]);
+});

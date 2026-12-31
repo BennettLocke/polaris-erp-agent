@@ -689,7 +689,8 @@ def test_gallery_browser(env, gallery_page):
     page.get_by_role("button", name="画廊卡片").click()
     page.get_by_role("button", name="预览 秋茶").click()
     lightbox = page.locator(".design-lightbox")
-    lightbox.get_by_text("肆计包装 · 定制设计稿确认单").wait_for()
+    lightbox.locator(".sheet-heading h1").wait_for()
+    assert "定制设计稿确认单" not in lightbox.inner_text()
     lightbox.get_by_role("button", name="核准并开单", exact=True).wait_for()
     bag = lightbox.get_by_role("button", name="手提袋正面")
     original = storage.DOMAIN + "/design_archive/" + "a" * 32 + "/" + sha(images["bagFront"]) + ".png"

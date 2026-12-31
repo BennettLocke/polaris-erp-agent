@@ -4,7 +4,7 @@ import json
 import re
 
 from . import storage
-from .archive import encode, instant, opaque, require, sha
+from .archive import encode, instant, opaque, product_rank, require, sha
 
 
 def owners(uid):
@@ -140,6 +140,7 @@ def describe(c, row):
     item = dict(row)
     item.pop("owner")
     m = json.loads(item.pop("manifest"))
+    item["product_rank"] = product_rank(m)
     item["title"] = m.get("alias") or item["title"]
     item["confirmations"] = [k for k in ("customer", "internal") if item[k + "_ref"]]
     specs = faces(m)

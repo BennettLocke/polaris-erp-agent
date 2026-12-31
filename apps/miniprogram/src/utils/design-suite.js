@@ -3,29 +3,33 @@ import { specTags } from './design-terms.js';
 const tabs = { all: '全部', box: '礼盒', bag: '提袋', pouch: '泡袋', model: '3D立体' };
 const clean = (key = "") => key.replace(/[-_]/g, '').toLowerCase();
 
-function pouchProduct(item) {
-  const keys = Object.keys(item.faces || {});
-  if (item.packageType === "pouch" || /pouch|泡袋/i.test(item.product_kind)) return true;
-  if (/^(box|bag|gift_box|礼盒|提袋)$/i.test(item.product_kind)) return false;
+// Mirror archive.product_rank for historical snapshots and locally assembled batches.
+export function productRank(item) {
+  const keys = Object.keys(item.faces || {}).map(clean);
+  const kind = item.product_kind || item.packageType || item.productPreview?.packageType;
+  if (/^(pouch|泡袋)$/i.test(kind) || (keys.length && keys.every(k => k.startsWith('pouch')))) return 2;
+  if (/^(bag|carry_bag|handbag|提袋|手提袋)$/i.test(kind)
+    || (keys.length && keys.every(k => /^(bag|carrybag|handbag)/.test(k)))) return 1;
+  if (/^(box|gift_box|礼盒)$/i.test(kind)) return 0;
   return /pouch|泡袋/i.test((item.templateId || '') + (item.productPreview?.title || ''))
     || (!keys.some(k => /bag|box/i.test(k)) && /泡袋/.test(item.title))
-    || keys.some(k => /^(backleft|backright|gusset)/.test(clean(k)));
+    || keys.some(k => /^(backleft|backright|gusset)/.test(k)) ? 2 : 0;
 }
 
 export function isPouch(item) {
-  return pouchProduct(item) || Object.keys(item.faces || {}).some(k => clean(k).startsWith('pouch'));
+  return productRank(item) === 2 || Object.keys(item.faces || {}).some(k => clean(k).startsWith('pouch'));
 }
 
 export function suiteStyle(style) {
+  const items = [...style.items].sort((a,b) => productRank(a) - productRank(b));
   const tiles = [], pouches = [], cards = [], models = [], renders = [];
   const rank = face => face.type === 'bag' ? 3 : ({ front: 0, back: 1 })[clean(face.key)] ?? 2;
-  for (let idx = 0; idx < style.items.length; idx++) {
-    const item = style.items[idx];
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
     const custom = item.templateId === 'custom:gift-box';
     if (!custom && item.render3d && item.productPreview?.hasModel !== false)
       renders.push({ version: item.versionId, title: item.productPreview?.title || item.title });
-    const kind = item.packageType || item.product_kind || '';
-    const pouch = pouchProduct(item);
+    const kind = productRank(item);
     const bag = {}, parts = {}, innerByHash = new Map();
     const itemTiles = [];
     for (const [key, id] of Object.entries(item.faces || {})) {
@@ -34,9 +38,9 @@ export function suiteStyle(style) {
       const face = { id, key, version: item.versionId, hash: resource.sha256, url: resource.url,
         ratio: resource.width > 0 && resource.height > 0 ? resource.width / resource.height : 1,
         name: item.productPreview?.names?.[key] || '', src: '' };
-      if (/^(bag|carrybag|handbag)/.test(k) || kind === 'bag') {
+      if (/^(bag|carrybag|handbag)/.test(k) || kind === 1) {
         bag[k.replace(/^(carrybag|handbag|bag)/, '') || 'front'] = face;
-      } else if (pouch || k.startsWith('pouch')) {
+      } else if (kind === 2 || k.startsWith('pouch')) {
         const part = k.replace(/^pouch/, '').replace('gusset', 'side').replace(/^(left|right)(side|back)$/, '$2$1');
         const id = part.replace(/^side(left|right)$/, '$1').replace(/^(side|sharedside)$/, 'left');
         const region = item.designRegions?.find(r => clean(r.id || r.regionKey) === id);
@@ -85,7 +89,7 @@ export function suiteStyle(style) {
       cards.push({
         id: (item.versionId || 'item-' + idx) + ':box',
         versionId: item.versionId || '',
-        kind: 'box',
+        kind: itemTiles.every(f => f.type === 'bag') ? 'bag' : 'box',
         title: boxTitle,
         displayTitle: boxTitle,
         tiles: itemTiles,
@@ -126,16 +130,19 @@ export function suiteStyle(style) {
   const types = new Set(['all', ...tiles.map(t => t.type)]);
   if (pouches.length) types.add('pouch');
   if (models.length) types.add('model');
-  const displayTitle = style.displayTitle || style.items[0]?.displayTitle || style.items[0]?.title;
-  const products = style.items.map(item => ({
+  const order = { box: 0, bag: 1, pouch: 2 };
+  cards.sort((a,b) => order[a.kind] - order[b.kind]);
+  const displayTitle = style.displayTitle || items[0]?.displayTitle || items[0]?.title;
+  const products = items.map(item => ({
     title: item.productPreview?.title || item.title || item.displayTitle,
     quantity: item.planned_quantity, unit: item.planned_unit,
     publishedAt: item.publishedAt, remark: item.publicRemark,
   }));
-  const effects = style.items.filter(item => item.render3d && item.resources?.[item.render3d]?.url)
+  const effects = items.filter(item => item.render3d && item.resources?.[item.render3d]?.url)
     .map(item => ({ version: item.versionId, url: item.resources[item.render3d].url, name: '效果图', key: 'render3d' }));
-  return { name: style.name, displayTitle, products, effects, specs: specTags(style.items), hasPouch: style.items.some(isPouch),
-    hasCustomBox: style.items.some(item => item.templateId === 'custom:gift-box'), tiles, pouches, cards, models, renders,
+  return { name: style.name, styleName: items[0]?.style_group_name ?? style.name, versionId: items[0]?.versionId,
+    displayTitle, products, effects, specs: specTags(items), hasPouch: items.some(isPouch),
+    hasCustomBox: items.some(item => item.templateId === 'custom:gift-box'), tiles, pouches, cards, models, renders,
     tabs: Object.keys(tabs).filter(id => types.has(id)).map(id => ({ id, name: tabs[id] })) };
 }
 

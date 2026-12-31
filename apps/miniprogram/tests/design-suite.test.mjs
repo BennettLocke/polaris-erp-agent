@@ -316,3 +316,14 @@ test('preview separates customer banner from per-product displayTitle cards for 
   assert.match(viewer, /if\s*\(!data\.expiresAt\)\s*return;/);
   assert.match(viewer, /m\.displayTitle/);
 });
+
+test('confirmation header has one model entry below the guarded share slot', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const suite = read('../src/components/DesignSuite.vue');
+  const preview = read('../src/pages/design/preview.vue');
+  const sheet = read('../../admin/design-sheet.jsx');
+  assert.doesNotMatch(suite + preview + sheet, /定制设计稿确认单/);
+  assert.match(suite, /bannerTitle[\s\S]*<slot name="binding"[\s\S]*3D 立体实物预览/);
+  assert.match(preview, /#binding[\s\S]*mode === 'share' && showAuthButton[\s\S]*已绑定客户账号[\s\S]*一键授权绑定/);
+  assert.match(sheet, /3D 立体实物预览/);
+});
