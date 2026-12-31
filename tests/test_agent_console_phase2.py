@@ -722,4 +722,3 @@ def test_web_admin_scrubs_secrets_but_preserves_business_prices(phase2_env, monk
     assert "12.50 元/套" in reply
     assert secret not in reply
     assert "[redacted]" in reply
-
