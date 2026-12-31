@@ -1014,7 +1014,7 @@ def _agent_read_unauthorized_response():
 
 @app.post("/api/channel/inbound")
 def channel_inbound():
-    from src.core.agent_console import is_channel_paused, record_audit_event
+    from src.core.agent_console import audit_channel_errors, is_channel_paused, record_audit_event
     from src.core.channel_policy import MCP, POLICIES, is_denied_reply
 
     start = time.monotonic()
@@ -1041,15 +1041,15 @@ def channel_inbound():
 
     sid = f"ch_{channel}_{digest('chat_id')}_{digest('sender_id')}"
     clean_content = body["content"].strip()
+    event = dict(
+        channel="external_inbound", sub_channel=channel, policy=policy, actor_id=sid,
+        sender_id=body["sender_id"], sender_name=body["sender_name"], question=clean_content,
+    )
     if is_channel_paused("external_inbound"):
         paused_reply = "当前对外自动通道已由管理员紧急暂停。"
         elapsed_ms = int((time.monotonic() - start) * 1000)
         record_audit_event(
-            channel="external_inbound",
-            sub_channel=channel,
-            policy=policy,
-            actor_id=sid,
-            question=clean_content,
+            **event,
             reply=paused_reply,
             denied=True,
             status="blocked",
@@ -1067,12 +1067,13 @@ def channel_inbound():
             elapsed_ms=elapsed_ms,
         ), 503
     if _agent is None:
+        record_audit_event(**event, reason="error")
         return jsonify(ok=False, error="agent_unavailable"), 503
 
     tools_called = ()
     blocked_tools = ()
     reason = ""
-    with session_operation_lock(sid):
+    with audit_channel_errors(start, **event), session_operation_lock(sid):
         if hasattr(_agent, "run_channel"):
             result = _agent.run_channel(clean_content, session_id=sid, channel_policy=policy)
             reply = result.reply
@@ -1086,11 +1087,7 @@ def channel_inbound():
             reason = "policy_denied" if denied else ""
     elapsed_ms = int((time.monotonic() - start) * 1000)
     record_audit_event(
-        channel="external_inbound",
-        sub_channel=channel,
-        policy=policy,
-        actor_id=sid,
-        question=clean_content,
+        **event,
         reply=reply,
         tools_called=tools_called,
         blocked_tools=blocked_tools,
@@ -2654,6 +2651,21 @@ def image_file(filename: str):
     return send_from_directory(UPLOAD_DIR, safe_name)
 
 
+def _paused_web_chat(user_id, session_id, message, sub_channel):
+    from src.core.agent_console import is_channel_paused, record_audit_event
+    from src.core.channel_policy import WEB_ADMIN
+
+    if not is_channel_paused("web_chat"):
+        return None
+    reply = "网站对话框已由管理员暂停，请稍后再试。"
+    record_audit_event(
+        channel="web_chat", sub_channel=sub_channel, policy=WEB_ADMIN,
+        actor_id=f"{user_id}:{session_id}", question=message,
+        reply=reply, denied=True, reason="kill_switch",
+    )
+    return jsonify(code=503, msg=reply, reason="kill_switch"), 503
+
+
 @app.route("/api/agent/chat", methods=["POST"])
 @_serialize_session_operation
 def chat():
@@ -2687,6 +2699,9 @@ def chat():
 
     if not message:
         return jsonify({"code": 400, "msg": "message is required"}), 400
+    paused = _paused_web_chat(user_id, session_id, message, "web_chat")
+    if paused:
+        return paused
 
     from src.core.agent_console import record_audit_event
     from src.core.channel_policy import WEB_ADMIN
@@ -2852,6 +2867,9 @@ def chat_stream():
 
     if not message:
         return jsonify({"code": 400, "msg": "message is required"}), 400
+    paused = _paused_web_chat(user_id, session_id, message, "web_stream")
+    if paused:
+        return paused
 
     def generate():
         from src.core.agent_console import record_audit_event
@@ -2998,6 +3016,7 @@ def product_bag_upload_api():
 @_serialize_session_operation
 def image_upload_batch():
     """Process one user submission of design images as one order candidate."""
+    started = time.monotonic()
     files = [item for item in request.files.getlist("images") if item and item.filename]
     session_id = request.form.get("session_id") or f"http_{int(time.time())}"
     batch_id = str(request.form.get("batch_id") or "").strip()
@@ -3108,6 +3127,12 @@ def image_upload_batch():
         session.save_turn(batch_user_text, response_text)
         from src.core.channel_policy import WEB_ADMIN
         session.save_channel_turn(WEB_ADMIN, batch_user_text, response_text)
+        from src.core.agent_console import record_audit_event
+        record_audit_event(
+            channel="web_chat", sub_channel="web_image", policy=WEB_ADMIN,
+            actor_id=f"{_request_user_id()}:{session_id}", question=batch_user_text,
+            reply=response_text, elapsed_ms=int((time.monotonic() - started) * 1000),
+        )
 
         batch_payload = {
             "id": batch_id,
@@ -3154,6 +3179,7 @@ def image_upload_batch():
 @_serialize_session_operation
 def image_upload():
     """Upload an order/design image, run OCR, and create a workflow order when possible."""
+    started = time.monotonic()
     file = request.files.get("image")
     session_id = request.form.get("session_id") or f"http_{int(time.time())}"
     if not file or not file.filename:
@@ -3250,6 +3276,12 @@ def image_upload():
         session.save_turn(upload_user_text, response_text)
         from src.core.channel_policy import WEB_ADMIN
         session.save_channel_turn(WEB_ADMIN, upload_user_text, response_text)
+        from src.core.agent_console import record_audit_event
+        record_audit_event(
+            channel="web_chat", sub_channel="web_image", policy=WEB_ADMIN,
+            actor_id=f"{_request_user_id()}:{session_id}", question=upload_user_text,
+            reply=response_text, elapsed_ms=int((time.monotonic() - started) * 1000),
+        )
 
         return jsonify({
             "code": 0,

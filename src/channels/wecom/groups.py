@@ -26,7 +26,7 @@ def configured():
     return ids
 
 
-def apply(state, action, chat):
+def apply(state, action, chat, chat_title=""):
     env = configured()
     registered = set(state.get("registered", []))
     added = set(state.get("added", []))
@@ -35,6 +35,8 @@ def apply(state, action, chat):
         raise ValueError("无效群 ID")
     if action in {"event", "mention"}:
         registered.add(chat)
+        if chat_title:
+            state["titles"] = {**state.get("titles", {}), chat: chat_title}
         if (
             action == "mention"
             and not env
@@ -60,10 +62,11 @@ def apply(state, action, chat):
         "registered": sorted(registered),
         "allowed": sorted(allowed),
         "authorized": chat in allowed,
+        "chat_title": state.get("titles", {}).get(chat, ""),
     }
 
 
-def groups(action="list", chat=None, operator=None):
+def groups(action="list", chat=None, operator=None, *, chat_title=""):
     db = get_native_db_client()
     if action in {"list", "check"}:
         rows = db.query(
@@ -83,7 +86,7 @@ def groups(action="list", chat=None, operator=None):
         )
         state = json.loads(cur.fetchone()["setting_value"])
         before = state.copy()
-        result = apply(state, action, chat)
+        result = apply(state, action, chat, chat_title)
         if before != state:
             cur.execute(
                 """UPDATE system_setting SET setting_value=%s,updated_at=NOW(),

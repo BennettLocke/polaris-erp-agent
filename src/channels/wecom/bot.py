@@ -9,7 +9,9 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from src.channels.base import ChannelAdapter, ChannelMessage
-from src.core.agent_console import is_channel_paused, record_audit_event, write_wecom_status
+from src.core.agent_console import (
+    audit_channel_errors, is_channel_paused, record_audit_event, sanitize_audit_text, write_wecom_status,
+)
 from src.core.channel_policy import INTERNAL, is_denied_reply
 from src.core.session import session_operation_lock
 
@@ -24,6 +26,15 @@ TEXT_HINT = "请发送 1 至 2000 字的文字消息。"
 
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()[:12]
+
+
+def _chat_title(body):
+    return sanitize_audit_text(body.get("chat_title") or body.get("chatname") or body.get("chat_name"), max_len=80)
+
+
+def _register_group(action, chat, body):
+    title = _chat_title(body)
+    return groups(action, chat, chat_title=title) if title else groups(action, chat)
 
 
 def session_key(user, chat=None):
@@ -177,18 +188,24 @@ class Bot(ChannelAdapter):
         started = time.monotonic()
         sub_channel = "wecom_group" if message.is_group else "wecom_dm"
         with session_operation_lock(message.session_id):
-            if not self.authorized(message):
+            group = groups("check", message.chat_id) if message.is_group else None
+            if not (group["authorized"] if message.is_group else self.authorized(message)):
                 return "仅限已授权内部成员或群使用。"
             if not message.content:
                 return TEXT_HINT
+            body = (message.raw or {}).get("body") or {}
+            event = dict(
+                channel="wecom", sub_channel=sub_channel, policy=INTERNAL,
+                actor_id=message.session_id, question=message.content,
+                target_id=message.chat_id if message.is_group else message.user_id,
+                sender_id=message.user_id,
+                sender_name=(body.get("from") or {}).get("name", ""),
+                chat_title=_chat_title(body) or (group or {}).get("chat_title", ""),
+            )
             if is_channel_paused("wecom"):
                 paused_reply = "企微通道已由管理员临时暂停，请稍后再试。"
                 record_audit_event(
-                    channel="wecom",
-                    sub_channel=sub_channel,
-                    policy=INTERNAL,
-                    actor_id=message.session_id,
-                    question=message.content,
+                    **event,
                     reply=paused_reply,
                     denied=True,
                     status="blocked",
@@ -196,36 +213,33 @@ class Bot(ChannelAdapter):
                     elapsed_ms=int((time.monotonic() - started) * 1000),
                 )
                 return paused_reply
-            if hasattr(self.agent, "run_channel"):
-                run_result = self.agent.run_channel(
-                    message.content,
-                    session_id=message.session_id,
-                    channel_policy=INTERNAL,
-                )
-                result = run_result.reply
-                denied = run_result.denied
-                tools_called = run_result.tools_called
-                blocked_tools = run_result.blocked_tools
-                reason = run_result.reason
-                tools = ",".join(tools_called) or "none"
-            else:
-                result = self.agent.run(
-                    message.content,
-                    session_id=message.session_id,
-                    channel_policy=INTERNAL,
-                )
-                denied = is_denied_reply(result)
-                tools_called = ()
-                blocked_tools = ()
-                reason = "policy_denied" if denied else ""
-                tools = "unknown"
+            with audit_channel_errors(started, **event):
+                if hasattr(self.agent, "run_channel"):
+                    run_result = self.agent.run_channel(
+                        message.content,
+                        session_id=message.session_id,
+                        channel_policy=INTERNAL,
+                    )
+                    result = run_result.reply
+                    denied = run_result.denied
+                    tools_called = run_result.tools_called
+                    blocked_tools = run_result.blocked_tools
+                    reason = run_result.reason
+                    tools = ",".join(tools_called) or "none"
+                else:
+                    result = self.agent.run(
+                        message.content,
+                        session_id=message.session_id,
+                        channel_policy=INTERNAL,
+                    )
+                    denied = is_denied_reply(result)
+                    tools_called = ()
+                    blocked_tools = ()
+                    reason = "policy_denied" if denied else ""
+                    tools = "unknown"
             elapsed_ms = int((time.monotonic() - started) * 1000)
             record_audit_event(
-                channel="wecom",
-                sub_channel=sub_channel,
-                policy=INTERNAL,
-                actor_id=message.session_id,
-                question=message.content,
+                **event,
                 reply=result,
                 tools_called=tools_called,
                 blocked_tools=blocked_tools,
@@ -329,7 +343,7 @@ class Bot(ChannelAdapter):
                 if group and not self.duplicate(
                     ("event", chat, body.get("msgid") or req)
                 ):
-                    await asyncio.to_thread(groups, "event", chat)
+                    await asyncio.to_thread(_register_group, "event", chat, body)
                 return
             # WeCom delivers group message callbacks on @bot. Events never grant access.
             if frame["cmd"] != "aibot_msg_callback" or (
@@ -349,7 +363,7 @@ class Bot(ChannelAdapter):
             if group:
                 # Preserve arrival order when two groups race for the first lock.
                 async with self.registration:
-                    access = await asyncio.to_thread(groups, "mention", chat)
+                    access = await asyncio.to_thread(_register_group, "mention", chat, body)
                 if not access["authorized"]:
                     return
             stream = uuid.uuid4().hex

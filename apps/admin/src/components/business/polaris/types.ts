@@ -19,7 +19,7 @@ export type ConsoleChannelItem = {
 };
 
 export type ConsoleControlItem = {
-  channel: "mcp" | "wecom" | "external_inbound";
+  channel: "mcp" | "wecom" | "external_inbound" | "web_chat";
   label: string;
   description: string;
   policy: string;
@@ -128,29 +128,35 @@ export type ConsoleCapabilitiesData = {
   };
 };
 
-export type ConsoleAuditItem = {
-  id: number;
-  created_at: string;
-  biz_date: string;
+export type Thread = {
+  thread_key: string;
   channel: string;
   channel_label: string;
-  sub_channel: string;
-  policy: string;
-  actor_masked: string;
-  question_summary: string;
-  tools_called: string[];
-  blocked_tools: string[];
-  denied: boolean;
-  status: "ok" | "denied" | "blocked" | "error" | string;
-  reason: string;
-  elapsed_ms: number;
-  reply_summary: string;
+  target_id: string;
+  alias: string;
+  display_name: string;
+  message_count: number;
+  last_active: string;
+  summary: string;
 };
 
-export type ConsoleAuditData = {
-  items: ConsoleAuditItem[];
-  total: number;
-  limit: number;
+export type Turn = {
+  id: number;
+  created_at: string;
+  sender_id: string;
+  sender_name: string;
+  sender_alias: string;
+  sender_display_name: string;
+  question: string;
+  reply: string;
+  tools_called: string[];
+  blocked_tools: string[];
+  elapsed_ms: number;
+  status: string;
+  denied: boolean;
+  reason: string;
+  policy: string;
+  sub_channel: string;
 };
 
 export type ConsoleControlsResponse = {
@@ -188,21 +194,17 @@ export function fetchConsoleCapabilities(): Promise<ConsoleCapabilitiesData> {
   return consoleRequest<ConsoleCapabilitiesData>("capabilities");
 }
 
-export function fetchConsoleAudit(params: {
-  channel?: string;
-  status?: string;
-  limit?: number;
-}): Promise<ConsoleAuditData> {
-  const query = new URLSearchParams();
-  if (params.channel && params.channel !== "all") query.set("channel", params.channel);
-  if (params.status && params.status !== "all") query.set("status", params.status);
-  if (params.limit) query.set("limit", String(params.limit));
-  const qs = query.toString();
-  return consoleRequest<ConsoleAuditData>(qs ? `audit?${qs}` : "audit");
+export function fetchThreads(channel: string, q: string, page: number) {
+  const params = new URLSearchParams({ channel, q, page: String(page), limit: "12" });
+  return consoleRequest<{ items: Thread[]; total: number; limit: number }>(`threads?${params}`);
 }
 
-export function fetchConsoleControls(): Promise<ConsoleControlsResponse> {
-  return consoleRequest<ConsoleControlsResponse>("controls");
+export function fetchMessages(key: string) {
+  return consoleRequest<{ items: Turn[] }>(`threads/${encodeURIComponent(key)}/messages`);
+}
+
+export function saveAlias(thread_key: string, alias: string) {
+  return consoleRequest("threads/alias", { method: "POST", body: JSON.stringify({ thread_key, alias }) });
 }
 
 export function updateConsoleControl(payload: {

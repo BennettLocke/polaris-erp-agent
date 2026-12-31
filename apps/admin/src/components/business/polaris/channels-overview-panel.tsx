@@ -1,15 +1,8 @@
 import { useEffect, useState } from "react";
-import {
-  AlertTriangle,
-  ArrowRight,
-  Bot,
-  MessageSquare,
-  Monitor,
-  Radio,
-  RefreshCw,
-  ShieldAlert,
-} from "lucide-react";
+import { AlertTriangle, Bot, MessageSquare, Monitor, Radio, RefreshCw } from "lucide-react";
 
+import { ChannelSwitch } from "./controls-usage-panel";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Data as PurchaseData } from "@/PurchasePage";
@@ -20,16 +13,12 @@ type Props = {
   loading: boolean;
   error: string;
   onRefresh: () => void;
-  onOpenSubTab: (sub: "purchase" | "uv" | "bag-silkscreen" | "qianniu-print" | "devices") => void;
-  onOpenControls: () => void;
 };
 
 type LiveStationSummary = {
   online: boolean | null;
   version: string;
   lastSeen: string;
-  todayTotal: number | null;
-  todaySent: number | null;
   ruleSummary: string;
 };
 
@@ -81,32 +70,35 @@ function channelIcon(key: string) {
 function ChannelCard({
   item,
   station,
-  onOpenSubTab,
-  onOpenControls,
+  overview,
 }: {
   item: ConsoleChannelItem;
   station: LiveStationSummary | null;
-  onOpenSubTab: Props["onOpenSubTab"];
-  onOpenControls: () => void;
+  overview: ConsoleOverviewData;
 }) {
+  const control = overview.controls.find((c) => c.channel === item.key);
+  const name = item.key === "mcp" ? "远程 MCP 通道" : item.name;
   const badge = statusLabel(item.status);
   const meta = item.meta || {};
 
   return (
-    <article className="pac-channel-card">
+    <Card className="pac-channel-card">
       <div className="pac-channel-head">
         <div className="pac-channel-title-wrap">
           <span className="pac-channel-icon" aria-hidden="true">
             {channelIcon(item.key)}
           </span>
           <div>
-            <h3 className="pac-channel-title">{item.name}</h3>
-            <p className="pac-channel-policy">
-              策略：<span className="pac-mono">{item.policy}</span> · {item.policy_label}
-            </p>
+            <h3 className="pac-channel-title">{name}</h3>
           </div>
         </div>
+        {control && <ChannelSwitch name={name} control={control} />}
+      </div>
+      <div className="pac-toolbar-group">
         <span className={`pac-pill pac-pill--${badge.tone}`}>{badge.text}</span>
+        <span className="pac-subtle-note">
+          {item.key === "web_chat" ? "多轮对话 · 写入需确认" : item.policy_label}
+        </span>
       </div>
 
       {item.key === "wecom" ? (
@@ -177,7 +169,8 @@ function ChannelCard({
           <div className="pac-kv">
             <span className="pac-kv-label">主脑执行引擎</span>
             <span className="pac-kv-value">
-              {String(meta.engine || "ChannelAgent")}（{Number(meta.tool_count || 0)} 工具 · {Number(meta.skill_count || 0)} 桥接 Skill）
+              {String(meta.engine || "ChannelAgent")} · {Number(meta.tool_count || 0)} 工具 ·{" "}
+              {Number(meta.skill_count || 0)} Skill
             </span>
           </div>
           <div className="pac-kv">
@@ -200,9 +193,9 @@ function ChannelCard({
             <span className="pac-kv-value">{String(meta.token_mask || "未配置")}</span>
           </div>
           <div className="pac-kv">
-            <span className="pac-kv-label">协议与只读工具</span>
+            <span className="pac-kv-label">协议与工具</span>
             <span className="pac-kv-value">
-              {String(meta.protocol_version || "2025-11-25")} · 暴露 {Number(meta.tool_count || 0)} 项只读工具
+              {String(meta.protocol_version || "2025-11-25")} · {Number(meta.tool_count || 0)} 项只读
             </span>
           </div>
           <div className="pac-kv">
@@ -211,63 +204,18 @@ function ChannelCard({
           </div>
         </div>
       )}
-
-      <div className="pac-channel-foot">
-        <div className="pac-chip-row">
-          {item.key === "wecom" ? (
-            <span className="pac-subtle-note">
-              热控状态：{item.paused ? "已急停拦截" : "允许自动回复"}
-            </span>
-          ) : null}
-          {item.key === "mcp" && Array.isArray(meta.tools)
-            ? (meta.tools as Array<{ name: string }>).map((t) => (
-                <span key={t.name} className="pac-pill pac-mono">
-                  {t.name}
-                </span>
-              ))
-            : null}
-          {item.key === "external_inbound" && station?.todayTotal !== null && station?.todayTotal !== undefined ? (
-            <span className="pac-subtle-note">
-              今日 B 机通知 {station.todayTotal} 条 · 已送达 {station.todaySent ?? 0} 条
-            </span>
-          ) : null}
-        </div>
-        <div className="pac-toolbar-group">
-          {item.key === "external_inbound" ? (
-            <Button
-              size="sm"
-              variant="outline"
-              className="pac-btn-nowrap"
-              onClick={() => onOpenSubTab("devices")}
-            >
-              设备与规则
-              <ArrowRight size={14} />
-            </Button>
-          ) : null}
-          {item.key !== "web_chat" ? (
-            <Button
-              size="sm"
-              variant={item.paused ? "destructive" : "ghost"}
-              className="pac-btn-nowrap"
-              onClick={onOpenControls}
-            >
-              {item.paused ? "解除急停" : "急停控制"}
-            </Button>
-          ) : null}
-        </div>
-      </div>
-    </article>
+    </Card>
   );
 }
 
-export function ChannelsOverviewPanel({
-  overview,
-  loading,
-  error,
-  onRefresh,
-  onOpenSubTab,
-  onOpenControls,
-}: Props) {
+const shortLabels: Record<string, string> = {
+  wecom: "企微",
+  external_inbound: "B 机",
+  web_chat: "网站",
+  mcp: "MCP",
+};
+
+export function ChannelsOverviewPanel({ overview, loading, error, onRefresh }: Props) {
   const [station, setStation] = useState<LiveStationSummary | null>(null);
 
   useEffect(() => {
@@ -289,8 +237,6 @@ export function ChannelsOverviewPanel({
           online: data.device.online_status === "online",
           version: data.device.client_version || data.device.version || "",
           lastSeen: formatUnix(data.device.last_seen_at || data.device.at),
-          todayTotal: data.today?.total ?? null,
-          todaySent: data.today?.sent ?? null,
           ruleSummary: rules.length ? `${enabledRules}/${rules.length} 条规则开启` : "",
         });
       } catch {
@@ -303,94 +249,54 @@ export function ChannelsOverviewPanel({
     };
   }, [overview?.server_time]);
 
-  const pausedControls = (overview?.controls || []).filter((c) => c.paused);
-
+  const usage = overview?.usage;
   return (
     <div className="pac-stack">
-      {pausedControls.length > 0 ? (
-        <div className="pac-banner pac-banner--danger" role="alert">
-          <div className="pac-banner-copy">
-            <ShieldAlert size={16} />
-            <span>
-              <strong>当前有 {pausedControls.length} 个通道处于急停状态：</strong>
-              {pausedControls.map((c) => c.label).join("、")}（新请求正被立即拦截）
-            </span>
-          </div>
-          <Button size="sm" variant="outline" className="pac-btn-nowrap" onClick={onOpenControls}>
-            前往急停开关管理
-          </Button>
-        </div>
-      ) : null}
-
-      <div className="pac-toolbar">
-        <div>
-          <p className="pac-subtle-note">
-            一脑多口接入总览 · 实时汇总企微、B 机桌面、网站对话框与远程 MCP 通道状态
-            {overview?.server_time ? ` · 更新于 ${overview.server_time.slice(11, 19)}` : ""}
-          </p>
-        </div>
-        <Button size="sm" variant="outline" className="pac-btn-nowrap" disabled={loading} onClick={onRefresh}>
-          <RefreshCw size={14} />
-          刷新状态
+      <div className="pac-toolbar pac-usage">
+        {usage && (
+          <>
+            <div className="pac-toolbar-group">
+              <span>
+                今日调用 <b>{usage.summary.total_calls}</b>
+              </span>
+              <span>
+                拦截与急停 <b>{usage.summary.denied_or_failed - usage.summary.error_count}</b>
+              </span>
+              <span>
+                平均 <b>{usage.summary.avg_elapsed_ms}</b> ms
+              </span>
+            </div>
+            <div className="pac-toolbar-group">
+              {usage.by_channel.map((row) => (
+                <span key={row.channel}>
+                  {shortLabels[row.channel]} <b>{row.total_calls}</b>
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          className="whitespace-nowrap shrink-0"
+          disabled={loading}
+          onClick={onRefresh}
+          aria-label="刷新状态"
+        >
+          <RefreshCw size={15} />
         </Button>
       </div>
-
-      {error ? (
-        <div className="pac-banner pac-banner--warning" role="alert">
-          <div className="pac-banner-copy">
-            <AlertTriangle size={16} />
-            <span>{error}</span>
-          </div>
-          <Button size="sm" variant="outline" className="pac-btn-nowrap" onClick={onRefresh}>
-            重试
-          </Button>
-        </div>
-      ) : null}
-
-      {loading && !overview ? (
-        <div className="pac-channel-grid">
-          <Skeleton style={{ height: 186 }} />
-          <Skeleton style={{ height: 186 }} />
-          <Skeleton style={{ height: 186 }} />
-          <Skeleton style={{ height: 186 }} />
-        </div>
-      ) : (
-        <div className="pac-channel-grid">
-          {(overview?.channels || []).map((item) => (
-            <ChannelCard
-              key={item.key}
-              item={item}
-              station={item.key === "external_inbound" ? station : null}
-              onOpenSubTab={onOpenSubTab}
-              onOpenControls={onOpenControls}
-            />
-          ))}
+      {error && (
+        <div role="alert" className="pac-banner pac-banner--warning">
+          <AlertTriangle size={16} />
+          {error}
         </div>
       )}
-
-      <div className="pac-banner">
-        <div className="pac-banner-copy">
-          <span>
-            <strong>自动化任务与设备运维</strong> · 消息队列、定时提醒、千牛清单与 B 机设备规则均完整保留：
-          </span>
-        </div>
-        <div className="pac-toolbar-group">
-          <Button size="sm" variant="outline" className="pac-btn-nowrap" onClick={() => onOpenSubTab("purchase")}>
-            消息队列
-          </Button>
-          <Button size="sm" variant="outline" className="pac-btn-nowrap" onClick={() => onOpenSubTab("uv")}>
-            UV 定时提醒
-          </Button>
-          <Button size="sm" variant="outline" className="pac-btn-nowrap" onClick={() => onOpenSubTab("bag-silkscreen")}>
-            提袋丝印提醒
-          </Button>
-          <Button size="sm" variant="outline" className="pac-btn-nowrap" onClick={() => onOpenSubTab("qianniu-print")}>
-            千牛清单
-          </Button>
-          <Button size="sm" variant="outline" className="pac-btn-nowrap" onClick={() => onOpenSubTab("devices")}>
-            B 机设备与规则
-          </Button>
-        </div>
+      <div className="pac-channel-grid">
+        {loading && !overview && Array.from({ length: 4 }, (_, i) => <Skeleton key={i} style={{ height: 186 }} />)}
+        {overview?.channels.map((item) => (
+          <ChannelCard key={item.key} item={item} overview={overview} station={station} />
+        ))}
       </div>
     </div>
   );

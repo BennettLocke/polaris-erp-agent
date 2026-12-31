@@ -11,6 +11,9 @@ from src.core.agent_console import (
     get_channels_overview,
     get_today_usage,
     query_audit_logs,
+    query_threads,
+    thread_messages,
+    set_thread_alias,
     set_channel_control,
 )
 from src.utils import get_logger
@@ -68,6 +71,52 @@ def register_agent_console(app, get_agent, get_web_user, is_web_admin):
             limit = 50
         data = query_audit_logs(channel=channel, status=status, limit=limit)
         return _no_store(app.make_response(jsonify(code=0, data=data)))
+
+    @app.after_request
+    def console_cache_policy(response):
+        # Include 401/403 responses returned early by shared authentication guards.
+        return _no_store(response) if request.path.startswith("/api/agent-console/") else response
+
+    @app.get("/api/agent-console/threads")
+    def agent_console_threads():
+        denied = _require_admin()
+        if denied is not None:
+            return denied
+        data = query_threads(
+            channel=request.args.get("channel", "all"),
+            search=request.args.get("q", request.args.get("search", "")),
+            page=request.args.get("page", 1, type=int),
+            limit=request.args.get("limit", 30, type=int),
+        )
+        return jsonify(code=0, data=data)
+
+    @app.get("/api/agent-console/threads/<path:thread_key>/messages")
+    def agent_console_messages(thread_key):
+        denied = _require_admin()
+        if denied is not None:
+            return denied
+        return jsonify(code=0, data=thread_messages(thread_key))
+
+    @app.post("/api/agent-console/threads/alias")
+    def agent_console_alias():
+        denied = _require_admin()
+        if denied is not None:
+            return denied
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("alias"), str):
+            return jsonify(code=400, msg="请提供备注名，留空可清除"), 400
+        key = body.get("thread_key")
+        if not key and isinstance(body.get("target_id"), str):
+            key = f'{body.get("channel")}:{body["target_id"]}'
+        if not isinstance(key, str):
+            return jsonify(code=400, msg="缺少会话标识"), 400
+        try:
+            return jsonify(code=0, data=set_thread_alias(key, body["alias"]))
+        except ValueError as exc:
+            return jsonify(code=400, msg=str(exc)), 400
+        except Exception as exc:
+            logger.warning(f"agent_console alias failed: {type(exc).__name__}")
+            return jsonify(code=500, msg="保存备注失败"), 500
 
     @app.route("/api/agent-console/controls", methods=["GET", "POST"])
     def agent_console_controls():

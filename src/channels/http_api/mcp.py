@@ -11,7 +11,7 @@ import time
 
 from flask import Response, jsonify, request
 
-from src.core.agent_console import is_channel_paused, record_audit_event
+from src.core.agent_console import audit_channel_errors, is_channel_paused, record_audit_event
 from src.core.channel_policy import MCP
 from src.core.session import SessionManager, session_operation_lock
 from src.utils import get_logger, redact_credentials
@@ -61,10 +61,13 @@ def _call(agent, sid, owner, params, rpc_id):
     query = args["query"]
     if not isinstance(query, str) or not query.strip() or len(query) > 2000:
         return _error(200, -32602, "Invalid query", rpc_id)
+    event = dict(channel="mcp", sub_channel=name, policy=MCP, actor_id=f"{owner}:{sid}", question=query.strip())
     if agent is None:
+        record_audit_event(**event, reason="error")
         return _error(503, -32603, "Service unavailable", rpc_id)
     start = time.monotonic()
-    result = agent.run_channel(redact_credentials(query.strip()), session_id=sid, user_id=owner, channel_policy=MCP)
+    with audit_channel_errors(start, **event):
+        result = agent.run_channel(redact_credentials(query.strip()), session_id=sid, user_id=owner, channel_policy=MCP)
     elapsed_ms = int((time.monotonic() - start) * 1000)
     logger.info(
         f"channel=mcp user={owner} tool={name} denied={result.denied} "
@@ -72,11 +75,7 @@ def _call(agent, sid, owner, params, rpc_id):
         f"elapsed_ms={elapsed_ms}"
     )
     record_audit_event(
-        channel="mcp",
-        sub_channel=name,
-        policy=MCP,
-        actor_id=f"{owner}:{sid}",
-        question=query.strip(),
+        **event,
         reply=result.reply,
         tools_called=result.tools_called,
         blocked_tools=result.blocked_tools,
@@ -201,7 +200,7 @@ def _handle(get_agent):
             channel="mcp",
             sub_channel=tool_name,
             policy=MCP,
-            actor_id=owner,
+            actor_id=f"{owner}:{_sid(key, owner, request.headers.get('Mcp-Session-Id', ''))}",
             question=query_preview,
             reply="远程 MCP 通道已由管理员急停暂停。",
             denied=True,
