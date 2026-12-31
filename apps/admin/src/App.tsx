@@ -15,14 +15,15 @@ import {
   Boxes,
   PackagePlus,
   ClipboardList,
-  Factory,
+  Building2,
   Home,
   Images,
   Package,
   ReceiptText,
   Settings,
   ShoppingCart,
-  Users
+  Users,
+  Wrench
 } from "lucide-react";
 import { ApiError, api, type SalesListQuery } from "./api";
 import {
@@ -132,49 +133,64 @@ const PolarisPage = lazy(async () => ({ default: (await import("./PolarisPage"))
 
 type RouteKey = "my-designs" | "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "making" | "products" | "media" | "miniapp-images" | "inventory" | "gift-purchases" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
 
-const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?: string }> = [
-  { key: "dashboard", label: "工作台", icon: Home },
-  { key: "my-designs", label: "我的设计稿", icon: Layers },
-  { key: "sales-new", label: "开单", icon: ShoppingCart },
-  { key: "sales", label: "销售单", icon: ReceiptText },
-  { key: "data", label: "数据", icon: BarChart3 },
-  { key: "customers", label: "客户", icon: Users },
-  { key: "making", label: "加工服务", icon: Factory },
-  { key: "products", label: "商品", icon: Package },
-  { key: "inventory", label: "库存", icon: Boxes },
-  { key: "gift-purchases", label: "礼盒进货", icon: PackagePlus },
-  { key: "orders", label: "订单", icon: ClipboardList },
-  { key: "cases", label: "案例", icon: Images },
-  { key: "suppliers", label: "供货商", icon: Factory },
-  { key: "polaris", label: "北极星智能体", icon: Bot },
-  { key: "settings", label: "设置", icon: Settings }
-];
-
 const navGroups: Array<AppNavGroup<RouteKey>> = [
-  { label: "主业务", items: navItems.filter((item) => ["dashboard", "my-designs", "sales-new", "sales", "data", "customers"].includes(item.key)) },
-  { label: "资产", items: navItems.filter((item) => ["products", "making", "inventory", "gift-purchases", "orders", "cases", "suppliers"].includes(item.key)) },
-  { label: "系统", items: navItems.filter((item) => ["settings","polaris"].includes(item.key)) }
+  {
+    label: "销售与履约",
+    items: [
+      { key: "dashboard", label: "工作台", icon: Home },
+      { key: "sales-new", label: "开单", icon: ShoppingCart },
+      { key: "sales", label: "销售单", icon: ReceiptText },
+      { key: "orders", label: "制作工单", icon: ClipboardList },
+      { key: "customers", label: "客户", icon: Users }
+    ]
+  },
+  {
+    label: "设计与商品",
+    items: [
+      { key: "my-designs", label: "设计稿", icon: Layers },
+      { key: "cases", label: "案例库", icon: Images },
+      { key: "products", label: "商品库", icon: Package },
+      { key: "making", label: "加工服务", icon: Wrench }
+    ]
+  },
+  {
+    label: "库存与采买",
+    items: [
+      { key: "inventory", label: "库存", icon: Boxes },
+      { key: "gift-purchases", label: "礼盒进货", icon: PackagePlus },
+      { key: "suppliers", label: "供货商对账", icon: Building2 }
+    ]
+  },
+  {
+    label: "数据与系统",
+    items: [
+      { key: "data", label: "经营数据", icon: BarChart3 },
+      { key: "polaris", label: "北极星智能体", icon: Bot },
+      { key: "settings", label: "系统设置", icon: Settings }
+    ]
+  }
 ];
+const navItems = navGroups.flatMap((group) => group.items);
 
 const pageMap: Record<RouteKey, { title: string; desc: string; status: string }> = {
   dashboard: { title: "工作台", desc: "AI 对话、结构化确认和最近业务记录。", status: "已接入" },
-  "my-designs": { title: "我的设计稿", desc: "按客户与批次查看设计稿", status: "已接入" },
+  "my-designs": { title: "设计稿", desc: "按客户与批次查看设计稿", status: "已接入" },
   "sales-new": { title: "开单", desc: "选择客户、商品、结款状态并创建销售单。", status: "已接入基础版" },
   sales: { title: "销售单", desc: "查看销售单卡片和账单详情。", status: "已接入基础版" },
   "sales-merge-preview": { title: "合并销售单预览", desc: "查看、打印或下载勾选销售单的连续明细。", status: "已接入" },
-  data: { title: "数据", desc: "查看销售额、订单、客户和热销商品。", status: "已接入" },
+  data: { title: "经营数据", desc: "查看销售额、订单、客户和热销商品。", status: "已接入" },
   customers: { title: "客户", desc: "查看客户卡片、最近消费和余额。", status: "已接入基础版" },
   making: { title: "加工服务", desc: "管理加工服务的阶梯价、规格售价和计价单位。", status: "已接入" },
-  products: { title: "商品", desc: "维护商品 SPU、SKU、颜色、件规、价格、上下架和图片绑定。", status: "已接入" },
+  products: { title: "商品库", desc: "维护商品 SPU、SKU、颜色、件规、价格、上下架和图片绑定。", status: "已接入" },
   media: { title: "图片资产", desc: "在设置页集中维护图片上传、裁切、绑定、删除和小程序图片。", status: "已整合到设置" },
   "miniapp-images": { title: "小程序图片", desc: "维护首页、分类和底部导航使用的图片地址。", status: "已接入" },
   "gift-purchases": { title: "礼盒进货", desc: "按厂家拆单入库并登记月账。", status: "已接入" },
   inventory: { title: "库存", desc: "查看库存总览、明细、流水、出入库、盘点和调拨。", status: "已接入" },
-  orders: { title: "订单", desc: "跟进客户订单、制作、发货和完成状态。", status: "已接入基础版" },
-  cases: { title: "案例", desc: "按分类查找和维护案例图片。", status: "已接入" },
-  suppliers: { title: "供货商", desc: "核对进货明细与供货商月账。", status: "已接入" },
+  orders: { title: "制作工单", desc: "跟进客户订单、制作、发货和完成状态。", status: "已接入基础版" },
+  cases: { title: "案例库", desc: "按分类查找和维护案例图片。", status: "已接入" },
+  suppliers: { title: "供货商对账", desc: "核对进货明细与供货商月账。", status: "已接入" },
   polaris: { title: "北极星智能体", desc: "一脑多口总控台：渠道总览、大脑权限、对话审计与运行急停。", status: "总控台" },
-  settings: { title: "设置", desc: "编号、商品基础、库存规则、收款结款、图片、用户和打印。", status: "已接入" }
+  settings: { title: "系统设置", desc: "编号、商品基础、库存规则、收款结款、图片、用户和打印。", status: "已接入" }
 };
 
 const queryClient = new QueryClient({

@@ -10,9 +10,9 @@ class AdminDataPageContractTest(unittest.TestCase):
         app_source = (ROOT / "apps" / "admin" / "src" / "App.tsx").read_text(encoding="utf-8")
 
         self.assertIn('"data"', app_source)
-        self.assertIn('{ key: "data", label: "数据"', app_source)
-        self.assertIn('["dashboard", "my-designs", "sales-new", "sales", "data", "customers"]', app_source)
-        self.assertIn('data: { title: "数据"', app_source)
+        self.assertIn('{ key: "data", label: "经营数据"', app_source)
+        self.assertRegex(app_source, r'label: "数据与系统",\s*items: \[\s*\{ key: "data"')
+        self.assertIn('data: { title: "经营数据"', app_source)
         self.assertIn("<DataPage />", app_source)
 
     def test_data_page_api_and_component_contract(self):
