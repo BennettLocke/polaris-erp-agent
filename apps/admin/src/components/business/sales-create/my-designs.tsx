@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, FileImage, Layers, LockKeyhole, Search } from "lucide-react";
+import { ArrowRight, Check, FileImage, LayoutGrid, List, LockKeyhole, Search, ZoomIn } from "lucide-react";
 import { api, request } from "@/api";
 import type { CustomerItem } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -18,20 +18,39 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { designStatus, groupKey, type Design } from "./design-state";
+import { groupKey, type Design } from "./design-state";
 import type { SalesDraft, SalesDraftSession } from "./sales-draft-state";
 import type { SalesFormLine } from "./types";
 import "./my-designs.css";
 
 const base = "/api/my-designs";
 const compact = "whitespace-nowrap shrink-0";
-const labels: Record<string, string> = { customer: "客户已确认", internal: "软件已确认", pending: "待确认" };
-const faceNames: Record<string, string> = {
-  front: "正面",
-  back: "背面",
-  bagFront: "提袋正面",
-  bagBack: "提袋背面",
-};
+const tabs = ["全部", "已确认 · 待开单", "待确认", "已开单"] as const;
+function pending(d: Design) {
+  return !d.sales_no && !d.confirmations.length;
+}
+function action(items: Design[]) {
+  if (items.length === 1) return items.some(pending) ? "核准并开单" : "一键开单";
+  return items.some(pending) ? "核准并合并开单" : "一键合并开单";
+}
+function warnings(d: Design) {
+  if (d.sales_no) return "";
+  return [
+    !d.customer_id && "缺客户",
+    d.previous && `V${d.previous.seq} 已开 · V${d.seq} 待核对`,
+    d.requires_manual_sku && "自定义礼盒手选 SKU",
+    !d.planned_quantity && "数量待填",
+    (!d.faces.length || d.faces.some((f) => !d.artwork_urls[f.key])) && "缺永久图",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function requestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, "0")).join(
+    "",
+  );
+}
 
 type Prepared = Design & {
   product?: {
@@ -51,7 +70,7 @@ type Prepared = Design & {
 };
 
 function eligible(item: Design, admin: boolean) {
-  return Boolean(item.customer_id && !item.sales_no && item.confirmations.length && (admin || !item.previous));
+  return Boolean(item.customer_id && !item.sales_no && (admin || !item.previous));
 }
 
 async function prefill(items: Design[], defaults: SalesDraft): Promise<SalesDraft> {
@@ -63,7 +82,9 @@ async function prefill(items: Design[], defaults: SalesDraft): Promise<SalesDraf
     }),
     api.warehouses(),
   ]);
-  const warehouse_id = Number((warehouses.list.find((w) => Number(w.is_default_sales)) || warehouses.list[0])?.id);
+  const warehouse_id = Number(
+    (warehouses.list.find((w) => Number(w.is_default_sales)) || warehouses.list[0])?.id,
+  );
   if (!warehouse_id) throw Error("请先启用销售仓库");
   const monthly = Number(data.customer.is_monthly_customer);
   const pendingDesigns: Design[] = [];
@@ -110,9 +131,7 @@ async function prefill(items: Design[], defaults: SalesDraft): Promise<SalesDraf
     payType: monthly ? "monthly" : "wechat",
     lines,
     pendingDesigns,
-    designRequestId: Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) =>
-      x.toString(16).padStart(2, "0"),
-    ).join(""),
+    designRequestId: requestId(),
     confirmNewVersion: items.some((i) => !!i.previous),
   };
 }
@@ -160,8 +179,10 @@ export function MyDesigns({
   const [error, setError] = useState("");
   const [keyword, setKeyword] = useState("");
   const [customer, setCustomer] = useState("all");
-  const [confirmation, setConfirmation] = useState("all");
-  const [ordered, setOrdered] = useState("all");
+  const [tab, setTab] = useState<number>(0);
+  const [list, setList] = useState(false);
+  const [face, setFace] = useState(0);
+  const [approvalKeys] = useState(() => new Map<string, string>());
   const [selected, setSelected] = useState<Design[]>([]);
   const [review, setReview] = useState<Design[]>();
   const [busy, setBusy] = useState(false);
@@ -180,21 +201,32 @@ export function MyDesigns({
       controller.abort();
     };
   }, []);
+  const counts = tabs.map(() => 0);
   const groups = new Map<string, Design[]>(),
     customers: Record<string, string> = {};
   for (const d of items || []) {
     customers[String(d.customer_id)] = d.customer;
     if (customer !== "all" && String(d.customer_id) !== customer) continue;
-    if (ordered !== "all" && (ordered === "done") !== !!d.sales_no) continue;
-    if (confirmation !== "all" && !(d.confirmations.length ? d.confirmations : ["pending"]).includes(confirmation))
-      continue;
     if (
-      ![d.customer, d.title, d.product_code, d.product_name, d.number, d.sales_no, d.designer, d.publish_group_id]
+      ![
+        d.customer,
+        d.title,
+        d.product_code,
+        d.product_name,
+        d.number,
+        d.sales_no,
+        d.designer,
+        d.publish_group_id,
+      ]
         .join(" ")
         .toLowerCase()
         .includes(keyword.trim().toLowerCase())
     )
       continue;
+    const status = d.sales_no ? 3 : pending(d) ? 2 : 1;
+    counts[0]++;
+    counts[status]++;
+    if (tab && tab !== status) continue;
     const key = groupKey(d);
     groups.set(key, [...(groups.get(key) || []), d]);
   }
@@ -210,7 +242,7 @@ export function MyDesigns({
       setError("开单页有进行中或待核对的提交，请先处理。");
       return;
     }
-    if (!approved && (state.hasDraft || batch.some((d) => d.previous))) {
+    if (!approved && (state.hasDraft || batch.some(pending) || batch.some((d) => d.previous))) {
       setReview(batch);
       return;
     }
@@ -218,6 +250,22 @@ export function MyDesigns({
     setBusy(true);
     setError("");
     try {
+      const unconfirmed = batch.filter(pending);
+      if (unconfirmed.length) {
+        const items = unconfirmed.map(({ order_id, version_id }) => ({ order_id, version_id }));
+        const key = JSON.stringify(items);
+        const request_id = approvalKeys.get(key) || requestId();
+        approvalKeys.set(key, request_id);
+        await request(base + "/approve-order", {
+          method: "POST",
+          body: JSON.stringify({ request_id, customer_id: batch[0].customer_id, items }),
+        });
+        if (!lifecycle.active) return;
+        setItems((rows) =>
+          rows?.map((d) => (unconfirmed.includes(d) ? { ...d, confirmations: ["internal"] } : d)),
+        );
+        setSelected([]);
+      }
       const next = await prefill(batch, defaults());
       if (!lifecycle.active) return;
       if (!session.importDesigns(next, revision)) throw Error("开单草稿已变化，请重新核对");
@@ -231,20 +279,46 @@ export function MyDesigns({
   return (
     <section className="my-designs">
       <div className="design-toolbar">
+        <div className="design-tabs">
+          {tabs.map((label, index) => (
+            <Button
+              key={label}
+              variant="ghost"
+              size="sm"
+              className={compact}
+              aria-pressed={tab === index}
+              onClick={() => setTab(index)}
+            >
+              {label}
+              <span>{counts[index]}</span>
+            </Button>
+          ))}
+        </div>
         <label className="design-search">
           <Search size={16} />
           <Input
             value={keyword}
-            placeholder="搜索款式、商品编码或单号"
+            placeholder="搜索款式、编码或单号"
             onChange={(e) => setKeyword(e.target.value)}
           />
         </label>
         <Filter label="全部客户" options={customers} value={customer} change={setCustomer} />
-        <Filter label="确认状态" options={labels} value={confirmation} change={setConfirmation} />
-        <Filter label="开单状态" options={{ todo: "未开单", done: "已开单" }} value={ordered} change={setOrdered} />
-        <Button className={compact} disabled={!chosen.length || busy} onClick={() => start(chosen)}>
-          一键开单{chosen.length > 0 && " · " + chosen.length + " 款"}
-        </Button>
+        <div className="design-views">
+          {["画廊卡片", "精简列表"].map((label, i) => (
+            <Button
+              key={label}
+              variant="ghost"
+              size="icon-sm"
+              className={compact}
+              aria-label={label}
+              title={label}
+              aria-pressed={list === !!i}
+              onClick={() => setList(!!i)}
+            >
+              {i ? <List /> : <LayoutGrid />}
+            </Button>
+          ))}
+        </div>
       </div>
       {error && (
         <p role="alert" className="form-error">
@@ -257,130 +331,199 @@ export function MyDesigns({
         const first = batch[0],
           enabled = batch.filter((d) => eligible(d, admin));
         const count = enabled.filter((d) => chosen.includes(d)).length;
+        const all = count === enabled.length;
         return (
           <section key={key} className="design-group">
             <header>
               <Checkbox
                 aria-label={"全选 " + first.customer + " " + (first.publish_group_id || first.number)}
                 disabled={!enabled.length || busy}
-                checked={!!count && (count === enabled.length || "indeterminate")}
+                checked={!!count && (all || "indeterminate")}
                 onCheckedChange={(v) => choose(enabled, !!v)}
               />
               <strong>{first.customer}</strong>
-              <span>
-                <Layers size={14} />
+              <Badge variant="outline">
                 {first.publish_group_id || "单款"} · {batch.length} 款
-              </span>
+              </Badge>
+              {enabled.length > 1 && (
+                <div className="design-actions">
+                  <Button
+                    className={compact}
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => choose(enabled, !all)}
+                  >
+                    {all ? "取消全选" : "全选本批"}
+                  </Button>
+                  <Button
+                    className={compact}
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => start(enabled)}
+                  >
+                    {action(enabled)} · {enabled.length} 款
+                  </Button>
+                </div>
+              )}
             </header>
-            {batch.map((d) => (
-              <article key={d.version_id} className="design-row">
-                <Checkbox
-                  aria-label={"选择 " + d.title}
-                  checked={chosen.includes(d)}
-                  disabled={busy || !eligible(d, admin)}
-                  onCheckedChange={(v) => choose([d], !!v)}
-                />
-                <Button
-                  className="design-cover shrink-0 whitespace-nowrap"
-                  variant="ghost"
-                  onClick={() => setPreview(d)}
-                  aria-label={"预览 " + d.title}
-                >
-                  {Object.keys(d.previews).length ? (
-                    <img alt={d.title} loading="lazy" src={d.previews.front || Object.values(d.previews)[0]} />
-                  ) : (
-                    <FileImage />
-                  )}
-                </Button>
-                <div className="design-name">
-                  <strong>
-                    {d.title} <small>V{d.seq}</small>
-                  </strong>
-                  <span>
-                    {[
-                      d.product_name && d.product_name !== d.product_code ? d.product_name : "",
-                      d.product_code,
-                      d.designer,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                </div>
-                <div className="design-route">
-                  {d.kind === "pouch" ? "泡袋加工" : d.screen_print ? "礼盒 UV · 提袋丝印" : "礼盒 UV"}
-                  <span>
-                    {d.planned_quantity ? d.planned_quantity + " " + (d.planned_unit || "件") : "数量待填"}
-                  </span>
-                </div>
-                <div className="design-confirm">
-                  {d.confirmations.length
-                    ? d.confirmations.map((k) => (
-                        <Badge variant="outline" key={k}>
-                          <Check size={13} />
-                          {labels[k]}
+            <div className={list ? "design-list" : "design-grid"}>
+              {batch.map((d) => {
+                const warning = warnings(d);
+                const selected = chosen.includes(d);
+                return (
+                  <article key={d.version_id} className="design-card" data-selected={selected}>
+                    <Checkbox
+                      aria-label={"选择 " + d.title}
+                      checked={selected}
+                      disabled={busy || !eligible(d, admin)}
+                      onCheckedChange={(v) => choose([d], !!v)}
+                    />
+                    <Button
+                      className={"design-cover " + compact}
+                      variant="ghost"
+                      disabled={!d.faces.length}
+                      onClick={() => {
+                        setFace(0);
+                        setPreview(d);
+                      }}
+                      aria-label={"预览 " + d.title}
+                    >
+                      {d.faces.length ? (
+                        <>
+                          <img alt={d.title} loading="lazy" src={d.faces[0].url} />
+                          <span>
+                            <ZoomIn />
+                            点击查看大图
+                          </span>
+                        </>
+                      ) : (
+                        <FileImage />
+                      )}
+                    </Button>
+                    <Badge variant="outline" className="design-status">
+                      {d.sales_no ? (
+                        "已开单"
+                      ) : pending(d) ? (
+                        "待确认"
+                      ) : (
+                        <>
+                          <Check />
+                          {d.confirmations.includes("customer") ? "客户已确认" : "软件已确认"}
+                        </>
+                      )}
+                    </Badge>
+                    <div className="design-name">
+                      <strong>
+                        {d.title} <Badge variant="outline">V{d.seq}</Badge>
+                      </strong>
+                      <div>
+                        {d.product_name || d.product_code}
+                        {d.planned_quantity
+                          ? " · " + d.planned_quantity + " " + (d.planned_unit || "件")
+                          : ""}{" "}
+                        <Badge variant="outline">
+                          {d.kind === "pouch" ? "泡袋加工" : d.screen_print ? "礼盒 UV · 提袋丝印" : "礼盒 UV"}
                         </Badge>
-                      ))
-                    : "待确认"}
-                </div>
-                <div className="design-status">
-                  {designStatus(d)}
-                  {d.previous && !d.sales_no && <span>{admin ? "需确认新版另开" : "请转管理员核对"}</span>}
-                </div>
-                <Button
-                  className={compact}
-                  size="sm"
-                  variant="outline"
-                  disabled={!eligible(d, admin) || busy}
-                  onClick={() => start([d])}
-                >
-                  {d.sales_no ? (
-                    <>
-                      <LockKeyhole />
-                      已锁定
-                    </>
-                  ) : (
-                    "一键开单"
-                  )}
-                </Button>
-              </article>
-            ))}
+                      </div>
+                      {warning && <small>{warning}</small>}
+                    </div>
+                    <footer>
+                      <span>
+                        {d.designer} · {new Date(d.published_at).toLocaleDateString("zh-CN")}
+                        {d.sales_no && <code>{d.sales_no}</code>}
+                      </span>
+                      <Button
+                        className={compact}
+                        size="sm"
+                        variant={d.sales_no ? "outline" : "default"}
+                        disabled={busy || !eligible(d, admin)}
+                        onClick={() => start([d])}
+                      >
+                        {d.sales_no ? (
+                          <>
+                            <LockKeyhole />
+                            已锁定
+                          </>
+                        ) : (
+                          action([d])
+                        )}
+                      </Button>
+                    </footer>
+                  </article>
+                );
+              })}
+            </div>
           </section>
         );
       })}
+      {!!chosen.length && (
+        <aside className="design-selection">
+          <strong>
+            已选 {chosen.length} 款（{chosen[0].customer}）
+          </strong>
+          <Button className={compact} disabled={busy} size="sm" variant="ghost" onClick={() => setSelected([])}>
+            取消选择
+          </Button>
+          <Button className={compact} disabled={busy} size="sm" variant="outline" onClick={() => start(chosen)}>
+            {action(chosen)}
+            <ArrowRight />
+          </Button>
+        </aside>
+      )}
       <Dialog open={!!preview} onOpenChange={() => setPreview(undefined)}>
-        <DialogContent aria-describedby={undefined}>
+        <DialogContent className="design-lightbox" aria-describedby={undefined}>
           <DialogTitle>
-            {preview?.title} · V{preview?.seq}
+            {preview?.title} · V{preview?.seq} · {preview?.faces[face].name}
           </DialogTitle>
-          <div className="design-faces">
-            {Object.entries(preview?.previews || {}).map(([face, url]) => (
-              <figure key={face}>
-                <figcaption>{faceNames[face] || face}</figcaption>
-                <img src={url} alt={face} />
-              </figure>
+          {preview && <img src={preview.faces[face].url} alt={preview.faces[face].name} />}
+          <div>
+            {preview?.faces.map((f, i) => (
+              <Button
+                key={f.key}
+                className={compact}
+                size="sm"
+                variant={i === face ? "default" : "outline"}
+                aria-pressed={i === face}
+                onClick={() => setFace(i)}
+              >
+                {f.name}
+              </Button>
             ))}
           </div>
         </DialogContent>
       </Dialog>
       <AlertDialog open={!!review} onOpenChange={() => setReview(undefined)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="design-review">
           <AlertDialogHeader>
-            <AlertDialogTitle>核对导入的设计稿</AlertDialogTitle>
+            <AlertDialogTitle>{review?.some(pending) ? action(review) : "核对导入的设计稿"}</AlertDialogTitle>
             <AlertDialogDescription>
+              {review?.some(pending) && (
+                <span className="design-notice">
+                  将为{review[0].customer}的 {review.filter(pending).length}{" "}
+                  款待确认稿执行内部核准，标记为软件已确认。这与客户小程序签认不同，不会生成客户签认回执。确认后将直接带入开单预填页。
+                </span>
+              )}
               {session.getSnapshot().hasDraft && "开单页已有未保存的草稿。继续将覆盖原草稿。"}
               {review
                 ?.filter((d) => d.previous)
                 .map((d) => (
                   <span className="design-warning" key={d.order_id}>
-                    {d.title} 的 V{d.previous?.seq} 已开 {d.previous?.sales_no}。确认 V{d.seq} 另开将再次扣库存。
+                    {d.title} 的 V{d.previous?.seq} 已开 {d.previous?.sales_no}。确认 V{d.seq}{" "}
+                    另开将再次扣库存。
                   </span>
                 ))}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>取消并保留</AlertDialogCancel>
-            <AlertDialogAction onClick={() => review && start(review, true)}>
-              {review?.some((d) => d.previous) ? "确认新版另开" : "覆盖并导入"}
+            <AlertDialogCancel className={compact}>取消并保留</AlertDialogCancel>
+            <AlertDialogAction className={compact} onClick={() => review && start(review, true)}>
+              {review?.some(pending)
+                ? "确认核准并开单"
+                : review?.some((d) => d.previous)
+                  ? "确认新版另开"
+                  : "覆盖并导入"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

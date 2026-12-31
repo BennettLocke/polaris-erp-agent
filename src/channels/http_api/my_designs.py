@@ -1,4 +1,4 @@
-"""Admin-only HTTP surface for importing confirmed archive versions into sales."""
+"""ERP HTTP surface for importing confirmed archive versions into sales."""
 
 import json
 import os
@@ -10,7 +10,7 @@ from design_orders import checkout as archive
 from design_orders.archive import Rejected, require
 from src.engine.exceptions import DBError
 from src.services.business import design_checkout as sales
-from .studio_publish import archive as open_archive
+from .studio_publish import archive as open_archive, customer
 
 design_checkout = Blueprint("design_checkout", __name__, url_prefix="/api/my-designs")
 
@@ -42,6 +42,7 @@ def listing(db, c, user, oid):
 @design_checkout.get("")
 @design_checkout.get("/<oid>")
 @design_checkout.get("/<oid>/<vid>/faces/<face>")
+@design_checkout.post("/approve-order")
 @design_checkout.post("/prefill")
 @design_checkout.post("/checkout")
 def designs(oid=None, vid=None, face=None):
@@ -60,6 +61,12 @@ def designs(oid=None, vid=None, face=None):
     try:
         store = open_archive(os.environ.get("SJAGENT_STUDIO_ARCHIVE"))
         service = get_sales_service()
+        if request.method == "POST" and request.path.endswith("/approve-order"):
+            actor = dict(user, name=user.get("display_name") or user["username"])
+            result = archive.approve(
+                store, actor, request.get_json(silent=True), lambda cid: customer(service.db, cid), own_only=False
+            )
+            return jsonify(code=0, data=result)
         sales.ensure_schema(service.db)
         # Serialize publication against the final version check through ERP commit.
         with store.connection(write=request.path.endswith("/checkout")) as c:

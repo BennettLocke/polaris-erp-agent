@@ -17,6 +17,10 @@ export type Design = DesignRef & {
   screen_print: boolean;
   tea_packing?: boolean;
   confirmations: string[];
+  published_at: string;
+  faces: { key: string; name: string; url: string }[];
+  artwork_urls: Record<string, string>;
+  requires_manual_sku?: boolean;
   previews: Record<string, string>;
   planned_quantity?: number;
   sales_no?: string;

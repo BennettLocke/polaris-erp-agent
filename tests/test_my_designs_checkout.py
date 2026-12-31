@@ -137,6 +137,7 @@ def design(
     previous=None,
     faces=("front", "bagFront"),
     permanent=True,
+    images=None,
     **patch,
 ):
     m = dict(
@@ -157,8 +158,11 @@ def design(
     m.update(patch)
     with store.connection(True) as c:
         for face in faces:
-            key = sha((title + face).encode())
-            spec = dict(sha256=key, bytes=100, mime="image/png")
+            data = images[face] if images else (title + face).encode()
+            key = sha(data)
+            if images:
+                (store.files / key).write_bytes(data)
+            spec = dict(sha256=key, bytes=len(data) if images else 100, mime="image/png")
             if permanent:
                 storage.register(c, spec, storage.DOMAIN + "/design_archive/" + "a" * 32 + "/" + key + ".png")
             m["resources"]["face_" + face] = spec
@@ -492,3 +496,119 @@ def test_custom_manual_and_tea(env):
     images = json.loads(db.query("SELECT order_image_urls FROM workflow_order")[0]["order_image_urls"])
     assert len(images) == 3 and sha("云间front".encode()) in images[0]
     assert db.query("SELECT artwork_url FROM bag_print_workorders") == [{"artwork_url": images[0]}]
+
+
+def test_web_approval(env):
+    client, db, store = env
+    own = design(store, "web:42")
+    other = design(store, "studio:43")
+    stale = design(store)
+    latest = design(store, previous=stale)
+    different = design(store, cid=2)
+    url = BASE + "/approve-order"
+
+    def post(*items, key="web-1"):
+        return client.post(url, json=dict(request_id=key, customer_id=1, items=items))
+
+    assert http.app.test_client().post(url, json={}).status_code == 401
+    signin(client, 44)
+    assert post(own).status_code == 403
+    signin(client, 42)
+    assert post(own, other).status_code == 403
+    assert post(own, different).json["error"] == "CUSTOMER_MISMATCH"
+    old = post(stale)
+    assert old.status_code == 409 and old.json["error"] == "STALE_VERSION"
+    result = post(own)
+    assert result.status_code == 200 and result.json["data"]["confirmation_source"] == "internal"
+    assert result.json["data"]["actor_name"] == "design"
+    assert post(own).json == result.json
+    conflict = post(latest)
+    assert conflict.status_code == 409 and conflict.json["error"] == "REQUEST_CONFLICT"
+    item = client.get(BASE + "/" + own["order_id"]).json["data"]
+    assert item["confirmations"] == ["internal"]
+    assert {f["name"] for f in item["faces"]} == {"礼盒正面", "提袋正面"}
+    assert all(f["url"] == item["previews"][f["key"]] for f in item["faces"])
+    assert client.post(BASE + "/prefill", json=dict(items=[own])).status_code == 200
+    assert client.post(BASE + "/checkout", json=sale(own)).status_code == 200
+    (snapshot,) = db.query("SELECT confirmation_ref_id FROM order_design_snapshot")
+    assert snapshot["confirmation_ref_id"] == result.json["data"]["approval_id"]
+    signin(client, 43)
+    assert post(other, latest, key="admin-1").status_code == 200
+    assert client.post(BASE + "/prefill", json=dict(items=[other, latest])).status_code == 200
+    with store.connection() as c:
+        assert not c.execute("SELECT * FROM design_share_confirmation").fetchall()
+        assert c.execute("SELECT COUNT(*) FROM design_internal_approval_item").fetchone()[0] == 3
+
+
+def test_gallery_browser(env, monkeypatch):
+    """Run after building admin with Playwright Chromium installed. All requests use Flask."""
+    import io
+    import os
+    import threading
+
+    from PIL import Image
+    from werkzeug.serving import make_server
+
+    from src.engine import native_db
+    from src.services.business import base
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    if not (Path(http.__file__).parent / "admin_dist/index.html").exists():
+        pytest.skip("Build apps/admin first")
+    client, db, store = env
+    monkeypatch.setattr(base, "get_native_db_client", lambda: db)
+    monkeypatch.setattr(native_db, "get_native_db_client", lambda: db)
+    images = {}
+    for face, color in [("front", "ivory"), ("bagFront", "green")]:
+        buffer = io.BytesIO()
+        Image.new("RGB", (60, 40), color).save(buffer, format="PNG")
+        images[face] = buffer.getvalue()
+    confirmed = design(store, title="春茶", images=images)
+    confirm(store, confirmed)
+    pending = design(store, title="秋茶", images=images)
+    cookie = http.app.config["SESSION_COOKIE_NAME"]
+    errors = []
+    with playwright.sync_playwright() as driver, make_server("127.0.0.1", 0, http.app) as server:
+        executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+        if not executable and not Path(driver.chromium.executable_path).exists():
+            pytest.skip("Install Chromium or set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+        browser = driver.chromium.launch(executable_path=executable)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.context.add_cookies([dict(name=cookie, value=client.get_cookie(cookie).value, url=url)])
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("response", lambda r: errors.append(r.url) if r.status >= 400 else None)
+            page.goto(url + "/admin/my-designs")
+            page.locator(".design-grid").wait_for()
+            tabs = page.locator(".design-tabs button")
+            assert tabs.locator("span").all_text_contents() == ["2", "1", "1", "0"]
+            tabs.nth(2).click()
+            assert page.locator(".design-card").count() == 1
+            tabs.first.click()
+            page.get_by_role("button", name="精简列表").click()
+            assert page.locator(".design-list article").count() == 2
+            page.get_by_role("button", name="画廊卡片").click()
+            page.get_by_role("button", name="预览 秋茶").click()
+            page.get_by_role("button", name="提袋正面").click()
+            assert page.locator(".design-lightbox img").get_attribute("src").endswith("/faces/bagFront")
+            page.keyboard.press("Escape")
+            page.get_by_role("button", name="全选本批").click()
+            selection = page.locator(".design-selection")
+            assert "已选 2 款" in selection.inner_text()
+            selection.get_by_role("button", name="核准并合并开单").click()
+            assert "内部核准" in page.get_by_role("alertdialog").inner_text()
+            with page.expect_response("**/my-designs/prefill") as prefill:
+                page.get_by_role("button", name="确认核准并开单").click()
+            assert len(prefill.value.json()["data"]["items"]) == 2
+            page.wait_for_url("**/admin/sales-new")
+            with store.connection() as c:
+                rows = c.execute("SELECT version_id FROM design_internal_approval_item").fetchall()
+                assert [row[0] for row in rows] == [pending["version_id"]]
+            assert not errors
+        finally:
+            browser.close()
+            server.shutdown()
+            thread.join()
