@@ -160,7 +160,15 @@ class Config:
 
     @property
     def max_history_turns(self) -> int:
-        return int(self.get("history.max_turns", 10))
+        return max(1, int(self.get("history.max_turns", 20)))
+
+    @property
+    def idle_reset_hours(self) -> float:
+        return float(self.get("history.idle_reset_hours", 12))
+
+    @property
+    def session_retention_days(self) -> float:
+        return float(self.get("history.session_retention_days", 30))
 
 
 @lru_cache(maxsize=1)

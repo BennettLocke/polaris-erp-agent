@@ -1,4 +1,5 @@
 """闲聊/帮助流程"""
+from src.core.llm import ContextTooLong
 from src.skills.base import BaseWorkflow
 from src.utils import get_logger
 
@@ -55,15 +56,15 @@ class ChatWorkflow(BaseWorkflow):
         # 闲聊
         from src.core.llm import llm_chat
         try:
-            recent = self._format_recent_history(history)
             prompt = (
                 "你是肆计包装-北极星订单管理机器人，名字叫北极星。"
                 "用简短亲切的语气回复用户，不要使用emoji。"
                 "如果用户在追问上一轮订单、图片识别、库存、工作流或销售单，要结合最近对话回答，不要说看不到上下文。"
-                f"\n\n最近对话：\n{recent}"
             )
-            reply = llm_chat(prompt, user_input)
+            reply = llm_chat(prompt, user_input, history)
             return self._reply(reply)
+        except ContextTooLong:
+            raise
         except Exception:
             return self._reply("你好！有什么可以帮您的？")
 
@@ -77,15 +78,3 @@ class ChatWorkflow(BaseWorkflow):
                 if item.get("role") == "assistant" and "图片识别完成" in content:
                     return "看到了，刚才确实已经识别出内容了。上一条结果是：\n" + content
         return ""
-
-    def _format_recent_history(self, history: list[dict]) -> str:
-        if not history:
-            return "无"
-        lines = []
-        for item in history[-8:]:
-            role = "用户" if item.get("role") == "user" else "北极星"
-            content = str(item.get("content", "")).strip()
-            if len(content) > 500:
-                content = content[:500] + "..."
-            lines.append(f"{role}: {content}")
-        return "\n".join(lines)

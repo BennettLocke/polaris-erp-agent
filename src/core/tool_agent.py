@@ -6,6 +6,7 @@ LLM 理解用户意图（灵活，不需要手动加关键词），
 """
 import re
 from src.core.learning import get_prompt_examples, match_learned, record_example
+from src.core.llm import ContextTooLong
 from src.utils import get_logger
 
 logger = get_logger("sjagent.tool_agent")
@@ -192,6 +193,8 @@ def classify_and_extract(user_input: str, history: list[dict] | None = None) -> 
             if intent != "product_price":
                 record_example(user_input, result, source="llm")
             return result
+    except ContextTooLong:
+        raise
     except Exception as e:
         logger.warning(f"LLM 统一提取失败: {e}")
 
