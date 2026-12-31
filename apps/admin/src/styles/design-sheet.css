@@ -1,5 +1,5 @@
 .design-sheet {
-  --ink: color-mix(in srgb, var(--sj-success-foreground) 78%, var(--sj-info-foreground));
+  --gold: color-mix(in srgb, var(--sj-warning-soft) 78%, var(--sj-warning));
   --gap: clamp(10px, 1.5vw, 20px);
   --pair: repeat(2, minmax(0, 1fr));
   color: var(--sj-foreground);
@@ -9,10 +9,8 @@
 }
 .design-sheet :is(p,h1,h2,dd) { margin: 0 }
 .sheet-heading, .sheet-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
-.sheet-heading { padding-bottom: 12px; justify-content: space-between; border-bottom: 1px solid var(--sj-border-strong) }
-.sheet-heading h1 { font-size: clamp(17px, 2vw, 28px); font-weight: 500; line-height: 1.4; display: flex; align-items: center; gap: .5em; color: var(--sj-heading) }
-.sheet-heading h1::before { content: ''; width: .18em; height: 1em; background: var(--ink) }
-.sheet-heading p { color: var(--ink); font-size: clamp(14px, 1.3vw, 18px); margin-top: 6px }
+.sheet-heading { padding-bottom: 12px; justify-content: space-between; }
+.sheet-heading h1 { font-size: clamp(20px, 2vw, 26px); font-weight: 600; line-height: 1.4; color: var(--sj-foreground) }
 .sheet-actions { justify-content: flex-end; margin-left: auto }
 .sheet-actions:empty { display: none }
 .sheet-actions .sj-button, .sheet-control { flex-shrink: 0; white-space: nowrap; border-radius: 999px }
@@ -23,6 +21,22 @@
   background: var(--sj-surface); border: 1px solid var(--sj-border-strong);
 }
 .sheet-control:hover { background: var(--sj-soft) }
+.sheet-control.sheet-model-entry {
+  position: relative; overflow: hidden; color: var(--gold); background: var(--sj-foreground);
+  border: 0; font-weight: 600;
+}
+.design-sheet > .sheet-model-entry { width: 100%; min-height: 50px; font-size: clamp(12px, 3.7vw, 16px); border-radius: 12px; padding: 0 4px; gap: 4px }
+.design-sheet > .sheet-model-entry svg { width: 22px; height: 22px }
+.sheet-model-entry span { color: var(--sj-surface); font-size: .9em; font-weight: 400 }
+.sheet-model-entry:hover { background: var(--sj-button-primary-hover) }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-model-entry::before {
+    content: ''; position: absolute; inset: 0; opacity: .18;
+    background: linear-gradient(110deg, transparent 40%, var(--gold), transparent 60%);
+    animation: sheet-glint 6s ease-in-out infinite;
+  }
+}
+@keyframes sheet-glint { 0% { transform: translateX(-100%) } 35%,100% { transform: translateX(100%) } }
 .sheet-control:focus-visible, .sheet-face:focus-visible { outline: none; box-shadow: var(--sj-focus-ring) }
 .sheet-control svg { width: 16px; height: 16px }
 .sheet-control[aria-pressed=true] { background: var(--sj-button-primary); color: var(--sj-button-primary-foreground) }
@@ -30,12 +44,19 @@ nav.sheet-actions { justify-content: flex-start; margin-top: 12px }
 nav.sheet-actions button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: block }
 .sheet-product { margin-top: var(--gap); display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr) }
 .sheet-product + .sheet-product { padding-top: var(--gap); border-top: 1px solid var(--sj-border) }
-.design-sheet h2 { color: var(--ink); font-weight: 500; font-size: clamp(15px, 1.3vw, 18px); line-height: 1.5 }
+.design-sheet h2 { color: var(--sj-foreground); font-weight: 500; font-size: clamp(15px, 1.3vw, 18px); line-height: 1.5 }
 .sheet-spread, .sheet-pouches, .sheet-inner, .sheet-extras { display: grid; grid-template-columns: var(--pair); gap: var(--gap); align-items: start }
-.sheet-primary, .sheet-secondary { display: contents }
-.sheet-secondary h2, .sheet-pouches, .sheet-spread[data-count="1"] .sheet-primary .sheet-face { grid-column: 1/-1 }
-.sheet-pouches { width: 100%; max-width: 600px; justify-self: center }
-.sheet-pouches .sheet-face:only-child { grid-column: 1/-1; width: 50%; justify-self: center }
+.sheet-spread { grid-template-columns: repeat(var(--columns), minmax(0, 1fr)) }
+.sheet-spread [data-role=front] { grid-column: 1/-1 }
+.sheet-product[data-kind=pouch] { --cap: 380px }
+.sheet-product[data-kind=pouch] :is(.sheet-pouches, .sheet-extras) { width: 70%; justify-self: center }
+.sheet-product[data-kind=pouch] .sheet-face {
+  width: min(100%, calc(var(--cap) * var(--ratio))); justify-self: center; text-align: center;
+}
+.sheet-product[data-kind=pouch] .sheet-face:only-child { grid-column: 1/-1 }
+.sheet-product[data-kind=pouch] .sheet-art { max-height: var(--cap); aspect-ratio: var(--ratio) }
+.sheet-product[data-kind=pouch] .sheet-art:not(.sheet-seam) img { height: 100%; object-fit: contain }
+@media (max-width: 767px) { .sheet-product[data-kind=pouch] { --cap: 240px } }
 .sheet-face {
   display: grid; gap: 5px; align-content: start; background: none; border: 0; padding: 0; width: 100%;
   min-width: 0; cursor: zoom-in; text-align: left; color: var(--sj-text-secondary);
@@ -55,7 +76,7 @@ nav.sheet-actions button { max-width: 100%; overflow: hidden; text-overflow: ell
 .sheet-details dd { white-space: pre-line }
 .sheet-terms section + section { margin-top: var(--gap) }
 .sheet-terms p { display: flex; gap: .4em; margin-top: .25em }
-.sheet-terms h2 { margin-bottom: 6px }
+.sheet-terms h2 { margin-bottom: 6px; color: color-mix(in srgb, var(--sj-success-foreground) 78%, var(--sj-info-foreground)) }
 .sheet-model { position: relative; width: 100%; height: 68dvh; border: none; margin-top: var(--gap) }
 .sheet-model .stage { position: absolute; inset: 0 }
 .sheet-model output { position: absolute; inset: 40% 0 auto; text-align: center }
@@ -70,15 +91,10 @@ nav.sheet-actions button { max-width: 100%; overflow: hidden; text-overflow: ell
   .sheet-inner[data-many=true] { grid-template-columns: repeat(3,minmax(0,1fr)) }
 }
 @media (max-width: 959px) {
-  .sheet-primary [data-role=front] { grid-column: 1/-1 }
-  .sheet-spread[data-count="2"] .sheet-primary:has([data-role=front]) .sheet-face { grid-column: 1/-1 }
   .sheet-control { min-height: 44px }
   .design-sheet { font-size: 13px }
 }
 @media (min-width: 960px) {
-  .sheet-spread[data-count="3"] { grid-template-columns: repeat(3,minmax(0,1fr)) }
-  .sheet-spread[data-split=true] { grid-template-columns: minmax(0, var(--balance)) minmax(0,1fr) }
-  .sheet-spread[data-split=true] > div { display: grid; gap: var(--gap); grid-template-columns: minmax(0,1fr) }
   .sheet-inner { grid-template-columns: repeat(3,minmax(0,1fr)) }
   .sheet-inner[data-many=true] { grid-template-columns: repeat(5,minmax(0,1fr)) }
 }

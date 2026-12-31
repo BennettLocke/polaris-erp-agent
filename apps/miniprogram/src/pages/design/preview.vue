@@ -32,26 +32,34 @@
         <button v-else-if="prefetchingShare" class="banner-btn whitespace-nowrap shrink-0" disabled>准备中…</button>
         <button v-else class="banner-btn whitespace-nowrap shrink-0" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享' }}</button>
       </template>
-      <template v-else-if="mode === 'share' && proof && !gone && showAuthButton">
-        <view v-if="claimAuthStatus === 'authorized'" class="banner-badge whitespace-nowrap shrink-0">已授权</view>
-        <button v-else class="banner-btn whitespace-nowrap shrink-0" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
-          {{ authorizingClaim ? '授权中…' : '一键授权' }}
-        </button>
+      <template #binding>
+        <view v-if="mode === 'share' && showAuthButton" class="binding">
+          <text v-if="claimAuthStatus === 'authorized'">已绑定客户账号</text>
+          <template v-else>
+            <text>授权绑定微信，随时在小程序查看历史设计稿</text>
+            <button class="banner-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
+              {{ authorizingClaim ? '授权中…' : '一键授权绑定' }}
+            </button>
+          </template>
+        </view>
       </template>
     </DesignSuite>
     <template v-else>
       <view class="legacy-banner">
-        <text class="legacy-banner-title">肆计包装 · 定制设计稿确认单</text>
+        <text class="legacy-banner-title">{{ sheetHeading(customerName, styles[0]?.styleName, proof.title) }}</text>
         <view class="legacy-banner-actions">
           <template v-if="mode === 'admin' && proof">
             <button v-if="canForward" class="banner-btn whitespace-nowrap shrink-0" open-type="share">转发给客户</button>
             <button v-else-if="prefetchingShare" class="banner-btn whitespace-nowrap shrink-0" disabled>准备中…</button>
             <button v-else class="banner-btn whitespace-nowrap shrink-0" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享' }}</button>
           </template>
-          <template v-else-if="mode === 'share' && proof && !gone && showAuthButton">
-            <view v-if="claimAuthStatus === 'authorized'" class="banner-badge whitespace-nowrap shrink-0">已授权</view>
-            <button v-else class="banner-btn whitespace-nowrap shrink-0" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
-              {{ authorizingClaim ? '授权中…' : '一键授权' }}
+        </view>
+        <view v-if="mode === 'share' && showAuthButton" class="binding">
+          <text v-if="claimAuthStatus === 'authorized'">已绑定客户账号</text>
+          <template v-else>
+            <text>授权绑定微信，随时在小程序查看历史设计稿</text>
+            <button class="banner-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
+              {{ authorizingClaim ? '授权中…' : '一键授权绑定' }}
             </button>
           </template>
         </view>
@@ -122,7 +130,7 @@
 
 <script>
 import DesignConfirm from '../../components/DesignConfirm.vue';
-import { legacyItem } from '../../utils/design-sheet.js';
+import { legacyItem, sheetHeading } from '../../utils/design-sheet.js';
 import { specTags, TERMS_VERSION } from '../../utils/design-terms.js';
 import DesignSuite from '../../components/DesignSuite.vue';
 import { consumePendingSuiteTab, normalizeSuiteTab, suiteStyle, isPouch } from '../../utils/design-suite.js';
@@ -220,6 +228,7 @@ export default {
   },
   onResize() { this.measureNav(); this.measure(); },
   methods: {
+    sheetHeading,
     updateShare(share) {
       this.grant = share;
       this.canForward = liveShare(share, share?.token);
@@ -408,7 +417,7 @@ export default {
         if (this.openingModel) return;
         this.openingModel = true;
         try {
-          const member = this.members?.[style];
+          const member = this.members?.find(m => m.versionId === this.styles[style].models[0]);
           const { token } = member
             ? await this.client.previewToken(member.orderId, member.versionId)
             : await this.client.previewToken(this.params.orderId, this.versionId);
@@ -426,7 +435,7 @@ export default {
     async loadStyle(index) {
       const id = this.generation;
       const style = this.styles[index];
-      if (this.members) this.proof = this.suiteFiles.get(this.members[index].versionId).proof;
+      if (this.members) this.proof = this.suiteFiles.get(style.versionId).proof;
       const faces = [...style.tiles, ...style.pouches.flatMap(p => p.columns.flatMap(c => c.images))];
       try {
         await Promise.all(faces.map(async f => {
@@ -666,13 +675,14 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-.receipt{flex:none;text-align:center;background:$sj-success-soft;color:$sj-success-foreground;padding:9px 5px;font-size:12px;line-height:18px;font-weight:600}
+.receipt{flex:none;text-align:center;background:$sj-surface-subtle;color:$sj-foreground;padding:9px 5px;font-size:12px;line-height:18px;font-weight:600}
 .banner-btn{flex:none;flex-shrink:0;width:auto;margin:0;padding:0 12px;line-height:44px;border-radius:999px;background:$sj-surface-subtle;color:$sj-foreground;font-size:12px;font-weight:600;white-space:nowrap}
 .banner-btn::after{border:none}
 .banner-btn[disabled]{opacity:.65}
-.banner-badge{flex:none;flex-shrink:0;padding:0 10px;line-height:44px;border-radius:999px;background:$sj-success-soft;color:$sj-success-foreground;font-size:12px;font-weight:500;white-space:nowrap}
+.binding{display:flex;align-items:center;justify-content:space-between;gap:10px;box-sizing:border-box;width:100%;margin-top:10px;padding:8px 10px 8px 12px;border-radius:12px;background:$sj-surface-subtle;color:$sj-text-secondary;font-size:13px;line-height:19px}
+.binding .banner-btn{background:$sj-foreground;color:$sj-surface;border-radius:9px;font-size:13px}
 .legacy-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px}
-.legacy-banner-title{padding-left:8px;line-height:22px;border-left:3px solid $sj-success-foreground;font-weight:600;font-size:17px}
+.legacy-banner-title{line-height:22px;font-weight:600;font-size:17px}
 .legacy-banner-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
 .proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:$sj-surface;color:$sj-foreground;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
 .proof-nav{position:relative;flex:none;box-sizing:border-box;text-align:center;font-size:16px;font-weight:600;line-height:44px;background:$sj-surface;color:$sj-foreground}

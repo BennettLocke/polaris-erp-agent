@@ -289,3 +289,45 @@ def test_combined_box_and_pouch_returns_clean_customer_name_and_per_item_display
         "【发财】半斤 · 黄色 · 款式 1 · 6 套",
         "15CM中封泡袋 · 红色 · 款式 1 · 500 个",
     ]
+
+
+def test_batch_rank_matches_share_validation_and_does_not_repin_old_links(env):
+    upload = env.store.stage("a", env.png, "image/png")["uploadId"]
+
+    def publish(key, kind):
+        return env.store.publish_studio("a", "designer", dict(
+            requestId=key, title=key, productCode=key, templateId="spu:1", designRevision="r",
+            productKind=kind, styleGroupName="同款", publishGroupId="batch", faces=dict(front=upload)),
+            dict(customerId=33, name="茶庄"))
+
+    box = publish("box", "gift_box")
+    bag = publish("bag", "bag")
+    pouch = publish("pouch", "pouch")
+    ids = [order["versionId"] for order in (box, bag, pouch)]
+    client = env.client
+    card, = client.get(BASE, headers=ADMIN, query_string=dict(keyword="同款")).json["data"]["items"]
+    assert [m["versionId"] for m in card["members"]] == card["versionIds"] == ids
+    assert card["orderId"] == box["orderId"]
+    for order, versions, whole in ((box, ids, True), (pouch, ids[::-1], False)):
+        link = client.post(f"{BASE}/{order['orderId']}/shares", headers=ADMIN, json=dict(
+            versionId=versions[0], versionIds=versions[1:], wholeBatch=whole)).json["data"]
+        data = client.post(RESOLVE, json=dict(token=link["token"])).json["data"]
+        assert data["manifest"]["versionId"] == versions[0]
+        assert [m["versionId"] for m in data["styles"][0]["items"]] == ids
+
+
+def test_cover_prefers_any_box_front_over_back_or_bags(monkeypatch):
+    from design_orders import sharing
+
+    monkeypatch.setattr(sharing.storage, "location", lambda c, spec: spec["sha256"])
+
+    def snapshot(kind, key):
+        rid = "face_" + key
+        return dict(schema="studio-v1", product_kind=kind, faces={key: rid},
+                    resources={rid: dict(bytes=123, sha256=kind + key)})
+
+    pouch, bag = snapshot("pouch", "front"), snapshot("bag", "front")
+    back, front = snapshot("gift_box", "back"), snapshot("gift_box", "front")
+    for group, expected in [([pouch], "pouchfront"), ([pouch, bag], "bagfront"),
+                            ([pouch, bag, back, front], "gift_boxfront"), ([pouch, back], "gift_boxback")]:
+        assert sharing.cover_url(None, iter(group)).startswith(expected + "?")

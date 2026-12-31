@@ -84,3 +84,12 @@ test("batch toggles preserve unrelated same-customer selections and replace othe
   assert.deepEqual(selectDesigns(all, [other], true), [other]);
   assert.deepEqual(selectDesigns([other], batch, true), batch);
 });
+
+test('lightbox orders members without mixing customers or changing gallery order', async () => {
+  const { previewMembers } = await import('../apps/admin/src/components/business/sales-create/design-state.ts');
+  const base = {customer_id:1, publish_group_id:'group'};
+  const rows = [2,0,1,0].map((product_rank,i) => ({...base, product_rank, order_id:i}));
+  const group = previewMembers([...rows, {...base, customer_id:2}], rows[0]);
+  assert.deepEqual(group.map(d => d.order_id), [1,3,2,0]);
+  assert.equal(rows[0].order_id, 0);
+});

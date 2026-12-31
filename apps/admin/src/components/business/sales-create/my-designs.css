@@ -316,7 +316,16 @@
   overscroll-behavior: contain;
 }
 .design-lightbox .sheet-heading { padding-right: 36px }
-.design-lightbox .sheet-batch { max-width: 160px; border-radius: 999px }
+.design-lightbox .sheet-actions { flex-wrap: nowrap; max-width: 100%; min-width: 0; overflow-x: auto; justify-content: flex-start }
+.design-lightbox .sheet-actions > button,
+.design-lightbox .sheet-batch > span,
+.sheet-options .sj-select-item > span:last-child {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.design-lightbox .sheet-actions > button { flex: none; max-width: 100% }
+.design-lightbox .sheet-actions .sheet-batch { width: clamp(145px, 16vw, 240px); border-radius: 999px }
+.design-lightbox .sheet-batch > span { display: block; text-align: left }
+.sheet-options .sj-select-item > span:last-child { max-width: min(28em, 70vw) }
 .design-lightbox:has(.sheet-zoom[open]) { overflow: hidden }
 @container (max-width:920px) {
   .design-tabs {

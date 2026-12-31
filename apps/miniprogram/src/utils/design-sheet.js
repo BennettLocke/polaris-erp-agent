@@ -26,14 +26,14 @@ function panel(images, name, role) {
   return { images, name, role, ratio, fractions: images.map(f => (f.ratio || 1) / ratio) };
 }
 
-function arrange(box, pouch, filter) {
+function arrange(entry, filter) {
   const main = [], pouches = [], extras = [], inner = [];
-  for (const f of box?.tiles || []) {
+  for (const f of entry.tiles || []) {
     if (filter !== 'all' && filter !== f.type) continue;
     const key = (f.key || '').replace(/[-_]/g, '').toLowerCase();
     const number = /^(?:inner|innerbox|smallbox|small)(\d+)$/.exec(key);
-    if (number) {
-      inner.push(panel([f], f.count > 1 ? f.name : '小盒 ' + Number(number[1]), 'inner'));
+    if (number || key === 'smallbox' || key === 'innerbox') {
+      inner.push(panel([f], f.count > 1 ? f.name : number ? '小盒 ' + Number(number[1]) : '小盒', 'inner'));
     } else if (f.type === 'bag') {
       const back = /back$/.test(key);
       const name = back ? '手提袋背面' : /front$|bag$/.test(key) ? '手提袋正面' : f.name;
@@ -44,18 +44,17 @@ function arrange(box, pouch, filter) {
   }
   const index = f => Number(f.images[0].key.match(/\d+$/)?.[0]);
   inner.sort((a, b) => index(a) - index(b));
-  for (const c of pouch?.columns || []) {
+  for (const c of entry.columns || []) {
     if (c.name === '正面' || c.name === '完整背面') {
       pouches.push(panel(c.images, c.name === '正面' ? '泡袋正面' : '泡袋背面', 'pouch'));
     } else extras.push(panel(c.images, '泡袋' + c.name, 'extra'));
   }
-  const first = box || pouch;
-  const split = main.length === 3 && pouches.length === 2;
+  if (main.length && inner.length) main.push(inner.shift());
+  const columns = Math.max(1, main.filter(f => f.role !== 'front').length);
   const sharedInner = inner.length === 1 && inner[0].images[0].count > 1;
   return {
-    id: first.id, displayTitle: first.displayTitle || first.title,
-    pouchTitle: box && pouch && pouch.displayTitle !== box.displayTitle ? pouch.displayTitle : '',
-    main, pouches, extras, inner, split,
+    id: entry.id, displayTitle: entry.displayTitle || entry.title, kind: entry.kind,
+    main, columns, pouches, extras, inner,
     innerTitle: sharedInner ? '内小盒共用设计' : '内小盒独立设计',
   };
 }
@@ -65,33 +64,20 @@ export function sheetCards(style, filter = 'all', includeEffects = true) {
     ...(style.tiles?.length ? [{ id:'box', kind:'box', displayTitle:style.displayTitle, tiles:style.tiles }] : []),
     ...(style.pouches || []).map(p => ({ ...p, kind:'pouch' })),
   ];
-  const boxes = source.filter(c => c.kind !== 'pouch' && filter !== 'pouch');
-  const pouches = source.filter(c => c.kind === 'pouch' && ['all','pouch'].includes(filter));
-  const pairs = new Map();
-  for (const box of boxes) {
-    // A single complementary pair forms one suite. With multiple products
-    // only join panels belonging to the exact same archive version.
-    const match = pouches.find(p => box.versionId && p.versionId === box.versionId)
-      || (boxes.length === 1 && pouches.length === 1 ? pouches[0] : null);
-    if (match) pairs.set(match, box);
-  }
   const result = [];
   const byVersion = new Map();
   for (const entry of source) {
-    if (pairs.has(entry)) continue;
-    const box = boxes.includes(entry) ? entry : null;
-    const pouch = box ? pouches.find(p => pairs.get(p) === box) : pouches.includes(entry) ? entry : null;
-    if (!box && !pouch) continue;
-    const card = arrange(box, pouch, filter);
+    if (entry.kind === 'pouch' ? !['all','pouch'].includes(filter) : filter === 'pouch') continue;
+    const card = arrange(entry, filter);
     if (!(card.main.length || card.inner.length || card.pouches.length || card.extras.length)) continue;
     result.push(card);
-    for (const product of [box, pouch]) if (product) byVersion.set(product.versionId, card);
+    if (!byVersion.has(entry.versionId)) byVersion.set(entry.versionId, card);
   }
   if (includeEffects && filter === 'all') {
     for (const effect of style.effects || []) {
       let card = byVersion.get(effect.version);
       if (!card) {
-        card = arrange({ id: effect.version, displayTitle: style.displayTitle }, null, filter);
+        card = arrange({ id: effect.version, displayTitle: style.displayTitle }, filter);
         result.push(card);
       }
       card.extras.push(panel([effect], effect.name, 'effect'));
@@ -100,13 +86,18 @@ export function sheetCards(style, filter = 'all', includeEffects = true) {
   return result;
 }
 
+export function sheetHeading(customer, style, fallback) {
+  return [...new Set([customer, style].filter(Boolean))].join(' · ') || fallback;
+}
+
 export function sheetDetails(style, customer, note) {
   const rows = [];
   if (customer) rows.push(['客户名称', customer]);
   const products = style.products || [];
   for (const [i, p] of products.entries()) {
     const qty = p.quantity > 0 ? (p.quantity + ' ' + (p.unit || '')).trim() : '';
-    rows.push([i ? '' : '礼盒 / 产品', [p.title, qty].filter(Boolean).join(' · ')]);
+    const value = [p.title, qty].filter(Boolean).join(' · ');
+    if (value) rows.push([i ? '' : '礼盒 / 产品', value]);
   }
   const times = products.map(p => typeof p.publishedAt === 'number' ? p.publishedAt * 1000 : Date.parse(p.publishedAt));
   const latest = Math.max(...times.filter(t => Number.isFinite(t) && t < 8640000000000000 - 28800000));

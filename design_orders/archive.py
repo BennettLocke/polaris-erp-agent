@@ -16,6 +16,26 @@ from . import storage
 from PIL import Image, UnidentifiedImageError
 
 
+def product_rank(manifest):
+    """Stable presentation order only. Never change the archived version or sales kind."""
+    product = manifest.get("productPreview") or {}
+    kind = str(manifest.get("product_kind") or manifest.get("packageType") or product.get("packageType") or "").lower()
+    keys = [re.sub("[-_]", "", k.lower()) for k in manifest.get("faces") or {}]
+    if kind in ("pouch", "泡袋") or (keys and all(k.startswith("pouch") for k in keys)):
+        return 2
+    if kind in ("bag", "carry_bag", "handbag", "提袋", "手提袋") or (
+        keys and all(k.startswith(("bag", "carrybag", "handbag")) for k in keys)
+    ):
+        return 1
+    if kind not in ("box", "gift_box", "礼盒"):
+        label = str(manifest.get("templateId") or "") + str(product.get("title") or "")
+        if (re.search("pouch|泡袋", label, re.I)
+                or any(k.startswith(("backleft", "backright", "gusset")) for k in keys)
+                or ("泡袋" in (manifest.get("title") or "") and not any("bag" in k or "box" in k for k in keys))):
+            return 2
+    return 0
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -220,6 +240,7 @@ class Archive:
     def connection(self, write=False):
         c = sqlite3.connect(self.db, timeout=10, isolation_level=None)
         c.row_factory = sqlite3.Row
+        c.create_function("product_rank", 1, lambda raw: product_rank(json.loads(raw)), deterministic=True)
         try:
             c.execute("PRAGMA foreign_keys=ON")
             with c:
@@ -449,7 +470,7 @@ class Archive:
         ) """ + self.summary + """
             JOIN cards g ON g.single_id=o.id
               OR (g.customer_id=o.customer_id AND g.publish_group_id=o.publish_group_id)
-            ORDER BY g.latest DESC,g.anchor,o.updated_at DESC,o.id"""
+            ORDER BY g.latest DESC,g.anchor,product_rank(v.manifest),o.updated_at DESC,o.id"""
         cards = {}
         for row in c.execute(query, [*params, size, (page-1)*size]):
             group = row["publish_group_id"]
