@@ -16,6 +16,7 @@ from src.services.business import (
     get_product_service,
     get_sales_service,
 )
+from src.services.business.visibility import operational_payload
 from src.utils import get_logger
 
 logger = get_logger("sjagent.tools.erp")
@@ -89,10 +90,10 @@ def product_search(keyword: str, limit: int = 80) -> list[dict]:
     try:
         rows = _product_service().search(keyword, limit=limit)
         logger.info(f"native product search: keyword={keyword}, rows={len(rows)}")
-        # Keep all native fields (including unit and purchase policy) for order matching.
+        # Retain the order matching fields, including unit and purchase policy.
         return [
             {
-                **row,
+                **operational_payload(row),
                 "title": row.get("title") or row.get("name"),
                 "spec": row.get("spec") or row.get("color", "默认颜色"),
                 "simple_desc": row.get("simple_desc") or row.get("piece_text") or "",
@@ -112,7 +113,7 @@ def product_info(product_id: int) -> dict | None:
         info = _product_service().info(product_id)
         if info:
             logger.info(f"native product info: product_id={product_id}, title={info.get('title')}")
-        return info
+        return operational_payload(info)
     except Exception as e:
         logger.error(f"native product info failed: {e}")
         return None
@@ -123,7 +124,7 @@ def customer_query(keyword: str) -> list[dict]:
     try:
         rows = _customer_service().list(keyword)
         logger.info(f"native customer query: keyword={keyword}, rows={len(rows)}")
-        return rows
+        return operational_payload(rows)
     except Exception as e:
         logger.error(f"native customer query failed: {e}")
         return []
@@ -250,10 +251,29 @@ def inventory_sync(warehouse_id: int, products: list[dict], note: str = "智能�
         return {"error": str(e)}
 
 
+def _sales_scope():
+    """Limit operational tools to orders of the current web operator."""
+    from src.engine.native_db import current_native_operator_user_id
+    from src.services.business.auth import get_auth_service
+
+    uid = current_native_operator_user_id()
+    if uid:
+        auth = get_auth_service()
+        if not auth.is_admin(auth.current_web_user(uid)):
+            return uid
+    return None
+
+
 @tool("sales_detail", "销售单详情")
 def sales_detail(sales_id: int) -> dict:
     try:
-        return _sales_service().detail(sales_id)
+        owner = _sales_scope()
+        service = _sales_service()
+        if owner and not service.db.query(
+            "SELECT id FROM sales_order WHERE id=%s AND created_by_user_id=%s", (sales_id, owner)
+        ):
+            return {"error": "仅可查看本人销售单"}
+        return service.detail(sales_id)
     except Exception as e:
         logger.error(f"native sales detail failed: {e}")
         return {"error": str(e)}
@@ -262,7 +282,9 @@ def sales_detail(sales_id: int) -> dict:
 @tool("sales_list", "销售单列表")
 def sales_list(keyword: str = None, customer_id: int = None, status: int = None, page: int = 1, page_size: int = 20) -> dict:
     try:
+        owner = _sales_scope()
         cards, total = _sales_service().cards(
+            **({"operator_id": owner} if owner else {}),
             keyword=keyword or "",
             page=page,
             page_size=page_size,

@@ -26,6 +26,6 @@ export function teaRollback(status: string) {
 }
 
 export function initialOrderTab(search: string, permittedTabs: string[][]) {
-  const tea = new URLSearchParams(search).get("line") === "tea";
-  return tea && permittedTabs.some(([key]) => key === "tea") ? "tea" : permittedTabs[0]?.[0];
+  const line = new URLSearchParams(search).get("line");
+  return permittedTabs.find(([key]) => key === line)?.[0] ?? permittedTabs[0]?.[0];
 }

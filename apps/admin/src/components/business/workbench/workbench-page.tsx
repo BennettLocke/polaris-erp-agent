@@ -979,7 +979,7 @@ function formatTime(value: string) {
   return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 }
 
-export function WorkbenchPage() {
+export function WorkbenchPage({ canViewData }: { canViewData: boolean }) {
   const queryClient = useQueryClient();
   const [sessionId, setSessionId] = useState(readStoredSessionId);
   const [messages, setMessages] = useState<ChatMessage[]>(() => restoreMessages(readStoredSessionId()));
@@ -1006,6 +1006,7 @@ export function WorkbenchPage() {
   const summaryMountedRef = useRef(true);
 
   async function refreshSummary(showLoading = false) {
+    if (!canViewData) return;
     const requestId = summaryRequestRef.current + 1;
     summaryRequestRef.current = requestId;
     if (showLoading) setSummaryLoading(true);
@@ -1092,6 +1093,7 @@ export function WorkbenchPage() {
 
   useEffect(() => {
     let active = true;
+    if (!canViewData) return;
     setHotProductsLoading(true);
     api.analyticsHotProducts({ period: "7d", limit: 5 })
       .then((data) => {
@@ -1407,7 +1409,7 @@ export function WorkbenchPage() {
       }}
     >
       {error ? <div className="form-error">{error}</div> : null}
-      <WorkbenchStatusStrip summary={summary} loading={summaryLoading} session={sessionSnapshot} />
+      {canViewData && <WorkbenchStatusStrip summary={summary} loading={summaryLoading} session={sessionSnapshot} />}
       <div className="workbench-shell">
         <ConversationPanel
           messages={messages}
@@ -1429,7 +1431,7 @@ export function WorkbenchPage() {
           history={businessHistory}
           session={sessionSnapshot}
           pendingRows={pendingRows}
-          hotProducts={hotProducts}
+          hotProducts={canViewData ? hotProducts : null}
           hotProductsLoading={hotProductsLoading}
           onOpenPending={() => setConfirmOpen(true)}
           onCancelPending={() => void cancelPending()}
@@ -1875,7 +1877,7 @@ function BusinessContextPanel({
   history: BusinessHistoryItem[];
   session: AgentSessionSnapshot | null;
   pendingRows: PendingField[];
-  hotProducts: AnalyticsHotProduct[];
+  hotProducts: AnalyticsHotProduct[] | null;
   hotProductsLoading: boolean;
   onOpenPending: () => void;
   onCancelPending: () => void;
@@ -1904,7 +1906,7 @@ function BusinessContextPanel({
             onCancelPending={onCancelPending}
           />
         ) : null}
-        <HotProductsMiniPanel products={hotProducts} loading={hotProductsLoading} />
+        {hotProducts && <HotProductsMiniPanel products={hotProducts} loading={hotProductsLoading} />}
         <div className="business-history-list">
           {history.length ? (
             history.map((item) => (

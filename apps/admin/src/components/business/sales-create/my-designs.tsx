@@ -180,7 +180,10 @@ export function MyDesigns({
   const [error, setError] = useState("");
   const [keyword, setKeyword] = useState("");
   const [customer, setCustomer] = useState("all");
-  const [tab, setTab] = useState<number>(0);
+  const [tab, setTab] = useState<number>(() => {
+    const stage = new URLSearchParams(location.search).get("stage");
+    return stage === "ready" ? 1 : stage === "billed" ? 3 : stage === "confirmed" ? 4 : 0;
+  });
   const [list, setList] = useState(false);
   const [sheet, setSheet] = useState<SheetData>();
   const [sheetError, setSheetError] = useState("");
@@ -244,7 +247,7 @@ export function MyDesigns({
     const status = d.sales_no ? 3 : pending(d) ? 2 : 1;
     counts[0]++;
     counts[status]++;
-    if (tab && tab !== status) continue;
+    if (tab === 4 ? !d.confirmations.length : tab && tab !== status) continue;
     visible.push(d);
     if (!d.publish_group_id) continue;
     const key = groupKey(d);
@@ -310,6 +313,7 @@ export function MyDesigns({
     <section className="my-designs">
       <div className="design-toolbar">
         <div className="design-tabs">
+          {tab === 4 && <Button size="sm" variant="ghost" className={compact} aria-pressed>已确认</Button>}
           {tabs.map((label, index) => (
             <Button
               key={label}

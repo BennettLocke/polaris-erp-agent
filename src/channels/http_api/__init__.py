@@ -521,7 +521,6 @@ def _miniapp_path_is_public(path: str) -> bool:
         "/api/mini/home",
         "/api/mini/cases/categories",
         "/api/mini/cases/list",
-        "/api/mini/analytics/hot-products",
         "/api/mini/goods/category",
         "/api/mini/goods/detail",
         "/api/mini/search/index",
@@ -543,8 +542,53 @@ def _miniapp_path_requires_auth(path: str) -> bool:
     return path.startswith("/api/mini/") or request.headers.get("X-SJ-Client") == "miniapp"
 
 
+def _business_report(path):
+    return (
+        path.startswith("/api/analytics/")
+        or path in {"/api/dashboard/summary", "/api/mini/analytics/hot-products"}
+        or re.fullmatch(r"/api/customers/\d+/(sales|statement(?:\.pdf)?|balance-ledger)", path)
+    )
+
+
+def _operational_read(path):
+    return path.startswith(("/api/product/", "/api/customer/", "/api/customers", "/api/sales/",
+                            "/api/stock-documents", "/api/inventory/", "/api/orders/recent", "/api/mini/goods/", "/api/mini/search/"))
+
+
+@app.after_request
+def _private_business_data(response):
+    from src.services.business.visibility import operational_payload
+    if _business_report(request.path) or _operational_read(request.path):
+        if not response.cache_control.no_store:
+            response.headers["Cache-Control"] = "private, no-store"
+        if (response.is_json and response.status_code == 200 and _operational_read(request.path)
+                and not getattr(request, "business_admin", False)):
+            payload = operational_payload(response.get_json())
+            if request.path == "/api/stock-documents":
+                for row in payload.get("data", {}).get("list", []):
+                    row.pop("total_amount", None)
+            if request.path == "/api/orders/recent" and isinstance(payload.get("data"), dict):
+                payload["data"]["sales"] = []
+            response.set_data(app.json.dumps(payload))
+    return response
+
+
 @app.before_request
 def _miniapp_auth_guard():
+    # Resolve the supplied identity exactly once, before public routes or HTML redirects.
+    if request.method != "OPTIONS" and _business_report(request.path):
+        token = _auth_token_from_request()
+        if token or request.headers.get("X-SJ-Client") == "miniapp":
+            user = _verify_native_token(token, force=True) if token else None
+        else:
+            user = _current_web_user()
+        if not user:
+            return jsonify(code=401, msg="请先登录"), 401
+        if not get_auth_service().is_admin(user):
+            return _permission_denied("经营数据")
+        request.native_user = user
+        request.business_admin = True
+        return None
     if request.method == "OPTIONS" or request.blueprint == public_preview.name:
         return None
     path = request.path or ""
@@ -552,7 +596,7 @@ def _miniapp_auth_guard():
         return None
     token = _auth_token_from_request()
     try:
-        if request.blueprint in (designs.name, customer_designs.name):
+        if request.blueprint in (designs.name, customer_designs.name) or _operational_read(path):
             user = _verify_native_token(token, force=True)
         else:
             user = _verify_native_token(token)
@@ -596,7 +640,7 @@ def _admin_auth_guard():
     if request.method == "OPTIONS":
         return None
     path = request.path or ""
-    if request.headers.get("X-SJ-Client") == "miniapp":
+    if getattr(request, "business_admin", False) or request.headers.get("X-SJ-Client") == "miniapp":
         return None
     public_paths = {
         "/api/web-auth/login",
@@ -637,6 +681,28 @@ def _api_permission_guard():
     user = None
     if not path.startswith(("/api/auth/", "/api/web-auth/", "/api/device/", "/api/print-agent/")) and path != "/api/channel/inbound":
         user = _request_user_for_permission()
+        if path in {"/api/mini/sales-orders", "/api/mini/orderflow/list"} and _mini_order_user_can_edit(user):
+            if not get_auth_service().is_admin(user):
+                request.sales_operator = user.get("native_user_id") or user.get("id")
+                if not request.sales_operator:
+                    return _permission_denied("本人销售单")
+        if _operational_read(path):
+            request.business_admin = get_auth_service().is_admin(user)
+            if not request.business_admin:
+                if path == "/api/sales/cards" or request.endpoint == "sales_merge_candidates_api":
+                    request.sales_operator = (user or {}).get("native_user_id") or (user or {}).get("id")
+                    if not request.sales_operator:
+                        return _permission_denied("本人销售单")
+                if path == "/api/customers" and request.args.get("filter", "").strip() in {"normal_debt", "debt", "monthly_debt", "credit"}:
+                    return _permission_denied("经营数据")
+                if request.endpoint in {"sales_detail_api", "sales_print_html_api", "sales_print_task_api",
+                                        "sales_merge_candidates_api", "sales_update_prices_api"}:
+                    owner = (user or {}).get("native_user_id") or (user or {}).get("id")
+                    if not owner or not get_sales_service().db.query(
+                        "SELECT id FROM sales_order WHERE id=%s AND created_by_user_id=%s",
+                        (request.view_args["sales_id"], owner),
+                    ):
+                        return _permission_denied("本人销售单")
         # X-SJ-Client also authenticates requests outside /api/mini/. Keep ERP
         # routes private even when the client supplies a valid customer token.
         if (user or {}).get("role") == "customer" and not (
@@ -1214,6 +1280,7 @@ def _db_sales_cards(
         date_from=date_from,
         date_to=date_to,
         customer_id=customer_id,
+        **({"operator_id": request.sales_operator} if getattr(request, "sales_operator", None) else {}),
     )
 
 def _db_workflow_orders(keyword: str, page: int, page_size: int, status_filter: str = "active", customer_id: int | None = None) -> tuple[list[dict], int]:
@@ -3547,6 +3614,16 @@ def recent_orders():
     })
 
 
+@app.get("/api/analytics/cockpit")
+def cockpit():
+    from src.services.business.cockpit import Cockpit
+    try:
+        data = Cockpit().overview(request.args.get("start"), request.args.get("end"))
+    except ValueError as error:
+        return jsonify(code=400, msg=str(error)), 400
+    return jsonify(code=0, data=data)
+
+
 @app.route("/api/dashboard/summary", methods=["GET"])
 def dashboard_summary():
     """Live dashboard numbers for the React admin workbench."""
@@ -3658,6 +3735,8 @@ def sales_cards():
             }
         })
     except Exception as e:
+        if not request.business_admin:
+            return jsonify(code=503, msg="暂时无法查询销售单"), 503
         logger.warning(f"销售单数据库查询失败，回退 API: {e}")
 
     try:
@@ -3933,6 +4012,13 @@ def sales_print_task_status_api(task_id: int):
         return jsonify({"code": 400, "msg": "task_id is required"}), 400
     try:
         row = get_sales_service().print_task_row(task_id)
+        if row and not request.business_admin:
+            user = _request_user_for_permission() or {}
+            if not get_sales_service().db.query(
+                "SELECT id FROM sales_order WHERE id=%s AND created_by_user_id=%s",
+                (row.get("document_id"), user.get("native_user_id") or user.get("id")),
+            ):
+                return _permission_denied("本人销售单")
         if not row:
             return jsonify({"code": 404, "msg": "打印任务不存在"}), 404
         return jsonify({
@@ -4134,7 +4220,7 @@ def sales_merge_candidates_api(sales_id: int):
     if sales_id <= 0:
         return jsonify({"code": 400, "msg": "sales_id is required"}), 400
     try:
-        return jsonify(get_sales_service().merge_candidates(sales_id)), 200, {"Cache-Control": "no-store"}
+        return jsonify(get_sales_service().merge_candidates(sales_id, operator_id=getattr(request, "sales_operator", None))), 200, {"Cache-Control": "no-store"}
     except DBError as e:
         logger.warning(f"sales merge candidates rejected: sales_id={sales_id}, error={e}")
         return _api_exception_response(e)
@@ -6850,7 +6936,7 @@ def sales_add():
         return jsonify({"code": 400, "msg": "customer_id and products are required"}), 400
 
     try:
-        user = _current_web_user() or {}
+        user = _request_user_for_permission() or {}
         operator_user_id = user.get("native_user_id") or user.get("id")
         result = get_sales_service().create_order(
             customer_id=customer_id,

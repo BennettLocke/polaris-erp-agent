@@ -75,20 +75,20 @@ function CustomerCardGrid({ customers, loading, gridRef, onOpenDetail, onAction,
               </CardAction>
             </CardHeader>
 
-            <CardContent>
+            {canAdjustBalance && <CardContent>
               <div className="customer-card-metrics">
                 <div><span>最近下单</span><strong>{displayDate(customer.latest_order_at)}</strong></div>
                 <div><span>最近金额</span><strong>{money(customer.latest_order_amount)}</strong></div>
                 <div><span>近1年消费</span><strong>{money(customer.year_amount)}</strong></div>
                 <div><span>余额</span><strong className={balance < 0 ? "customer-money-negative" : ""}>{money(customer.balance_amount)}</strong></div>
               </div>
-            </CardContent>
+            </CardContent>}
 
             <CardFooter>
               <Button size="sm" type="button" variant="outline" onClick={() => onOpenDetail(customer)}>
                 详情
               </Button>
-              <Button size="sm" type="button" variant="outline" onClick={() => onAction(customer, "receipt")}>
+              {canAdjustBalance && <><Button size="sm" type="button" variant="outline" onClick={() => onAction(customer, "receipt")}>
                 <ReceiptText data-icon="inline-start" /> 收款
               </Button>
               <Button size="sm" type="button" variant="outline" onClick={() => onAction(customer, "settlement")}>
@@ -114,7 +114,7 @@ function CustomerCardGrid({ customers, loading, gridRef, onOpenDetail, onAction,
                     {isMonthly ? "取消月结" : "设为月结"}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
-              </DropdownMenu>
+              </DropdownMenu></>}
             </CardFooter>
           </Card>
         );
