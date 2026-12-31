@@ -8,7 +8,7 @@
   gap: 18px;
   min-width: 0;
 }
-.content:has(> div:not([hidden]) > .sales-create-page) {background:#f5f5f7;min-height:100vh}
+.content:has(> div:not([hidden]) > .sales-create-page) {background:var(--sj-surface);min-height:100vh}
 .sale-page-title {display:flex;align-items:center;gap:12px}
 .sale-head,.sale-basics,.sale-notices {grid-column:1/-1;min-width:0}
 .sale-notices:empty {display:none}

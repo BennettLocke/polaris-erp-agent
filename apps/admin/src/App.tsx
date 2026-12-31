@@ -9,7 +9,7 @@ import { MakingPage } from "./components/business/products/pouch-pricing";
 import * as Tabs from "@radix-ui/react-tabs";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import {
-  PanelLeft, LogOut, Layers, LockKeyhole,
+  PanelLeft, LogOut, Layers,
   Bot,
   BarChart3,
   Boxes,
@@ -400,7 +400,8 @@ function SalesNewPage({ user, draftSession, active, onReviewSales, onReviewInven
   const canRestock = hasPermission(user,"调库存");
   const [teaCustomer,setTeaCustomer] = useState<{id:number;name:string}|null>(null);
   const pending = draft.pendingDesigns?.[0];
-  const designIssue = pending ? "请先补全设计稿缺项" : lines.find(l=>l.design?.missing?.artwork)?.design?.missing?.artwork
+  const designIssue = draft.designRequestId && customerKeyword !== customerDisplayName(selectedCustomer)
+    ? "请先选定客户" : pending ? "请先补全设计稿缺项" : lines.find(l=>l.design?.missing?.artwork)?.design?.missing?.artwork
     || (lines.some(l=>l.design && !l.buy_number) ? "请填写计划数量" : "")
     || (draft.designRequestId && !lines.some(l=>l.design) ? "请清空本单后重新导入设计稿" : "");
   const setCustomerKeyword = (value: string) => draftSession.setField("customerKeyword", value);
@@ -496,6 +497,12 @@ function SalesNewPage({ user, draftSession, active, onReviewSales, onReviewInven
   }, [active, draftSession, submitting]);
 
   function selectCustomer(customer: CustomerItem) {
+    const current = draftSession.getSnapshot();
+    if (current.submitting || current.needsSubmissionReview) return;
+    if (current.draft.designRequestId && Number(current.draft.selectedCustomer?.id) !== Number(customer.id)) {
+      clearForm();
+      setNotice("已取消设计稿导入并清空本单，原稿仍可开单。");
+    }
     setSelectedCustomer(customer);
     setCustomerKeyword(customerDisplayName(customer));
     setCustomerResults([]);
@@ -1040,6 +1047,7 @@ function SalesNewPage({ user, draftSession, active, onReviewSales, onReviewInven
     setClearConfirmOpen(false);
     setCustomerResults([]);
     setCustomerSearched(false);
+    setTeaCustomer(null);
     setProductResults([]);
     setStockShortage(null);
     setLastResult(null);
@@ -1059,6 +1067,11 @@ function SalesNewPage({ user, draftSession, active, onReviewSales, onReviewInven
         </>} />
       </header>
       <div className="sale-notices">
+          {draft.designRequestId && (
+            <Toolbar className="flex-wrap" title={<span>来自设计稿 · {selectedCustomerName}　切换客户或取消导入将清空本单，原稿仍可开单。</span>}
+              actions={<Button className="whitespace-nowrap shrink-0" size="sm" disabled={submitting || needsSubmissionReview}
+                onClick={clearForm}>取消导入 / 改开其他客户</Button>} />
+          )}
           {notice ? <div className="form-success">{notice}</div> : null}
           {error ? <div className="form-error">{error}</div> : null}
           {!storageAvailable ? <div className="form-error" role="status">当前浏览器无法暂存草稿，切换页面仍可保留，刷新后可能丢失。</div> : null}
@@ -1078,10 +1091,7 @@ function SalesNewPage({ user, draftSession, active, onReviewSales, onReviewInven
         <CardContent>
           <fieldset className="sales-create-fields" disabled={submitting || needsSubmissionReview}>
               <FieldGroup className="sales-create-basic-grid">
-                {draft.designRequestId ? <div className="sales-create-field sales-create-field--customer">
-                  <div className="design-options"><LockKeyhole size={14}/>客户已锁定</div>
-                  <Input readOnly value={selectedCustomerName} aria-label="设计稿客户"/>
-                </div> : <SalesCustomerField
+                <SalesCustomerField
                   customerKeyword={customerKeyword}
                   customerResults={customerResults}
                   selectedCustomer={selectedCustomer}
@@ -1091,7 +1101,7 @@ function SalesNewPage({ user, draftSession, active, onReviewSales, onReviewInven
                   onKeywordChange={(next) => {
                     setCustomerKeyword(next);
                     setCustomerSearched(false);
-                    if (selectedCustomer && next !== selectedCustomerName) setSelectedCustomer(null);
+                    if (!draft.designRequestId && selectedCustomer && next !== selectedCustomerName) setSelectedCustomer(null);
                   }}
                   onSearch={() => void searchCustomers()}
                   onSelectCustomer={selectCustomer}
@@ -1099,7 +1109,7 @@ function SalesNewPage({ user, draftSession, active, onReviewSales, onReviewInven
                     setNewCustomerName(customerKeyword);
                     setCreateCustomerOpen(true);
                   }}
-                />}
+                />
                 <SalesPaymentFields
                   createTime={createTime}
                   payStatus={payStatus}

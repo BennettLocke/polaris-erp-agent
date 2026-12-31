@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from threading import local
 from uuid import uuid4
 
 import pytest
@@ -34,7 +35,9 @@ class Database(NativeDBClient):
         return object.__new__(cls)
 
     def __init__(self, path):
-        self.conn = sqlite3.connect(path, check_same_thread=False)
+        # Concurrent Flask requests must not consume each other’s auth query results.
+        self._cursor = local()
+        self.conn = sqlite3.connect(path, check_same_thread=False, cached_statements=0)
         self.conn.create_function("JSON_UNQUOTE", 1, lambda v: v)
         self.conn.create_function("JSON_LENGTH", 2, lambda v, k: len(json.loads(v).get(k[2:], [])))
         self.conn.row_factory = lambda c, r: dict(zip([d[0] for d in c.description], r))
@@ -106,19 +109,45 @@ class Database(NativeDBClient):
         sql = sql.replace("%s", "?").replace(" FOR UPDATE", "")
         if "ON DUPLICATE KEY" in sql:
             sql = sql.split("ON DUPLICATE KEY")[0].replace("INSERT INTO", "INSERT OR REPLACE INTO")
-        self.result = self.conn.execute(sql, [str(v) if isinstance(v, Decimal) else v for v in args])
-        self.lastrowid, self.rowcount = self.result.lastrowid, self.result.rowcount
+        self._cursor.result = self.conn.execute(sql, [str(v) if isinstance(v, Decimal) else v for v in args])
         return self.rowcount
 
+    @property
+    def lastrowid(self):
+        return self._cursor.result.lastrowid
+
+    @property
+    def rowcount(self):
+        return self._cursor.result.rowcount
+
     def fetchone(self):
-        return self.result.fetchone()
+        return self._cursor.result.fetchone()
 
     def fetchall(self):
-        return self.result.fetchall()
+        return self._cursor.result.fetchall()
 
     def query(self, sql, args=()):
         self.execute(sql, args)
         return self.fetchall()
+
+    # SQLite projections for the MySQL-specific customer and grouped catalog lookups.
+    def customer_list(self, keyword="", limit=100):
+        return self.query(
+            "SELECT id,name,is_monthly_customer FROM party WHERE kind='customer' AND name LIKE ? LIMIT ?",
+            (f"%{keyword}%", limit),
+        )
+
+    def product_list(self, keyword="", **filters):
+        rows = self.query(
+            """SELECT s.id,s.spu_id,s.sku_no,s.color AS spec,s.unit_id,s.retail_price AS price,
+                      s.is_stock_item,sp.title FROM product_sku s JOIN product_spu sp ON sp.id=s.spu_id
+               WHERE sp.title LIKE ?""",
+            (f"%{keyword}%",),
+        )
+        return rows, len(rows)
+
+    def _sync_inventory_policy_categories(self, cursor=None):
+        return {}
 
     def resolve_sku_id(self, pid, cursor=None):
         return super().resolve_sku_id(pid, cursor or self)
@@ -291,6 +320,23 @@ def test_prefill(env):
     assert not b["product"] and not b["artwork_urls"] and "sig=" not in response.text
     assert "blank_sku" in c["missing"] and "color_name" in c["missing"]
     assert client.post(BASE + "/checkout", json=sale(unknown)).status_code == 409
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_cross_customer_checkout_rejected_before_writes(env, mixed):
+    client, db, store = env
+    refs = [design(store)]
+    if mixed:
+        refs.insert(0, design(store, cid=2))
+    for ref in refs:
+        confirm(store, ref)
+    response = client.post(BASE + "/checkout", json=dict(sale(*refs), customer_id=2))
+    assert response.status_code == 400
+    assert response.json["msg"] == "客户与设计稿不一致"
+    for table in ("sales_order", "sales_order_item", "design_checkout", "design_order_claim",
+                  "order_design_snapshot", "workflow_order", "bag_print_workorders"):
+        assert not db.query(f"SELECT * FROM {table}")
+    assert db.query("SELECT quantity FROM inventory_balance ORDER BY id") == [{"quantity": 100}, {"quantity": 1000}]
 
 
 def test_checkout(env):
@@ -558,7 +604,8 @@ def test_web_approval(env):
         assert c.execute("SELECT COUNT(*) FROM design_internal_approval_item").fetchone()[0] == 3
 
 
-def test_gallery_browser(env, monkeypatch):
+@pytest.fixture
+def gallery_page(env, monkeypatch):
     """Run after building admin with Playwright Chromium installed. All requests use Flask."""
     import io
     import os
@@ -581,13 +628,6 @@ def test_gallery_browser(env, monkeypatch):
         buffer = io.BytesIO()
         Image.new("RGB", (60, 40), color).save(buffer, format="PNG")
         images[face] = buffer.getvalue()
-    design(store, cid=2, title="云雾", images=images, publish_group_id="")
-    design(store, cid=2, title="白露", images=images, publish_group_id="")
-    confirmed = design(store, title="春茶", images=images)
-    confirm(store, confirmed)
-    summer = design(store, title="夏茶", images=images)
-    confirm(store, summer)
-    pending = design(store, title="秋茶", images=images)
     cookie = http.app.config["SESSION_COOKIE_NAME"]
     errors = []
     with playwright.sync_playwright() as driver, make_server("127.0.0.1", 0, http.app) as server:
@@ -610,67 +650,148 @@ def test_gallery_browser(env, monkeypatch):
             page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("response", lambda r: errors.append(r.url) if r.status >= 400 else None)
-            page.goto(url + "/admin/my-designs")
-            page.locator(".design-grid").wait_for()
-            cards = page.locator(".design-grid > .design-card")
-            assert cards.count() == 5
-            assert page.locator(".design-grid").count() == 1
-            tops = cards.evaluate_all("cards => cards.map(c => c.offsetTop)")
-            assert tops.count(tops[0]) in (3, 4)
-            page.set_viewport_size({"width": 390, "height": 844})
-            assert cards.evaluate_all("cards => new Set(cards.map(c => c.offsetLeft)).size") == 1
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            page.set_viewport_size({"width": 1440, "height": 900})
-            tabs = page.locator(".design-tabs button")
-            assert tabs.locator("span").all_text_contents() == ["5", "2", "3", "0"]
-            tabs.nth(2).click()
-            assert page.locator(".design-card").count() == 3
-            tabs.first.click()
-            page.get_by_role("button", name="精简列表").click()
-            assert page.locator(".design-list article").count() == 5
-            page.get_by_role("button", name="画廊卡片").click()
-            page.get_by_role("button", name="预览 秋茶").click()
-            lightbox = page.locator(".design-lightbox")
-            lightbox.get_by_text("肆计包装 · 定制设计稿确认单").wait_for()
-            lightbox.get_by_role("button", name="核准并开单", exact=True).wait_for()
-            bag = lightbox.get_by_role("button", name="手提袋正面")
-            original = storage.DOMAIN + "/design_archive/" + "a" * 32 + "/" + sha(images["bagFront"]) + ".png"
-            assert bag.locator("img").get_attribute("src") == original + "?x-oss-process=image/resize,w_800/format,webp"
-            bag.click()
-            assert lightbox.locator("dialog img").get_attribute("src") == original
-            lightbox.get_by_role("button", name="放大核对").click()
-            assert lightbox.locator(".sheet-pan").get_attribute("data-large") == "true"
-            lightbox.get_by_role("button", name="关闭大图").click()
-            lightbox.get_by_role("button", name="核准并合并开单（3 款）").click()
-            review = page.get_by_role("alertdialog")
-            assert "内部核准" in review.inner_text()
-            page.keyboard.press("Escape")
-            batch = page.get_by_role("button", name="同批 3 款")
-            assert batch.count() == 3
-            batch.first.click()
-            assert page.locator(".design-batch[aria-pressed=true]").count() == 3
-            batch.last.click()
-            assert page.locator(".design-selection").count() == 0
-            batch.first.click()
-            page.get_by_role("checkbox", name="选择 云雾").click()
-            assert page.locator(".design-card[data-selected=true]").count() == 1
-            page.get_by_role("checkbox", name="选择 白露").click()
-            assert page.locator(".design-card[data-selected=true]").count() == 2
-            batch.first.click()
-            assert page.locator(".design-card[data-selected=true]").count() == 3
-            selection = page.locator(".design-selection")
-            assert "已选 3 款" in selection.inner_text()
-            selection.get_by_role("button", name="核准并合并开单").click()
-            assert "内部核准" in page.get_by_role("alertdialog").inner_text()
-            with page.expect_response("**/my-designs/prefill") as prefill:
-                page.get_by_role("button", name="确认核准并开单").click()
-            assert len(prefill.value.json()["data"]["items"]) == 3
-            page.wait_for_url("**/admin/sales-new")
-            with store.connection() as c:
-                rows = c.execute("SELECT version_id FROM design_internal_approval_item").fetchall()
-                assert [row[0] for row in rows] == [pending["version_id"]]
+            yield page, url, images
             assert not errors
         finally:
             browser.close()
             server.shutdown()
             thread.join()
+
+
+def test_gallery_browser(env, gallery_page):
+    client, db, store = env
+    page, url, images = gallery_page
+    design(store, cid=2, title="云雾", images=images, publish_group_id="")
+    design(store, cid=2, title="白露", images=images, publish_group_id="")
+    confirmed = design(store, title="春茶", images=images)
+    confirm(store, confirmed)
+    summer = design(store, title="夏茶", images=images)
+    confirm(store, summer)
+    pending = design(store, title="秋茶", images=images)
+    page.goto(url + "/admin/my-designs")
+    page.locator(".design-grid").wait_for()
+    cards = page.locator(".design-grid > .design-card")
+    assert cards.count() == 5
+    assert page.locator(".design-grid").count() == 1
+    tops = cards.evaluate_all("cards => cards.map(c => c.offsetTop)")
+    assert tops.count(tops[0]) in (3, 4)
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert cards.evaluate_all("cards => new Set(cards.map(c => c.offsetLeft)).size") == 1
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    tabs = page.locator(".design-tabs button")
+    assert tabs.locator("span").all_text_contents() == ["5", "2", "3", "0"]
+    tabs.nth(2).click()
+    assert page.locator(".design-card").count() == 3
+    tabs.first.click()
+    page.get_by_role("button", name="精简列表").click()
+    assert page.locator(".design-list article").count() == 5
+    page.get_by_role("button", name="画廊卡片").click()
+    page.get_by_role("button", name="预览 秋茶").click()
+    lightbox = page.locator(".design-lightbox")
+    lightbox.get_by_text("肆计包装 · 定制设计稿确认单").wait_for()
+    lightbox.get_by_role("button", name="核准并开单", exact=True).wait_for()
+    bag = lightbox.get_by_role("button", name="手提袋正面")
+    original = storage.DOMAIN + "/design_archive/" + "a" * 32 + "/" + sha(images["bagFront"]) + ".png"
+    assert bag.locator("img").get_attribute("src") == original + "?x-oss-process=image/resize,w_800/format,webp"
+    bag.click()
+    assert lightbox.locator("dialog img").get_attribute("src") == original
+    lightbox.get_by_role("button", name="放大核对").click()
+    assert lightbox.locator(".sheet-pan").get_attribute("data-large") == "true"
+    lightbox.get_by_role("button", name="关闭大图").click()
+    lightbox.get_by_role("button", name="核准并合并开单（3 款）").click()
+    review = page.get_by_role("alertdialog")
+    assert "内部核准" in review.inner_text()
+    page.keyboard.press("Escape")
+    batch = page.get_by_role("button", name="同批 3 款")
+    assert batch.count() == 3
+    batch.first.click()
+    assert page.locator(".design-batch[aria-pressed=true]").count() == 3
+    batch.last.click()
+    assert page.locator(".design-selection").count() == 0
+    batch.first.click()
+    page.get_by_role("checkbox", name="选择 云雾").click()
+    assert page.locator(".design-card[data-selected=true]").count() == 1
+    page.get_by_role("checkbox", name="选择 白露").click()
+    assert page.locator(".design-card[data-selected=true]").count() == 2
+    batch.first.click()
+    assert page.locator(".design-card[data-selected=true]").count() == 3
+    selection = page.locator(".design-selection")
+    assert "已选 3 款" in selection.inner_text()
+    selection.get_by_role("button", name="核准并合并开单").click()
+    assert "内部核准" in page.get_by_role("alertdialog").inner_text()
+    with page.expect_response("**/my-designs/prefill") as prefill:
+        page.get_by_role("button", name="确认核准并开单").click()
+    assert len(prefill.value.json()["data"]["items"]) == 3
+    page.wait_for_url("**/admin/sales-new")
+    with store.connection() as c:
+        rows = c.execute("SELECT version_id FROM design_internal_approval_item").fetchall()
+        assert [row[0] for row in rows] == [pending["version_id"]]
+
+
+def test_switch_design_customer(env, gallery_page):
+    import os
+
+    client, db, store = env
+    page, url, images = gallery_page
+    db.execute("INSERT INTO party(id,name) VALUES(3,'松间商行')")
+    db.conn.commit()
+    ref = design(store, images=images)
+    confirm(store, ref)
+    exit_import = page.get_by_role("button", name="取消导入 / 改开其他客户")
+    customer = page.get_by_placeholder("搜索客户名称或电话")
+    submit = page.get_by_role("button", name="确认提交开单")
+
+    def capture(name):
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if directory := os.environ.get("SALES_DESIGN_SCREENSHOTS"):
+            page.screenshot(path=Path(directory) / (name + ".png"))
+
+    for step in range(3):
+        page.goto(url + "/admin/my-designs")
+        page.get_by_role("button", name="已确认 · 待开单").click()
+        page.get_by_role("button", name="一键开单", exact=True).click()
+        page.wait_for_url("**/admin/sales-new")
+        exit_import.wait_for()
+        assert customer.is_editable() and customer.input_value() == "清岚茶业"
+        page.locator(".sales-create-line-title").first.wait_for()
+        if step == 2:
+            break
+        if step == 0:
+            capture("01-sales-new-design-banner-exit")
+            exit_import.click()
+            page.reload()
+            customer.wait_for()
+            assert not customer.input_value() and not exit_import.count()
+        customer.fill("松间" if step else "松间茶室")
+        customer.press("Enter")
+        if step:
+            assert not submit.is_enabled()
+            page.get_by_role("option", name=re.compile("松间茶室")).click()
+        else:
+            page.get_by_text("普通客户", exact=True).first.wait_for()
+        assert customer.input_value() == "松间茶室"
+        assert not exit_import.count() and not page.locator(".sales-create-line-title").count()
+        saved = page.evaluate("JSON.stringify(sessionStorage)")
+        assert not any(key in saved for key in ("designRequestId", "pendingDesigns", "confirmNewVersion",
+                                                 ref["order_id"], ref["version_id"], "春茶系列"))
+        if step == 1:
+            capture("02-switched-to-customer-b-normal")
+        product = page.get_by_placeholder("搜索礼盒、现货或加工服务")
+        product.fill("山岚")
+        product.press("Enter")
+        page.locator(".sales-create-variant-list button").first.click()
+        with page.expect_response("**/api/sales/add") as response:
+            submit.click()
+        assert response.value.status == 200, response.value.text()
+        assert "design" not in response.value.request.post_data
+        page.get_by_text("开单成功", exact=False).first.wait_for()
+        assert not db.query("SELECT * FROM order_design_snapshot")
+        assert not db.query("SELECT * FROM design_order_claim")
+    assert db.query("SELECT customer_id FROM sales_order") == [{"customer_id": 2}] * 2
+    with page.expect_response("**/api/my-designs/checkout") as checkout:
+        submit.click()
+    assert checkout.value.status == 200, checkout.value.text()
+    assert db.query("SELECT customer_id FROM sales_order ORDER BY id") == [{"customer_id": 2}] * 2 + [{"customer_id": 1}]
+    for table in ("order_design_snapshot", "design_order_claim", "workflow_order", "bag_print_workorders"):
+        assert len(db.query(f"SELECT * FROM {table}")) == 1

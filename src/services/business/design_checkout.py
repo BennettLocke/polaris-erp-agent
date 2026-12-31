@@ -139,6 +139,12 @@ def prepare(db, cur, item, m, projects):
 def prepare_selection(db, c, user, refs, *, body=None):
     orders = [archive.authorized(c, user, r["order_id"]) for r in refs]
     if body is not None:
+        customer_id = body.get("customer_id")
+        require(
+            type(customer_id) is int and all(order["customer_id"] == customer_id for order in orders),
+            "客户与设计稿不一致",
+            "CUSTOMER_MISMATCH",
+        )
         key, digest = archive.identity(body, user["id"])
         receipt = db.query(
             """SELECT d.payload_digest,s.id,s.sales_no FROM design_checkout d
@@ -190,7 +196,6 @@ def checkout(service, c, user, body):
     if "code" in data:
         return data
     cid = data["customer"]["id"]
-    require(type(body.get("customer_id")) is int and body["customer_id"] == cid, "客户与设计稿不一致")
     override = body.get("confirm_new_version") is True
     require(not override or user["role"] == "admin", "仅管理员能确认新版另开", "FORBIDDEN", 403)
     require(
