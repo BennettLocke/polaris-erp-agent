@@ -4,6 +4,7 @@ import {
   aggregateStock,
   designStatus,
   groupKey,
+  selectDesigns,
 } from "../apps/admin/src/components/business/sales-create/design-state.ts";
 import { createSalesDraftSession } from "../apps/admin/src/components/business/sales-create/sales-draft-state.ts";
 
@@ -59,4 +60,15 @@ test("import persists atomically and rejects a draft changed during prefill", ()
   const next = { ...init(), designRequestId: "req", selectedCustomer: { id: 6 } };
   assert.ok(session.importDesigns(next, session.getRevision()));
   assert.deepEqual(start().getSnapshot().draft, next);
+});
+
+test("batch toggles preserve unrelated same-customer selections and replace other customers", () => {
+  const [a, b, c, single] = [1, 2, 3, 4].map((version_id) => ({ customer_id: 1, version_id }));
+  const other = { customer_id: 2, version_id: 5 };
+  const batch = [a, b, c];
+  const all = selectDesigns([single, b], batch, true);
+  assert.deepEqual(all, [single, ...batch]);
+  assert.deepEqual(selectDesigns(all, batch, false), [single]);
+  assert.deepEqual(selectDesigns(all, [other], true), [other]);
+  assert.deepEqual(selectDesigns([other], batch, true), batch);
 });

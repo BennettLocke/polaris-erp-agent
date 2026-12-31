@@ -563,8 +563,12 @@ def test_gallery_browser(env, monkeypatch):
         buffer = io.BytesIO()
         Image.new("RGB", (60, 40), color).save(buffer, format="PNG")
         images[face] = buffer.getvalue()
+    design(store, cid=2, title="云雾", images=images, publish_group_id="")
+    design(store, cid=2, title="白露", images=images, publish_group_id="")
     confirmed = design(store, title="春茶", images=images)
     confirm(store, confirmed)
+    summer = design(store, title="夏茶", images=images)
+    confirm(store, summer)
     pending = design(store, title="秋茶", images=images)
     cookie = http.app.config["SESSION_COOKIE_NAME"]
     errors = []
@@ -583,26 +587,47 @@ def test_gallery_browser(env, monkeypatch):
             page.on("response", lambda r: errors.append(r.url) if r.status >= 400 else None)
             page.goto(url + "/admin/my-designs")
             page.locator(".design-grid").wait_for()
+            cards = page.locator(".design-grid > .design-card")
+            assert cards.count() == 5
+            assert page.locator(".design-grid").count() == 1
+            tops = cards.evaluate_all("cards => cards.map(c => c.offsetTop)")
+            assert tops.count(tops[0]) in (3, 4)
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert cards.evaluate_all("cards => new Set(cards.map(c => c.offsetLeft)).size") == 1
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.set_viewport_size({"width": 1440, "height": 900})
             tabs = page.locator(".design-tabs button")
-            assert tabs.locator("span").all_text_contents() == ["2", "1", "1", "0"]
+            assert tabs.locator("span").all_text_contents() == ["5", "2", "3", "0"]
             tabs.nth(2).click()
-            assert page.locator(".design-card").count() == 1
+            assert page.locator(".design-card").count() == 3
             tabs.first.click()
             page.get_by_role("button", name="精简列表").click()
-            assert page.locator(".design-list article").count() == 2
+            assert page.locator(".design-list article").count() == 5
             page.get_by_role("button", name="画廊卡片").click()
             page.get_by_role("button", name="预览 秋茶").click()
             page.get_by_role("button", name="提袋正面").click()
             assert page.locator(".design-lightbox img").get_attribute("src").endswith("/faces/bagFront")
             page.keyboard.press("Escape")
-            page.get_by_role("button", name="全选本批").click()
+            batch = page.get_by_role("button", name="同批 3 款")
+            assert batch.count() == 3
+            batch.first.click()
+            assert page.locator(".design-batch[aria-pressed=true]").count() == 3
+            batch.last.click()
+            assert page.locator(".design-selection").count() == 0
+            batch.first.click()
+            page.get_by_role("checkbox", name="选择 云雾").click()
+            assert page.locator(".design-card[data-selected=true]").count() == 1
+            page.get_by_role("checkbox", name="选择 白露").click()
+            assert page.locator(".design-card[data-selected=true]").count() == 2
+            batch.first.click()
+            assert page.locator(".design-card[data-selected=true]").count() == 3
             selection = page.locator(".design-selection")
-            assert "已选 2 款" in selection.inner_text()
+            assert "已选 3 款" in selection.inner_text()
             selection.get_by_role("button", name="核准并合并开单").click()
             assert "内部核准" in page.get_by_role("alertdialog").inner_text()
             with page.expect_response("**/my-designs/prefill") as prefill:
                 page.get_by_role("button", name="确认核准并开单").click()
-            assert len(prefill.value.json()["data"]["items"]) == 2
+            assert len(prefill.value.json()["data"]["items"]) == 3
             page.wait_for_url("**/admin/sales-new")
             with store.connection() as c:
                 rows = c.execute("SELECT version_id FROM design_internal_approval_item").fetchall()
