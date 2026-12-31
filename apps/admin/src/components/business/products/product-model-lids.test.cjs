@@ -22,6 +22,7 @@ test("lighting comparisons are independent of property order and reversible, inc
   const old=signature('{"exposure":0.7,"lights":[{"a":1,"b":2}]}');
   const current=lightingId({lights:[{b:2,a:1}],exposure:.75});
   assert.equal(lightingId({lights:[{b:2,a:1}],exposure:.7}),old);
+  assert.equal(lightingId({lights:[{enabled:false,b:5},{enabled:true,b:2,a:1}],exposure:.7}),old);
   const closed={material:1,lighting:old,state:"confirmed",value:"#223344"};
   const open={...closed,material:2,value:"#556677",lighting:current};
   const config={version:2,material_indices:[1,2],sku_colors:{a:closed.value,b:"#333333",c:closed.value},

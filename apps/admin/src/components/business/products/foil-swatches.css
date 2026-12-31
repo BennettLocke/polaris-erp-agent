@@ -1,0 +1,25 @@
+.foil-list { container-type: inline-size; margin-top: 18px }
+.foil-list .sj-table-container { margin-top: 12px; border: 0; border-radius: 0 }
+.foil-list .sj-table :is(th,td) { background: var(--sj-page); padding: 12px 8px }
+.foil-list .sj-table :is(th,td):first-child { padding-left: 0; white-space: normal; overflow-wrap: anywhere }
+.foil-list .sj-table :is(th,td):last-child { width: 1%; text-align: right; padding-right: 0 }
+.foil-list small { display: block }
+.foil-line { display: flex; align-items: center; gap: 10px }
+.foil-line strong { font-weight: 500 }
+.foil-preview { display: block; flex: none; width: 84px; height: 44px; border-radius: 6px }
+.foil-preview > span {
+  display: block; height: 100%; border-radius: inherit; mix-blend-mode: color;
+  background: linear-gradient(120deg in oklch longer hue, oklch(75% .22 290), oklch(80% .22 289));
+}
+.foil-dialog.sj-dialog-content { width: min(480px, 94vw); max-height: 92dvh; overflow: auto }
+.foil-form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px }
+.foil-form :is(.sj-dialog-footer,.sj-field-error,.foil-preview) { grid-column: 1/-1; width: 100% }
+.foil-form .sj-input[type=color] { flex: none; width: 38px; padding: 3px; cursor: pointer }
+.foil-form .sj-input { min-width: 0 }
+@container (max-width: 920px) {
+  .foil-list .sj-table-header { display: none }
+  .foil-list :is(.sj-table,.sj-table-body) { display: block }
+  .foil-list .sj-table-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 12px 0 }
+  .foil-list .sj-table td:nth-child(n) { width: auto; padding: 0; border: 0 }
+  .foil-list td[data-label]::before { content: attr(data-label) " "; color: var(--sj-muted) }
+}

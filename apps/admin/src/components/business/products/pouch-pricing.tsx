@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Plus, Printer, Trash2, Leaf, Package, ShoppingBag, Tag } from "lucide-react";
+import { Check, Layers, Plus, Printer, Trash2, Leaf, Package, ShoppingBag, Tag } from "lucide-react";
 import { request } from "@/api";
 import type { SalesFormLine } from "../sales-create/types";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import { Action, Choice } from "./pouch-controls";
 import { MakingQuote } from "../sales-create/making-quote";
 import { groupProjects } from "./making-groups";
 import "./pouch-pricing.css";
+import { FoilSwatches } from "./foil-swatches";
 
 type PriceTier = Omit<Tier, "max_qty"> & {max_qty?:number|null};
 type Options = {enabled:boolean;tiers:PriceTier[]};
@@ -30,8 +31,8 @@ export function MakingPage(props:{selected:Project;customerId?:number;onAdd:(lin
 
 const icons = {泡袋:Printer, 包茶:Leaf, 烫膜:Package, 提袋UV:ShoppingBag, 标签:Tag};
 
-export function MakingTabs({projects,selected,change,disabled}:{
-  projects:Project[];selected?:Project;change:(p:Project)=>void;disabled?:boolean
+export function MakingTabs({projects,selected,change,disabled,foil}:{
+  projects:Project[];selected?:Project;change:(p:Project)=>void;disabled?:boolean;foil?:{active:boolean;open:()=>void}
 }) {
   const groups = groupProjects(projects);
   const active = groups.find(g=>g.projects.some(p=>p.code===selected?.code));
@@ -41,7 +42,10 @@ export function MakingTabs({projects,selected,change,disabled}:{
       return <Action key={group.name} disabled={disabled || !group.projects.length}
         variant={group===active ? "default":"outline"} aria-pressed={group===active}
         onClick={()=>{if (group!==active) change(group.projects[0]);}}><Icon/>{group.name}</Action>;
-    })}</div>
+    })}
+      {foil && <Action disabled={disabled} variant={foil.active ? "default":"outline"}
+        aria-pressed={foil.active} onClick={foil.open}><Layers/>烫金箔色卡</Action>}
+    </div>
     {active?.nested && <div className="pp-crafts">{active.projects.map(p=>
       <Action key={p.code} disabled={disabled} variant="ghost" aria-pressed={p.code===selected?.code}
         onClick={()=>change(p)}>{p.name}</Action>)}</div>}
@@ -57,13 +61,16 @@ function Settings() {
   useEffect(()=>{
     request<Project[]>(url).then(setProjects).catch(e=>setError(e.message));
   },[]);
+  function select(next:number) {
+    if (next!==index && (!dirty || window.confirm("放弃该项目未保存的修改？"))) {
+      setIndex(next);
+      setDirty(false);
+    }
+  }
   return <div className="pp-page pp-settings">
-    <MakingTabs projects={projects} selected={projects[index]} disabled={saving} change={p=>{
-      if (p!==projects[index] && (!dirty || window.confirm("放弃该项目未保存的修改？"))) {
-        setIndex(projects.indexOf(p));setDirty(false);
-      }
-    }}/>
-    {error || (projects[index] && <Editor key={projects[index].code} project={projects[index]}
+    <MakingTabs projects={projects} selected={projects[index]} disabled={saving}
+      foil={{active:index===-1,open:()=>select(-1)}} change={p=>select(projects.indexOf(p))}/>
+    {index===-1 ? <FoilSwatches/> : error || (projects[index] && <Editor key={projects[index].code} project={projects[index]}
       dirty={dirty} setDirty={setDirty} saving={saving} setSaving={setSaving} saved={setProjects}/>)}
   </div>;
 }

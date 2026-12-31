@@ -91,7 +91,9 @@ class StudioArchive(Archive):
             height = int.from_bytes(data[20:24], "big")
             resource(0 < width <= 16384 and 0 < height <= 16384 and width * height <= 24_000_000)
             spec.update(width=width, height=height)
-            png(data, spec)
+            mode = png(data, spec, allow_gray=proof_request is not None)
+            if proof_request is not None:
+                spec["proof_mode"] = mode
             try:
                 url = self.object_url(spec) or storage.upload(data)
             except (OSError, ValueError, ImportError, KeyError) as exc:
@@ -113,12 +115,13 @@ class StudioArchive(Archive):
         receipt = dict(uploadId=uid, expiresAt=now+3600, **spec)
         if "proof_request" in spec:
             receipt.pop("proof_session")
+            receipt.pop("proof_mode")
             receipt.update(purpose="proof3d", requestId=receipt.pop("proof_request"))
         elif url:
             receipt["url"] = url
         return receipt
 
-    def resolve(self, c, actor, uid, mime, *, proof_request=None, session_id=None):
+    def resolve(self, c, actor, uid, mime, *, proof_request=None, session_id=None, foil=False):
         row = c.execute("SELECT spec,expires FROM studio_upload WHERE id=? AND actor=?",
                         (text(uid), actor)).fetchone()
         require(row, "上传凭据无效", "FORBIDDEN", 403)
@@ -127,6 +130,9 @@ class StudioArchive(Archive):
         resource(spec["mime"] == mime)
         require(spec.pop("proof_request", None) == proof_request, "分层资源用途或发布批次不符")
         require(spec.pop("proof_session", None) == session_id, "分层资源不属于当前会话", "FORBIDDEN", 403)
+        mode = spec.pop("proof_mode", None)
+        if foil:
+            resource(mode in ("1", "L", "LA", "I;16", "RGBA") and storage.location(c, spec))
         return spec
 
     def publish_studio(self, actor, designer, body, customer, *, product_preview=None, session_id=None):
@@ -211,7 +217,8 @@ class StudioArchive(Archive):
                 resources["face_"+face] = self.resolve(c, actor, uid, "image/png")
             if "proof3d" in body:
                 manifest["proof3d"] = proof_layers(body["proof3d"], faces, resources,
-                    lambda uid: self.resolve(c, actor, uid, "image/png", proof_request=key, session_id=session_id))
+                    lambda uid, foil=False: self.resolve(c, actor, uid, "image/png", proof_request=key,
+                                                        session_id=session_id, foil=foil))
             unique = {spec["sha256"]: spec for spec in resources.values()}
             require(sum(spec["bytes"] for spec in unique.values()) <= 256*1024*1024,
                     "版本资源超过 256 MiB", "TOO_LARGE", 413)

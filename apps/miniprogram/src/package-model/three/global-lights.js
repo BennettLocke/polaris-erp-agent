@@ -13,7 +13,8 @@ function kelvinColor(k) {
 
 // The studio uses world angles. Always derive moving lights from the original anchor.
 export function setupLights(scene, settings, primary = null) {
-  const { lights, reflection } = settings;
+  const { reflection } = settings;
+  const lights = settings.lights.filter(light => light.enabled !== false);
   const lamps = lights.map((spec, i) => {
     let light;
     if (spec.type === 'point') light = new THREE.PointLight();

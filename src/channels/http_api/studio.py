@@ -116,7 +116,7 @@ def issue(auth, user, device, computer, remember, old=None):
 @studio.post("/devices")
 @studio.post("/devices/revoke")
 @studio.post("/activity")
-@studio.post("/products")
+@studio.route("/products", methods=["GET", "POST"])
 @studio.post("/version")
 @studio.route("/customers", methods=["GET", "POST"])
 @studio.get("/customers/<customer_id>")
@@ -130,7 +130,7 @@ def desktop(**params):
     route = request.path.removeprefix("/api/studio/")
     extended = route.startswith(("customers", "designs/"))
     body = {}
-    if not extended:
+    if not extended and request.method == "POST":
         body = request.get_json(silent=True) if 0 < (request.content_length or 0) <= 8192 else None
         if not isinstance(body, dict):
             return reply(400, "请求格式错误")
@@ -185,7 +185,7 @@ def desktop(**params):
     if route == "auth/me":
         return reply(user=operator(user))
     if route == "products":
-        from src.services.business import model_proof
+        from src.services.business import foil_swatches, model_proof
         data = model_proof.catalog(auth.db, workspace=True)
         items = [item for item in data["items"] if item.get("layout", {}).get("version", 1) <= 3]
         categories = auth.db.query("""SELECT id, parent_id, name, product_type, COALESCE(sort_order, 0) AS sort_order
@@ -222,7 +222,8 @@ def desktop(**params):
                 if image.startswith("https://img.513sjbz.com/"):
                     item["thumbnail"] = image + "?x-oss-process=image/resize,m_lfit,w_112,h_112/format,jpg"
         return reply(items=items, profile=data["profile"], renderRevision=data["renderRevision"],
-                     makingProjects=data["makingProjects"], giftBoxCategories=gift_boxes)
+                     makingProjects=data["makingProjects"], giftBoxCategories=gift_boxes,
+                     foilSwatches=foil_swatches.swatches(auth.db))
     if route == "version":
         return reply(version=VERSION, channel="internal", editor="0.27.0")
     if route == "devices":
