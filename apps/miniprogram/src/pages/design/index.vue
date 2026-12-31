@@ -70,7 +70,7 @@
       <view v-if="selected" class="scrim" @tap="close" @touchmove.stop.prevent>
         <view class="sheet" @tap.stop>
           <view class="line"><text class="name">{{ selected.title }}</text><button class="clear" aria-label="关闭" @tap="close">×</button></view>
-          <view v-if="selected.batch" class="label">{{ selected.members.length }} 款套装 · 分享有效期 {{ days }} 天</view>
+          <view v-if="selected.batch" class="label">{{ selected.members.length }} 款套装 · 永久有效</view>
           <template v-else>
             <view class="label">历史版本{{ staff ? '' : ' · 选择要分享的版本' }}</view>
             <view v-if="historyMessage" class="detail">{{ historyMessage }}</view>
@@ -92,12 +92,10 @@
                   <checkbox :value="o.versionId" />{{ o.title }} · V{{ o.version }}
                 </label>
               </checkbox-group>
-              <view class="option">
-                <view class="duration">
-                  <button v-for="n in ttlDays" :key="n" class="period" :class="{ picked: days === n }" @tap="days = n">{{ n }} 天</button>
-                </view>
+              <view class="option create-share-row">
+                <text class="detail create-share-hint">链接永久有效，可随时撤销</text>
                 <button class="primary" :disabled="shareBusy || !pickedVersion || selected.status !== 'published'" @tap="createShare">
-                  {{ hasActiveShare ? '生成新分享' : '生成 V' + pickedNo + ' 分享' }}</button>
+                  生成新分享</button>
               </view>
               <view v-if="selected.status !== 'published'" class="detail revoke">设计单已停用，不能创建分享</view>
             </template>
@@ -105,7 +103,7 @@
             <view v-for="s in shares" :key="s.shareId" class="share">
               <view class="line">
                 <text>V{{ s.versionNo || '?' }} · <text :class="'st-' + s.status">{{ s.statusText }}</text>{{ s.confirmedAt ? ' · 已确认定稿' : '' }}{{ claimSummaryText(s) }}</text>
-                <text class="detail">{{ s.status === 'revoked' ? s.revoked + ' 撤销' : s.expires + ' 到期' }}</text>
+                <text class="detail">{{ s.isPermanent || !s.expires ? '永久有效' : s.expires + ' 到期' }}</text>
               </view>
               <view v-if="s.status === 'active'" class="actions">
                 <button class="revoke" @tap="revoke(s)">撤销分享</button>
@@ -140,17 +138,17 @@ import { getAuthToken } from '../../api/request.js';
 import { openManagedPreview } from '../../utils/design-preview-entry.js';
 import { staffBuild, connectStaff, staffSession, staffMessage, staffPublishedTime, validId } from '../../api/design-staff.js';
 import { temporaryFiles, checkPng } from '../../utils/design-snapshot.js';
-import { DESIGN_STATUS_TABS, SHARE_TTL_DAYS, canManageDesigns, createDesignAdmin, formatTime, shareRow } from '../../api/design-admin.js';
+import { DESIGN_STATUS_TABS, canManageDesigns, createDesignAdmin, formatTime, shareRow } from '../../api/design-admin.js';
 import { designMessage } from '../../api/design-api.js';
 import { liveShare, setDesignMenu, shareCard, shareLink } from '../../api/design-share.js';
 
 export default {
   data() {
-    return { bundleIds: [], allowed: false, orders: [], current: '', query: '', status: 'all', days: 7,
+    return { bundleIds: [], allowed: false, orders: [], current: '', query: '', status: 'all',
       staff: staffBuild(), connected: false, busy: false, error: '', page: 0, total: 0, designerIndex: 0,
       designers: ['全部设计师'], history: [], historyMessage: '', latest: '', pickedVersion: '',
       shares: [], shareTotal: 0, sharePage: 0, shareMessage: '', shareBusy: false,
-      ttlDays: SHARE_TTL_DAYS, tabs: DESIGN_STATUS_TABS };
+      tabs: DESIGN_STATUS_TABS };
   },
   computed: {
     companions() {
@@ -384,10 +382,9 @@ export default {
             ? { ...row, recoverable: false, revealing: false, revealFailed: false, forwardable: false } : row);
         } else if (['SHARE_REVOKED', 'SHARE_EXPIRED', 'SHARE_DISABLED'].includes(e?.code)) {
           this.tokens.delete(share.shareId);
-          const nextStatus = e.code === 'SHARE_REVOKED' ? 'revoked' : e.code === 'SHARE_EXPIRED' ? 'expired' : 'disabled';
-          this.shares = this.shares.map(row => row.shareId === share.shareId
-            ? { ...row, status: nextStatus, statusText: nextStatus === 'revoked' ? '已撤销' : nextStatus === 'expired' ? '已过期' : '已停用',
-                revealing: false, revealFailed: false, forwardable: false } : row);
+          this.shares = this.shares.filter(row => row.shareId !== share.shareId);
+          this.shareTotal = Math.max(0, this.shareTotal - 1);
+          if (!this.shares.length) this.shareMessage = '当前没有有效分享';
         } else {
           this.shares = this.shares.map(row => row.shareId === share.shareId
             ? { ...row, revealing: false, revealFailed: true } : row);
@@ -408,7 +405,7 @@ export default {
       if (!client || !key) return;
       this.shareMessage = page === 1 ? '正在读取分享记录…' : '';
       try {
-        const data = await client.listShares(key, { page });
+        const data = await client.listShares(key, { page, activeOnly: true });
         if (this.current !== key || seq !== this.sheetSeq) return;
         for (const item of data.items || []) {
           if (item.status !== 'active') this.tokens.delete(item.shareId);
@@ -419,11 +416,13 @@ export default {
             versions: this.versionNumbers(),
             tokens: this.tokens,
             revealing: canReveal && s.status === 'active' && Boolean(s.recoverable) && !this.tokens.has(s.shareId),
-          }));
+          }))
+          .filter(row => row.status === 'active');
         this.shares = page === 1 ? rows : [...this.shares, ...rows.filter(r => !this.shares.some(s => s.shareId === r.shareId))];
-        this.shareTotal = data.total || 0;
+        const rawCount = (data.items || []).length;
+        this.shareTotal = rawCount === rows.length ? (data.total || rows.length) : this.shares.length;
         this.sharePage = page;
-        this.shareMessage = this.shares.length ? '' : '还没有分享记录';
+        this.shareMessage = this.shares.length ? '' : '当前没有有效分享';
         if (canReveal) this.prefetchShares(key, rows, seq);
       } catch (e) { if (this.current === key && seq === this.sheetSeq) this.shareMessage = designMessage(e); }
     },
@@ -450,7 +449,7 @@ export default {
       this.shareBusy = true;
       try {
         const share = await this.admin.createShare(key, { versionId, versionIds,
-          wholeBatch: this.selected.batch, ttlSeconds: this.days * 86400 });
+          wholeBatch: this.selected.batch });
         if (!this.admin?.active) return;
         this.remember(share, [versionId, ...versionIds]);
         if (this.current !== key) return;
@@ -469,10 +468,11 @@ export default {
         success: async ({ confirm }) => {
           if (!confirm || key !== this.current || !this.admin) return;
           try {
-            const result = await this.admin.revokeShare(key, share.shareId);
+            await this.admin.revokeShare(key, share.shareId);
             this.tokens.delete(share.shareId);
-            this.shares = this.shares.map(s => s.shareId === share.shareId
-              ? { ...s, status: 'revoked', statusText: '已撤销', revoked: formatTime(result.revokedAt), forwardable: false } : s);
+            this.shares = this.shares.filter(s => s.shareId !== share.shareId);
+            this.shareTotal = Math.max(0, this.shareTotal - 1);
+            if (!this.shares.length) this.shareMessage = '当前没有有效分享';
             uni.showToast({ title: '分享已撤销', icon: 'none' });
           } catch (e) { uni.showToast({ title: designMessage(e), icon: 'none' }); }
         } });
@@ -539,9 +539,8 @@ export default {
 .version,.status{flex:none;margin-left:8px}
 .version,.number,.status,.detail{font-size:12px;color:var(--sj-muted)}
 .detail{margin:7px 0;line-height:18px}
-.duration{display:flex;gap:3px}
-.period{font-size:13px;width:53px;line-height:40px;background:var(--sj-surface-subtle);padding:0}
-.picked{background:var(--sj-foreground);color:var(--sj-surface)}
+.create-share-row{align-items:center;gap:12px}
+.create-share-hint{margin:0;flex:1;min-width:0}
 .chosen{background:var(--sj-surface-subtle)}
 .truncate{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .order .name{font-size:19px;line-height:26px;color:var(--sj-heading);font-weight:700}

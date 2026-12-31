@@ -247,7 +247,7 @@ def test_customer_upgrade_preserves_legacy_immutable_versions(tmp_path):
         assert reopened.detail(first) == before
         with reopened.connection(True) as db:
             assert db.execute("SELECT customer_id FROM design_order").fetchone()[0] is None
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 6
             for index in ("design_customer", "design_product"):
                 assert db.execute(f"PRAGMA index_info({index})").fetchall()
             for sql in ("UPDATE design_version SET title='changed'", "DELETE FROM design_version"):

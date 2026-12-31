@@ -32,8 +32,10 @@ export function formatTime(value) {
 
 /** Display row for one share. Plain tokens are only kept in memory (tokens), never persisted locally. */
 export function shareRow(item, { versions = {}, tokens, revealing = false, revealFailed = false, now = Date.now() } = {}) {
-  const status = item.status === 'active' && Number(item.expiresAt) * 1000 <= now ? 'expired' : item.status;
+  const permanent = Boolean(item.isPermanent || (item.expiresAt === null && item.status !== 'expired'));
+  const status = item.status === 'active' && !permanent && item.expiresAt != null && Number(item.expiresAt) * 1000 <= now ? 'expired' : item.status;
   const recoverable = item.recoverable !== undefined ? Boolean(item.recoverable) : Boolean(tokens?.has(item.shareId));
+  const expires = permanent ? '' : formatTime(item.expiresAt);
   return {
     shareId: item.shareId,
     coverUrl: item.coverUrl,
@@ -43,10 +45,12 @@ export function shareRow(item, { versions = {}, tokens, revealing = false, revea
     ...(item.confirmedAt ? { confirmedAt: item.confirmedAt } : {}),
     status,
     statusText: SHARE_STATUS[status] || '未知',
-    expires: formatTime(item.expiresAt),
+    isPermanent: permanent,
+    expires,
+    expiresLabel: permanent ? '永久有效' : (expires ? expires + ' 到期' : ''),
     created: formatTime(item.createdAt),
     revoked: formatTime(item.revokedAt),
-    expiresAt: item.expiresAt,
+    expiresAt: permanent ? null : item.expiresAt,
     recoverable,
     revealing: status === 'active' && Boolean(revealing) && !tokens?.has(item.shareId),
     revealFailed: status === 'active' && Boolean(revealFailed) && !tokens?.has(item.shareId),
@@ -89,7 +93,11 @@ export function createDesignAdmin({ api = defaultApi(), token = getAuthToken } =
         return data.styles[0];
       });
       const orders = new Map(details.map(data => [data.manifest.versionId, data.order]));
+      const firstOrder = details[0].order;
+      const customerName = details[0].customerName || firstOrder?.customer?.name || (typeof firstOrder?.customer === 'string' ? firstOrder.customer : '') || '';
       return {
+        order: firstOrder,
+        customerName,
         manifest: details[0].manifest, styles,
         viewerFor: item => client.viewer({ order: orders.get(item.versionId), manifest: item }),
       };
@@ -111,8 +119,11 @@ export function createDesignAdmin({ api = defaultApi(), token = getAuthToken } =
       if (versionIds?.length) body.versionIds = versionIds;
       return request({ path: order(orderId) + '/shares', method: 'POST', data: body });
     },
-    async listShares(orderId, { page = 1, pageSize = 20 } = {}) {
-      return request({ path: order(orderId) + '/shares', data: { page, page_size: pageSize } });
+    async listShares(orderId, { page = 1, pageSize = 20, activeOnly = false } = {}) {
+      return request({
+        path: order(orderId) + '/shares',
+        data: { page, page_size: pageSize, ...(activeOnly ? { active_only: 1 } : {}) },
+      });
     },
     async revokeShare(orderId, shareId) {
       if (!validId(shareId)) throw designError('INVALID_INPUT');

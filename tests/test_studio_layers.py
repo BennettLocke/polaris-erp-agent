@@ -157,7 +157,8 @@ def test_custom_mixed_suite_signed_proofs_and_confirmation(env, monkeypatch):
     assert layer not in str(data) and "proof_request" not in str(data)
     rid = model["proof3d"]["faces"]["front"]["art"]
     spec = model["resources"][rid]
-    assert "sig=" in spec["url"] and spec["expiresAt"] <= data["expiresAt"]
+    assert "sig=" in spec["url"] and data["isPermanent"] is True and data["expiresAt"] is None
+    assert isinstance(spec["expiresAt"], int) and spec["expiresAt"] > 0
     path3d = BASE+"/"+other["orderId"]+"/preview-token"
     admin_token = api.post(path3d, headers=ADMIN, json={}).json["data"]["token"]
     internal = api.post(RESOLVE, json=dict(previewToken=admin_token)).json["data"]["manifest"]

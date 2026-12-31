@@ -748,10 +748,11 @@ def test_v4_share_migration_preserves_legacy_link(env):
         list(pool.map(StudioArchive, [env.store.root] * 4))
     reopened = StudioArchive(env.store.root)
     with reopened.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         row = dict(db.execute("SELECT * FROM design_share WHERE id=?", (sid,)).fetchone())
         assert row == dict(old, token_ciphertext=None, token_nonce=None, token_key_version=None)
+        assert row["is_permanent"] == 0
     with pytest.raises(sharing.Rejected) as error:
         sharing.reveal(reopened, "designer", oid, sid)
     assert error.value.code == "LEGACY_TOKEN_UNRECOVERABLE"
@@ -767,3 +768,116 @@ def test_corrupt_archive_key_is_not_used_or_replaced(tmp_path, monkeypatch):
         sharing.claim_hmac(StudioArchive(tmp_path), "sid", "visitor")
     assert error.value.code == "INVALID_SHARE_KEY"
     assert key.read_bytes() == b"truncated"
+
+
+def test_permanent_share_active_only_and_customer_forward_lock(env):
+    c = env.client
+    shares_url = f"{BASE}/{env.order_a_3d['orderId']}/shares"
+
+    # 1. Default share is permanent (isPermanent=True, expiresAt=None) while legacy timed share still works
+    perm = c.post(shares_url, headers=DESIGNER_HEADERS, json={}).json["data"]
+    assert perm["isPermanent"] is True
+    assert perm["expiresAt"] is None
+    assert perm["status"] == "active"
+
+    timed = c.post(shares_url, headers=DESIGNER_HEADERS, json={"ttlSeconds": 86400}).json["data"]
+    assert timed["isPermanent"] is False
+    assert isinstance(timed["expiresAt"], int) and timed["expiresAt"] > 0
+
+    # Resolve permanent share returns clean customerName + isPermanent=True + short-lived resource signature
+    resolved_perm = c.post(f"{SHARE_BASE}/resolve", json={"token": perm["token"]})
+    assert resolved_perm.status_code == 200
+    perm_data = resolved_perm.json["data"]
+    assert perm_data["isPermanent"] is True
+    assert perm_data["expiresAt"] is None
+    assert perm_data["customerName"] == "云涧茶业"
+    front_spec = perm_data["manifest"]["resources"]["face_front"]
+    assert front_spec["expiresAt"] <= perm["createdAt"] + 650
+
+    # Confirm works on permanent share
+    confirm_resp = c.post(
+        f"{SHARE_BASE}/confirm",
+        json={"token": perm["token"], "versionId": perm["versionId"]},
+    )
+    assert confirm_resp.status_code == 200
+
+    # Revoke perm share and expire timed share: active_only=1 hides both, DB audit keeps both
+    assert c.post(f"{shares_url}/{perm['shareId']}/revoke", headers=DESIGNER_HEADERS, json={}).status_code == 200
+    assert c.post(f"{SHARE_BASE}/resolve", json={"token": perm["token"]}).status_code == 410
+    with env.store.connection(True) as db:
+        db.execute("UPDATE design_share SET created_at=1, expires_at=2 WHERE id=?", (timed["shareId"],))
+    active_list = c.get(f"{shares_url}?active_only=1", headers=DESIGNER_HEADERS).json["data"]
+    assert active_list["items"] == [] and active_list["total"] == 0
+    full_list = c.get(shares_url, headers=DESIGNER_HEADERS).json["data"]
+    assert full_list["total"] == 2
+    assert {s["shareId"]: s["status"] for s in full_list["items"]} == {
+        perm["shareId"]: "revoked",
+        timed["shareId"]: "expired",
+    }
+
+    # 2. Bound customer detail includes clean customerName and forward-share issues locked read-only public token
+    boss_uid = env.erp_db.seed_user(
+        username="wechat:cust_boss_forward",
+        display_name="云涧老板",
+        role="customer",
+        linked_party_id=10,
+        wechat_openid="wx_ext_boss_001",
+    )
+    env.erp_db._conn.execute(
+        """INSERT INTO auth_session(user_id,token_hash,client_type,expires_at,created_at)
+           VALUES(?,?,'miniapp',datetime('now','+30 days'),datetime('now'))""",
+        (boss_uid, auth.token_hash("boss-forward-tok")),
+    )
+    env.erp_db._conn.commit()
+    boss_headers = {"Authorization": "Bearer boss-forward-tok", "X-SJ-Client": "miniapp"}
+
+    detail_resp = c.get(f"/api/mini/customer/designs/{env.order_a_3d['orderId']}", headers=boss_headers)
+    assert detail_resp.status_code == 200
+    assert detail_resp.json["data"]["customerName"] == "云涧茶业"
+    assert detail_resp.json["data"]["order"]["customerName"] == "云涧茶业"
+
+    fwd1 = c.post(f"/api/mini/customer/designs/{env.order_a_3d['orderId']}/forward-share", headers=boss_headers, json={})
+    assert fwd1.status_code == 200
+    assert "no-store" in fwd1.headers["Cache-Control"]
+    share1 = fwd1.json["data"]
+    assert share1["isPermanent"] is True and share1["expiresAt"] is None
+    assert len(share1["token"]) == 43
+
+    # Repeated call reuses the same active locked share without creating duplicates
+    fwd2 = c.post(f"/api/mini/customer/designs/{env.order_a_3d['orderId']}/forward-share", headers=boss_headers, json={})
+    assert fwd2.status_code == 200
+    assert fwd2.json["data"]["shareId"] == share1["shareId"]
+    assert fwd2.json["data"]["token"] == share1["token"]
+
+    # Friend opens forwarded link: 2D & 3D resolve smoothly without login, NO auth button, authorize 403!
+    friend_resolve = c.post(f"{SHARE_BASE}/resolve", json={"token": share1["token"]})
+    assert friend_resolve.status_code == 200
+    assert friend_resolve.json["data"]["customerName"] == "云涧茶业"
+    assert friend_resolve.json["data"]["styles"][0]["items"][0]["has_3d_model"] is True
+
+    friend_claim = c.post(f"{SHARE_BASE}/claim", json={"token": share1["token"], "loginCode": "code_other"})
+    assert friend_claim.status_code == 200
+    assert friend_claim.json["data"]["isFirstExternal"] is False
+    assert friend_claim.json["data"]["showAuthButton"] is False
+    assert friend_claim.json["data"]["authStatus"] == "locked_other"
+
+    friend_auth = c.post(f"{SHARE_BASE}/authorize", json={"token": share1["token"], "loginCode": "code_other"})
+    assert friend_auth.status_code == 403
+    assert friend_auth.json["error"] == "FIRST_CLAIM_REQUIRED"
+
+    # Customer opening their own forwarded link is recognized as already authorized
+    self_claim = c.post(f"{SHARE_BASE}/claim", json={"token": share1["token"], "loginCode": "code_boss"})
+    assert self_claim.status_code == 200
+    assert self_claim.json["data"]["authStatus"] == "authorized"
+
+    # Non-owner / disabled / designer cannot mint customer forward-share
+    assert c.post(f"/api/mini/customer/designs/{env.order_other_customer['orderId']}/forward-share", headers=boss_headers, json={}).status_code == 403
+    assert c.post(f"/api/mini/customer/designs/{env.order_disabled['orderId']}/forward-share", headers=boss_headers, json={}).status_code == 403
+    assert c.post(f"/api/mini/customer/designs/{env.order_a_3d['orderId']}/forward-share", headers=DESIGNER_HEADERS, json={}).status_code == 403
+
+    # Revoking the forwarded share immediately invalidates it for friends; customer can mint a fresh one if still published
+    assert c.post(f"{shares_url}/{share1['shareId']}/revoke", headers=ADMIN_HEADERS, json={}).status_code == 200
+    assert c.post(f"{SHARE_BASE}/resolve", json={"token": share1["token"]}).status_code == 410
+    fwd3 = c.post(f"/api/mini/customer/designs/{env.order_a_3d['orderId']}/forward-share", headers=boss_headers, json={})
+    assert fwd3.status_code == 200
+    assert fwd3.json["data"]["shareId"] != share1["shareId"]

@@ -148,6 +148,7 @@ def detail(oid):
         manifest["face_shas"] = styles[0]["items"][0]["face_shas"]
     sign(manifest, principal, until)
     data["styles"] = styles
+    data["customerName"] = sharing.clean_customer_name((data.get("order") or {}).get("customer"), raw)
     return reply(data)
 
 
@@ -170,7 +171,10 @@ def preview_token(oid):
 def shares(oid):
     if request.method == "POST":
         return reply(sharing.create(store(), actor(), oid, payload(64 * 1024)))
-    return reply(sharing.listing(store(), oid, *pagination()))
+    active_only = str(request.args.get("active_only") or "").strip().lower() in ("1", "true", "yes") or (
+        str(request.args.get("status") or "").strip().lower() == "active"
+    )
+    return reply(sharing.listing(store(), oid, *pagination(), active_only=active_only))
 
 
 @designs.post("/<oid>/shares/<sid>/revoke")
@@ -255,6 +259,7 @@ def _customer_safe_order(c, row, raw_manifest: dict) -> dict:
     return dict(
         orderId=row["id"],
         orderNo=row["number"],
+        customerName=sharing.clean_customer_name(row["customer"], raw_manifest),
         title=row["title"],
         boxLabel=row["box_label"],
         productCode=row["product_code"],
@@ -361,7 +366,54 @@ def customer_detail(oid):
         manifest["confirmedAt"] = confirmed_row["confirmed_at"]
         if confirmed_row["terms_version"]:
             manifest["termsVersion"] = confirmed_row["terms_version"]
-    return reply(dict(order=safe_order, manifest=manifest, styles=styles, readOnly=True))
+    return reply(
+        dict(
+            order=safe_order,
+            customerName=safe_order["customerName"],
+            manifest=manifest,
+            styles=styles,
+            readOnly=True,
+        )
+    )
+
+
+def _current_user_wechat_openid(user_id: int) -> str:
+    rows = get_auth_service().db.query(
+        """SELECT openid, external_user_id
+           FROM auth_identity
+           WHERE user_id = %s AND provider = 'wechat' AND is_enabled = 1
+           ORDER BY id DESC
+           LIMIT 1""",
+        (int(user_id),),
+    )
+    if not rows:
+        return ""
+    row = rows[0]
+    return str(row.get("openid") or row.get("external_user_id") or "").strip()
+
+
+@customer_designs.post("/<oid>/forward-share")
+def customer_forward_share(oid):
+    cid = _require_bound_customer_id()
+    archive_store = store()
+    _customer_order_or_forbid(archive_store, cid, oid)
+    body = payload() if request.content_length else {}
+    vid_arg = body.get("versionId")
+    if vid_arg is not None:
+        require(isinstance(vid_arg, str) and bool(vid_arg), "版本编号无效")
+    user = request.native_user
+    user_id = int(user.get("id") or 0)
+    require(user_id > 0, "请先登录", "LOGIN_REQUIRED", 401)
+    openid = _current_user_wechat_openid(user_id)
+    result = sharing.customer_forward_share(
+        archive_store,
+        user_id=user_id,
+        party_id=cid,
+        openid=openid,
+        oid=oid,
+        version_id=vid_arg,
+    )
+    return _no_cache_reply(result)
 
 
 @customer_designs.post("/<oid>/preview-token")
@@ -537,17 +589,33 @@ def resolve():
                 sign_preview(item, until)
         sign_item(manifest)
         styles = sharing.build_styles([raw], sign_item, get_settings_service().db)
-        return _resolve_reply(manifest=manifest, expiresAt=until, styles=styles, internalPreview=True)
+        customer_name = sharing.clean_customer_name((data.get("order") or {}).get("customer"), raw)
+        return _resolve_reply(
+            manifest=manifest,
+            expiresAt=until,
+            styles=styles,
+            customerName=customer_name,
+            internalPreview=True,
+        )
     snapshots = []
+    meta = {}
     archive_store = store()
-    sid, expiry, manifest = sharing.resolve(archive_store, token=body.get("token"), bundle=snapshots)
-    until = min(expiry, int(time.time())+600)
+    sid, expiry, manifest = sharing.resolve(archive_store, token=body.get("token"), bundle=snapshots, meta=meta)
+    now_plus = int(time.time()) + 600
+    until = min(expiry, now_plus) if expiry is not None else now_plus
     sign(manifest, sid, until, public=True)
     styles = sharing.build_styles(snapshots, lambda item: sign(item, sid, until, public=True),
                                   get_settings_service().db, confirmed=bool(manifest.get("confirmedAt")))
     with archive_store.connection() as c:
         cover = sharing.cover_url(c, snapshots)
-    return _resolve_reply(manifest=manifest, expiresAt=expiry, styles=styles, coverUrl=cover)
+    return _resolve_reply(
+        manifest=manifest,
+        expiresAt=expiry,
+        isPermanent=bool(meta.get("isPermanent")),
+        customerName=meta.get("customerName") or "",
+        styles=styles,
+        coverUrl=cover,
+    )
 
 
 def signature(principal, vid, rid, until, public):

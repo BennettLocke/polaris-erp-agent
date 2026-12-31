@@ -21,8 +21,14 @@ export function setDesignMenu(enabled) {
   if (enabled) api.showShareMenu?.({ menus: ['shareAppMessage'] });
 }
 
+export function isPermanentShare(share) {
+  return Boolean(share && (share.isPermanent || share.expiresAt === null || share.expiresAt === undefined));
+}
+
 export function liveShare(share, token, now = Date.now()) {
-  return validShareToken(token) && share?.status === 'active' && Number(share.expiresAt) * 1000 > now;
+  if (!validShareToken(token) || share?.status !== 'active') return false;
+  if (isPermanentShare(share)) return true;
+  return Number(share.expiresAt) * 1000 > now;
 }
 
 export const SHARE_CARD_IMAGE = '/static/images/product-placeholder.png';

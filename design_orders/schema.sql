@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS design_share (
   request_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL CHECK(expires_at>created_at),
+  is_permanent INTEGER NOT NULL DEFAULT 0 CHECK(is_permanent IN (0,1)),
   revoked_at INTEGER, revoked_by TEXT,
   CHECK((revoked_at IS NULL)=(revoked_by IS NULL)),
   UNIQUE(created_by,request_id),

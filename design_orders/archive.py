@@ -204,10 +204,14 @@ class Archive:
                 c.execute("ALTER TABLE design_share ADD COLUMN token_nonce BLOB")
             if "token_key_version" not in share_columns:
                 c.execute("ALTER TABLE design_share ADD COLUMN token_key_version TEXT")
+            if "is_permanent" not in share_columns:
+                c.execute(
+                    "ALTER TABLE design_share ADD COLUMN is_permanent INTEGER NOT NULL DEFAULT 0 CHECK(is_permanent IN (0,1))"
+                )
             c.execute("CREATE INDEX IF NOT EXISTS design_customer ON design_order(customer_id,id)")
             c.execute("CREATE INDEX IF NOT EXISTS design_product ON design_version(product_code,order_id,seq)")
-            if c.execute("PRAGMA user_version").fetchone()[0] < 5:
-                c.execute("PRAGMA user_version=5")
+            if c.execute("PRAGMA user_version").fetchone()[0] < 6:
+                c.execute("PRAGMA user_version=6")
 
     @contextmanager
     def connection(self, write=False):
