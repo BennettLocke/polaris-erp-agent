@@ -127,13 +127,14 @@ function Details({ data, detail, close }: { data: Report; detail: Detail; close:
   const title = detail === "missing" ? "缺成本明细" : detail === "flows" ? "回款与待核流水" : groups[detail.group];
   const list = detail === "flows" ? [
     ["已付现款（开单日）", data.kpi.direct], ["月结到账", data.flows.settlement ?? 0],
+    ["期初欠款回款", data.flows.opening_receipt ?? 0],
     ["待核 · 独立收款", data.flows.receipt ?? 0], ["待核 · 充值", data.flows.recharge ?? 0],
     ["待核 · 手工调账", data.flows.adjustment ?? 0]
   ] as const : [];
   return <Dialog open onOpenChange={close}><DialogContent className="boss-dialog">
     <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>
       {detail === "missing" ? "补录现价仅更新估算，历史快照保持不变。" : detail === "flows" ?
-        "月结按到账日计一次，余额支付不重复计入。待核流水不自动抵销，不计入回款。" : detail.row.name}
+        "月结和期初回款按到账日计一次，余额支付不重复计入。待核流水不自动抵销，不计入回款。" : detail.row.name}
     </DialogDescription></DialogHeader>
     {detail === "missing" ? <>
       {data.missing.slice(page*6, page*6+6).map(r => <div className="boss-row" key={r.id}>
@@ -168,12 +169,12 @@ function Dashboard({ data }: { data: Report }) {
       <span>缺快照估算毛利 {money(k.estimate)}</span><small>按现行商品成本估算</small>
       <Button className={nowrap} variant="link" size="xs" disabled={!data.missing.length} onClick={() => open("missing")}>
         缺成本 {k.missingOrders} 单 · {data.missing.length} 款<ChevronRight /></Button></>],
-    ["cash", "销售回款参考", Wallet, "已付现款按开单日估算，月结按到账流水计一次，排除余额支付。", <>
+    ["cash", "销售回款参考", Wallet, "已付现款按开单日估算，月结和期初回款按到账流水计一次，排除余额支付。", <>
       <span>当前全盘应收欠款</span><b>{money(data.debt)}</b>
       <Button className={nowrap} size="xs" variant="link" onClick={() => open("flows")}>查看待核流水<ChevronRight /></Button></>],
     ["purchases", "礼盒进货额", PackageOpen, "按入库确认日汇总已入账礼盒。已付与应付涵盖已建账厂家，预付不抵扣其他厂家应付。", <>
       <span>待核 {k.pending} 行</span>{data.due == null ? <em>厂家未建账，暂不可算</em> :
-      <><span>本期已付 {money(k.paid)}</span><span>当前应付 {money(data.due)}</span></>}</>],
+      <><span>本期已付 {money(k.paid)}</span><span>厂家应付未结 {money(data.due)}</span></>}</>],
     ["net", "经营净现金参考", Landmark, "销售回款参考减本期已建账厂家的未冲销付款，未扣门店其他开支。", <>
       {k.net == null ? <em>厂家未建账，暂不可算</em> : <span>回款减厂家付款</span>}<small>未扣其他经营开支</small></>]
   ] as const;

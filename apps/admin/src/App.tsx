@@ -1690,7 +1690,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
         && (item.key !== "my-designs" || canDesign)
         && (item.key !== "settings" || hasPermission(user, "设置"))
         && (item.key !== "gift-purchases" || canPurchase)
-        && (item.key !== "suppliers" || hasPermission(user, "供货商对账")))
+        && (item.key !== "suppliers" || managePolaris))
     }))
     .filter((group) => group.items.length > 0), [user]);
 
@@ -1709,7 +1709,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
     if ((route === "my-designs" && !canDesign) || (route === "polaris" && !managePolaris) ||
         (route === "settings" && !hasPermission(user, "设置")) ||
         (route === "gift-purchases" && !canPurchase) ||
-        (route === "suppliers" && !hasPermission(user, "供货商对账"))) {
+        (route === "suppliers" && !managePolaris)) {
       setRoute("dashboard");
       window.history.replaceState({}, "", "/admin");
     }
@@ -1795,7 +1795,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
         <OrdersPage user={user} />
       ) : route === "cases" ? (
         <CasesPage />
-      ) : route === "suppliers" && hasPermission(user, "供货商对账") ? (
+      ) : route === "suppliers" && managePolaris ? (
         <SupplierAccounts key={user.id} canPurchase={canPurchase} />
       ) : (
         <PlaceholderPage route={route} />

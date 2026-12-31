@@ -54,6 +54,7 @@ import type {
   SalesPaymentUpdatePayload,
   SalesPriceUpdatePayload
 } from "@/types";
+import { CustomerOpeningDialog } from "./customer-opening-dialog";
 import { CustomerBalanceActionDialog } from "./customer-balance-action-dialog";
 import { CustomerFormDialog } from "./customer-form-dialog";
 import { CustomerStatementDialog } from "./customer-statement-dialog";
@@ -83,7 +84,7 @@ type Props = {
 function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", onClose, onChanged }: Props) {
   const queryClient = useQueryClient();
   const [current, setCurrent] = useState<CustomerItem | null>(customer);
-  const [tab, setTab] = useState(hasPermission(currentUser, "调余额") ? initialTab : "profile");
+  const [tab, setTab] = useState("profile");
   const [sales, setSales] = useState<CustomerSalesItem[]>([]);
   const [salesSummary, setSalesSummary] = useState<CustomerSalesSummary | null>(null);
   const [salesPage, setSalesPage] = useState(1);
@@ -113,6 +114,7 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
   const [deleteTarget, setDeleteTarget] = useState<SalesCard | SalesDetail | null>(null);
   const [busySalesId, setBusySalesId] = useState<number | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [statementOpen, setStatementOpen] = useState(false);
   const printFeedback = useSalesPrintFeedback();
   const months = useMemo(() => monthOptions(), []);
@@ -120,7 +122,8 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
   const activeBusySalesId = busySalesId || printFeedback.busySalesId;
   const selectedName = customerName(selected);
   const balance = moneyNumber(ledgerSummary?.balance_amount || selected?.balance_amount);
-  const canAdjustBalance = hasPermission(currentUser, "调余额");
+  const canAdjustBalance = (currentUser?.is_admin === 1 || currentUser?.role === "admin")
+    && hasPermission(currentUser, "调余额");
   const canManagePriceMemory = hasPermission(currentUser, "设置");
   const salesPageCount = Math.max(1, Math.ceil(salesTotal / salesPageSize));
   const ledgerPageCount = Math.max(1, Math.ceil(ledgerTotal / ledgerPageSize));
@@ -158,7 +161,7 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
       if (ledgerData.summary) {
         setCurrent((prev) => (
           prev && prev.id === target.id
-            ? { ...prev, balance_amount: ledgerData.summary.balance_amount }
+            ? { ...prev, ...ledgerData.summary }
             : prev
         ));
       }
@@ -213,7 +216,7 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
       if (ledgerData.summary) {
         setCurrent((prev) => (
           prev && prev.id === target.id
-            ? { ...prev, balance_amount: ledgerData.summary.balance_amount }
+            ? { ...prev, ...ledgerData.summary }
             : prev
         ));
       }
@@ -460,6 +463,7 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
   }
 
   function afterBalanceSaved() {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.customers.root });
     void loadDetail(period, month, selected, salesPage, salesPayStatus);
     onChanged();
   }
@@ -508,9 +512,13 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
               <div><span>近1年消费</span><strong>{money(selected?.year_amount)}</strong></div>
               <div><span>当前余额</span><strong className={balance < 0 ? "customer-money-negative" : ""}>{money(balance)}</strong></div>
               <div><span>钱包余额</span><strong>{money(ledgerSummary?.wallet_amount)}</strong></div>
-              <div><span>未结欠款</span><strong>{money(ledgerSummary?.debt_amount)}</strong></div>
+              <div><span>当前总欠款</span><strong>{money(ledgerSummary?.debt_amount)}</strong></div>
+              <div><span>其中订单未结</span><strong>{money(moneyNumber(ledgerSummary?.debt_amount) - moneyNumber(ledgerSummary?.opening_remaining))}</strong></div>
+              <div><span>其中期初未收</span><strong>{money(ledgerSummary?.opening_remaining)}</strong></div>
             </div>
             <div className="customer-detail-actions">
+              {canAdjustBalance && <Button variant="outline" className="whitespace-nowrap shrink-0"
+                onClick={() => setOpening(true)}>设置期初欠款 / 核销</Button>}
               <Button type="button" variant="outline" onClick={() => setAction("receipt")}>收款</Button>
               <Button type="button" variant="outline" onClick={() => setAction("recharge")}>充值</Button>
               <Button type="button" onClick={() => setAction("settlement")}>结款</Button>
@@ -848,12 +856,14 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
               <div><span>联系人</span><strong>{selected?.contacts_name || "-"}</strong></div>
               <div><span>手机号</span><strong>{customerPhone(selected) || "未绑定"}</strong></div>
               <div><span>客户类型</span><strong>{Number(selected?.is_monthly_customer || 0) ? "月结客户" : "普通客户"}</strong></div>
-              <div><span>销售单数</span><strong>{selected?.sales_count || 0} 单</strong></div>
+              {canAdjustBalance && <div><span>销售单数</span><strong>{selected?.sales_count || 0} 单</strong></div>}
               <div><span>地址</span><strong>{selected?.address || "-"}</strong></div>
             </div>
           </TabsContent>
         </Tabs>
 
+        {canAdjustBalance && selected && opening && <CustomerOpeningDialog customer={selected}
+          onClose={() => setOpening(false)} onSaved={afterBalanceSaved} />}
         <CustomerBalanceActionDialog
           action={action}
           customer={selected}

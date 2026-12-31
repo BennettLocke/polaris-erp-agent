@@ -6877,9 +6877,15 @@ textarea,
 }
 
 .customers-page-header .sj-toolbar {
+  flex-wrap: wrap;
   align-items: flex-start;
 }
 
+.customers-page-header .sj-toolbar-actions,
+.customers-page-actions {
+  min-width: 0;
+  max-width: 100%;
+}
 .customers-page-title-block {
   display: grid;
   gap: 4px;
@@ -7622,7 +7628,7 @@ textarea,
 
 .customer-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -9822,4 +9828,89 @@ textarea,
 @media (max-width: 640px) {
   .sales-purchase-result-dialog .sj-dialog-footer { flex-wrap: wrap; }
   .sales-purchase-result-dialog .sj-dialog-footer button { white-space: normal; }
+}
+
+.customer-detail-metrics > div,
+.customer-card-metrics > div,
+.customer-summary-strip > div {
+  background: var(--sj-surface);
+  font-variant-numeric: tabular-nums;
+}
+.opening-dialog,
+.customer-detail-dialog,
+.customer-detail-tabs {
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+}
+.opening-dialog .sj-dialog-title,
+.opening-history {
+  overflow-wrap: anywhere;
+}
+.opening-summary,
+.opening-history > strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.opening-summary {
+  justify-content: space-between;
+  border-block: 1px solid var(--sj-border);
+  padding-block: 12px;
+}
+.opening-summary span,
+.opening-history > div {
+  display: grid;
+  gap: 4px;
+  color: var(--sj-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.opening-summary strong,
+.opening-history strong {
+  color: var(--sj-heading);
+  font-size: 14px;
+}
+.opening-summary strong {
+  font-size: 16px;
+  line-height: 24px;
+}
+.opening-history > div {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sj-border);
+}
+.customer-detail-tabs .sj-tabs-list {
+  flex-wrap: wrap;
+}
+.customer-detail-tabs .sj-tabs-trigger,
+.customers-page .sj-button,
+.customer-detail-dialog .sj-button,
+.opening-dialog .sj-button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+@media (max-width: 720px) {
+  .customers-page-header.sj-card-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .customers-page-count {
+    white-space: normal;
+    line-height: 20px;
+  }
+  .customers-page-actions {
+    justify-content: flex-start;
+  }
+  .customers-pagination .sj-pagination-content {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .customers-pagination .sj-button {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  .customer-detail-metrics,
+  .customer-summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

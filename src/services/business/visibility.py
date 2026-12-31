@@ -5,6 +5,7 @@ _PRIVATE_FIELDS = frozenset(
     cost_price cost_price_snapshot unit_cost purchase_price profit gross_profit
     latest_order_at latest_order_amount year_amount year_order_count month1_amount month3_amount
     wallet_amount debt_amount balance_amount credit_amount debt normal_debt monthly_debt credit
+    opening_amount opening_remaining opening_paid opening_balance total_debt
     sales_count sales_amount total_sales sold_qty latest_sales_at
 """.split()
 )

@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, RefreshCw, Search } from "lucide-react";
 
 import { api } from "@/api";
+import { CustomerOpeningDialog } from "./customer-opening-dialog";
 import { CustomerBalanceActionDialog } from "@/components/business/customers/customer-balance-action-dialog";
 import { CustomerCardGrid } from "@/components/business/customers/customer-card-grid";
 import { CustomerDetailDialog } from "@/components/business/customers/customer-detail-dialog";
@@ -116,6 +117,7 @@ function CustomersPage({ currentUser }: { currentUser?: AuthUser } = {}) {
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState<CustomerItem | null>(null);
   const [detailTab, setDetailTab] = useState("overview");
+  const [opening, setOpening] = useState<CustomerItem | null>(null);
   const [actionTarget, setActionTarget] = useState<CustomerItem | null>(null);
   const [action, setAction] = useState<CustomerBalanceActionPayload["action"] | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -126,7 +128,8 @@ function CustomersPage({ currentUser }: { currentUser?: AuthUser } = {}) {
   }, []);
   const summary = useMemo(() => normalizeCustomerSummary(remoteSummary, items), [remoteSummary, items]);
   const pageCount = Math.max(1, Math.ceil(total / customerPageSize));
-  const canAdjustBalance = hasPermission(currentUser, "调余额");
+  const canAdjustBalance = (currentUser?.is_admin === 1 || currentUser?.role === "admin")
+    && hasPermission(currentUser, "调余额");
 
   async function load(nextPage = page, nextKeyword = keyword, nextFilter = filter, nextPageSize = customerPageSize) {
     setLoading(true);
@@ -254,7 +257,7 @@ function CustomersPage({ currentUser }: { currentUser?: AuthUser } = {}) {
           title={(
             <div className="customers-page-title-block">
               <CardTitle>客户工作台</CardTitle>
-              <CardDescription>客户余额、月结、销售单和收款动作统一从服务层读取。</CardDescription>
+              <CardDescription>{canAdjustBalance ? "查看客户往来，管理期初欠款、收款与月结。" : "查找客户与联系方式。"}</CardDescription>
             </div>
           )}
           actions={(
@@ -335,6 +338,7 @@ function CustomersPage({ currentUser }: { currentUser?: AuthUser } = {}) {
           loading={loading}
           gridRef={gridRef}
           onOpenDetail={openDetail}
+          onOpening={setOpening}
           onAction={openAction}
           onToggleMonthly={(customer) => void toggleMonthly(customer)}
           canAdjustBalance={canAdjustBalance}
@@ -354,6 +358,8 @@ function CustomersPage({ currentUser }: { currentUser?: AuthUser } = {}) {
         </Pagination>
       </CardContent>
 
+      {canAdjustBalance && opening && <CustomerOpeningDialog customer={opening}
+        onClose={() => setOpening(null)} onSaved={afterBalanceSaved} />}
       <CustomerDetailDialog
         customer={selected}
         currentUser={currentUser}

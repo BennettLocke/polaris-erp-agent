@@ -29,12 +29,13 @@ type Props = {
   loading: boolean;
   gridRef?: (node: HTMLDivElement | null) => void;
   onOpenDetail: (customer: CustomerItem, tab?: string) => void;
+  onOpening: (customer: CustomerItem) => void;
   onAction: (customer: CustomerItem, action: CustomerBalanceActionPayload["action"]) => void;
   onToggleMonthly: (customer: CustomerItem) => void;
   canAdjustBalance: boolean;
 };
 
-function CustomerCardGrid({ customers, loading, gridRef, onOpenDetail, onAction, onToggleMonthly, canAdjustBalance }: Props) {
+function CustomerCardGrid({ customers, loading, gridRef, onOpenDetail, onOpening, onAction, onToggleMonthly, canAdjustBalance }: Props) {
   if (loading) {
     return (
       <div className="customer-card-grid">
@@ -79,6 +80,8 @@ function CustomerCardGrid({ customers, loading, gridRef, onOpenDetail, onAction,
               <div className="customer-card-metrics">
                 <div><span>最近下单</span><strong>{displayDate(customer.latest_order_at)}</strong></div>
                 <div><span>最近金额</span><strong>{money(customer.latest_order_amount)}</strong></div>
+                <div><span>当前总欠款</span><strong>{money(customer.debt_amount)}</strong></div>
+                <div><span>其中期初未收</span><strong>{money(customer.opening_remaining)}</strong></div>
                 <div><span>近1年消费</span><strong>{money(customer.year_amount)}</strong></div>
                 <div><span>余额</span><strong className={balance < 0 ? "customer-money-negative" : ""}>{money(customer.balance_amount)}</strong></div>
               </div>
@@ -102,6 +105,7 @@ function CustomerCardGrid({ customers, loading, gridRef, onOpenDetail, onAction,
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuGroup>
+                    <DropdownMenuItem onSelect={() => onOpening(customer)}>设置期初欠款 / 核销</DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => onAction(customer, "recharge")}>
                       <WalletCards data-icon="inline-start" /> 充值
                     </DropdownMenuItem>
