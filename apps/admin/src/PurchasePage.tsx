@@ -1,5 +1,6 @@
 import { printTestAction, printTestNotice, purchaseTimeout } from "./qianniuPrintTest";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { Monitor, Check, ChevronDown, Pause, Play, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import Suppliers, { type Pilot } from "./PurchaseParallel";
 import "./purchase.css";
@@ -145,7 +146,7 @@ const states: Record<string, string> = {
   queued: "等待发送",
   reserved: "核对输入",
   submitted: "提交待回读",
-  confirmed: "B 已回读",
+  confirmed: "客户端已回读",
   review: "需要核对",
   verified: "人工确认已发",
   unsent: "人工确认未发",
@@ -178,7 +179,7 @@ const deskStates:Record<string,string>={
   locked:"桌面已锁定，解锁后自动恢复",background:"企微在后台，等待空闲恢复",missing:"请登录并打开企微",
   minimized:"企微已最小化",restoring:"正在恢复企微",multiple:"请只保留一个企微主窗口",scale:"请使用 100% 缩放",
   busy:"正在清理输入框",title:"等待识别群聊，请保持企微在已确认的群聊",layout:"企微布局异常，请检查窗口与聊天页面",ready:"企微正在观察",input:"等待空闲",
-  draft:"输入框非空，准备清理",stopped:"B 已停止",blocked:"请检查 B 提示",waiting:"正在复核",scroll:"请回到聊天底部",unknown:"等待桌面状态",
+  draft:"输入框非空，准备清理",stopped:"客户端已停止",blocked:"请检查客户端提示",waiting:"正在复核",scroll:"请回到聊天底部",unknown:"等待桌面状态",
   wecom_restore_failed:"企微窗口恢复失败，正在重试",composer_not_visible:"未检测到输入框，请切回可发言群并清除底部遮挡",editor_clear_failed:"输入框清空失败，正在重试",
 };
 const editorFaults:Record<string,string>={
@@ -212,13 +213,15 @@ export default function PurchasePage({visible=true}:{visible?:boolean}){
 }
 
 type ContentProps={
+  dirty:{current:boolean};
+  back:()=>void;
   visible:boolean;
   tab:number;
   view:(id:number)=>void;
   setBusy:(value:boolean)=>void;
   management:(device?:Data["device"])=>ReactNode;
 };
-export function PurchaseContent({visible,tab,view,setBusy,management}:ContentProps){
+export function PurchaseContent({visible,tab,view,setBusy,management,dirty,back}:ContentProps){
   const [data,set]=useState<Data>(), [vendor,select]=useState(0);
   const [busy,wait]=useState(false),[error,warn]=useState(""),[info,say]=useState("");
   useEffect(()=>setBusy(busy),[busy,setBusy]);
@@ -251,23 +254,38 @@ export function PurchaseContent({visible,tab,view,setBusy,management}:ContentPro
     finally{wait(false)}
   };
   const online=data?.device.online_status==="online";
+  const version=data?.device.client_version || data?.device.version;
+  const reminder=reminders.find(item=>item.tab===tab);
   const monitor=data?.assurance;
   const props=data&&{data,busy,save};
   return <section className="ops31">
+    <div className="o-actions">
+      <Button className="whitespace-nowrap shrink-0" variant="ghost" size="sm" disabled={busy} onClick={back}>← 返回总览</Button>
+      <span aria-hidden="true">/</span><h2>智能体客户端</h2>
+    </div>
     <header className="o-head"><div>
-      {data&&<div className="o-meta"><span className={"o-dot "+(online?"":"down")}/>B 工位{online?"在线":"离线"}
+      {data&&<div className="o-meta"><span className={"o-dot "+(online?"":"down")}/>客户端{online?"在线":"离线"}
+      <span>{version ? "v"+version : "版本未上报"}</span>
       <span>今日通知 <b>{data.today.total}</b></span><span>已送达 <b>{data.today.sent}</b></span>
       <span>更新于 {stamp(data.now).split(" ").pop()}</span></div>}</div>
       <div className="o-actions">
+        {data&&<button disabled={busy} onClick={()=>save({op:"pause",value:!data.paused},data.paused?"队列已恢复":"队列已暂停",data.paused?"恢复后将发送有效期内的待发通知，继续吗？":"暂停外发通知队列？已提交的消息可能仍会送达。")}>
+          {data.paused?<Play size={15}/>:<Pause size={15}/>}{data.paused?"恢复队列":"暂停队列"}</button>}
+        <button aria-label="刷新通知记录" disabled={busy} onClick={refresh}><RefreshCw size={15}/>刷新</button>
         <select aria-label="更多管理" disabled={busy} value={tab===7?5:tab>=1&&tab<=4?tab:0} onChange={e=>go(+e.target.value===5?7:+e.target.value)}>
           <option value={0}>更多管理</option>{tools.map((name,i)=><option key={name} value={i+1}>{name}{i===3&&data?.center.openCount?" ("+data.center.openCount+")":""}</option>)}
         </select>
-        {data&&<button disabled={busy} onClick={()=>save({op:"pause",value:!data.paused},data.paused?"队列已恢复":"队列已暂停",data.paused?"恢复后将发送有效期内的待发通知，继续吗？":"暂停发送和值班？已提交的消息可能仍会送达。")}>
-          {data.paused?<Play size={15}/>:<Pause size={15}/>}{data.paused?"恢复队列":"暂停队列"}</button>}
-        <button aria-label="刷新通知记录" disabled={busy} onClick={refresh}><RefreshCw size={15}/>刷新</button>
       </div>
     </header>
-    {monitor?.layoutProblem?<div className="o-alert" role="status"><strong>{monitor.layoutProblem.title}</strong>　{monitor.layoutProblem.reason}{monitor.layoutProblem.action}</div>:monitor?.alert&&<div className="o-alert" role="status">{monitor.alert}　从 {short(monitor.since)} 起，请检查{monitor.alert==="设备离线"?" B 的电源、网络和北极星程序。离线期间企微无法发送提醒。":"工位与异常记录。已提交的通知不会重发。"}</div>}
+    <nav className="pac-client-tabs" aria-label="智能体客户端工作台">
+      {([[reminders[0].tab,"定时提醒"],[0,"消息队列"],[10,"千牛清单"],[6,"设备与规则"]] as const).map(([id,label])=>{
+        const active=id===reminders[0].tab ? !!reminder : id===tab;
+        return <Button key={id} size="sm" className="whitespace-nowrap shrink-0" variant={active?"default":"ghost"}
+          aria-pressed={active} disabled={busy} onClick={()=>!active&&go(id)}>{label}</Button>
+      })}
+    </nav>
+    <small>暂停队列仅停止外发通知，不影响入站通道与客服等待规则。</small>
+    {monitor?.layoutProblem?<div className="o-alert" role="status"><strong>{monitor.layoutProblem.title}</strong>　{monitor.layoutProblem.reason}{monitor.layoutProblem.action}</div>:monitor?.alert&&<div className="o-alert" role="status">{monitor.alert}　从 {short(monitor.since)} 起，请检查{monitor.alert==="设备离线"?"客户端的电源、网络和北极星程序。离线期间企微无法发送提醒。":"工位与异常记录。已提交的通知不会重发。"}</div>}
     {data?.paused&&<div className="o-alert">队列已暂停，恢复后才会继续核实群名和处理通知。</div>}
     {fetchError&&<div className="o-alert">{fetchError}</div>}
     {error&&<div role="alert" className="o-alert">{error}<button onClick={()=>warn("")}>知道了</button></div>}
@@ -283,7 +301,31 @@ export function PurchaseContent({visible,tab,view,setBusy,management}:ContentPro
       {tab===4&&<Cases {...props} go={go}/>}
       {tab===10&&!props.data.qianniuPrintReminder&&<p className="o-alert">暂未获取到千牛清单配置，请刷新通知记录。</p>}
       {tab===10&&props.data.qianniuPrintReminder&&<PrintPanel {...props} state={props.data.qianniuPrintReminder} key={props.data.qianniuPrintReminder.config.revision}/>}
-      {(tab===5||tab===9)&&<WorkReminder key={tab} bag={tab===9} {...props} refresh={refresh}/>}
+      {reminder&&<>
+        <div className="pac-reminder-cards">
+          {reminders.map(item=>{
+            const config=props.data[item.field]?.config;
+            const slots = [...item.slots];
+            if (config && item.chronological) {
+              slots.sort((a,b)=>config.slots[a.key].time.localeCompare(config.slots[b.key].time));
+            }
+            return <button key={item.tab} aria-pressed={item===reminder} disabled={busy}
+              className="pac-reminder-card" onClick={()=>go(item.tab)}>
+              <span className="o-bar"><b>{item.title}定时提醒</b>
+                {config&&<small>{config.enabled?"已开启":"已关闭"} · {config.formal?"正式群":"测试群"}</small>}
+              </span>
+              {config ? <>
+                <strong>{config.target_group||"未绑定"}</strong>
+                <span className="o-actions">{slots.map(({key})=>{
+                  const slot=config.slots[key];
+                  return <small key={key}>{slot.time} {item.label(key,slot.time)}{!slot.enabled&&"（关）"}</small>
+                })}</span>
+              </> : <small>未获取配置</small>}
+            </button>
+          })}
+        </div>
+        <WorkReminder key={reminder.field} spec={reminder} dirty={dirty} {...props} refresh={refresh}/>
+      </>}
     </div>}
     {tab===6&&management(data?.device)}
   </section>
@@ -317,14 +359,14 @@ function useResend({data,busy,save}:PanelProps,warn:(message:string)=>void,done?
 }
 
 function Devices({data}:{data:Data}){
-  const d=data.device, online=d.online_status==="online";
+  const d=data.device;
   const rules=d.active_rules||[],layout=d.polling?d.health33?.layout:undefined;
   return <div className="o-stack">
     <article>
-      <div className="o-bar"><div className="o-actions"><Monitor size={20}/><h3>B 工位</h3><span className={"o-tag "+(online?"on":"danger")}>{online?"在线":"离线"}</span></div>
+      <div className="o-bar"><div className="o-actions"><Monitor size={20}/><h3>设备布局与心跳</h3></div>
         <small>{d.polling?data.assurance?.layoutProblem?.title||deskStates[d.desk||"unknown"]:"通知程序未连接"}</small></div>
       {layout&&<p>{layout.mask>=0&&<>布局 mask={layout.mask}　</>}输入框自愈失败 {layout.failures}/3 次　{layout.reason==="tripped"?"已熔断，等待人工恢复":data.assurance?.layoutProblem?.action}</p>}
-      <div className="n-grid">{[["客户端版本",d.client_version?"v"+d.client_version:"未上报"],["最新发布版本",d.latest_release_version?"v"+d.latest_release_version:"暂无发布信息"],["最近心跳",when25(d.last_seen_at)]].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div>
+      <div className="n-grid">{[["最新发布版本",d.latest_release_version?"v"+d.latest_release_version:"暂无发布信息"],["最近心跳",when25(d.last_seen_at)]].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div>
     </article>
     <div className="n-rules">{Array.from(new Set(rules.map(r=>r.section))).map(section=><article key={section}><h3>{section}</h3>
       {rules.filter(r=>r.section===section).map((r,i)=><div className="o-row" key={i}><div><b>{r.name}</b><p>{r.value}</p></div><span className={"o-tag "+(r.state==="已开启"?"on":r.state==="已关闭"?"":"warn")}>{r.state}</span></div>)}
@@ -424,7 +466,7 @@ function Reconciliation({data}:{data:Data}){
       <span className={i>2&&v?"o-red":""} key={k}>{k} <b>{v}</b></span>)}</div>:<p>{yesterday?"暂无昨日对账":"等待首次 ERP 核对"}</p>}
     <small>{r&&r.day+"　"+r.notices+" 条进货通知，"+r.excluded+" 行不在自动通知范围。"}约每 3 分钟按 ERP 入库明细核对，合并通知按明细逐行计数。差异请到异常处理查看。</small>
     <details><summary>工位与扫描详情　{a.retry>0?a.retry+" 条等待重新定位":""}</summary>
-      <div className="o-balances"><span>B 心跳　{when25(data.device.at)}</span><span>进货扫描　{when25(data.parallel.pulse.at)} {data.parallel.pulse.ok?"正常":"待检查"}</span>
+      <div className="o-balances"><span>客户端心跳　{when25(data.device.at)}</span><span>进货扫描　{when25(data.parallel.pulse.at)} {data.parallel.pulse.ok?"正常":"待检查"}</span>
       <span>对账　{a.auditOK?"正常":"等待核对"}</span>
       {h?.v&&<><span>连续运行 {Math.floor((h.uptime||0)/60)} 分钟</span><span>待上传回执 {h.pending}</span><span>执行器重启 {h.restarts} 次</span></>}</div>
       <small>仅在尚未输入时重新搜索进货群。发送结果不明时暂停该条，等待人工核实。</small>
@@ -505,7 +547,7 @@ function StaffList({saved,busy,save}:{saved:Learning35;busy:boolean;save:Save}){
       <div className="o-actions"><button className="primary" disabled={busy||!add.length}
         onClick={async()=>{if(await save({op:"staff35",revision:saved.revision,add},"已新增 "+add.length+" 个昵称"))write("")}}>加入名单</button>
         <label className="o-search"><Search size={16}/><input placeholder="查找昵称" value={query} onChange={e=>find(e.target.value)}/></label></div>
-      <small>按完整昵称识别，每个最长 60 字，重复昵称自动合并。保存后 B 会重新核对待处理的值班消息。</small>
+      <small>按完整昵称识别，每个最长 60 字，重复昵称自动合并。保存后客户端会重新核对待处理的值班消息。</small>
       {!saved.staff.length&&<div className="o-empty">名单为空</div>}
       <ul className="o-names35">{shown.map(n=><li key={n}><span>{n}</span>
         <button aria-label={"删除 "+n} title="删除" disabled={busy}
@@ -550,7 +592,7 @@ function Channel38Panel({data,ch,busy,save}:{data:Data;ch:Channel38State;busy:bo
     <div className="o-bar">
       <h3>管理员 @ 北极星问答 <small>统一通道网关 · 仅全局内部人员名单可触发</small></h3>
       <span className={"o-tag "+(cfg.enabled&&ch.env.ready&&data.device.channel38?"on":"warn")}>
-        {!cfg.enabled?"已关闭":!ch.env.tokenConfigured?"缺少网关密钥":!data.device.channel38?"等待 B 端升级":"已就绪 · "+ch.activeRooms.length+" 个群"}
+        {!cfg.enabled?"已关闭":!ch.env.tokenConfigured?"缺少网关密钥":!data.device.channel38?"等待客户端升级":"已就绪 · "+ch.activeRooms.length+" 个群"}
       </span>
     </div>
     <p>仅在下方勾选的群聊中，当「内部人员名单」内的管理员明确 @ 机器人时，由服务端固定以 external_admin 策略调用北极星大脑并原路回发。非管理员与未勾选群严格拦截，绝不影响进货通知与 UV 工单提醒。</p>
@@ -565,7 +607,7 @@ function Channel38Panel({data,ch,busy,save}:{data:Data;ch:Channel38State;busy:bo
           <input value={botsText} onChange={e=>setBotsText(e.target.value)} placeholder="北极星，北极星AI"/>
         </label>
         <small>
-          鉴权复用现有只读密钥（{ch.env.tokenConfigured?"已配置":"未配置"}）· B 端能力位：{data.device.channel38?"已上报 channel38":"未上报"}
+          鉴权复用现有只读密钥（{ch.env.tokenConfigured?"已配置":"未配置"}）·客户端能力位：{data.device.channel38?"已上报 channel38":"未上报"}
         </small>
       </div>
       <div className="o-stack">
@@ -727,8 +769,8 @@ function Learning({data,saved,busy,save}:PanelProps&{saved:Learning35}){
   const stats=saved.groups;
   return <article className="o-learn35">
     <div className="o-bar"><h3>白天观察 <small>{c.end} – {c.start} · 仅记录</small></h3>
-      <span className={"o-tag "+(saved.active?"on":"")}>{!saved.enabled?"已关闭":!saved.active?"时段外或已暂停":data.device.polling?"观察已开启":"等待 B 连接"}</span></div>
-    <p>只记录已确认客户群的新文字。管理员可查看 7 天，时间为 B 观察时间。候选问答按发言顺序关联，需人工核实。不会自动回复或写入知识库。</p>
+      <span className={"o-tag "+(saved.active?"on":"")}>{!saved.enabled?"已关闭":!saved.active?"时段外或已暂停":data.device.polling?"观察已开启":"等待客户端连接"}</span></div>
+    <p>只记录已确认客户群的新文字。管理员可查看 7 天，时间为客户端观察时间。候选问答按发言顺序关联，需人工核实。不会自动回复或写入知识库。</p>
     <div className="o-bar"><small>员工识别使用上方内部人员名单（{saved.staff.length} 人）· 本机右侧发言按人工识别</small>
       <button onClick={()=>change(!edit)}>{edit?"收起设置":"观察设置"}</button></div>
     {edit&&<div className="o-stack">
@@ -761,11 +803,11 @@ const REMINDER_STATUS: Record<string, string> = {
   erp_retrying: "ERP重试中",
   erp_failed: "ERP失败",
   skipped_zero: "0单静音跳过",
-  pending_enqueue: "等待队列/B端",
+  pending_enqueue: "等待队列/客户端",
   queued: "已入队待发",
   reserved: "核对输入",
   submitted: "提交待回读",
-  confirmed: "B 已回读",
+  confirmed: "客户端已回读",
   verified: "人工确认已发",
   review: "需要核对",
   unsent: "确认未发",
@@ -828,7 +870,7 @@ function PrintPanel({data,busy,save,state}:{state:PrintState}&PanelProps) {
       </div>
       {error&&<p role="alert" className="o-alert">{error}</p>}
       <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{current.preview_text}</pre>
-      {!ready&&<p className="o-alert">B 工位离线或未上报千牛清单能力，暂不可试发。</p>}
+      {!ready&&<p className="o-alert">智能体客户端离线或未上报千牛清单能力，暂不可试发。</p>}
       <div className="o-actions">
         <button className="whitespace-nowrap shrink-0" disabled={trial.disabled}
           onClick={()=>save({op:"qianniuPrintTest",revision:config.revision,confirmFormal:formal},printTestNotice,trial.question)}>试发千牛清单</button>
@@ -861,11 +903,37 @@ function PrintPanel({data,busy,save,state}:{state:PrintState}&PanelProps) {
   </div>
 }
 
-function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boolean; refresh: () => Promise<void> }) {
+export const reminders = [
+  {
+    tab: 5, hash: "#uv", field: "workReminder", title: "UV 礼盒", capability: "reminderCycle",
+    save: "reminderSave", preview: "reminderPreview", test: "reminderTest",
+    scopes: REMINDER_SCOPES, slots: REMINDER_SLOT_META, chronological: true, allowEmptyWhenOff: false,
+    label(_key: ReminderSlotKey, time?: string) {
+      const hour=Number(time?.slice(0,2));
+      return (hour<5?"凌晨":hour<11?"晨间":hour<14?"午间":hour<18?"下午":"晚间")+"提醒";
+    },
+  },
+  {
+    tab: 9, hash: "#bag-silkscreen", field: "bagReminder", title: "提袋丝印", capability: "bagSilkscreenReminder",
+    save: "bagReminderSave", preview: "bagReminderPreview", test: "bagReminderTest",
+    scopes: [{value:"bag_only",label:"仅含提袋丝印工单"}], chronological: false, allowEmptyWhenOff: true,
+    slots: [
+      {key:"evening",desc:"今日提袋丝印完成数与未完成总数"},
+      {key:"night",desc:"未完成提袋丝印明细清单"},
+      {key:"morning",desc:"晨间待排产提袋工单汇总"},
+    ],
+    label(key: ReminderSlotKey) {
+      return {evening:"傍晚汇总",night:"晚间清单",morning:"晨间排产"}[key];
+    },
+  },
+] as const;
+
+function WorkReminder({ data, busy, save, refresh, spec, dirty }: PanelProps & {
+  spec: typeof reminders[number]; dirty: ContentProps["dirty"]; refresh: () => Promise<void>
+}) {
   const [editing,edit]=useState(false);
-  const wr = bag ? data.bagReminder : data.workReminder;
-  const capability = bag ? "bagSilkscreenReminder" : "reminderCycle";
-  const scopes = bag ? [{value:"bag_only",label:"仅含提袋丝印工单"}] : REMINDER_SCOPES;
+  const wr = data[spec.field];
+  const { capability, scopes, allowEmptyWhenOff } = spec;
   const saved = wr?.config;
   const [form, setForm] = useState<ReminderConfig | undefined>(saved);
   const [skipText, setSkipText] = useState((saved?.skip || []).join("，"));
@@ -883,12 +951,18 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
   const [formalConfirmOpen, setFormalConfirmOpen] = useState(false);
 
   useEffect(() => {
-    if (!saved) return;
+    if (!saved || editing) return;
     setPreviewRes(null);
     setForm(saved);
     setSkipText((saved.skip || []).join("，"));
     setMode(saved.formal ? "formal" : "test");
-  }, [saved?.revision, saved?.proved, saved?.pending, saved?.target_group]);
+  }, [editing, saved?.revision, saved?.proved, saved?.pending, saved?.target_group]);
+
+  useEffect(() => {
+    dirty.current = editing && !!saved && (JSON.stringify(form)!==JSON.stringify(saved)
+      || skipText!==(saved.skip || []).join("，") || mode!==(saved.formal?"formal":"test"));
+    return () => { dirty.current = false; };
+  }, [editing, saved, form, skipText, mode, dirty]);
 
   if (!wr || !form || !saved) return <article><p>工作提醒数据加载中…</p></article>;
 
@@ -920,11 +994,11 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
         : undefined;
     const ok = await save(
       {
-        op: bag ? "bagReminderSave" : "reminderSave",
+        op: spec.save,
         revision: form.revision,
         enabled: form.enabled,
         target_group: targetName,
-        scope: form.scope,
+        scope: scopes.length===1 ? scopes[0].value : form.scope,
         day_mode: form.day_mode,
         skip,
         slots: form.slots,
@@ -947,7 +1021,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
         wouldSkipZero: boolean;
         text: string;
       }>({
-        op: bag ? "bagReminderPreview" : "reminderPreview",
+        op: spec.preview,
         slot: testSlot,
       });
       setPreviewRes(res);
@@ -964,7 +1038,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
     const slotName = slotLabel(testSlot);
     const ok = await save(
       {
-        op: bag ? "bagReminderTest" : "reminderTest",
+        op: spec.test,
         revision: saved.revision,
         slot: testSlot,
         confirmFormal,
@@ -977,26 +1051,17 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
   }
 
   function slotLabel(k:ReminderSlotKey, time=saved?.slots[k].time){
-    if(bag) return {evening:"傍晚汇总",night:"晚间清单",morning:"晨间排产"}[k];
-    const hour=Number(time?.slice(0,2));
-    return (hour<5?"凌晨":hour<11?"晨间":hour<14?"午间":hour<18?"下午":"晚间")+"提醒";
+    return spec.label(k,time);
   }
 
   return (
     <div className="o-stack">
       <article>
         <div className="o-bar">
-          <div><small>{bag?"提袋丝印定时提醒":saved.formal?"当前已绑定 UV 制作群":"当前 UV 测试群"}</small>
-          <div className="o-actions"><h2>{saved.target_group || "尚未选择目标群"}</h2>
-            <span className={"o-tag "+(binding==="verified"?"on":"warn")}>{bindStatus}</span>
-            <span className={"o-tag "+(saved.enabled?"on":"")}>{saved.enabled?"提醒已开启":"提醒已关闭"}</span></div></div>
+          <div className="o-actions"><h2>{spec.title}提醒设置</h2>
+            <span className="o-tag">{bindStatus}</span></div>
           <button className="primary" disabled={busy} onClick={resetEdit}>{editing?"取消修改":"修改群与时段"}</button>
         </div>
-        <div className="n-grid">{[...REMINDER_SLOT_META].sort((a,b)=>saved.slots[a.key].time.localeCompare(saved.slots[b.key].time)).map(({key,desc})=>{
-          const slot=saved.slots[key];
-          return <div key={key}><div className="n-line"><b>{slotLabel(key)}</b><span className={"o-tag "+(slot.enabled&&saved.enabled?"on":"")}>{!slot.enabled?"关闭":saved.enabled?"开启":"总开关已关"}</span></div>
-            <strong>{slot.time}</strong><small>{desc}</small></div>
-        })}</div>
         <p>北京时间　·　{saved.day_mode==="daily"?"每天":"工作日"}　·　{scopes.find(x=>x.value===saved.scope)?.label}{saved.skip.length?"　·　跳过 "+saved.skip.join("、"):""}</p>
       </article>
       {!wr.env.ready && (
@@ -1006,7 +1071,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
       )}
       {!data.device[capability] && (
         <div className="o-alert" role="status">
-          当前 B 端尚未上报 <code>{capability}</code> 能力位，工作提醒任务将保持等待，不会下发给旧版 B 端。
+          当前客户端尚未上报 <code>{capability}</code> 能力位，工作提醒任务将保持等待，不会下发给旧版客户端。
         </div>
       )}
       {editing&&<article>
@@ -1056,7 +1121,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
                     value={form.target_group}
                     onChange={(e) => setForm({ ...form, target_group: e.target.value })}
                   >
-                    {bag && <option value="">未绑定</option>}
+                    {allowEmptyWhenOff && <option value="">未绑定</option>}
                     {REMINDER_TEST_ROOMS.map((name) => (
                       <option key={name} value={name}>{name}</option>
                     ))}
@@ -1065,7 +1130,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
               ) : (
                 <>
                   <label>
-                    正式群全名（如：{bag?"提袋丝印制作群":"UV制作群"}）
+                    正式群全名（如：{spec.title}制作群）
                     <input
                       maxLength={24}
                       placeholder="填写企业微信群全名"
@@ -1088,7 +1153,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
                     </div>
                   )}
                   <small>
-                    绑定正式群后自动归类为「工作群」（duty=false），彻底豁免夜间值班与白天客户群采集，需等待 B 端搜索核实（pending → proved）后生效。
+                    绑定正式群后自动归类为「工作群」（duty=false），彻底豁免夜间值班与白天客户群采集，需等待客户端搜索核实（pending → proved）后生效。
                   </small>
                 </>
               )}
@@ -1097,7 +1162,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
             <label>
               工单筛选口径
               <select
-                disabled={bag} value={form.scope}
+                disabled={scopes.length===1} value={form.scope}
                 onChange={(e) => setForm({ ...form, scope: e.target.value as ReminderConfig["scope"] })}
               >
                 {scopes.map((s) => (
@@ -1132,7 +1197,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
 
           <div className="o-stack">
             <h4>三段定时配置（北京时间 00:00~23:59）</h4>
-            {REMINDER_SLOT_META.map(({ key, desc }) => {
+            {spec.slots.map(({ key, desc }) => {
               const sc = form.slots[key];
               return (
                 <div key={key} className="o-slot37">
@@ -1166,7 +1231,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
                 </div>
               );
             })}
-            <button className="primary" disabled={busy || ((!bag || form.enabled || mode==="formal") && !form.target_group.trim())} onClick={onSave}>
+            <button className="primary" disabled={busy || ((!allowEmptyWhenOff || form.enabled || mode==="formal") && !form.target_group.trim())} onClick={onSave}>
               保存工作提醒设置
             </button>
           </div>
@@ -1188,7 +1253,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
                 setFormalConfirmOpen(false);
               }}
             >
-              {REMINDER_SLOT_META.map((m) => (
+              {spec.slots.map((m) => (
                 <option key={m.key} value={m.key}>{slotLabel(m.key)}</option>
               ))}
             </select>
@@ -1267,7 +1332,7 @@ function WorkReminder({ data, busy, save, refresh, bag }: PanelProps & { bag:boo
               <h3>向正式工作群试发二次确认</h3>
             </div>
             <p>
-              当前目标群为正式群 <b>「{saved.target_group}」</b>，试发「{slotLabel(testSlot)}」将由 B 端实际发送消息至该企微群（带「（试发）」标识，且不占用当日正式幂等键）。
+              当前目标群为正式群 <b>「{saved.target_group}」</b>，试发「{slotLabel(testSlot)}」将由客户端实际发送消息至该企微群（带「（试发）」标识，且不占用当日正式幂等键）。
             </p>
             <p className="o-red">请再次确认当前适合在正式群发出试发消息，避免误触打扰生产同事。</p>
             <div className="o-actions">

@@ -19,7 +19,7 @@ const channels = [
   ["wecom_group", "企微内部群"],
   ["web_chat", "网站对话框"],
   ["mcp", "远程 MCP"],
-  ["external_inbound", "B 机通道"],
+  ["external_inbound", "智能体客户端"],
 ];
 
 function stamp(iso: string) {

@@ -33,7 +33,7 @@ _WECOM_STATUS_LOCK = threading.RLock()
 CHANNEL_LABELS: dict[str, str] = {
     "mcp": "远程 MCP 通道",
     "wecom": "企微官方机器人",
-    "external_inbound": "B 机 / 对外自动通道",
+    "external_inbound": "智能体客户端",
     "web_chat": "网站对话框",
 }
 
@@ -62,7 +62,7 @@ CONTROL_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
         "channel": "external_inbound",
         "label": "对外自动通道",
-        "description": "暂停后立即拦截 /api/channel/inbound（B 机桌面与对外自动客服通道）请求。",
+        "description": "暂停后立即拦截 /api/channel/inbound（智能体客户端与对外自动客服通道）请求。",
         "policy": "external_customer / qianniu_cs / external_admin",
         "endpoint": "/api/channel/inbound",
     },
@@ -494,7 +494,7 @@ THREAD_LABELS = {
     "wecom_group": "企微内部群",
     "web_chat": "网站对话框",
     "mcp": "远程 MCP",
-    "external_inbound": "B 机通道",
+    "external_inbound": "智能体客户端",
 }
 
 
@@ -1219,7 +1219,7 @@ def get_channels_overview(agent: Any = None) -> dict[str, Any]:
         },
         {
             "key": "external_inbound",
-            "name": "B 机桌面客户端",
+            "name": "智能体客户端",
             "status": "paused" if ext_paused else ("online" if read_token_info["configured"] else "standby"),
             "paused": ext_paused,
             "policy": " / ".join(ext_policies),

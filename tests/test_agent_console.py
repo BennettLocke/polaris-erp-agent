@@ -455,10 +455,11 @@ def test_polaris_console_frontend_contract():
     assert 'if (route === "purchase") return "polaris";' in app_src
 
     # Three sections, preserving existing operating views and deep links
-    for label in ("总览与开关", "对话记录", "运营与配置"):
+    for label in ("总览与开关", "对话记录", "权限与知识库"):
         assert label in polaris_src
+    purchase_src = (ROOT / "apps/admin/src/PurchasePage.tsx").read_text(encoding="utf-8")
     for legacy_hash in ("#audit", "#controls", "#brain", "#purchase", "#uv", "#bag-silkscreen", "#qianniu-print", "#devices", "#knowledge"):
-        assert legacy_hash in polaris_src
+        assert legacy_hash in polaris_src + purchase_src
     for preserved_symbol in ("PurchaseContent", "DeviceManagement", "KnowledgePage"):
         assert preserved_symbol in polaris_src
 
@@ -466,6 +467,17 @@ def test_polaris_console_frontend_contract():
     assert "AlertDialog" in controls_src
     assert "确认紧急暂停" in controls_src
     assert "确认恢复通道" in controls_src
+
+
+def test_client_display_names():
+    import re
+
+    assert agent_console.CHANNEL_LABELS["external_inbound"] == "智能体客户端"
+    assert agent_console.THREAD_LABELS["external_inbound"] == "智能体客户端"
+    sources = [ROOT / "src/core/agent_console.py", *(ROOT / "apps/admin/src").rglob("*.ts*")]
+    for source in sources:
+        assert not re.search(r"\bB\s*(?:机|工位|端|电脑|心跳|已同步|暂无回执)", source.read_text(encoding="utf-8")), source
+
 
 THREADS = "/api/agent-console/threads"
 

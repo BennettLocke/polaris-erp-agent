@@ -15,6 +15,7 @@ import { updateConsoleControl, type ConsoleControlItem } from "./types";
 
 export function ChannelSwitch({ control, name }: { control: ConsoleControlItem; name: string }) {
   const [nextPaused, setNextPaused] = useState<boolean | null>(null);
+  const inbound = control.channel === "external_inbound";
   const client = useQueryClient();
   const change = useMutation({
     mutationFn: updateConsoleControl,
@@ -24,11 +25,11 @@ export function ChannelSwitch({ control, name }: { control: ConsoleControlItem; 
     <>
       <div className="pac-toolbar-group">
         {change.error && <span role="alert">{change.error.message}</span>}
-        <span>{control.paused ? "已急停" : "通道开关"}</span>
+        <span>{inbound ? (control.paused ? "入站已暂停" : "入站通道") : control.paused ? "已急停" : "通道开关"}</span>
         <Switch
           checked={!control.paused}
           disabled={change.isPending}
-          aria-label={name + "通道开关"}
+          aria-label={name + (inbound ? "入站通道" : "通道开关")}
           onCheckedChange={(checked) => setNextPaused(!checked)}
         />
       </div>
@@ -36,7 +37,7 @@ export function ChannelSwitch({ control, name }: { control: ConsoleControlItem; 
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {nextPaused ? "暂停" : "恢复"}{name}？
+              {nextPaused ? "暂停" : "恢复"}{name}{inbound && "入站通道"}？
             </AlertDialogTitle>
             <AlertDialogDescription>
               {nextPaused ? control.description : "恢复后立即按原有权限策略处理新请求。"}

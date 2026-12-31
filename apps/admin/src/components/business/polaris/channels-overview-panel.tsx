@@ -13,6 +13,7 @@ type Props = {
   loading: boolean;
   error: string;
   onRefresh: () => void;
+  navigate: (hash: string) => void;
 };
 
 type LiveStationSummary = {
@@ -20,6 +21,7 @@ type LiveStationSummary = {
   version: string;
   lastSeen: string;
   ruleSummary: string;
+  data: PurchaseData;
 };
 
 function statusLabel(status: ChannelStatus): { text: string; tone: "ok" | "danger" | "warn" | "muted" } {
@@ -69,15 +71,17 @@ function channelIcon(key: string) {
 
 function ChannelCard({
   item,
+  navigate,
   station,
   overview,
 }: {
   item: ConsoleChannelItem;
+  navigate: Props["navigate"];
   station: LiveStationSummary | null;
   overview: ConsoleOverviewData;
 }) {
   const control = overview.controls.find((c) => c.channel === item.key);
-  const name = item.key === "mcp" ? "远程 MCP 通道" : item.name;
+  const name = item.key === "external_inbound" ? "智能体客户端" : item.key === "mcp" ? "远程 MCP 通道" : item.name;
   const badge = statusLabel(item.status);
   const meta = item.meta || {};
 
@@ -135,7 +139,7 @@ function ChannelCard({
       ) : item.key === "external_inbound" ? (
         <div className="pac-kv-list">
           <div className="pac-kv">
-            <span className="pac-kv-label">B 机设备心跳</span>
+            <span className="pac-kv-label">客户端心跳</span>
             <span className="pac-kv-value">
               {station?.online === true
                 ? `在线 · ${station.lastSeen}`
@@ -156,8 +160,10 @@ function ChannelCard({
             <span className="pac-kv-value pac-mono">{String(meta.inbound_endpoint || "/api/channel/inbound")}</span>
           </div>
           <div className="pac-kv">
-            <span className="pac-kv-label">网关鉴权凭据</span>
-            <span className="pac-kv-value">{String(meta.token_mask || "未配置")}</span>
+            <span className="pac-kv-label">通知队列状态</span>
+            <span className="pac-kv-value">{station
+              ? `${station.data.paused ? "已暂停" : "运行中"} · 今日 ${station.data.today.total}（已送达 ${station.data.today.sent}）`
+              : "等待上报"}</span>
           </div>
         </div>
       ) : item.key === "web_chat" ? (
@@ -204,18 +210,43 @@ function ChannelCard({
           </div>
         </div>
       )}
+      {item.key === "external_inbound" && <ClientLinks station={station} navigate={navigate} />}
     </Card>
   );
 }
 
+function ClientLinks({ station, navigate }: { station: LiveStationSummary | null; navigate: Props["navigate"] }) {
+  const data = station?.data;
+  const print = data?.qianniuPrintReminder;
+  const status = (enabled?: boolean) => enabled === undefined ? "未上报" : enabled ? "已开" : "已关";
+  const links = [
+    ["#uv", "定时提醒（UV + 提袋丝印）", `UV ${status(data?.workReminder?.config.enabled)} · 提袋丝印 ${status(data?.bagReminder?.config.enabled)}`],
+    ["#purchase", "消息队列", data && `今日 ${data.today.total} 条 · ${data.today.failed + data.today.review} 条异常`],
+    ["#qianniu-print", "千牛清单", print && `定时${status(print.config.enabled)} · ${!print.snapshot ? "暂无快照" : print.is_stale ? "快照过期" : print.warning ? "快照异常" : "快照正常"}`],
+    ["#devices", "设备与规则", `配对 / 升级 · ${data?.device.active_rules?.length ?? "—"} 条规则`],
+  ] as const;
+  return <>
+    <div className="pac-client-links">
+      {links.map(([hash, title, detail]) => (
+        <button type="button" key={hash} onClick={() => navigate(hash)}>
+          <b>{title}</b><span>{detail || "等待上报"}</span>
+        </button>
+      ))}
+    </div>
+    <Button className="whitespace-nowrap shrink-0" size="sm" onClick={() => navigate("#uv")}>
+      进入智能体客户端配置 →
+    </Button>
+  </>;
+}
+
 const shortLabels: Record<string, string> = {
   wecom: "企微",
-  external_inbound: "B 机",
+  external_inbound: "智能体客户端",
   web_chat: "网站",
   mcp: "MCP",
 };
 
-export function ChannelsOverviewPanel({ overview, loading, error, onRefresh }: Props) {
+export function ChannelsOverviewPanel({ overview, loading, error, onRefresh, navigate }: Props) {
   const [station, setStation] = useState<LiveStationSummary | null>(null);
 
   useEffect(() => {
@@ -228,23 +259,26 @@ export function ChannelsOverviewPanel({ overview, loading, error, onRefresh }: P
           headers: { "X-Polaris-Admin": "1" },
           signal: AbortSignal.timeout(6000),
         });
-        if (!res.ok) return;
+        if (!res.ok) throw Error();
         const data = (await res.json().catch(() => null)) as PurchaseData | null;
         if (!active || !data?.device) return;
         const rules = data.device.active_rules || [];
         const enabledRules = rules.filter((r) => r.state === "已开启").length;
         setStation({
+          data,
           online: data.device.online_status === "online",
           version: data.device.client_version || data.device.version || "",
           lastSeen: formatUnix(data.device.last_seen_at || data.device.at),
           ruleSummary: rules.length ? `${enabledRules}/${rules.length} 条规则开启` : "",
         });
       } catch {
-        // Optional B-machine sidecar summary; silently stay neutral when unavailable locally
+        if (active) setStation(null);
       }
     }
     void loadStation();
+    const timer = window.setInterval(loadStation, 8000);
     return () => {
+      clearInterval(timer);
       active = false;
     };
   }, [overview?.server_time]);
@@ -295,7 +329,7 @@ export function ChannelsOverviewPanel({ overview, loading, error, onRefresh }: P
       <div className="pac-channel-grid">
         {loading && !overview && Array.from({ length: 4 }, (_, i) => <Skeleton key={i} style={{ height: 186 }} />)}
         {overview?.channels.map((item) => (
-          <ChannelCard key={item.key} item={item} overview={overview} station={station} />
+          <ChannelCard navigate={navigate} key={item.key} item={item} overview={overview} station={station} />
         ))}
       </div>
     </div>
