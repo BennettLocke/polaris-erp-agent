@@ -57,9 +57,21 @@ test("import persists atomically and rejects a draft changed during prefill", ()
   session.setField("note", "保留");
   assert.equal(session.importDesigns(init(), 0), false);
   assert.equal(session.getSnapshot().draft.note, "保留");
-  const next = { ...init(), designRequestId: "req", selectedCustomer: { id: 6 } };
+  const design = { order_id: "order", version_id: "version", publish_group_id: "batch" };
+  const next = {
+    ...init(), designRequestId: "req", selectedCustomer: { id: 6 }, confirmNewVersion: true,
+    pendingDesigns: [design], note: "客户 A",
+    lines: [{ product_id: 6, unit_id: 1, warehouse_id: 2, buy_number: 60, price: 22, title: "礼盒", spec: "绿", design }],
+  };
   assert.ok(session.importDesigns(next, session.getRevision()));
   assert.deepEqual(start().getSnapshot().draft, next);
+  const generation = session.getGeneration();
+  session.reset();
+  assert.equal(session.isCurrent(generation), false);
+  assert.equal(storage.size, 0);
+  assert.deepEqual(start().getSnapshot().draft, init());
+  session.setField("selectedCustomer", { id: 7 });
+  assert.deepEqual(start().getSnapshot().draft, { ...init(), selectedCustomer: { id: 7 } });
 });
 
 test("batch toggles preserve unrelated same-customer selections and replace other customers", () => {
