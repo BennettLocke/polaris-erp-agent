@@ -29,7 +29,7 @@ export async function preview(host: HTMLElement, model: Model, signal: AbortSign
   }
   const doc=validateEmbeddedGlb(bytes) as Parameters<typeof inspectPouch>[0];
   const regions=inspectPouch(doc);
-  const v3=model.schemaVersion===3;
+  const v3=model.schemaVersion===3||model.schemaVersion===4;
   const slots=previewSlots(doc,indices??model.linkedMaterialIndices??model.auto_material_indices);
   const blocked=protectedSlots(doc);
   const manager = new THREE.LoadingManager().setURLModifier(embeddedResourceUrl);
@@ -116,9 +116,11 @@ export async function preview(host: HTMLElement, model: Model, signal: AbortSign
         texture.needsUpdate=true;
         textures.set(img,texture);
       }
-      maps[id.toLowerCase()]=texture;
+      maps[model.schemaVersion===4?id:id.toLowerCase()]=texture;
     }
-    const prints=pouchMaps(regions,maps,shared);
+    const prints=model.schemaVersion===4
+      ? new Map(regions.map(r=>[r.materialIndex,maps[shared&&r.id==="right"?"left":r.id]]))
+      : pouchMaps(regions,maps,shared);
     film.forEach(({index,color,map,vertexColors},mat)=>{
       const print=prints.get(index);
       if(print)printFilm(mat,print,slots.includes(index) ? hex : undefined);

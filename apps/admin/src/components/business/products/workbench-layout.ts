@@ -4,15 +4,16 @@ import type {Region} from "./proof-geometry/proof-material.js";
 export type Point=[number,number];
 export type Box=[number,number,number,number];
 export type Binding={auto:string}|{mesh:number;triangle:number;turn:number};
-export type Face=Region & {key:string;binding:Binding;label:string;pose:"open"|"closed";sourceKey:string};
+export type Face=Region & {key:string;binding:Binding;label:string;pose:"open"|"closed"|number;sourceKey:string;contract?:Surface};
 export type Mapping={label:string;binding:Binding;pose:Face["pose"]};
-export type Cut={kind:"auto"|"rect"|"round"|"polygon";box:Box;radius:number;points:Point[];holes:Box[]};
+export type Cut={kind:"auto"|"rect"|"round"|"polygon";box:Box;radius:number;points:Point[];holes:Box[];holeRings?:Point[][]};
 export type Mask={outline:Point[];holes:Point[][]};
-export type Surface=Mask & {id:string;cut:Cut;target?:Mapping};
+export type Surface=Mask & {id:string;cut:Cut;target?:Mapping;regionKey?:string;label?:string;pose?:Face["pose"];
+  group?:"exterior"|"interior"|"insert"|"pouch";order?:number;enabled?:boolean;required?:boolean;defaultEnabled?:boolean};
 export type Sheet={id:string;size:number[]};
 export type Placement={face:string;sheet:string;matrix:number[]};
 export type Layout={version:2|3;surfaces:Surface[];sheets:Sheet[];placements:Placement[]};
-export type Settings={assetId:number;sha256:string;spuId:number;enabled:boolean;revision:number;
+export type Settings={migration?:{reviews:{regionKey:string;reason:string}[]};assetId:number;sha256:string;spuId:number;enabled:boolean;revision:number;
   bag?:import("./carry-bag/paper-bag.js").BagTemplate;
   mode:"shared"|"individual"|"mapped";margins:number[];boards:number[][];visible?:boolean;layout?:Layout};
 export type Pattern="off"|"solid"|"checker"|"grid"|"edge"|"text";
@@ -70,14 +71,17 @@ export function validBox([x,y,w,h]:Box,[width,height]:number[]){
   return [x,y,w,h].every(Number.isFinite)&&w>=1&&h>=1&&x>=0&&y>=0&&x+w<=width+.0001&&y+h<=height+.0001;
 }
 export function clip(face:Face,cut:Cut):Mask{
+  if(face.contract && JSON.stringify(cut)===JSON.stringify(face.contract.cut))
+    return {outline:face.contract.outline,holes:face.contract.holes};
   if(!validBox(cut.box,face.board)||cut.holes.some(h=>!validBox(h,face.board)))throw Error("范围不能越过画板，宽高至少 1 mm");
   const safe=face.outline as Point[];
   const target=cut.kind==="polygon"?cut.points:rectangle(cut.box,cut.kind==="round"?cut.radius:0);
   if(target.length<3||target.length>256)throw Error("多边形需要 3 至 256 个点");
   const clipped=cut.kind==="auto"?[[safe]]:polygon.intersection([safe],[target]);
   if(clipped.length!==1||clipped[0].length!==1)throw Error("边界须在盒面上形成一个连续区域");
-  const result=cut.holes.length?polygon.difference(clipped,...cut.holes.map(h=>[rectangle(h)])):clipped;
-  if(result.length!==1||result[0].length!==1+cut.holes.length)throw Error("排除区须在有效轮廓内，不能相交或接触边缘");
+  const exclusions=cut.holeRings??cut.holes.map(h=>rectangle(h));
+  const result=exclusions.length?polygon.difference(clipped,...exclusions.map(h=>[h])):clipped;
+  if(result.length!==1||result[0].length!==1+exclusions.length)throw Error("排除区须在有效轮廓内，不能相交或接触边缘");
   const rings=result[0].map(ring=>{
     const pts=ring.map(([x,y])=>[round(x),round(y)] as Point);
     return pts.filter((p,i)=>String(p)!==String(pts[(i+1)%pts.length]));
@@ -87,14 +91,19 @@ export function clip(face:Face,cut:Cut):Mask{
 }
 export function layout(faces:Face[],cuts:Cut[],mode:Settings["mode"],links:string[]=[]):Layout{
   if(mode==="mapped"){
-    if(!faces.length||faces.length>24)throw Error("请保留 1 至 24 个设计面");
+    const v4=faces.every(f=>!!f.contract);
+    const limit=v4?64:24;
+    if(!faces.length||faces.length>limit)throw Error("请保留 1 至 "+limit+" 个设计面");
     const labels=new Set<string>();
     const surfaces=faces.map(({key:id,binding,label,pose},i)=>{
       label=label.trim();
       if(!label||labels.has(label)||/[|\\/\x00-\x1f]/.test(label)||label.length>24)
         throw Error("设计面名称请保持唯一，最多 24 个字，不能含斜线或竖线");
       labels.add(label);
-      return {id,cut:cuts[i],target:{binding,label,pose},...clip(faces[i],cuts[i])};
+      const contract=faces[i].contract;
+      const mask=clip(faces[i],cuts[i]);
+      const cut=cuts[i].holeRings?{...cuts[i],holeRings:mask.holes}:cuts[i];
+      return {...(contract?{...contract,label,pose}:{}),id,cut,target:{binding,label,pose},...mask};
     });
     const sheets:Sheet[]=[], placements:Placement[]=[];
     for(const [i,f] of faces.entries()){
@@ -104,7 +113,7 @@ export function layout(faces:Face[],cuts:Cut[],mode:Settings["mode"],links:strin
       else if(!matchesSheet(f,surfaces[i],faces[j],surfaces[j]))throw Error("共用画板的尺寸、边界和排除区必须一致");
       placements.push({face:f.key,sheet,matrix:[1,0,0,1,0,0]});
     }
-    return {version:3,surfaces,sheets,placements};
+    return {version:3,...(v4?{boardBasis:"full"}:{}),surfaces,sheets,placements};
   }
   const surfaces=faces.map((f,i)=>({id:f.key,cut:cuts[i],...clip(f,cuts[i])}));
   const sheets:Sheet[]=[], placements:Placement[]=[];

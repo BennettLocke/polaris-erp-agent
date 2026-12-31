@@ -41,11 +41,7 @@ def lining_base(doc, indices):
     return colors.pop() if len(colors) == 1 else None
 
 
-def parse(doc):
-    raw = doc["asset"].get("extras")
-    if not isinstance(raw, dict) or raw.get("schemaVersion") != 3:
-        return None
-    check(type(raw["schemaVersion"]) is int, "schemaVersion")
+def header(doc, raw, *, version=3, max_areas=24):
     kind = raw.get("packageType")
     check(kind in ("box", "pouch"), "packageType")
     pouch = kind == "pouch"
@@ -85,13 +81,13 @@ def parse(doc):
         check(vector(paper["albedoMean"], 0, 1), "albedoMean")
         finish["albedoMean"] = paper["albedoMean"]
     areas = raw.get("designAreas")
-    check(isinstance(areas, list) and 1 <= len(areas) <= 24, "designAreas")
+    check(isinstance(areas, list) and 1 <= len(areas) <= max_areas, "designAreas")
     optional = {}
     for field in ("designRegionVersion", "insertCount", "specKey", "playOnce", "flat_mm", "gusset_mm"):
         if field in raw:
             optional[field] = raw[field]
     if "designRegionVersion" in optional:
-        check(type(raw["designRegionVersion"]) is int and raw["designRegionVersion"] == 3, "designRegionVersion")
+        check(type(raw["designRegionVersion"]) is int and raw["designRegionVersion"] == version, "designRegionVersion")
     if "insertCount" in optional:
         check(type(raw["insertCount"]) is int and 0 <= raw["insertCount"] <= 12, "insertCount")
     if "specKey" in optional:
@@ -119,6 +115,15 @@ def parse(doc):
             if field in source:
                 check(number(source[field]), "fin." + field)
                 fin[field] = source[field]
+    return kind, pouch, style, series, finish, areas, optional, slot
+
+
+def parse(doc):
+    raw = doc["asset"].get("extras")
+    if not isinstance(raw, dict) or raw.get("schemaVersion") != 3:
+        return None
+    check(type(raw["schemaVersion"]) is int, "schemaVersion")
+    kind, pouch, style, series, finish, areas, optional, slot = header(doc, raw)
     regions = {}
     guide_nodes = set()
     parents = {child: parent for parent in doc.get("nodes", []) for child in parent.get("children", [])}

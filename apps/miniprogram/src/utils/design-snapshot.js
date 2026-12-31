@@ -94,11 +94,15 @@ function studioSnapshot(client, manifest, api) {
     if (!validId(resource) || !image(r, STUDIO_PIXELS)) throw failure();
     return { id: key, resource, name, size: [r.width, r.height], src: '' };
   };
+  const surfaces = product.schemaVersion === 4 ? product.modelLayout?.surfaces : null;
+  const order = new Map(surfaces?.map((s, i) => [s.regionKey, i]));
   const boards = Object.entries(faces)
-    .filter(([key, id]) => !plate.test(key) && !plate.test(id))
-    .sort(([a], [b]) => rank(a) - rank(b))
+    .filter(([key, id]) => surfaces ? order.has(key) || key === 'bagFront' || key === 'bagBack'
+      : !plate.test(key) && !plate.test(id))
+    .sort(([a], [b]) => surfaces ? (order.get(a) ?? 64) - (order.get(b) ?? 64) : rank(a) - rank(b))
     .map(([key, id], i) => {
       const label = product.names?.[key];
+      if (surfaces && order.has(key)) return card(key, id, surfaces[order.get(key)].label);
       const name = typeof label === 'string' && /[\u3400-\u9fff]/.test(label) ? label : faceName(key);
       return card(key, id, name || '设计面 ' + (i + 1));
     });
@@ -131,14 +135,19 @@ function studioSnapshot(client, manifest, api) {
 export function designSnapshot(client, manifest, api) {
   if (manifest?.schema === 'studio-v1') return studioSnapshot(client, manifest, api);
   const { versionId, boards, color, faceToBoard, model, layout, resources, render, finish } = manifest;
+  const v4 = model?.schemaVersion === 4 && layout?.version === 3;
+  if (v4 && (!Array.isArray(layout.surfaces) || !layout.surfaces.length || layout.surfaces.length > 64 ||
+      !model.modelSha256 || resources?.[model.glb]?.sha256 !== model.modelSha256)) throw failure();
   if (manifest.schemaVersion !== 1 || !validId(versionId) || !Number.isInteger(manifest.versionNo) ||
-      !manifest.title || !manifest.boxLabel || layout?.version !== 2 || layout.surfaces?.length !== 2 ||
+      !manifest.title || !manifest.boxLabel || !v4 && (layout?.version !== 2 || layout.surfaces?.length !== 2) ||
       !validId(color?.skuKey) || !/^#[a-f0-9]{6}$/i.test(color.hex) || !Number.isInteger(model?.assetId)) throw failure();
-  const sides = ['front','back'];
+  const sides = v4 ? layout.surfaces.map(f => f.regionKey) : ['front','back'];
+  if (v4 && (new Set(sides).size !== sides.length ||
+      sides.some(k => !/^[a-z][a-zA-Z0-9_-]{0,47}$/.test(k)))) throw failure();
   const entries = sides.map(id => {
     const sheet = faceToBoard[id], b = boards[sheet];
     if (!validId(sheet) || !validId(b?.flat) || !image(resources[b.flat]) || !size(b.sizeMm)) throw failure();
-    return { id, name:id === 'front' ? '正面' : '背面', size:b.sizeMm, src:'' };
+    return { id, name:v4 ? layout.surfaces.find(s => s.id === id)?.label : id === 'front' ? '正面' : '背面', size:b.sizeMm, src:'' };
   });
   const proof = { studio: false, title:manifest.title, displayTitle: manifest.displayTitle || manifest.title, version:manifest.versionNo, label:manifest.boxLabel, colorName:color.label,
     skuKey:color.skuKey, boards:entries, model:{ id:model.assetId, config:{} } };
@@ -167,8 +176,9 @@ export function designSnapshot(client, manifest, api) {
         const surface = layout.surfaces.find(f => f.id === id);
         const placement = layout.placements.find(p => p.face === id);
         const sheet = faceToBoard[id], b = boards[sheet];
-        if (!sameSize(surface?.board, b.sizeMm) || surface.holes?.length !== 0 ||
-            placement?.sheet !== sheet || JSON.stringify(placement.matrix) !== '[1,0,0,1,0,0]' || !surface.binding) throw failure();
+        if (!sameSize(surface?.board, b.sizeMm) || (!v4 && surface.holes?.length !== 0) ||
+            placement?.sheet !== sheet || JSON.stringify(placement.matrix) !== '[1,0,0,1,0,0]' || (!v4 && !surface.binding)) throw failure();
+        if (v4) return surface;
         return { id, board:surface.board, binding:surface.binding };
       });
       const [path, profile, environment] = await Promise.all([

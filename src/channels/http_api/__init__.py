@@ -1579,6 +1579,10 @@ def _mini_product_payload(product: dict, *, list_item: bool = False) -> dict:
             for key in ("modelFamily", "sealStyle", "designRegions", "linkedMaterialIndices", "schemaVersion", "packageType", "size_mm", "frontAxis"):
                 if key in model:
                     public_model[key] = model[key]
+            if model.get("schemaVersion") == 4:
+                for key in ("designAreas", "modelLayout", "contractRevision", "animations", "modelSha256"):
+                    if key in model:
+                        public_model[key] = model[key]
             public_model["materials"] = [
                 {key: material.get(key) for key in ("index", "name")}
                 for material in model.get("materials", []) if isinstance(material, dict)
@@ -5706,6 +5710,8 @@ def product_save_api():
             result = get_product_service().save(payload)
         return jsonify(result)
     except ValueError as e:
+        if hasattr(e, "conflicts"):
+            return jsonify(code=409, msg=str(e), conflicts=e.conflicts), 409
         return jsonify({"code": 400, "msg": str(e)}), 400
     except Exception as e:
         logger.error(f"商品保存异常: {e}")

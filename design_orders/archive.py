@@ -73,7 +73,9 @@ def validate(body, catalog):
     ref = body["binding"]
     item = next((i for i in catalog["items"] if i["assetId"] == ref["assetId"]), None)
     template = catalog.get("templates", {}).get(str(ref["assetId"])) if "templates" in catalog else catalog
-    conflict(item and template and item["enabled"] and item["mode"] in ("shared","individual")
+    v4 = item and item.get("schemaVersion") == 4
+    conflict(item and template and item["enabled"] and (item["mode"] in ("shared","individual")
+             or v4 and item["mode"] == "mapped")
              and all(ref[k] == item[k] for k in ("spuId","assetId","revision","sha256","mode","boards"))
              and ref["renderRevision"] == catalog["renderRevision"]
              and ref["catalogVersion"] == catalog["catalogVersion"])
@@ -100,7 +102,16 @@ def validate(body, catalog):
     require(recipe == finish and re.fullmatch(r"[0-9]{13}", body["rev"]))
     specs = body["resources"]
     boards, bag_boards = {}, {}
-    layout, mapping = template["layout"], template["faceToBoard"]
+    if v4:
+        layout = item.get("modelLayout") or item["layout"]
+        active = {s["id"] for s in layout["surfaces"] if s.get("enabled", s["defaultEnabled"]) or s["required"]}
+        mapping = {p["face"]: p["sheet"] for p in layout["placements"] if p["face"] in active}
+        require(mapping.keys() == active and 1 <= len(active) <= 64, "请检查启用面和必印面")
+        layout = dict(layout, sheets=[s for s in layout["sheets"] if s["id"] in mapping.values()],
+                      surfaces=[s for s in layout["surfaces"] if s["id"] in active],
+                      placements=[p for p in layout["placements"] if p["face"] in active])
+    else:
+        layout, mapping = template["layout"], template["faceToBoard"]
     box_mode = body.get("boxMode",item["mode"])
     if box_mode != item["mode"]:
         require(box_mode=="individual" and item["mode"]=="shared" and len(item["boards"])>2)
@@ -108,9 +119,12 @@ def validate(body, catalog):
         layout = dict(layout, sheets=[dict(id=f["id"],size=f["board"]) for f in layout["surfaces"]],
                       placements=[dict(p,sheet=p["face"]) for p in layout["placements"]])
     sheets = {s["id"]:s["size"] for s in layout.get("sheets", [])}
-    if not sheets and len(item["boards"]) == 2:
+    if not v4 and not sheets and len(item["boards"]) == 2:
         sheets = dict(zip(("front","back"),item["boards"]))
-    require("front" in sheets and "back" in sheets)
+    if v4:
+        require(set(mapping.values()) == set(sheets) and set(sheets) <= body["boards"].keys(), "缺少启用面画板")
+    else:
+        require("front" in sheets and "back" in sheets)
     mode = body.get("bagMode","none")
     require(mode in ("none","shared","individual"))
     carry = dict(version=1,enabled=False)
@@ -132,7 +146,7 @@ def validate(body, catalog):
     ids = set()
     for face,size in sheets.items():
         board = body["boards"][face]
-        is_bag = face in ("bagFront","bagBack")
+        is_bag = face in ("bagFront","bagBack") and (not v4 or face not in mapping.values())
         if is_bag and board.get("blank") is True:
             require(board == dict(sizeMm=size,blank=True))
             bag_boards[face] = board
@@ -162,7 +176,9 @@ def validate(body, catalog):
     product = selected.get("sku_no") or item["codes"][item["skus"].index(selected)]
     return dict(schemaVersion=1, title=text(body["title"]), boxLabel=item["title"],productCode=product,
                 **(dict(carryBag=carry) if "bagMode" in body else {}),
-                cover="frontFlat", model=dict(assetId=item["assetId"], templateRevision=item["revision"],
+                cover=(next(iter(boards))+"Flat" if v4 else "frontFlat"),
+                model=dict(assetId=item["assetId"], templateRevision=item["revision"],
+                **(dict(schemaVersion=4, modelSha256=item["sha256"]) if v4 else {}),
                 glb="model", closedAt="end", durationSec=template["durationSec"],
                 defaultPose="closed", autoOpen=False, autoRotate=False),
                 color=color, mode=box_mode, layout=layout, faceToBoard=mapping,
@@ -378,6 +394,7 @@ class Archive:
         return row
 
     summary = """SELECT o.*,v.seq,v.product_code,v.color_label,v.title,v.internal_name,v.designer,v.box_label,
+                 json_extract(v.manifest, '$.cover') AS archived_cover,
                  CASE WHEN json_extract(v.manifest, '$.templateId')='custom:gift-box'
                       THEN json_extract(v.manifest, '$.productPreview.dimensions') END AS custom_dimensions
                  FROM design_order o JOIN design_version v ON o.current_version=v.id"""
@@ -387,7 +404,7 @@ class Archive:
         return dict(orderId=row["id"],orderNo=row["number"],customer=row["customer"],designer=row["designer"],
                     internalName=row["internal_name"],title=row["title"],boxLabel=row["box_label"],
                     productCode=row["product_code"],color=row["color_label"],updatedAt=row["updated_at"],
-                    versionId=row["current_version"],versionNo=row["seq"],thumbnail="frontFlat",
+                    versionId=row["current_version"],versionNo=row["seq"],thumbnail=row["archived_cover"] or "frontFlat",
                     status=row["status"],shareStatus="disabled",actions=["preview","history"])
 
     def listing(self, body, *, grouped=False):

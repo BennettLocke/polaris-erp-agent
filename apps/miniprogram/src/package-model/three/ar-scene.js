@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createStudioEnvironment } from './studio-environment.js';
 import { parseBoxModel, createResourceDisposer, createMaterialColors, applyModelAnisotropy, applyRenderProfile, orientLights } from './box-scene.js';
+import { preparePackaging } from './packaging-v4.js';
 import { createBoxAnimation } from './box-animation.js';
 import { createEnvironmentTexture } from './environment.js';
 import { createArBackground } from './ar-background.js';
@@ -66,7 +67,8 @@ export async function createArScene({ canvas, context, buffer, width, height, di
   signal.addEventListener?.('abort', dispose);
   try {
     abortIfNeeded(signal);
-    animation = createBoxAnimation(gltf.scene, gltf.animations);
+    const packaging = preparePackaging(gltf);
+    animation = createBoxAnimation(gltf.scene, packaging.clips);
     // Calibration is closed-pose based; do this before any placement transform.
     animation?.seek(animation.getState().duration);
     renderer = new THREE.WebGLRenderer({ canvas, context: glTrace.context, antialias, alpha: false, preserveDrawingBuffer: false });
@@ -109,6 +111,7 @@ export async function createArScene({ canvas, context, buffer, width, height, di
     firstFrameDeadline = Date.now() + 10000;
     lastFrameAt = Date.now(); tracking.rePlace();
     placement = createArPlacement({ root: gltf.scene, calibration: arConfig });
+    packaging.restore?.();
     scene.add(placement.object);
     const colors = createMaterialColors(gltf.scene, gltf.parser, config, onColorError);
     colors.setSku(key);

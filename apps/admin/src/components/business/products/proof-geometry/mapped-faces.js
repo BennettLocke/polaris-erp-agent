@@ -1,15 +1,16 @@
 import {Vector3,Triangle} from 'three';
 import {designRegion,guideKey} from './design-region.js';
+import {boxManifest} from './guide-axes.js';
 import {proofFaces} from './proof-material.js';
 
 // A binding belongs to one immutable GLB. Traverse only its original meshes,
 // never preview overlays. Face indices refer to the primitive, not a material.
 export function modelMeshes(root){
-  const parts=[];
+  const parts=[], v4=boxManifest(root)?.meta.schemaVersion===4;
   root.updateWorldMatrix(true,true);
   root.traverse(node=>{
     if(!node.isMesh)return;
-    if(guideKey(node.userData?.name??node.name))node.visible=false;
+    if(v4 ? node.userData.guideOnly : guideKey(node.userData?.name??node.name))node.visible=false;
     parts.push(node);
   });
   return parts;
@@ -44,11 +45,17 @@ export function pickedFace(part,binding){
 }
 
 export function bindFaces(root,regions){
-  const meshes=modelMeshes(root), faces={}, seen=new Map();
+  const meshes=modelMeshes(root), faces=Object.create(null), seen=new Map(), anchors=new Set();
   const auto=regions.some(r=>r.binding.auto)?proofFaces(root,true):{};
   for(const {key,binding,board} of regions){
     const face=binding.auto?auto[binding.auto]:pickedFace(meshes[binding.mesh],binding);
     if(!face || String(face.region.board)!==String(board)) throw Error('画板与模型不匹配，请重新选择设计面');
+    if (face.meshes) {
+      for (const source of face.meshes) {
+        if (anchors.has(source)) throw Error('同一定位面不能重复绑定');
+        anchors.add(source);
+      }
+    }
     const used=seen.get(face.part)??new Set();
     for(const i of face.region.triangles){
       if(used.has(i)) throw Error('同一物理面不能重复绑定');

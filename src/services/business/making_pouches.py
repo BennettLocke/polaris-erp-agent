@@ -51,7 +51,7 @@ def film_slots(finish, materials, mesh_slots):
 
 def validate(style, asset):
     spec = SPECS.get(style)
-    if not spec or asset.get("schemaVersion") != 3 or asset.get("packageType") != "pouch":
+    if not spec or asset.get("schemaVersion") not in (3, 4) or asset.get("packageType") != "pouch":
         raise ValueError("请选择对应袋型的 V3 标准版泡袋")
     w, d, h = spec.dimensions
     areas = asset["designRegions"]
@@ -114,7 +114,7 @@ def ordered(data):
 
 
 def inspect(asset):
-    if asset.get("schemaVersion") != 3 or asset.get("packageType") != "pouch":
+    if asset.get("schemaVersion") not in (3, 4) or asset.get("packageType") != "pouch":
         raise ValueError("请选择含五面设计区的 V3 标准版泡袋 GLB")
     slots = film_slots(asset["paperFinish"], asset["materials"], asset["mesh_slots"])
     front, left_back, right_back, left, right = asset["designRegions"]
@@ -127,7 +127,7 @@ def inspect(asset):
         raise ValueError("泡袋五面尺寸与展开宽高、风琴侧宽或背封布局不一致")
     return dict(dimensions_mm=[width, depth, height], seal_style=asset["sealStyle"],
                 default_color=asset["paperFinish"]["base"], designRegions=asset["designRegions"],
-                material_indices=slots, linkedMaterialIndices=slots, schemaVersion=3, sha256=asset["sha256"])
+                material_indices=slots, linkedMaterialIndices=slots, schemaVersion=asset["schemaVersion"], sha256=asset["sha256"])
 
 
 def load(cur, *, lock=False, data=None):
@@ -183,7 +183,7 @@ def model(style, row):
                 model_asset_id=row["id"], url=row["url"], sku_ids=[row["spu_id"]], sku_colors=config["sku_colors"],
                 material_indices=slots, default_color=config["sku_colors"][str(row["spu_id"])], file_name=row["file_name"],
                 byte_size=row["byte_size"], sha256=row["sha256"], designRegions=row["designRegions"],
-                flat_mm=row.get("flat_mm", [w, h]), gusset_mm=row.get("gusset_mm", d), fin=row.get("fin", {}), schemaVersion=3)
+                flat_mm=row.get("flat_mm", [w, h]), gusset_mm=row.get("gusset_mm", d), fin=row.get("fin", {}), schemaVersion=row.get("schemaVersion", 3))
 
 
 def listing(cur):

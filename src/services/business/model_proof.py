@@ -46,13 +46,27 @@ def _without_bleed(value):
 
 def state(row):
     saved = _bound_settings(row)
+    stored = decode(row.get("materials_json"), [])
+    if isinstance(stored, dict) and stored.get("packaging", {}).get("schemaVersion") == 4:
+        if "assetId" in saved:
+            return {k: v for k, v in saved.items() if k != "_studio"}
+        from .packaging_layout import proof
+        initial = proof(dict(row, **stored["packaging"]), row["spu_id"],
+                        split=decode(row.get("model_config"), {}).get("pouch_shared_side") is False)
+        initial["revision"] = saved["revision"]
+        return initial
     if "assetId" in saved:
         return _without_bleed({k: v for k, v in saved.items() if k != "_studio"})
     return dict(enabled=False, revision=saved.get("revision", 0), assetId=row["id"],
                 sha256=row["sha256"], spuId=row["spu_id"], margins=[0]*4, boards=[], mode="shared")
 
 
-def validate_layout(layout, boards, mode):
+def validate_layout(layout, boards, mode, *, asset=None):
+    if asset and asset.get("schemaVersion") == 4:
+        from . import packaging_layout
+        if mode != "mapped":
+            raise ValueError("V4 需要映射布局")
+        return packaging_layout.validate_layout(layout, boards, asset)
     from shapely.geometry import Polygon, box
 
     def check(ok):
@@ -191,7 +205,7 @@ def validate_bag(bag):
     return bag
 
 
-def validate(current, body):
+def validate(current, body, *, asset=None):
     if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
         raise ValueError("打样设置无效")
     if type(body.get("revision")) is not int or any(
@@ -210,6 +224,12 @@ def validate(current, body):
     if "layout" in current and "layout" not in body:
         raise ValueError("请在新版工作台编辑设计区域")
     boards, margins, mode = (body.get(k) for k in ("boards", "margins", "mode"))
+
+    if asset and asset.get("schemaVersion") == 4:
+        if margins != [0]*4:
+            raise ValueError("新版边界不能重复套用旧留白")
+        layout = validate_layout(body.get("layout"), boards, mode, asset=asset)
+        return dict(current, enabled=body["enabled"], boards=boards, margins=margins, mode=mode, layout=layout)
 
     def mm(x, low):
         return type(x) in (int, float) and low <= x <= 1000 and math.isfinite(x)
@@ -247,7 +267,7 @@ def _read_settings(cur, asset_id, writing):
     row.update(cur.fetchone() or {})
     current = state(row)
     _, family = pouch.unpack(decode(row.get("materials_json"), []))
-    if family["modelFamily"] == "pouch":
+    if family["modelFamily"] == "pouch" and family.get("schemaVersion") != 4:
         if writing:
             raise ValueError("泡袋使用固定满袋设计区域，请在商品页配置外膜颜色")
         current.update(family)
@@ -266,19 +286,35 @@ def settings(db, asset_id, body=None, actor=None, *, cursor=None, spu_id=None):
                 raise ValueError("模型不属于当前商品")
             if body.get("spuId") == 0 and current["revision"] == 0:
                 body = dict(body, spuId=spu_id)
-        new = validate(current, body)
+        _, family = pouch.unpack(decode(row.get("materials_json"), []))
+        if family.get("schemaVersion") == 4:
+            if family.get("animations"):
+                family["animation_count"] = 1
+            else:
+                cur.execute("SELECT animation_count FROM product_model_asset WHERE id=%s", (asset_id,))
+                family.update(cur.fetchone())
+        new = validate(current, body, asset=family)
         if new == current:
             return current
         new["revision"] += 1
         now = datetime.now()
         previous = _bound_settings(row).get("_studio", {})
         meta = studio_design.metadata(current, new, previous, now)
-        encoded = json.dumps(dict(new, _studio=meta), separators=(",", ":"))
+        if family.get("schemaVersion") == 4:
+            from .packaging_layout import overrides
+            meta.update(baseline=row["sha256"], aliases=previous.get("aliases", {}),
+                        overrides=overrides(previous, current, new))
+        encoded = json.dumps(dict(new, _studio=meta), ensure_ascii=family.get("schemaVersion") != 4,
+                             separators=(",", ":"))
         cur.execute("""INSERT INTO system_setting
             (setting_key,setting_value,note,updated_by_user_id,created_at,updated_at)
             VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE
             setting_value=VALUES(setting_value),updated_by_user_id=VALUES(updated_by_user_id),
             updated_at=VALUES(updated_at)""", (key, encoded, "设计打样", actor, now, now))
+        if family.get("schemaVersion") == 4:
+            cur.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s FOR UPDATE", (key,))
+            if decode(cur.fetchone()["setting_value"], {}) != dict(new, _studio=meta):
+                raise ValueError("V4 布局写入不完整，已取消保存")
         cur.execute("""INSERT INTO system_setting_log
             (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
                     (key, row.get("setting_value"), encoded, actor, now))

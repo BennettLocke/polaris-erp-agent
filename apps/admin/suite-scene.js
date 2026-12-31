@@ -62,11 +62,11 @@ export async function loadProofLayers(item, load) {
     ]);
     if (art && (sheet.mode === 'rgba' || white)) return { mode: sheet.mode, art, white, grain, uv };
   }
-  const layers = {};
+  const layers = item.schemaVersion === 4 ? Object.create(null) : {};
   await Promise.all(Object.keys(item.faces || {}).map(async face => {
     const key = proof.faceSheets?.[face] || face;
     if (!sheets.has(key)) sheets.set(key, read(proof.faces?.[key]));
-    layers[face.toLowerCase().replace(/[-_]/g, '')] = await sheets.get(key);
+    layers[item.schemaVersion === 4 ? face : face.toLowerCase().replace(/[-_]/g, '')] = await sheets.get(key);
   }));
   return layers;
 }

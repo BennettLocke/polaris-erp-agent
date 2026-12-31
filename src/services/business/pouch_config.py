@@ -93,7 +93,7 @@ class Order(Record):
 def resolve(row, skus, palette, seal_style=None):
     from .model_proof import decode
     _, family = pouch.unpack(decode(row.get("materials_json"), []))
-    v3 = family.get("schemaVersion") == 3 and family["modelFamily"] == "pouch"
+    v3 = family.get("schemaVersion") in (3, 4) and family["modelFamily"] == "pouch"
     if v3:
         seal_style = family["sealStyle"]
     raw = row.get("pouch_value")
@@ -149,9 +149,9 @@ def settings(db, spu_id, body=None, actor=None):
             config = resolve(row, skus, palette)
         else:
             config = body
-            if family.get("schemaVersion") == 3 and config.seal_style != family["sealStyle"]:
+            if family.get("schemaVersion") in (3, 4) and config.seal_style != family["sealStyle"]:
                 raise ValueError("封口类型须与 V3 泡袋模型一致")
-            if family.get("schemaVersion") != 3 and config.seal_style not in pouch.SPECS:
+            if family.get("schemaVersion") not in (3, 4) and config.seal_style not in pouch.SPECS:
                 raise ValueError("封口类型须与旧版泡袋模型一致")
             if any(c.sku_id is not None and c.sku_id not in ids for c in config.small_machine.colors):
                 raise ValueError("关联的空白袋 SKU 不属于当前商品或已下架")

@@ -40,6 +40,15 @@ export function suiteTabs(style) {
   for (const item of style?.items || []) {
     const kind = item.packageType || item.product_kind || '';
     const faces = Object.keys(item.faces || {});
+    if (item.schemaVersion === 4) {
+      const physical = new Set(item.designAreas.map(a => a.regionKey));
+      for (const key of faces) {
+        if (physical.has(key)) types.add(kind === 'pouch' ? 'pouch' : 'box');
+        else if (key === 'bagFront' || key === 'bagBack') types.add('bag');
+      }
+      if (item.has_3d_model && item.glb_url) types.add('model');
+      continue;
+    }
     const isPouch = item.packageType === "pouch" || /pouch|泡袋/i.test(kind + (item.templateId || '') + (item.productPreview?.title || ''))
       || (!faces.some(k => /bag|box/i.test(k)) && /泡袋/.test(item.title || ''))
       || faces.some(k => /^(backleft|backright|gusset)/.test(cleanKey(k)));
@@ -103,6 +112,10 @@ export function createSuiteBoxAnimation(root, clips = [], Three) {
     },
     open() { if (!disposed) target = 0; },
     close() { if (!disposed) target = duration; },
+    seek(value) {
+      time = target = clamp(value);
+      sample(time);
+    },
     resetClosed() {
       time = target = duration;
       sample(time);
@@ -149,8 +162,10 @@ export function navigateBackToFlatTab({ tab, styleIndex = 0, wx, shareToken = ''
 export const DEFAULT_VIEW = [-.58, .86, 1];
 
 export function bagArtwork(item) {
-  const front = item.face_urls?.bagFront?.trim();
-  const back = item.face_urls?.bagBack?.trim();
+  const bagUrl = key => item.schemaVersion === 4 && item.designAreas.some(a => a.regionKey === key)
+    ? null : item.face_urls?.[key]?.trim();
+  const front = bagUrl('bagFront');
+  const back = bagUrl('bagBack');
   if (!front && !back) return null;
   return [front || back, (item.bag_diff_sides && back) || front || back];
 }

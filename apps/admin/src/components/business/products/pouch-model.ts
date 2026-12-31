@@ -40,9 +40,9 @@ export const pouchSealLabels: Record<PouchSealStyle, string> = {
 const fixedWidths: Record<string, number> = { front: 55, left: 25, right: 25 };
 
 type Document = {
-  materials?:unknown[];
+  materials?:Array<{name?:string}>;
   asset?:{extras?:{paperFinish?:{skuMaterials?:number[];fixedMaterials?:number[];liningMaterials?:number[]};schemaVersion?:number; packageType?:string; designAreas?:Array<Partial<PouchRegion> & {
-    regionKey?:string; width_mm?:number; height_mm?:number; sealMargins_mm?:PouchRegion["sealMarginsMm"]}>}};
+    materialName?:string;regionKey?:string; width_mm?:number; height_mm?:number; sealMargins_mm?:PouchRegion["sealMarginsMm"]}>}};
   nodes: Array<{name?:string; mesh?:number; extras?:Record<string, unknown>}>;
   meshes: Array<{primitives:Array<{material:number}>}>;
 };
@@ -76,7 +76,7 @@ export function describePouchModel(model?: {
       ],
     };
   }
-  if (model.schemaVersion === 3 && model.sealStyle) {
+  if ((model.schemaVersion === 3||model.schemaVersion===4) && model.sealStyle) {
     const seal = model.sealStyle;
     const label = seal === "side_seal" ? "侧封侧风琴" : seal === "center_seal" ? "中封侧风琴" : seal;
     return {
@@ -108,7 +108,7 @@ export function protectedSlots(doc:Document) {
 
 export function previewSlots(doc:Document, indices?:number[]) {
   const meta=doc.asset?.extras;
-  if(meta?.schemaVersion!==3)return filmSlots;
+  if(meta?.schemaVersion!==3&&meta?.schemaVersion!==4)return filmSlots;
   const finish=meta.paperFinish;
   const declared=finish?.skuMaterials ?? [];
   const slots=indices ?? declared;
@@ -120,17 +120,22 @@ export function previewSlots(doc:Document, indices?:number[]) {
 
 export function inspectPouch(doc: Document): PouchRegion[] {
   const meta=doc.asset?.extras;
-  if(meta?.schemaVersion===3){
-    const areas=meta.designAreas;
+  if(meta?.schemaVersion===3||meta?.schemaVersion===4){
+    const areas=meta.designAreas?.map(a=>{
+      if(meta.schemaVersion!==4)return a;
+      const ids=doc.materials?.flatMap((m,i)=>m.name===a.materialName?[i]:[])??[];
+      if(ids.length!==1||a.materialIndex!=null&&a.materialIndex!==ids[0])throw Error("印刷面材质名称不匹配");
+      return {...a,materialIndex:ids[0]};
+    });
     if(meta.packageType!=="pouch" || areas?.length!==5 || new Set(areas.map(a=>a.materialIndex)).size!==5)
-      throw Error("V3 泡袋须有五个独立区域");
+      throw Error("V"+meta.schemaVersion+" 泡袋须有五个独立区域");
     return regions.map(([id,name])=>{
       const a=areas.find(a=>(a.id??a.regionKey)===id);
       const widthMm=a?.widthMm??a?.width_mm, heightMm=a?.heightMm??a?.height_mm;
       if(!a || !widthMm || !heightMm || (a.uvChannel??0)!==0 || !Number.isInteger(a.materialIndex))
         throw Error(name+"缺少尺寸或 UV0 材质");
       return {id,name,widthMm,heightMm,materialIndex:a.materialIndex,uvChannel:0,
-        sealMarginsMm:a.sealMarginsMm??a.sealMargins_mm,insetMm:0,bleedMm:0};
+        sealMarginsMm:a.sealMarginsMm??a.sealMargins_mm,insetMm:0,bleedMm:meta.schemaVersion===4?a.bleedMm??0:0};
     });
   }
   const guides = new Map<string, Record<string, unknown>>();

@@ -2846,10 +2846,14 @@ class NativeDBClient:
         from src.services.business.pouch import unpack
         asset["materials"], family = unpack(materials)
         asset.update(family)
-        if family.get("schemaVersion") == 3:
+        if family.get("schemaVersion") in (3, 4):
             from src.services.business import packaging_v3
             asset["auto_config"] = packaging_v3.defaults(asset)
-            if family["packageType"] == "box":
+            if family["schemaVersion"] == 4:
+                from src.services.business.packaging_layout import proof
+                asset["modelSha256"] = asset["sha256"]
+                asset["auto_proof"] = proof(asset, 0)
+            elif family["packageType"] == "box":
                 asset["auto_proof"] = packaging_v3.proof(asset, 0)
         for field in ("created_at", "updated_at", "deleted_at", "storage_deleted_at"):
             if asset.get(field) is not None:
@@ -2879,7 +2883,7 @@ class NativeDBClient:
         materials = metadata.get("materials", [])
         if not isinstance(materials, list):
             raise ValueError("模型材质数据必须为列表")
-        if metadata.get("modelFamily") == "pouch" or metadata.get("schemaVersion") == 3:
+        if metadata.get("modelFamily") == "pouch" or metadata.get("schemaVersion") in (3, 4):
             from src.services.business.pouch import pack
             materials = pack(materials, metadata)
         values = []
@@ -2907,7 +2911,7 @@ class NativeDBClient:
             asset = self._product_model_asset_dict(cursor.fetchone())
             if bind_spu_id is not None:
                 spu_id = self._product_model_positive_id(bind_spu_id, "spu_id")
-                detached = self._save_product_model_binding(cursor, spu_id, asset["id"], actor)
+                detached = self._save_product_model_binding(cursor, spu_id, asset["id"], actor, result=asset)
                 asset.update(origin_spu_id=spu_id, bound_spu_id=spu_id, model_cleanup={"asset_ids": detached})
         return asset
 
@@ -2923,7 +2927,8 @@ class NativeDBClient:
         spu_id = self._product_model_positive_id(spu_id, "spu_id")
         rows = self.query(
             """
-            SELECT a.*, JSON_UNQUOTE(JSON_EXTRACT(ss.setting_value,'$.visible')) AS mini_visible
+            SELECT a.*, ss.setting_value AS model_proof_value,
+                   JSON_UNQUOTE(JSON_EXTRACT(ss.setting_value,'$.visible')) AS mini_visible
             FROM product_model_asset a
             JOIN product_model_binding b ON b.model_asset_id=a.id
             JOIN product_spu sp ON sp.id=b.spu_id
@@ -2935,6 +2940,12 @@ class NativeDBClient:
             (spu_id,),
         )
         model = self._product_model_asset_dict(rows[0]) if rows else None
+        if model:
+            saved = _json_loads(model.pop("model_proof_value", None), {})
+            if model.get("schemaVersion") == 4:
+                identity = saved.get("assetId"), saved.get("sha256"), saved.get("spuId")
+                proof = saved if identity == (model["id"], model["sha256"], spu_id) else model["auto_proof"]
+                model["modelLayout"] = proof["layout"]
         if model and rows[0].get("mini_visible") == "false":
             model["_hide_mini"] = True
         return model
@@ -3049,7 +3060,7 @@ class NativeDBClient:
         return [int(row["id"]) for row in rows]
 
     def _save_product_model_config(self, cursor, spu_id: int, payload: dict,
-                                   sku_keys: dict[str, str], binding: dict | None) -> dict | None:
+                                   sku_keys: dict[str, str], binding: dict | None, *, migrating=False) -> dict | None:
         requested = "model_config" in payload
         incoming = payload.get("model_config")
         if not binding:
@@ -3066,6 +3077,9 @@ class NativeDBClient:
                 if not asset or asset.get("deleted_at") is not None:
                     raise ValueError("model_config asset is missing or deleted")
                 config = validate_config(incoming, self._product_model_asset_dict(asset), sku_keys)
+                if migrating and old:
+                    from src.services.business.packaging_layout import staged_palette
+                    config = staged_palette(old, config)
         if config is not None:
             # Match the binding's current read, not an earlier repeatable-read
             # snapshot that may predate another committed save's new SKUs.
@@ -3079,7 +3093,7 @@ class NativeDBClient:
                            (_json_dumps(config) if config is not None else None, _now(), spu_id))
         return config
 
-    def _save_product_model_binding(self, cursor, spu_id: int, asset_id: int | None, operator_user_id: Any) -> list[int]:
+    def _save_product_model_binding(self, cursor, spu_id: int, asset_id: int | None, operator_user_id: Any, *, result=None) -> list[int]:
         # Serialize replacements and deletion on the SPU before taking an asset lock.
         cursor.execute("SELECT id FROM product_spu WHERE id=%s AND deleted_at IS NULL FOR UPDATE", (spu_id,))
         if not cursor.fetchone():
@@ -3099,7 +3113,7 @@ class NativeDBClient:
             if asset:
                 assets[lock_id] = asset
         if old_id is not None:
-            cursor.execute("SELECT model_asset_id FROM product_model_binding WHERE spu_id=%s FOR UPDATE", (spu_id,))
+            cursor.execute("SELECT model_asset_id, model_config FROM product_model_binding WHERE spu_id=%s FOR UPDATE", (spu_id,))
             current = cursor.fetchone()
             if not current or int(current["model_asset_id"]) != old_id:
                 raise _ProductModelBindingSnapshotChanged()
@@ -3160,6 +3174,47 @@ class NativeDBClient:
         if old_id == asset_id:
             return []
         model = self._product_model_asset_dict(asset)
+        if model.get("schemaVersion") == 4:
+            from src.services.business import packaging_layout
+            config = model["auto_config"]
+            initial = packaging_layout.proof(model, spu_id)
+            if old_id:
+                old = self._product_model_asset_dict(assets[old_id])
+                config = packaging_layout.palette(old, _json_loads(current.get("model_config"), {}), model)
+                cursor.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s FOR UPDATE",
+                               ("proof_model_v1_" + str(old_id),))
+                saved = _json_loads((cursor.fetchone() or {}).get("setting_value"), {})
+                if saved and (saved.get("assetId"), saved.get("sha256"), saved.get("spuId")) != (
+                        old_id, old["sha256"], spu_id):
+                    raise packaging_layout.MigrationConflict([dict(key="layout", reason="原设置来源不匹配")])
+                initial = packaging_layout.merge(old, saved, model, spu_id)
+            initial.setdefault("_studio", dict(baseline=model["sha256"], overrides={}, cleared=[]))
+            key = "proof_model_v1_" + str(asset_id)
+            cursor.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s FOR UPDATE", (key,))
+            existing = cursor.fetchone()
+            previous = _json_loads((existing or {}).get("setting_value"), {})
+            if previous:
+                if old_id or (previous.get("assetId"), previous.get("sha256"), previous.get("spuId")) != (
+                        asset_id, model["sha256"], spu_id):
+                    raise packaging_layout.MigrationConflict([dict(key="layout", reason="目标资产已有历史设置，请先核对")])
+                initial = previous
+            if result is not None:
+                result.update(auto_config=config, auto_proof={k: v for k, v in initial.items() if k != "_studio"})
+            cursor.execute("UPDATE product_model_binding SET model_config=%s, updated_at=%s WHERE spu_id=%s",
+                           (_json_dumps(config), now, spu_id))
+            if not previous:
+                encoded = _json_dumps(initial)
+                cursor.execute("""INSERT INTO system_setting
+                    (setting_key,setting_value,note,updated_by_user_id,created_at,updated_at)
+                    VALUES (%s,%s,%s,%s,%s,%s)""",
+                    (key, encoded, "V4 默认设计区", operator_user_id, now, now))
+                cursor.execute("SELECT setting_value FROM system_setting WHERE setting_key=%s FOR UPDATE", (key,))
+                if _json_loads((cursor.fetchone() or {}).get("setting_value"), {}) != initial:
+                    raise ValueError("V4 布局写入不完整，已取消绑定")
+                cursor.execute("""INSERT INTO system_setting_log
+                    (setting_key,old_value,new_value,changed_by_user_id,created_at) VALUES (%s,%s,%s,%s,%s)""",
+                    (key, None, encoded, operator_user_id, now))
+            return []  # Keep the previous immutable source and proof for migration review.
         if model.get("schemaVersion") == 3:
             cursor.execute("UPDATE product_model_binding SET model_config=%s, updated_at=%s WHERE spu_id=%s",
                            (_json_dumps(model["auto_config"]), now, spu_id))
@@ -3182,6 +3237,9 @@ class NativeDBClient:
         cursor.execute("SELECT spu_id FROM product_model_binding WHERE model_asset_id=%s", (asset_id,))
         if cursor.fetchone():
             raise ValueError("Bound model assets cannot be deleted")
+        envelope = _json_loads(asset.get("materials_json"), {})
+        if isinstance(envelope, dict) and envelope.get("packaging", {}).get("schemaVersion") == 4:
+            return []  # Published Studio snapshots pin this SHA even without proof-library history.
         if asset.get("proof_history"):
             return []  # Published designs still reference the original GLB.
         now = _now()
@@ -3355,7 +3413,18 @@ class NativeDBClient:
                 cursor.execute("UPDATE product_spu SET length_mm=%s,width_mm=%s,height_mm=%s WHERE id=%s",
                                (*dims, spu_id))
             if model_requested:
-                model_cleanup_ids = self._save_product_model_binding(cursor, int(spu_id), model_asset_id, operator_user_id)
+                merged = {}
+                model_cleanup_ids = self._save_product_model_binding(
+                    cursor, int(spu_id), model_asset_id, operator_user_id, result=merged)
+                if merged.get("auto_proof", {}).get("migration"):
+                    # Staged defaults precede the server-side three-way merge.
+                    payload = dict(payload)
+                    if not (payload.get("model_config") or {}).get("sku_colors"):
+                        payload.pop("model_config", None)
+                    if "model_proof" in payload:
+                        from src.services.business.packaging_layout import MigrationConflict
+                        if payload["model_proof"].get("layout") != merged["auto_proof"]["layout"]:
+                            raise MigrationConflict([dict(key="layout", reason="请先保存换模，再编辑设计区")])
 
             # Take binding locks after the SPU write and before any SKU write.
             # An explicit binding upsert already locked its current row; an
@@ -3532,7 +3601,9 @@ class NativeDBClient:
             if "flat_design" in payload:
                 from src.services.business import flat_design
                 flat_design.save(cursor, spu_id, payload["flat_design"], operator_user_id, sku_keys)
-            saved_config = self._save_product_model_config(cursor, int(spu_id), payload, sku_keys, model_binding)
+            saved_config = self._save_product_model_config(
+                cursor, int(spu_id), payload, sku_keys, model_binding,
+                migrating=bool(model_requested and merged.get("auto_proof", {}).get("migration")))
             if "model_config" in payload and saved_config:
                 from src.services.business.series_calibration import sync
                 sync(cursor, int(spu_id), saved_config, _json_loads(model_binding.get("model_config"), {}), operator_user_id)

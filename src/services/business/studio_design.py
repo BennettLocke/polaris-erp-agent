@@ -131,7 +131,24 @@ def enrich(item, row, meta, history):
     item["defaultInsetMm"] = flat_design.INSET
     item["model_url"] = item["url"] or ""
     draft = None if is_pouch else row.get("flat")
-    if is_pouch:
+    v4 = item.get("schemaVersion") == 4
+    if v4:
+        item["modelSha256"] = item["sha256"]
+        item.setdefault("animations", {})
+        item["modelLayout"] = item["layout"]
+        if meta.get("aliases"):
+            item["designAreas"] = [dict(area, aliases=list(dict.fromkeys([
+                *area["aliases"], *(k for k, v in meta["aliases"].items() if v == area["id"] and k != v)
+            ]))) for area in item["designAreas"]]
+        if is_pouch:
+            item["defaultInsetMm"] = 0
+            item["pouchSharedSide"] = item["config"].get("pouch_shared_side", True)
+            if not item["pouchSharedSide"]:
+                from .packaging_layout import arrange
+                faces = item["layout"]["surfaces"]
+                split = arrange({}, list(faces), {a["id"]: a["id"] for a in faces})
+                item["layout"].update(split["layout"])
+    if is_pouch and not v4:
         item["defaultInsetMm"] = 0
         if item.get("schemaVersion") == 3:
             item["pouchSharedSide"] = item["config"].get("pouch_shared_side", True)
@@ -150,7 +167,10 @@ def enrich(item, row, meta, history):
                 legacyKeys=[str(i) for i in [item["assetId"], *previous] if i])
     content = {key: item.get(key) for key in (
         "assetId", "sha256", "mode", "boards", "margins", "layout", "bag", "defaultInsetMm", "designFaces", "modelLayout")}
-    if item.get("schemaVersion") == 3:
+    if v4:
+        content.update({k: item.get(k) for k in ("schemaVersion", "contractRevision", "modelSha256",
+                                                "designAreas", "animations")})
+    if v4 or item.get("schemaVersion") == 3:
         content.update(designRegions=item.get("designRegions"), pouchSharedSide=item.get("pouchSharedSide"))
     if item.get("skuColors"):
         content["skuColors"] = item["skuColors"]

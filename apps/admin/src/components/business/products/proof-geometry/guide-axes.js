@@ -2,19 +2,26 @@
 import { Triangle, Vector2, Vector3 } from 'three';
 import { regionName } from './design-region.js';
 
+import { anchors, motionClips } from '../../../../../../shared/packaging-v4.js';
+
 const manifests = new WeakMap();
 export function registerDesignManifest(gltf) {
   const {json, associations} = gltf.parser;
   const meta = json.asset?.extras;
   if (meta && (meta.designRegionVersion != null || meta.designAreas != null)) {
     const animated = new Set(json.animations?.flatMap(a=>a.channels.map(c=>c.target.node)));
-    manifests.set(gltf.scene, {meta, associations, animated});
+    if (meta.schemaVersion === 4) {
+      gltf.animations = motionClips(gltf.animations, meta);
+      const {result} = anchors(gltf.scene, gltf.parser, meta.designAreas);
+      manifests.set(gltf.scene, {meta, associations, animated, anchors: result});
+    } else manifests.set(gltf.scene, {meta, associations, animated});
   }
   return gltf;
 }
 
 export function boxManifest(root) {
   const entry = manifests.get(root);
+  if (entry?.meta.schemaVersion === 4) return entry;
   if (entry?.meta.schemaVersion === 3 && entry.meta.packageType === 'box') return entry;
 }
 

@@ -14,7 +14,7 @@ export type SceneTools={
   calibrating?:boolean;
   bag?:BagSettings; onCoverColor?:(hex:string)=>void;
   inspect:(scan:Scan)=>void; pick?:(index:number,count:number)=>void;
-  occupied?:string[];layout?:Layout; choose?:(f?:Face,error?:string)=>void; open?:boolean;
+  occupied?:string[];layout?:Layout; choose?:(f?:Face,error?:string)=>void; open?:boolean|number;
   focus?:string; viewport?:Viewport; pattern:Pattern; mask?:Mask; key?:string;
 };
 type Motion=ReturnType<typeof createBoxAnimation>;
@@ -72,7 +72,7 @@ export function scanModel(root:T.Object3D,anim:Motion,layout?:Layout,geometry?:G
   try{
     const mapped=layout?.version===3?layout.surfaces:undefined;
     if(!mapped || mapped.some(r=>r.target && "auto" in r.target.binding)){
-      const ready=geometry&&bindScan(geometry,meshes);
+      const ready=!mapped?.some(s=>s.regionKey)&&geometry&&bindScan(geometry,meshes);
       const issues=ready?geometry!.issues:[];
       parts=ready||proofFaces(root,true,issues);
       if(issues.length)scan.error=issues.join("；");
@@ -82,7 +82,8 @@ export function scanModel(root:T.Object3D,anim:Motion,layout?:Layout,geometry?:G
       const sourceKey=resolve(binding);
       if(!parts[sourceKey])throw Error(scan.error||"设计面与已保存的绑定不匹配："+sourceKey);
       const {board,outline,size,source}=parts[sourceKey].region;
-      return {key,sourceKey,binding,label:target?.label??faceLabel(key),
+      const contract=mapped?.find(s=>s.id===key&&s.regionKey===key);
+      return {key,sourceKey,binding,contract,label:target?.label??faceLabel(key),
         pose:target?.pose??(key.startsWith("inner")?"open":"closed"),board,outline,size,source};
     });
   }catch(e){scan.error=(e as Error).message;}
@@ -132,6 +133,18 @@ function testMesh(f:BoxFace,area:Mask,pattern:Pattern){
     c.font=font/2+"px sans-serif"; c.fillText("左    01 02 03    右",w/2,h/2+font);
   }
   c.lineWidth=1.6;c.strokeStyle="#00f7cb";c.stroke(path);
+  if(f.meshes){
+    const map=new T.CanvasTexture(canvas);
+    map.colorSpace=T.SRGBColorSpace;map.flipY=false;
+    const material=new T.MeshBasicMaterial({map,transparent:true,depthWrite:false,polygonOffset:true,
+      polygonOffsetFactor:-2,polygonOffsetUnits:-2,toneMapped:false});
+    const layers=f.meshes.map(({geometry,matrix,parent})=>{
+      const mesh=new T.Mesh(geometry,material);
+      mesh.matrixAutoUpdate=false;mesh.matrix.copy(matrix);mesh.layers.enable(2);parent.add(mesh);
+      return mesh;
+    });
+    return ()=>{layers.forEach(m=>m.removeFromParent());material.dispose();map.dispose();};
+  }
   const uv=[],pos=[],point=new T.Vector3();
   const {attributes,index}=f.part.geometry;
   for(const start of f.region.triangles)for(let j=0;j<3;j++){
@@ -153,7 +166,10 @@ export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof sc
   const ortho=new T.OrthographicCamera(-1,1,1,-1,.01,200);
   ortho.layers.set(2);
   let preview:string|undefined;
-  let opened:boolean|undefined;
+  let opened:boolean|number|undefined;
+  function poseTime(open:boolean|number|undefined,duration:number){
+    return duration*(typeof open==="number"?1-open/gltf.parser.json.asset.extras.animations.openClose.openAngleDeg:open?0:1);
+  }
   let beforeCalibration:number|undefined;
   let saved:{position:T.Vector3;target:T.Vector3;time?:number}|undefined;
   let active:BoxFace|undefined, prior:number|undefined, cleanup:(()=>void)|undefined;
@@ -228,13 +244,13 @@ export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof sc
         if(face)face.part.layers.enable(2);
         if(animation){
           const pose=animation.getState();
-          animation.seek(face?(tools!.open?0:pose.duration):(prior??pose.time));
+          animation.seek(face?(poseTime(tools!.open,pose.duration)):(prior??pose.time));
           sync();
         }
       }
       if((preview!==next||opened!==tools?.open)&&next&&parts[next]){
         saved={position:camera.position.clone(),target:controls.target.clone(),time:animation?.getState().time};
-        if(animation){animation.seek(tools?.open?0:animation.getState().duration);sync();}
+        if(animation){animation.seek(poseTime(tools?.open,animation.getState().duration));sync();}
         const {part,center,z,y,x,width,height}=parts[next];
         part.updateWorldMatrix(true,false);
         const m=part.matrixWorld;
