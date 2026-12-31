@@ -272,6 +272,7 @@ export type AgentSessionSnapshot = {
 };
 
 export type AgentChatResponse = {
+  tools_called?: string[];
   response: string;
   session_id: string;
   session?: AgentSessionSnapshot;

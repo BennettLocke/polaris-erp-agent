@@ -13,7 +13,6 @@ import {
   RefreshCw,
   Send,
   Sparkles,
-  Upload,
   X
 } from "lucide-react";
 
@@ -102,6 +101,7 @@ type WorkbenchResult = {
 type ResultSource = "text" | "image";
 
 type BusinessHistoryExtras = {
+  resultType?: WorkbenchResultType;
   inventoryCards?: WorkbenchInventoryCard[];
   inventoryLookup?: InventoryLookupResult | null;
   inventorySource?: string;
@@ -363,11 +363,9 @@ const HIDDEN_PENDING_PREVIEW_KEYS = new Set([
   "correction_id",
   "correction_required",
   "correction_session_id",
-  "draft_mode",
   "customers",
   "order_params",
   "optional_order_params",
-  "stock_summary",
   "raw_quantity",
   "raw_unit",
   "order_images",
@@ -590,13 +588,17 @@ function buildConfirmSections(session: AgentSessionSnapshot | null): ConfirmSect
       return [customerSection, ...correctionSections].filter(Boolean) as ConfirmSection[];
     }
 
-    const workflowRowSections = arrayConfirmSections(state, ["parsed_list", "orders", "workflow_orders"], "工作流订单", [
+    const workflowFields = [
       { paths: ["customer_name", "customer"], label: "客户" },
       { paths: ["goods_name", "product_name", "name"], label: "商品" },
       { paths: ["goods_color", "color", "spec"], label: "颜色/规格", required: false },
       { paths: ["order_quantity", "quantity", "qty"], label: "数量", options: { inputMode: "decimal" as const }, required: false },
       { paths: ["remark", "note"], label: "备注", required: false }
-    ]);
+    ];
+    if (pendingAction === "confirm_create_workflow_order" && isPlainRecord(state.parsed)) {
+      return [{ title: "工作流订单", fields: confirmFieldsForPrefix(state, "parsed", workflowFields) }];
+    }
+    const workflowRowSections = arrayConfirmSections(state, ["parsed_list", "orders", "workflow_orders"], "工作流订单", workflowFields);
     const hasWorkflowRows = workflowRowSections.length > 0;
     if (pendingAction === "confirm_image_workflow_orders" && hasWorkflowRows) {
       return workflowRowSections;
@@ -626,6 +628,18 @@ function buildConfirmSections(session: AgentSessionSnapshot | null): ConfirmSect
   }
 
   if (kind === "purchase") {
+    if (Array.isArray(state.purchase_products) && state.purchase_products.length) {
+      // Quantity in products belongs to the sale. Only edit the separate replenishment plan.
+      return arrayConfirmSections(state, ["purchase_products"], "进货明细", [
+        { paths: ["name", "title"], label: "商品", options: { readOnly: true } },
+        { paths: ["color", "spec"], label: "颜色/规格", options: { readOnly: true } },
+        { paths: ["purchase_warehouse_id", "warehouse_id"], label: "入库仓库", options: { readOnly: true } },
+        { paths: ["shortage_qty"], label: "缺口", options: { readOnly: true } },
+        { paths: ["unit"], label: "销售单位", options: { readOnly: true } },
+        { paths: ["purchase_qty"], label: "进货数量", options: { inputMode: "decimal" } },
+        { paths: ["purchase_unit"], label: "进货单位", options: { readOnly: true } }
+      ]);
+    }
     const sections = [
       confirmSection("进货信息", "确认入库仓库和备注。", [
         firstConfirmField(state, ["warehouse_name", "purchase_warehouse_id", "warehouse_id"], "入库仓库"),
@@ -1094,7 +1108,13 @@ export function WorkbenchPage() {
     };
   }, []);
 
-  const pendingRows = useMemo(() => flattenState(sessionSnapshot?.state || {}).slice(0, 8), [sessionSnapshot]);
+  const pendingRows = useMemo(() => {
+    if (!isConfirmablePending(sessionSnapshot)) return flattenState(sessionSnapshot?.state || {}).slice(0, 8);
+    return buildConfirmSections(sessionSnapshot)
+      .flatMap((section) => section.fields)
+      .slice(0, 8)
+      .map((field) => ({ ...field, value: displayConfirmValue(field) }));
+  }, [sessionSnapshot]);
 
   function appendMessage(role: ChatRole, content: string, status?: ChatMessage["status"], source?: ChatMessage["source"]) {
     const id = newMessageId(role);
@@ -1149,7 +1169,15 @@ export function WorkbenchPage() {
     updateMessage(pendingId, responseText);
     const nextSession = data.session || null;
     setSessionSnapshot(nextSession);
-    if (isConfirmablePending(nextSession)) {
+    const tools = new Set(data.tools_called);
+    const combinedQuery = tools.has("query_inventory") && tools.size > 1;
+    const sideQuery = nextSession?.has_pending && tools.size > 0
+      && [...tools].every((name) => /^(query_|read_|search_knowledge$)/.test(name));
+    if (combinedQuery || sideQuery) {
+      // A standalone inventory lookup would hide the other answers or reopen a pending dialog.
+      const item = pushBusinessHistory(responseText, null, "text", { resultType: "agent" });
+      setResultDialog(resultFromHistory(item));
+    } else if (isConfirmablePending(nextSession)) {
       setConfirmOpen(true);
     } else {
       setConfirmOpen(false);
@@ -1801,9 +1829,9 @@ function PendingStatusCard({
       <div className="pending-status-head">
         <div>
           <strong>{pendingTitle(session)}</strong>
-          <span>结构化确认后才会写入系统。</span>
+          <span>请核对以下信息后确认。</span>
         </div>
-        <Badge variant="secondary">{session.pending_intent || "pending"}</Badge>
+        <Badge variant="secondary">待确认</Badge>
       </div>
       <div className="pending-field-list">
         {rows.length ? (
@@ -1821,10 +1849,10 @@ function PendingStatusCard({
         )}
       </div>
       <div className="pending-status-actions">
-        <Button variant="outline" onClick={onCancelPending}>
+        <Button className="whitespace-nowrap shrink-0" variant="outline" onClick={onCancelPending}>
           取消
         </Button>
-        <Button onClick={onOpenConfirm}>
+        <Button className="whitespace-nowrap shrink-0" onClick={onOpenConfirm}>
           <Check data-icon="inline-start" />
           打开确认
         </Button>
@@ -2317,9 +2345,9 @@ function AgentConfirmDialog({
         <DialogHeader>
           <DialogTitle>{pendingTitle(session)}</DialogTitle>
           <DialogDescription>
-            {String(session?.pending_action || "") === "confirm_image_workflow_correction"
-              ? "本批尚未创建订单。请逐张核对，全部补全后统一创建；取消则本批不写入系统。"
-              : "结构化确认：可以先改字段，再点确认执行。关闭弹窗不会取消当前 pending。"}
+            {session?.pending_action === "confirm_purchase" && session.state?.return_to_order
+              ? "确认后将按以下数量进货，再创建销售单。"
+              : "结构化确认支持修改字段。关闭弹窗后仍可继续核对。"}
           </DialogDescription>
         </DialogHeader>
         {error ? <div className="workbench-confirm-error" role="alert">{error}</div> : null}
@@ -2345,10 +2373,10 @@ function AgentConfirmDialog({
           </Empty>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={onCancel} disabled={confirming}>
+          <Button className="whitespace-nowrap shrink-0" variant="outline" onClick={onCancel} disabled={confirming}>
             取消
           </Button>
-          <Button onClick={submit} disabled={confirming}>
+          <Button className="whitespace-nowrap shrink-0" onClick={submit} disabled={confirming}>
             {confirming ? <Loader2 className="workbench-spin" data-icon="inline-start" /> : <Check data-icon="inline-start" />}
             确认执行
           </Button>

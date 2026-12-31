@@ -2,6 +2,8 @@
 LLM 客户端模块
 提供统一的大模型调用接口，支持对话上下文
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import re
 from langchain_anthropic import ChatAnthropic
@@ -12,14 +14,27 @@ from src.utils import get_logger
 logger = get_logger("sjagent.llm")
 
 _llm_instance = None
+_model_disabled = ContextVar("model_disabled", default=False)
 
 # 最多保留的历史轮数
 MAX_HISTORY_TURNS = 10
 
 
+@contextmanager
+def without_model_calls():
+    """Prevent optional legacy skill fallbacks from calling a model during confirmation."""
+    token = _model_disabled.set(True)
+    try:
+        yield
+    finally:
+        _model_disabled.reset(token)
+
+
 def get_llm() -> ChatAnthropic:
     """获取 LLM 客户端单例"""
     global _llm_instance
+    if _model_disabled.get():
+        raise RuntimeError("当前待办只允许确定性处理")
     if _llm_instance is None:
         config = get_config()
         _llm_instance = ChatAnthropic(
@@ -262,15 +277,16 @@ EXTRACT_WAREHOUSE_PROMPT = """从用户回答中判断仓库选择。
 
 def llm_extract_warehouse(user_input: str) -> dict:
     """从用户回答中提取仓库选择"""
-    prompt = EXTRACT_WAREHOUSE_PROMPT.format(user_input=user_input)
-    try:
-        result = llm_json(prompt, user_input)
-        wid = result.get("warehouse_id", 2)
-        if wid not in (1, 2):
-            wid = 2
-        return {"warehouse_id": wid, "warehouse_name": result.get("warehouse_name", "百鑫仓库")}
-    except Exception:
-        # fallback: 关键词匹配
-        if "自己" in user_input or "店里" in user_input:
-            return {"warehouse_id": 1, "warehouse_name": "自己店里"}
-        return {"warehouse_id": 2, "warehouse_name": "百鑫仓库"}
+    if not _model_disabled.get():
+        try:
+            prompt = EXTRACT_WAREHOUSE_PROMPT.format(user_input=user_input)
+            result = llm_json(prompt, user_input)
+            wid = result.get("warehouse_id", 2)
+            if wid not in (1, 2):
+                wid = 2
+            return {"warehouse_id": wid, "warehouse_name": result.get("warehouse_name", "百鑫仓库")}
+        except Exception:
+            pass
+    if "自己" in user_input or "店里" in user_input or "门店" in user_input:
+        return {"warehouse_id": 1, "warehouse_name": "自己店里"}
+    return {"warehouse_id": 2, "warehouse_name": "百鑫仓库"}

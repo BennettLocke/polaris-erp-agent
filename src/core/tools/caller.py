@@ -2,12 +2,28 @@
 统一工具调用器
 封装工具调用，包含参数校验、异常捕获、日志记录
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Optional, Callable
 from src.core.tools.registry import ToolRegistry
 from src.engine.exceptions import ToolError
 from src.utils import get_logger
 
 logger = get_logger("sjagent.tools.caller")
+
+
+_tool_trace: ContextVar[list[str] | None] = ContextVar("tool_trace", default=None)
+
+
+@contextmanager
+def trace_tool_calls():
+    """Collect only tool names, scoped to this request."""
+    calls = []
+    token = _tool_trace.set(calls)
+    try:
+        yield calls
+    finally:
+        _tool_trace.reset(token)
 
 
 class ToolCaller:
@@ -33,6 +49,9 @@ class ToolCaller:
         Raises:
             ToolError: 工具不存在或执行失败
         """
+        trace = _tool_trace.get()
+        if trace is not None:
+            trace.append(tool_name)
         if channel_policy is not None:
             from src.core.channel_policy import dispatch_tool
             return dispatch_tool(channel_policy, tool_name, **kwargs)

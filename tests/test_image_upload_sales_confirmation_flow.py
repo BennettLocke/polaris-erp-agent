@@ -259,14 +259,11 @@ class ImageUploadSalesConfirmationFlowTest(unittest.TestCase):
         self.assertEqual(resolved["color"], "红色")
 
     def test_auto_creates_workflow_then_saves_sales_confirmation_pending(self):
-        import tempfile
-        from pathlib import Path
-        from src.core import session as session_mod
-        from src.services.design_order_draft import confirm_design_order_draft
-
+        session = FakeSession()
         captured_workflow_rows = []
         captured_workflow_options = []
         captured_order_params = []
+        checkpoints_at_handoff = []
 
         class FakeWorkflowOrderFlow:
             def _create_many(self, rows, **kwargs):
@@ -281,6 +278,7 @@ class ImageUploadSalesConfirmationFlowTest(unittest.TestCase):
         class FakeOrderFlow:
             def execute(self, user_input, params=None):
                 captured_order_params.append(dict(params or {}))
+                checkpoints_at_handoff.append(session.saved[-1])
                 return {
                     "status": "ask",
                     "intent": "order",
@@ -292,47 +290,36 @@ class ImageUploadSalesConfirmationFlowTest(unittest.TestCase):
                     },
                 }
 
-        with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(session_mod, "HISTORY_DIR", Path(tmp)), patch(
-                "src.skills.workflow_order.workflow.WorkflowOrderWorkflow", FakeWorkflowOrderFlow
-            ), patch("src.skills.order_flow.workflow.OrderFlowWorkflow", FakeOrderFlow):
-                sess = session_mod.SessionManager("draft-single")
-                result = {"items": [_image_item()], "correction_batch_id": "success-single"}
-                # Step 1: Staging MUST write zero DB rows and save confirm_image_workflow_orders draft
-                staged_reply = http_api._handle_image_auto_workflow_sales_flow(
-                    result,
-                    sess,
-                    "图片识别完成。",
-                )
-                self.assertEqual(captured_workflow_rows, [])
-                self.assertEqual(captured_order_params, [])
-                self.assertEqual(sess.get_pending_intent(), "workflow")
-                self.assertEqual(sess.get_state()["pending_action"], "confirm_image_workflow_orders")
-                self.assertIn("待确认设计稿草稿", staged_reply)
-                self.assertIn("尚未写入系统", staged_reply)
+        result = {"items": [_image_item()], "correction_batch_id": "success-single"}
+        with patch("src.skills.workflow_order.workflow.WorkflowOrderWorkflow", FakeWorkflowOrderFlow), patch(
+            "src.skills.order_flow.workflow.OrderFlowWorkflow", FakeOrderFlow
+        ):
+            response = http_api._handle_image_auto_workflow_sales_flow(
+                result,
+                session,
+                "图片识别完成。",
+            )
 
-                # Step 2: Explicit confirmation commits workflow order atomically and hands off to sales confirm
-                confirmed = confirm_design_order_draft("draft-single")
-
-                self.assertTrue(confirmed["ok"])
-                self.assertEqual(len(captured_workflow_rows), 1)
-                self.assertEqual(captured_workflow_options, [{"atomic": True, "batch_id": "success-single"}])
-                self.assertEqual(captured_workflow_rows[0]["product_id"], 88)
-                self.assertEqual(captured_order_params[0]["workflow_order_id"], 456)
-                self.assertEqual(captured_order_params[0]["workflow_order_ids"], [456])
-                self.assertEqual(captured_order_params[0]["products"][0]["product_id"], 88)
-                reloaded = session_mod.SessionManager("draft-single")
-                self.assertEqual(reloaded.get_pending_intent(), "order")
-                self.assertEqual(reloaded.get_state()["pending_action"], "confirm_create_order")
-                self.assertEqual(reloaded.get_state()["workflow_order_ids"], [456])
-                self.assertIn("工作流已创建，下面确认是否按识别内容开销售单", confirmed["reply"])
+        self.assertEqual(len(captured_workflow_rows), 1)
+        self.assertEqual(captured_workflow_options, [{"atomic": True, "batch_id": "success-single"}])
+        self.assertEqual(captured_workflow_rows[0]["product_id"], 88)
+        self.assertEqual(captured_order_params[0]["workflow_order_id"], 456)
+        self.assertEqual(captured_order_params[0]["workflow_order_ids"], [456])
+        self.assertEqual(captured_order_params[0]["products"][0]["product_id"], 88)
+        self.assertEqual(checkpoints_at_handoff, [(
+            "workflow", {"pending_action": "image_workflows_created", "workflow_order_ids": [456]},
+        )])
+        self.assertEqual(len(session.saved), 2)
+        self.assertEqual(session.saved[-1][0], "order")
+        self.assertEqual(session.saved[-1][1]["pending_action"], "confirm_create_order")
+        self.assertEqual(session.saved[-1][1]["workflow_order_ids"], [456])
+        self.assertIn("工作流已创建，下面确认是否按识别内容开销售单", response)
+        self.assertNotIn("是否创建", response)
+        self.assertNotIn("是否需要继续开销售单", response)
+        self.assertNotIn("confirm_image_sales", str(session.saved[-1][1]))
 
     def test_same_customer_batch_creates_one_sales_pending_with_all_workflow_ids(self):
-        import tempfile
-        from pathlib import Path
-        from src.core import session as session_mod
-        from src.services.design_order_draft import confirm_design_order_draft
-
+        session = FakeSession()
         captured_order_params = []
         captured_workflow_calls = []
 
@@ -364,38 +351,29 @@ class ImageUploadSalesConfirmationFlowTest(unittest.TestCase):
                 _image_item(customer="客户A", goods="岩味三两", color="蓝色", product_id=89),
             ]
         }
-        with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(session_mod, "HISTORY_DIR", Path(tmp)), patch(
-                "src.skills.workflow_order.workflow.WorkflowOrderWorkflow", FakeWorkflowOrderFlow
-            ), patch("src.skills.order_flow.workflow.OrderFlowWorkflow", FakeOrderFlow):
-                sess = session_mod.SessionManager("draft-batch")
-                http_api._handle_image_auto_workflow_sales_flow(result, sess, "图片识别完成。")
-                # Zero writes before confirm
-                self.assertEqual(captured_workflow_calls, [])
-                self.assertEqual(sess.get_state()["pending_action"], "confirm_image_workflow_orders")
+        with patch("src.skills.workflow_order.workflow.WorkflowOrderWorkflow", FakeWorkflowOrderFlow), patch(
+            "src.skills.order_flow.workflow.OrderFlowWorkflow", FakeOrderFlow
+        ):
+            http_api._handle_image_auto_workflow_sales_flow(result, session, "图片识别完成。")
 
-                confirmed = confirm_design_order_draft("draft-batch")
-                self.assertTrue(confirmed["ok"])
-                self.assertEqual(len(captured_order_params), 1)
-                self.assertEqual(len(captured_workflow_calls), 1)
-                self.assertTrue(result["correction_batch_id"])
-                rows, options = captured_workflow_calls[0]
-                self.assertEqual(options, {"atomic": True, "batch_id": result["correction_batch_id"]})
-                self.assertEqual([row["product_id"] for row in rows], [88, 89])
-                self.assertEqual(len(captured_order_params[0]["products"]), 2)
-                self.assertEqual([row["product_id"] for row in captured_order_params[0]["products"]], [88, 89])
-                self.assertEqual(captured_order_params[0]["workflow_order_ids"], [456, 457])
-                reloaded = session_mod.SessionManager("draft-batch")
-                self.assertEqual(reloaded.get_pending_intent(), "order")
-                self.assertEqual(reloaded.get_state()["pending_action"], "confirm_create_order")
-                self.assertEqual(reloaded.get_state()["workflow_order_ids"], [456, 457])
+        self.assertEqual(len(captured_order_params), 1)
+        self.assertEqual(len(captured_workflow_calls), 1)
+        self.assertTrue(result["correction_batch_id"])
+        rows, options = captured_workflow_calls[0]
+        self.assertEqual(options, {"atomic": True, "batch_id": result["correction_batch_id"]})
+        self.assertEqual([row["product_id"] for row in rows], [88, 89])
+        self.assertEqual(len(captured_order_params[0]["products"]), 2)
+        self.assertEqual([row["product_id"] for row in captured_order_params[0]["products"]], [88, 89])
+        self.assertEqual(captured_order_params[0]["workflow_order_ids"], [456, 457])
+        self.assertEqual(session.saved[0], (
+            "workflow", {"pending_action": "image_workflows_created", "workflow_order_ids": [456, 457]},
+        ))
+        self.assertEqual(session.saved[-1][0], "order")
+        self.assertEqual(session.saved[-1][1]["pending_action"], "confirm_create_order")
+        self.assertEqual(session.saved[-1][1]["workflow_order_ids"], [456, 457])
 
     def test_multi_customer_images_create_workflows_but_do_not_merge_sales_pending(self):
-        import tempfile
-        from pathlib import Path
-        from src.core import session as session_mod
-        from src.services.design_order_draft import confirm_design_order_draft
-
+        session = FakeSession()
         captured_workflow_options = []
 
         class FakeWorkflowOrderFlow:
@@ -413,21 +391,16 @@ class ImageUploadSalesConfirmationFlowTest(unittest.TestCase):
 
         result = {"items": [_image_item(customer="客户A"), _image_item(customer="客户B", color="蓝色")]}
 
-        with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(session_mod, "HISTORY_DIR", Path(tmp)), patch(
-                "src.skills.workflow_order.workflow.WorkflowOrderWorkflow", FakeWorkflowOrderFlow
-            ), patch("src.skills.order_flow.workflow.OrderFlowWorkflow", FakeOrderFlow):
-                sess = session_mod.SessionManager("draft-multi")
-                staged = http_api._handle_image_auto_workflow_sales_flow(result, sess, "图片识别完成。")
-                self.assertEqual(captured_workflow_options, [])
-                self.assertIn("多个客户", staged)
+        with patch("src.skills.workflow_order.workflow.WorkflowOrderWorkflow", FakeWorkflowOrderFlow), patch(
+            "src.skills.order_flow.workflow.OrderFlowWorkflow", FakeOrderFlow
+        ):
+            response = http_api._handle_image_auto_workflow_sales_flow(result, session, "图片识别完成。")
 
-                confirmed = confirm_design_order_draft("draft-multi")
-                self.assertTrue(confirmed["ok"])
-                reloaded = session_mod.SessionManager("draft-multi")
-                self.assertFalse(reloaded.has_pending())
-                self.assertEqual(captured_workflow_options, [{"atomic": True, "batch_id": result["correction_batch_id"]}])
-                self.assertIn("识别到多个客户，不能合并成一张销售单", confirmed["reply"])
+        self.assertFalse(session.has_pending())
+        self.assertEqual(captured_workflow_options, [{"atomic": True, "batch_id": result["correction_batch_id"]}])
+        self.assertIn("识别到多个客户，不能合并成一张销售单", response)
+        self.assertNotIn("是否创建", response)
+        self.assertNotIn("是否需要继续开销售单", response)
 
     def test_unmatched_image_blocks_entire_batch_before_workflow_or_sales_writes(self):
         session = FakeSession()

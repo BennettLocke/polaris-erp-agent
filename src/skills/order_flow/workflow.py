@@ -222,6 +222,13 @@ class OrderFlowWorkflow(BaseWorkflow):
         workflow_order_ids = self._normalize_workflow_order_ids(state.get("workflow_order_ids"), workflow_order_id)
 
         if pending_action == "confirm_create_order":
+            price = self._extract_price_override(user_input)
+            if price is not None and products:
+                if len(products) != 1:
+                    return self._ask("请在确认弹窗中逐项修改商品单价。", state)
+                products[0].update(price=price, price_overridden=True, price_source="manual_override",
+                                   price_reference_item_id=None)
+                return self._ask(f"已更新单价为 {price:g} 元，请核对后确认开单。", state)
             if any(word in user_input for word in ["修改", "改成", "改为", "换成"]):
                 qty_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:张|套|件|个|份|盒)?", user_input)
                 if qty_match and products:
