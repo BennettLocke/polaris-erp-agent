@@ -319,11 +319,19 @@ def test_mcp_kill_switch_persists_blocks_and_recovers(admin_client, monkeypatch)
             "jsonrpc": "2.0",
             "id": 4,
             "method": "tools/call",
-            "params": {"name": "query_inventory", "arguments": {"query": "喜悦半斤库存"}},
+            "params": {"name": "ask_polaris", "arguments": {"query": "喜悦半斤库存"}},
         },
     )
     assert resumed_call.status_code == 200
     assert len(stub.calls) == 2
+    threads = agent_console.query_threads("mcp")
+    assert threads["total"] == 1
+    thread = threads["items"][0]
+    assert thread["message_count"] == 3
+    assert session_id not in thread["thread_key"]
+    assert [m["status"] for m in agent_console.thread_messages(thread["thread_key"])["items"]] == [
+        "ok", "blocked", "ok"
+    ]
 
 
 def test_external_inbound_and_wecom_kill_switch_and_web_chat_audit(admin_client, monkeypatch):
@@ -417,6 +425,8 @@ def test_external_inbound_and_wecom_kill_switch_and_web_chat_audit(admin_client,
     assert by_ch["wecom"]["total_calls"] == 2
     assert by_ch["wecom"]["blocked_count"] == 1
     assert by_ch["web_chat"]["total_calls"] == 1
+    assert agent_console.query_threads("external_inbound")["items"][0]["message_count"] == 2
+    assert agent_console.query_threads("wecom_dm")["items"][0]["thread_key"] == "wecom_dm:zhangsan"
 
 
 def test_polaris_console_frontend_contract():
@@ -431,10 +441,10 @@ def test_polaris_console_frontend_contract():
     assert 'title: "北极星智能体"' in app_src
     assert 'if (route === "purchase") return "polaris";' in app_src
 
-    # 4 primary console sections & legacy hashes preserved
-    for label in ("渠道与终端", "大脑能力与权限", "对话回放与审计", "急停与用量"):
+    # Three sections, preserving existing operating views and deep links
+    for label in ("总览与开关", "对话记录", "运营与配置"):
         assert label in polaris_src
-    for legacy_hash in ("#purchase", "#uv", "#bag-silkscreen", "#qianniu-print", "#devices", "#knowledge"):
+    for legacy_hash in ("#audit", "#controls", "#brain", "#purchase", "#uv", "#bag-silkscreen", "#qianniu-print", "#devices", "#knowledge"):
         assert legacy_hash in polaris_src
     for preserved_symbol in ("PurchaseContent", "DeviceManagement", "KnowledgePage"):
         assert preserved_symbol in polaris_src
@@ -443,3 +453,157 @@ def test_polaris_console_frontend_contract():
     assert "AlertDialog" in controls_src
     assert "确认紧急暂停" in controls_src
     assert "确认恢复通道" in controls_src
+
+THREADS = "/api/agent-console/threads"
+
+
+def test_threads_upgrade_legacy_rows_in_place(isolated_console):
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+
+    with closing(sqlite3.connect(agent_console.audit_db_path())) as db, db:
+        db.execute("""CREATE TABLE agent_audit_log(
+            id INTEGER PRIMARY KEY, created_at TEXT, biz_date TEXT, channel TEXT, sub_channel TEXT,
+            policy TEXT, actor_masked TEXT, question_summary TEXT, tools_called_json TEXT,
+            blocked_tools_json TEXT, denied INTEGER, status TEXT, reason TEXT, elapsed_ms INTEGER,
+            reply_summary TEXT)""")
+        db.execute("""INSERT INTO agent_audit_log VALUES
+            (41,'2026-01-01','2026-01-01','wecom','wecom_group','','wecom_group:aaa',
+            '旧记录 13812345678','broken','[]',0,'ok','',3,'早上好')""")
+    with ThreadPoolExecutor(4) as pool:
+        groups = list(pool.map(lambda _: agent_console.query_threads(), range(8)))
+    assert all(g["total"] == 1 for g in groups)
+    item = groups[0]["items"][0]
+    assert item["channel"] == "wecom_group" and "历史" in item["display_name"]
+    old = agent_console.thread_messages(item["thread_key"])["items"][0]
+    assert old["question"] == "旧记录 138****5678" and old["tools_called"] == []
+    assert old["reply"] == "早上好" and old["id"] == 41
+    assert agent_console.record_audit_event(channel="mcp", actor_id="one", question="新记录")
+    assert agent_console.query_threads()["total"] == 2
+
+
+@pytest.mark.parametrize("user,expected", [(None, 401), ({"id": 5, "role": "staff"}, 403)])
+def test_thread_admin_only(isolated_console, monkeypatch, user, expected):
+    monkeypatch.setattr(api, "_current_web_user", lambda: user)
+    monkeypatch.setattr(api, "_current_web_user_is_admin", lambda: False)
+    client = api.app.test_client()
+    for response in (client.get(THREADS), client.get(THREADS + "/wecom_dm:someone/messages"),
+                     client.post(THREADS + "/alias", json={"thread_key": "wecom_dm:someone", "alias": "甲"})):
+        assert response.status_code == expected
+        assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_wecom_real_identity_group_and_alias(admin_client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.parse import quote
+    from src.channels.wecom import groups
+
+    monkeypatch.setenv("WECOM_ALLOW_INTERNAL_DM", "1")
+    monkeypatch.delenv("WECOM_ALLOWED_USER_IDS", raising=False)
+    monkeypatch.setenv("WECOM_ALLOWED_CHAT_IDS", "room/1")
+    state = {}
+    groups.apply(state, "event", "room/1", "排产群")
+    monkeypatch.setattr(wecom_bot, "groups", lambda action, chat: groups.apply(state, action, chat))
+    bot = wecom_bot.Bot(types.SimpleNamespace(bot_id="test"), _StubAgent())
+    for room in (None, "room/1"):
+        for user, name in (("a", "张工"), ("b", "李工"), ("a", "")):
+            body = {"aibotid": "test", "chatid": room, "chattype": "group" if room else "single",
+                    "from": {"userid": user, "name": name}, "msgtype": "text", "text": {"content": user + "提问"}}
+            bot.handle_message(bot.extract_message({"body": body}))
+
+    def get(path=""):
+        r = admin_client.get(THREADS + path)
+        assert r.status_code == 200 and r.headers["Cache-Control"] == "no-store"
+        return r.get_json()["data"]
+
+    def alias(key, value):
+        r = admin_client.post(THREADS + "/alias", json={"thread_key": key, "alias": value})
+        assert r.status_code == 200 and r.headers["Cache-Control"] == "no-store"
+
+    assert get()["total"] == 3
+    assert get("?channel=wecom_dm&limit=1&page=2")["items"][0]["display_name"] == "李工"
+    assert get("?q=张工")["items"][0]["message_count"] == 2
+    assert get("?channel=wecom_group")["items"][0]["display_name"] == "排产群"
+    group_path = "/" + quote("wecom_group:room/1", safe="") + "/messages"
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda n: agent_console.set_thread_alias("wecom_dm:" + n, "成员" + n), ["a", "b"]))
+    alias("wecom_dm:a", "小张")
+    alias("wecom_group:room/1", "生产一组")
+    assert get("?q=小张")["items"][0]["target_id"] == "a"
+    assert get("?q=生产一组")["items"][0]["message_count"] == 3
+    turns = get(group_path)["items"]
+    assert [m["sender_display_name"] for m in turns] == ["小张", "成员b", "小张"]
+    assert [m["sender_id"] for m in turns] == ["a", "b", "a"]
+    alias("wecom_dm:a", "")
+    assert get(group_path)["items"][0]["sender_display_name"] == "张工"
+    assert admin_client.post(THREADS + "/alias", json={"thread_key": "wecom_dm:b"}).status_code == 400
+
+
+def test_web_stream_and_normal_share_thread_and_pause(admin_client, monkeypatch):
+    stub = _StubAgent()
+    monkeypatch.setattr(api, "_agent", stub)
+    for pause in [False, True]:
+        agent_console.set_channel_control("web_chat", pause)
+        for endpoint in ("/api/agent/chat", "/api/agent/chat/stream"):
+            r = admin_client.post(endpoint, json={"message": "查库存", "session_id": "shared"}, buffered=True)
+            assert r.status_code == (503 if pause else 200)
+    assert len(stub.calls) == 2
+    thread, = agent_console.query_threads()["items"]
+    assert thread["message_count"] == 4
+    assert [m["reason"] for m in agent_console.thread_messages(thread["thread_key"])["items"]] == [
+        "", "", "kill_switch", "kill_switch"
+    ]
+
+
+def test_threads_full_context_redacted_and_independent(admin_client, monkeypatch):
+    forbidden = ["13812345678", "inline_credential"]
+    for var in ("POLARIS_MCP_TOKEN", "WECOM_BOT_SECRET", "SJAGENT_AGENT_READ_TOKEN"):
+        secret = secrets.token_hex(20)
+        forbidden.append(secret)
+        monkeypatch.setenv(var, secret)
+    sensitive = "13812345678 WECOM_BOT_SECRET=inline_credential " + " ".join(forbidden[2:])
+    for channel in ("web_chat", "mcp", "external_inbound"):
+        for target in ("one", "two"):
+            for i in range(2):
+                assert agent_console.record_audit_event(
+                    channel=channel, sub_channel=("ask_polaris", "query_inventory")[i],
+                    actor_id=target, sender_name=sensitive, sender_id=sensitive, chat_title=sensitive,
+                    question=f"{target} 第{i}轮 " + sensitive, reply="说明" * 200 + "\n末尾 " + sensitive,
+                    tools_called=["query_inventory", forbidden[-1]], blocked_tools=["sales_add"],
+                    denied=True, elapsed_ms=211,
+                )
+    res = admin_client.get(THREADS)
+    assert res.json["data"]["total"] == 6
+    for entry in res.json["data"]["items"]:
+        key = entry["thread_key"]
+        saved = admin_client.post(THREADS + "/alias", json={"thread_key": key, "alias": forbidden[-1]})
+        turns = admin_client.get(f"{THREADS}/{key}/messages")
+        for r in (res, saved, turns):
+            assert r.status_code == 200
+            assert not any(value in r.get_data(as_text=True) for value in forbidden)
+        first, second = turns.json["data"]["items"]
+        assert first["question"].startswith(entry["target_id"] + " 第0轮")
+        assert second["question"].startswith(entry["target_id"] + " 第1轮")
+        assert "\n末尾" in first["reply"] and first["elapsed_ms"] == 211
+        assert first["denied"] and first["blocked_tools"] == ["sales_add"]
+    assert all(x.encode() not in agent_console.audit_db_path().read_bytes() for x in forbidden)
+
+
+def test_wecom_failed_turn_preserves_error_and_redacts(isolated_console, monkeypatch):
+    monkeypatch.setenv("WECOM_ALLOW_INTERNAL_DM", "1")
+    monkeypatch.delenv("WECOM_ALLOWED_USER_IDS", raising=False)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("private details")
+
+    bot = wecom_bot.Bot(types.SimpleNamespace(bot_id="bot"), types.SimpleNamespace(run_channel=fail))
+    msg = bot.extract_message({"body": {
+        "aibotid": "bot", "chattype": "single", "from": {"userid": "test"},
+        "msgtype": "text", "text": {"content": "查 13812345678"},
+    }})
+    with pytest.raises(RuntimeError):
+        bot.handle_message(msg)
+    turn, = agent_console.thread_messages("wecom_dm:test")["items"]
+    assert turn["status"] == "error"
+    assert turn["question"] == "查 138****5678" and "private details" not in str(turn)

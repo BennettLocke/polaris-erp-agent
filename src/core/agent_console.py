@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -12,6 +12,7 @@ import re
 import sqlite3
 import tempfile
 import threading
+import time
 from typing import Any
 
 from src.utils import get_logger, redact_credentials
@@ -38,6 +39,13 @@ CHANNEL_LABELS: dict[str, str] = {
 
 CONTROL_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
+        "channel": "web_chat",
+        "label": "网站对话框",
+        "description": "暂停网站普通对话和流式对话，独立的图片识别入口仍可使用。",
+        "policy": "web_admin",
+        "endpoint": "/api/agent/chat",
+    },
+    {
         "channel": "mcp",
         "label": "远程 MCP 通道",
         "description": "暂停后立即拦截 /mcp 外部 AI 与语音助手的工具调用请求。",
@@ -47,7 +55,7 @@ CONTROL_DEFINITIONS: tuple[dict[str, str], ...] = (
     {
         "channel": "wecom",
         "label": "企微内部私聊 / 回复",
-        "description": "暂停后立即拦截企业微信内部私聊与群聊自动回复。",
+        "description": "暂停后，企微私聊和内部群将停止自动回复。",
         "policy": "internal_readonly",
         "endpoint": "WeCom WS",
     },
@@ -85,16 +93,26 @@ _SENSITIVE_ENV_VARS = (
     "OPENAI_API_KEY",
     "DEEPSEEK_API_KEY",
     "DASHSCOPE_API_KEY",
+    "MIMO_API_KEY",
+    "FEISHU_APP_SECRET",
+    "ERP_API_KEY",
+    "SJAGENT_CORE_DB_PASSWORD",
+    "WECHAT_MINIAPP_SECRET",
+    "OSS_ACCESS_KEY_SECRET",
+    "VOLC_ASR_API_KEY",
+    "VOLC_TTS_API_KEY",
+    "SJAGENT_SECRET_KEY",
+    "SJAGENT_ADMIN_QUERY_TOKEN",
     "ADMIN_PASSWORD",
     "DB_PASSWORD",
 )
 _INLINE_SECRET_RE = re.compile(
     r"(\b(?:bearer)\s+)[A-Za-z0-9._~+/=-]{8,}"
-    r"|(\b(?:api[_-]?key|secret|password|passwd|access[_-]?token|token)\s*[:=]\s*[\"']?)[^\s\"',;}&]+"
-    r"|\b(?:sk|gho|ghp|ghu|ghs)_[A-Za-z0-9_-]{8,}\b",
+    r"|((?<![a-z0-9])(?:[a-z0-9_-]+[_-])?(?:api[_-]?key|secret|password|passwd|access[_-]?token|token)[\"']?\s*[:=]\s*[\"']?)[^\s\"',;}&]+"
+    r"|\b(?:sk|gho|ghp|ghu|ghs)[_-][A-Za-z0-9_-]{8,}\b",
     re.IGNORECASE,
 )
-_CN_PHONE_RE = re.compile(r"(?<!\d)(1[3-9]\d)\d{4}(\d{4})(?!\d)")
+_CN_PHONE_RE = re.compile(r"(?<!\d)(?:\+?86[ -]?)?(1[3-9]\d)[ -]?\d{4}[ -]?(\d{4})(?!\d)")
 
 
 def _shanghai_now() -> datetime:
@@ -271,7 +289,7 @@ def secret_status(env_var: str, *, min_length: int = 1) -> dict[str, Any]:
     }
 
 
-def sanitize_audit_text(text: Any, *, max_len: int = MAX_REPLY_SUMMARY_CHARS) -> str:
+def sanitize_audit_text(text: Any, *, max_len: int | None = MAX_REPLY_SUMMARY_CHARS) -> str:
     """Strictly redact tokens, credentials, and phone numbers before persisting or returning."""
     raw = str(text or "")
     if not raw:
@@ -279,7 +297,7 @@ def sanitize_audit_text(text: Any, *, max_len: int = MAX_REPLY_SUMMARY_CHARS) ->
     cleaned = redact_credentials(raw)
     for var in _SENSITIVE_ENV_VARS:
         secret = os.getenv(var, "").strip()
-        if len(secret) >= 6 and secret in cleaned:
+        if secret and secret in cleaned:
             cleaned = cleaned.replace(secret, "[redacted]")
 
     def _mask_inline(match: re.Match[str]) -> str:
@@ -291,6 +309,8 @@ def sanitize_audit_text(text: Any, *, max_len: int = MAX_REPLY_SUMMARY_CHARS) ->
 
     cleaned = _INLINE_SECRET_RE.sub(_mask_inline, cleaned)
     cleaned = _CN_PHONE_RE.sub(r"\1****\2", cleaned)
+    if max_len is None:
+        return cleaned.strip()
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if len(cleaned) > max_len:
         cleaned = cleaned[: max(1, max_len - 1)].rstrip() + "…"
@@ -416,8 +436,16 @@ def _connect_audit() -> sqlite3.Connection:
     db_file = audit_db_path()
     conn = sqlite3.connect(str(db_file), timeout=5.0)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=5000")
+    # SQLite can return BUSY immediately when two processes first switch to WAL.
+    for attempt in range(6):
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            break
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or attempt == 5:
+                conn.close()
+                raise
+            time.sleep(0.02 * (attempt + 1))
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS agent_audit_log (
@@ -445,7 +473,185 @@ def _connect_audit() -> sqlite3.Connection:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_audit_channel_id ON agent_audit_log (channel, id DESC)"
     )
+    columns = ("thread_key", "sender_id", "sender_name", "chat_title", "question", "reply")
+
+    def missing():
+        return set(columns) - {row["name"] for row in conn.execute("PRAGMA table_info(agent_audit_log)")}
+
+    if missing():
+        # Gunicorn and the independent WeCom process may upgrade simultaneously.
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for column in sorted(missing()):
+                conn.execute(f"ALTER TABLE agent_audit_log ADD COLUMN {column} TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_thread ON agent_audit_log(thread_key, created_at, id)")
+    conn.execute("CREATE TABLE IF NOT EXISTS agent_thread_alias (thread_key TEXT PRIMARY KEY, alias TEXT NOT NULL)")
     return conn
+
+
+THREAD_LABELS = {
+    "wecom_dm": "企微员工",
+    "wecom_group": "企微内部群",
+    "web_chat": "网站对话框",
+    "mcp": "远程 MCP",
+    "external_inbound": "B 机通道",
+}
+
+
+def _thread_channel(channel, sub_channel):
+    if channel == "wecom":
+        return "wecom_group" if sub_channel == "wecom_group" else "wecom_dm"
+    return channel
+
+
+def _object_id(value):
+    """Keep ordinary IDs editable. Mask sensitive IDs without merging similar phone numbers."""
+    raw = str(value or "").strip()
+    clean = sanitize_audit_text(raw, max_len=512)
+    if clean != raw or any(part in (".", "..") for part in raw.split("/")):
+        return "masked-" + hashlib.sha256(raw.encode()).hexdigest()[:20]
+    return clean
+
+
+def _row_key(row):
+    channel = _thread_channel(row["channel"], row["sub_channel"])
+    if row["thread_key"]:
+        _, _, target = row["thread_key"].partition(":")
+        return f"{channel}:{_object_id(target)}"
+    if channel == "wecom_dm" and row["sender_id"]:
+        return f'{channel}:{_object_id(row["sender_id"])}'
+    # Pre-migration actors are irreversible and may include the group speaker or MCP tool.
+    # Never guess their real identity or merge all anonymous rows.
+    actor = row["actor_masked"]
+    if not actor or actor.endswith(":anon"):
+        actor = str(row["id"])
+    return f"{channel}:历史:{_object_id(actor)}"
+
+
+def _aliases(conn):
+    return {row["thread_key"]: sanitize_audit_text(row["alias"], max_len=48)
+            for row in conn.execute("SELECT thread_key, alias FROM agent_thread_alias")}
+
+
+def set_thread_alias(key: str, alias: str):
+    channel, _, target = key.partition(":")
+    if channel not in THREAD_LABELS or not target.strip() or len(key) > 600 or len(alias) > 48:
+        raise ValueError("无效会话或备注名过长")
+    if key != sanitize_audit_text(key, max_len=600):
+        raise ValueError("无效会话标识")
+    name = sanitize_audit_text(alias, max_len=48)
+    with closing(_connect_audit()) as conn, conn:
+        if name:
+            conn.execute("""
+                INSERT INTO agent_thread_alias(thread_key, alias) VALUES (?, ?)
+                ON CONFLICT(thread_key) DO UPDATE SET alias = excluded.alias
+            """, (key, name))
+        else:
+            conn.execute("DELETE FROM agent_thread_alias WHERE thread_key = ?", (key,))
+    return {"thread_key": key, "alias": name}
+
+
+def query_threads(channel="all", search="", page=1, limit=30):
+    page, limit = max(1, page), max(1, min(limit, 100))
+    # The bounded audit store has at most MAX_AUDIT_ROWS turns. Fetch only metadata
+    # so historical and newly written rows can use the same grouping and search rules.
+    with closing(_connect_audit()) as conn:
+        aliases = _aliases(conn)
+        rows = conn.execute("""
+            SELECT id, channel, sub_channel, actor_masked, thread_key, created_at,
+                   sender_id, sender_name, chat_title, question_summary, reply_summary
+            FROM agent_audit_log ORDER BY created_at DESC, id DESC
+        """).fetchall()
+    grouped = {}
+    opening = {}
+    for row in rows:
+        kind = _thread_channel(row["channel"], row["sub_channel"])
+        if channel not in ("all", kind, row["channel"]):
+            continue
+        key = _row_key(row)
+        if key not in grouped:
+            label = THREAD_LABELS.get(kind, "历史会话")
+            target = key.partition(":")[2]
+            grouped[key] = {
+                "thread_key": key, "channel": kind, "channel_label": label,
+                "target_id": target, "alias": aliases.get(key, ""),
+                "message_count": 0, "last_active": row["created_at"],
+                "summary": sanitize_audit_text(row["reply_summary"] or row["question_summary"], max_len=80),
+                "display_name": "",
+            }
+        entry = grouped[key]
+        entry["message_count"] += 1
+        if kind in ("mcp", "web_chat") and row["thread_key"] and row["question_summary"]:
+            opening[key] = row["question_summary"]
+        if not entry["display_name"]:
+            name = row["chat_title"] if kind == "wecom_group" else row["sender_name"]
+            entry["display_name"] = sanitize_audit_text(name, max_len=80)
+    items = []
+    for item in grouped.values():
+        target = item["target_id"]
+        suffix = target if len(target) <= 20 else target[-8:]
+        prefix = "历史 · " if target.startswith("历史:") else ""
+        fallback = f'{prefix}{item["channel_label"]} · {suffix}'
+        original = item["display_name"] or sanitize_audit_text(opening.get(item["thread_key"]), max_len=32)
+        item["display_name"] = item["alias"] or original or fallback
+        if search.strip().casefold() in " ".join((
+            original, item["display_name"], item["channel_label"], target, item["summary"]
+        )).casefold():
+            items.append(item)
+    start = (page - 1) * limit
+    return {"items": items[start:start + limit], "total": len(items), "page": page, "limit": limit}
+
+
+def _read_tools(raw):
+    try:
+        names = json.loads(raw or "[]")
+    except (ValueError, TypeError):
+        return []
+    return [sanitize_audit_text(name, max_len=64) for name in names] if isinstance(names, list) else []
+
+
+def thread_messages(key):
+    with closing(_connect_audit()) as conn:
+        aliases = _aliases(conn)
+        # Legacy and redacted keys must be derived on read. Use the index for ordinary turns.
+        if ":masked-" in key or ":历史:" in key:
+            rows = conn.execute("SELECT * FROM agent_audit_log ORDER BY created_at, id").fetchall()
+        else:
+            rows = conn.execute("""
+                SELECT * FROM agent_audit_log
+                WHERE thread_key = ? OR thread_key IS NULL OR thread_key = ''
+                ORDER BY created_at, id
+            """, (key,)).fetchall()
+    items = []
+    for row in rows:
+        if _row_key(row) != key:
+            continue
+        sender = _object_id(row["sender_id"])
+        name = sanitize_audit_text(row["sender_name"], max_len=80)
+        alias = aliases.get(f"wecom_dm:{sender}", "") if row["channel"] == "wecom" else ""
+        items.append({
+            "id": row["id"], "created_at": row["created_at"],
+            "sender_id": sender, "sender_name": name, "sender_alias": alias,
+            "sender_display_name": alias or name or sender,
+            "question": sanitize_audit_text(row["question"] or row["question_summary"], max_len=None),
+            "reply": sanitize_audit_text(row["reply"] or row["reply_summary"], max_len=None),
+            "tools_called": _read_tools(row["tools_called_json"]),
+            "blocked_tools": _read_tools(row["blocked_tools_json"]),
+            "elapsed_ms": row["elapsed_ms"], "denied": bool(row["denied"]),
+            "status": sanitize_audit_text(row["status"]), "reason": sanitize_audit_text(row["reason"]),
+            "policy": sanitize_audit_text(row["policy"]), "sub_channel": sanitize_audit_text(row["sub_channel"]),
+        })
+    return {"items": items, "total": len(items)}
+
+
+@contextmanager
+def audit_channel_errors(started, **event):
+    """Preserve channel-specific error handling without losing the failed turn."""
+    try:
+        yield
+    except Exception:
+        record_audit_event(**event, reason="error", elapsed_ms=int((time.monotonic() - started) * 1000))
+        raise
 
 
 def record_audit_event(
@@ -453,6 +659,10 @@ def record_audit_event(
     channel: str,
     policy: str = "",
     actor_id: Any = "",
+    target_id: str = "",
+    sender_id: str = "",
+    sender_name: str = "",
+    chat_title: str = "",
     question: Any = "",
     reply: Any = "",
     tools_called: tuple[str, ...] | list[str] = (),
@@ -485,20 +695,23 @@ def record_audit_event(
                 derived_status = "ok"
 
         safe_tools = [
-            re.sub(r"[^A-Za-z0-9_.-]", "", str(t))[:64]
+            re.sub(r"[^A-Za-z0-9_.-]", "", sanitize_audit_text(t, max_len=64))[:64]
             for t in (tools_called or ())
             if str(t).strip()
         ][:20]
         safe_blocked = [
-            re.sub(r"[^A-Za-z0-9_.-]", "", str(t))[:64]
+            re.sub(r"[^A-Za-z0-9_.-]", "", sanitize_audit_text(t, max_len=64))[:64]
             for t in (blocked_tools or ())
             if str(t).strip()
         ][:20]
 
+        kind = _thread_channel(clean_channel, clean_sub)
+        target = _object_id(target_id or (sender_id if kind == "wecom_dm" else "") or actor_id)
+        key = f"{kind}:{target}" if target else None
         now = _shanghai_now()
         created_at = now.isoformat(timespec="seconds")
         biz_date = now.strftime("%Y-%m-%d")
-        actor = mask_actor(clean_sub or clean_channel, actor_id)
+        actor = mask_actor(sanitize_audit_text(clean_sub, max_len=48) or clean_channel, actor_id)
         q_summary = sanitize_audit_text(question, max_len=MAX_QUESTION_SUMMARY_CHARS)
         r_summary = sanitize_audit_text(reply, max_len=MAX_REPLY_SUMMARY_CHARS)
         safe_elapsed = max(0, int(elapsed_ms or 0))
@@ -511,24 +724,31 @@ def record_audit_event(
                         created_at, biz_date, channel, sub_channel, policy,
                         actor_masked, question_summary, tools_called_json,
                         blocked_tools_json, denied, status, reason,
-                        elapsed_ms, reply_summary
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        elapsed_ms, reply_summary, thread_key, sender_id, sender_name,
+                        chat_title, question, reply
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         created_at,
                         biz_date,
                         clean_channel,
-                        clean_sub[:48],
-                        str(policy or "")[:48],
+                        sanitize_audit_text(clean_sub, max_len=48),
+                        sanitize_audit_text(policy, max_len=48),
                         actor,
                         q_summary,
                         json.dumps(safe_tools, ensure_ascii=False),
                         json.dumps(safe_blocked, ensure_ascii=False),
                         1 if (denied or derived_status in ("denied", "blocked")) else 0,
-                        derived_status,
+                        sanitize_audit_text(derived_status, max_len=32),
                         clean_reason,
                         safe_elapsed,
                         r_summary,
+                        key,
+                        _object_id(sender_id),
+                        sanitize_audit_text(sender_name, max_len=80),
+                        sanitize_audit_text(chat_title, max_len=80),
+                        sanitize_audit_text(question, max_len=None),
+                        sanitize_audit_text(reply, max_len=None),
                     ),
                 )
                 count_row = conn.execute("SELECT COUNT(*) AS c FROM agent_audit_log").fetchone()
@@ -599,14 +819,6 @@ def query_audit_logs(
 
     items: list[dict[str, Any]] = []
     for row in rows:
-        try:
-            tools_called = json.loads(row["tools_called_json"] or "[]")
-        except Exception:
-            tools_called = []
-        try:
-            blocked_tools = json.loads(row["blocked_tools_json"] or "[]")
-        except Exception:
-            blocked_tools = []
         ch = str(row["channel"] or "")
         items.append({
             "id": int(row["id"]),
@@ -614,17 +826,17 @@ def query_audit_logs(
             "biz_date": str(row["biz_date"] or ""),
             "channel": ch,
             "channel_label": CHANNEL_LABELS.get(ch, ch),
-            "sub_channel": str(row["sub_channel"] or ""),
-            "policy": str(row["policy"] or ""),
-            "actor_masked": str(row["actor_masked"] or ""),
-            "question_summary": str(row["question_summary"] or ""),
-            "tools_called": tools_called if isinstance(tools_called, list) else [],
-            "blocked_tools": blocked_tools if isinstance(blocked_tools, list) else [],
+            "sub_channel": sanitize_audit_text(row["sub_channel"]),
+            "policy": sanitize_audit_text(row["policy"]),
+            "actor_masked": sanitize_audit_text(row["actor_masked"]),
+            "question_summary": sanitize_audit_text(row["question_summary"]),
+            "tools_called": _read_tools(row["tools_called_json"]),
+            "blocked_tools": _read_tools(row["blocked_tools_json"]),
             "denied": bool(row["denied"]),
             "status": str(row["status"] or "ok"),
-            "reason": str(row["reason"] or ""),
+            "reason": sanitize_audit_text(row["reason"]),
             "elapsed_ms": int(row["elapsed_ms"] or 0),
-            "reply_summary": str(row["reply_summary"] or ""),
+            "reply_summary": sanitize_audit_text(row["reply_summary"]),
         })
 
     return {
@@ -1040,8 +1252,8 @@ def get_channels_overview(agent: Any = None) -> dict[str, Any]:
         {
             "key": "web_chat",
             "name": "网站对话框",
-            "status": "online" if web_ready else "standby",
-            "paused": False,
+            "status": "paused" if control_map["web_chat"]["paused"] else ("online" if web_ready else "standby"),
+            "paused": control_map["web_chat"]["paused"],
             "policy": channel_policy.WEB_ADMIN,
             "policy_label": "统一新大脑（多轮工具调用 + 受控写确认）",
             "meta": {
