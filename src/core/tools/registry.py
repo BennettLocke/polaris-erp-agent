@@ -7,9 +7,9 @@ logger = get_logger("sjagent.tools.registry")
 _WRITE_EXACT_NAMES = frozenset({
     "sales_print_task",
     "script_call",
+    # Keep retired script names classified as writes even when unregistered.
     "oss_upload",
     "run_print_task",
-    "config_update",
 })
 _WRITE_SUFFIXES = (
     "_create",

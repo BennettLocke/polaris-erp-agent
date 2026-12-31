@@ -57,12 +57,12 @@ React 后台 / 小程序兼容 API / Agent 工具 / 打印代理
 | 创建打印任务 | `/api/sales/<id>/print-task`, Agent `sales_print_task` | `SalesService.create_print_task()` | 已统一 |
 | 打印完成 | `/api/print-agent/sales/tasks/<id>/done` | `SalesService.print_task_done()` | 已统一 |
 | 打印失败 | `/api/print-agent/sales/tasks/<id>/fail` | `SalesService.print_task_failed()` | 已统一 |
-| 进货入库 | `/api/inventory/purchase`, Agent `purchase_add` / `other_enter_add` | `InventoryService.create_stock_in()` | 已统一 |
+| 进货入库 | `/api/inventory/purchase`, Agent `other_enter_add` | `InventoryService.create_stock_in()` | 已统一 |
 | 仓库调拨 | `/api/inventory/transfer`, Agent `inventory_transfer` | `InventoryService.create_transfer()` | 已统一 |
 | 盘点 | `/api/inventory/stocktaking`, Agent `inventory_sync` | `InventoryService.create_stocktake()` | 已统一 |
 | 收款/充值/结款/调余额 | `/api/customers/<id>/balance` | `CustomerBalanceService.apply_action()` | 已统一 |
 | 客户月结设置 | `/api/customers/<id>` | `CustomerService.update_monthly()` | 已统一 |
-| 商品保存 | `/api/product/save`, Agent `product_add`, 泡袋上传 | `ProductService.save()` | 已统一 |
+| 商品保存 | `/api/product/save`, 泡袋上传 | `ProductService.save()` | 已统一 |
 | 商品删除 | `/api/product/delete` | `ProductService.delete()` | 已统一 |
 | 商品上下架 | `/api/product/<id>/shelves` | `ProductService.update_shelves()` | 已统一 |
 | 图片上传后入资产表 | `/api/product/upload` | `ProductService.record_upload()` | 已统一 |
@@ -120,7 +120,6 @@ React 后台 / 小程序兼容 API / Agent 工具 / 打印代理
 | `_native_db().product_list()` | 商品列表和分类统计 | 已迁到 `ProductService.list()`。 | 后续只允许在服务层内部调用。 |
 | `_native_db().product_categories()` | 商品分类列表 | 已迁到 `ProductService.categories()`。 | 后续只允许在服务层内部调用。 |
 | `_native_db().system_setting("miniapp_design")` | 小程序展示配置 | 已迁到 `SettingsService.get()`。 | 后续只允许在服务层内部调用。 |
-| `db_tools.db_query` | Agent 只读 SQL 工具 | 已限制 SELECT，用于排查。 | 保留，但禁止写 SQL。 |
 
 ## 7. 禁止规则
 

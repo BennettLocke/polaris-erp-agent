@@ -2,6 +2,7 @@
 import re
 import uuid
 from src.skills.base import BaseWorkflow
+from src.skills.workflow_deletion import delete_confirmed_workflow_orders
 from src.core.tools.caller import get_tool_caller
 from src.core.session import SessionManager, get_current_session_id
 from src.utils import get_logger
@@ -102,7 +103,7 @@ class WorkflowOrderWorkflow(BaseWorkflow):
                 return self._reply("工作流订单号丢失，请重新操作。")
             if not self._is_confirmation(user_input):
                 return self._reply("已取消删除操作。")
-            return self._delete(workflow_ids)
+            return self._reply(delete_confirmed_workflow_orders(self.caller, workflow_ids))
 
         if state.get("pending_action") == "collect_workflow_delete":
             workflow_ids = self._extract_delete_ids(user_input, state.get("partial_params", {}))
@@ -247,29 +248,6 @@ class WorkflowOrderWorkflow(BaseWorkflow):
             f"确认要删除以下 {len(workflow_ids)} 个工作流订单吗？\n{ids_str}\n这不会回滚销售库存。",
             {"pending_action": "confirm_workflow_delete", "workflow_ids": workflow_ids, "delete_type": "workflow"},
         )
-
-    def _delete(self, workflow_ids: list[str]) -> dict:
-        results = []
-        errors = []
-        for wid in workflow_ids:
-            try:
-                result = self.caller.call("workflow_order_delete", ids=str(wid))
-                if isinstance(result, dict) and result.get("error"):
-                    errors.append(f"{wid}: {result['error']}")
-                elif isinstance(result, dict) and result.get("code") not in (None, 0):
-                    errors.append(f"{wid}: {result.get('msg', result)}")
-                else:
-                    results.append(str(wid))
-            except Exception as e:
-                errors.append(f"{wid}: {str(e)}")
-
-        lines = []
-        if results:
-            lines.append(f"已删除 {len(results)} 个工作流订单：{'、'.join(results)}。")
-        if errors:
-            lines.append("以下删除失败：")
-            lines.extend(errors)
-        return self._reply("\n".join(lines) if lines else "没有执行删除。")
 
     def _extract_delete_ids(self, user_input: str, params: dict) -> list[str]:
         raw_ids = params.get("workflow_ids") or params.get("ids") or []

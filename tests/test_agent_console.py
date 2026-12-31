@@ -116,6 +116,16 @@ def test_dynamic_capabilities_introspection_and_policy_matrix(admin_client, monk
         data = body["data"]
 
         tool_map = {t["name"]: t for t in data["tools"]}
+        stats = data["tool_stats"]
+        assert set(tool_map) == set(ToolRegistry.list_tools())
+        assert len(data["tools"]) == len(tool_map) == stats["total"] == stats["core_registered"]
+        assert stats["readonly"] + stats["controlled_write"] == stats["total"]
+        assert {
+            "run_print_task", "get_simple_desc", "db_query", "config_query", "config_update",
+            "product_add", "workflow_order_status_update", "sales_print", "sales_print_task_list",
+            "sales_print_task_done", "oss_upload", "get_warehouse_list", "inventory_query_format",
+            "find_product_by_name", "purchase_add",
+        }.isdisjoint(tool_map)
         assert temp_tool in tool_map
         assert tool_map[temp_tool]["description"] == "临时动态只读探针工具"
         assert tool_map[temp_tool]["access"] == "readonly"
@@ -135,6 +145,9 @@ def test_dynamic_capabilities_introspection_and_policy_matrix(admin_client, monk
         )
 
         rows_by_tool = {row["tool"]: row for row in matrix["rows"]}
+        assert stats["channel_facade"] == len(rows_by_tool.keys() - tool_map.keys())
+        for policy in matrix["policies"]:
+            assert policy["allowed_count"] + policy["blocked_count"] == len(tool_map.keys() | rows_by_tool.keys())
         assert rows_by_tool["search_knowledge"]["allowed_by"]["external_customer"] is True
         assert rows_by_tool["query_inventory"]["allowed_by"]["external_customer"] is False
         assert rows_by_tool["query_inventory"]["allowed_by"]["internal_readonly"] is True
