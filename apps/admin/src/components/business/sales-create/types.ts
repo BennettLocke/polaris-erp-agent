@@ -1,3 +1,4 @@
+import type { Design } from "./design-state";
 import type { UnitTierProject, SpecProject, PouchProject } from "../products/pouch-pricing";
 import type {
   CustomerItem,
@@ -7,6 +8,9 @@ import type {
 } from "@/types";
 
 export type SalesFormLine = {
+  design?: Design;
+  screenPrint?:boolean;
+  teaPacking?:boolean;
   swatch?: string;
   making?: {project_code:SpecProject["code"]; spec_code:string; spec_name:string; qty:number; unit:string; note:string}
     | {project_code:UnitTierProject["code"]; unit_price?:number; qty:number; note:string; unit:string} | {project_code:PouchProject["code"]; bag_style:string; color_name:string; sides:number; color_count?:1|2|3; qty:number};

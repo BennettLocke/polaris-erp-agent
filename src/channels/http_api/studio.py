@@ -121,6 +121,7 @@ def issue(auth, user, device, computer, remember, old=None):
 @studio.route("/customers", methods=["GET", "POST"])
 @studio.get("/customers/<customer_id>")
 @studio.post("/designs/upload")
+@studio.post("/designs/approve-order")
 @studio.post("/designs/publish")
 @studio.get("/designs/history")
 @studio.get("/designs/versions/<version_id>")
@@ -177,7 +178,10 @@ def desktop(**params):
         if route == "customers" and request.method == "POST" and not auth.has_permission("开单", user):
             return reply(403, "没有开单权限")
         from .studio_publish import dispatch
-        return dispatch(auth.db, operator(user), route, params, reply, session["id"])
+        principal = operator(user)
+        if route == "designs/approve-order" and auth.is_admin(user):
+            principal["role"] = "admin"
+        return dispatch(auth.db, principal, route, params, reply, session["id"])
     if route == "auth/me":
         return reply(user=operator(user))
     if route == "products":

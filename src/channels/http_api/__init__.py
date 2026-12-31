@@ -50,6 +50,7 @@ from src.services.device_voice import build_device_voice_command_response
 from src.services.device_hotwords import build_device_asr_hotwords_response
 from src.utils import get_logger
 from .studio import studio as studio_api
+from .my_designs import design_checkout
 from .mini_designs import customer_designs, designs, public_preview
 from .mcp import register_mcp
 from .agent_console import register_agent_console
@@ -569,6 +570,7 @@ def _miniapp_auth_guard():
 
 
 app.register_blueprint(studio_api)
+app.register_blueprint(design_checkout)
 app.register_blueprint(designs)
 app.register_blueprint(customer_designs)
 app.register_blueprint(public_preview)
@@ -6836,6 +6838,8 @@ def sales_add():
     customer_id = body.get("customer_id")
     warehouse_id = body.get("warehouse_id", 2)
     products = body.get("products", [])
+    if any(isinstance(line, dict) and "design" in line for line in products or []):
+        return jsonify(code=400, msg="请从我的设计稿核对后提交开单"), 400
     create_time = body.get("create_time") or ""
     pay_status = body.get("pay_status")
     pay_type = body.get("pay_type")
