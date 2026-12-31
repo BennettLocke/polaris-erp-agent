@@ -820,7 +820,7 @@ export const api = {
   retailPrice: (productId: number) =>
     request<{ price: number | string | null }>(`/api/product/retail-price?product_id=${productId}`),
   createSalesOrder: (payload: SalesOrderPayload) =>
-    request<SalesOrderResult>("/api/sales/add", {
+    request<SalesOrderResult>(payload.request_id ? "/api/my-designs/checkout" : "/api/sales/add", {
       method: "POST",
       body: JSON.stringify(payload)
     }),

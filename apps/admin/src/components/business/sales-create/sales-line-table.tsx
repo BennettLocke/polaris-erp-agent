@@ -90,7 +90,7 @@ function SalesLineTable({ lines, warehouses, onUpdateLine, onRemoveLine }: LineT
         {lines.map((line, index) => {
           if (line.making) return <TableRow className="sales-making-line" key={`making-${index}`}>
             <TableCell><div className="sales-create-line-title">
-              <strong>{line.title.split(" · ")[0]}</strong>
+              <strong>{line.design && (index+1)+". "}{line.title.split(" · ")[0]}</strong>
               <span>{line.title.split(" · ").slice(1).join(" · ")}</span>
             </div></TableCell><TableCell>{"unit" in line.making ? line.spec || "—" : <Swatch line={line}/>}</TableCell>
             <TableCell>{line.buy_number}</TableCell>
@@ -109,7 +109,7 @@ function SalesLineTable({ lines, warehouses, onUpdateLine, onRemoveLine }: LineT
             <TableRow key={`${line.product_id}-${line.warehouse_id}-${index}`}>
               <TableCell>
                 <div className="sales-create-line-title">
-                  <strong>{line.title}</strong>
+                  <strong>{line.design && (index+1)+". "}{line.title}</strong>
                   <span>{line.coding || `ID ${line.product_id}`}</span>
                 </div>
               </TableCell>

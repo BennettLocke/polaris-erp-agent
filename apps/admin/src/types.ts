@@ -900,6 +900,9 @@ export type SalesPrintTask = {
 };
 
 export type SalesOrderLinePayload = {
+  design?:{order_id:string;version_id:string};
+  screen_print?:boolean;
+  tea_packing?:boolean;
   product_id: number;
   unit_id: number;
   warehouse_id: number;
@@ -989,6 +992,8 @@ export type CustomerWechatBindingsResult = {
 };
 
 export type SalesOrderPayload = {
+  request_id?:string;
+  confirm_new_version?:boolean;
   customer_id: number;
   note?: string;
   customer_name?: string;

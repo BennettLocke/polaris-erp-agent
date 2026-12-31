@@ -4,7 +4,7 @@ from contextlib import nullcontext
 from decimal import Decimal
 import re
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from src.engine.orderflow import BAG_JOIN, OVERALL_PHASE, PROGRESS_FIELDS, literal_like, progress
 from .tea_packing import Conflict, decode, normalize
@@ -103,6 +103,9 @@ def _first_artwork(raw):
         if isinstance(images, list) and images and isinstance(images[0], str):
             image = images[0].strip()
             url = urlsplit(image)
+            signed = {"sig", "signature", "until", "expires", "x-oss-signature", "x-amz-signature"}
+            if any(k.lower() in signed for k, _ in parse_qsl(url.query, keep_blank_values=True)):
+                return ""
             if len(image) <= 2048 and url.scheme in ("http", "https") and url.hostname:
                 return image
     except ValueError:
@@ -110,7 +113,7 @@ def _first_artwork(raw):
     return ""
 
 
-def sync_from_workflow_order(db, order_id, actor, *, cursor=None, backfill=False):
+def sync_from_workflow_order(db, order_id, actor, *, cursor=None, backfill=False, bag_artwork_url=None):
     """Lock the source before its bag, joining the UV transaction when supplied."""
     actor = actor or 0  # system task or no native operator
     with nullcontext(cursor) if cursor is not None else db.transaction() as cur:
@@ -128,6 +131,7 @@ def sync_from_workflow_order(db, order_id, actor, *, cursor=None, backfill=False
         old = cur.fetchone()
         if old and backfill:
             return
+        events = json.loads(old["events_json"]) if old else []
         if not active:
             if not old or old["status"] != "waiting":
                 return
@@ -137,16 +141,23 @@ def sync_from_workflow_order(db, order_id, actor, *, cursor=None, backfill=False
             quantity = Decimal(str(source["quantity"] or 0))
             if not 1 <= quantity <= 999999999 or quantity != int(quantity):
                 raise ValueError("丝印工单数量必须为正整数，最多九位")
+            # Subsequent UV edits must not overwrite a dedicated bag image with the box cover.
+            dedicated = any(event.get("action") == "source_bag_artwork" for event in events)
+            artwork = old["artwork_url"] if dedicated else _first_artwork(source["order_image_urls"])
+            if bag_artwork_url:
+                artwork = _first_artwork([bag_artwork_url])
+                if not artwork:
+                    raise ValueError("请提供永久提袋专图")
             values = validate(dict(
                 customer_name=(source["customer_name_snapshot"] or "未指定客户")[:120],
                 customer_phone=source["customer_phone_snapshot"] or "",
                 bag_spec=source["goods_name_snapshot"] or "未指定规格",
                 color_name=source["color_snapshot"] or "",
-                qty=int(quantity), artwork_url=_first_artwork(source["order_image_urls"]),
+                qty=int(quantity), artwork_url=artwork,
                 note=(source["remark"] or "")[:1000],
                 urgent=int((source["remark"] or "").lstrip().startswith(("【加急】", "[加急]"))),
             ))
-            action = "source_sync"
+            action = "source_bag_artwork" if bag_artwork_url else "source_sync"
             if old:
                 for key in ("bag_size", "color_hex", "craft", "plate_no"):
                     del values[key]
@@ -156,7 +167,6 @@ def sync_from_workflow_order(db, order_id, actor, *, cursor=None, backfill=False
                     return
             else:
                 values["source_workflow_order_id"] = order_id
-        events = json.loads(old["events_json"]) if old else []
         now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
         return _persist(cur, old["id"] if old else None, values, events, action, actor, now)
 

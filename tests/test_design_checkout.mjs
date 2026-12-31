@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  aggregateStock,
+  designStatus,
+  groupKey,
+} from "../apps/admin/src/components/business/sales-create/design-state.ts";
+import { createSalesDraftSession } from "../apps/admin/src/components/business/sales-create/sales-draft-state.ts";
+
+test("sum design and regular demand per warehouse without changing the sales lines", () => {
+  const base = { product_id: 6, unit_id: 1, warehouse_id: 2, buy_number: 60, price: 22, title: "礼盒", spec: "绿" };
+  const lines = [
+    base,
+    { ...base, design: { version_id: "v2" } },
+    { ...base, warehouse_id: 3 },
+    { ...base, is_stock_item: 0 },
+  ];
+  assert.deepEqual(
+    aggregateStock(lines, 2).map((l) => l.buy_number),
+    [120, 60],
+  );
+  assert.equal(base.buy_number, 60);
+});
+
+test("version labels and batch keys cannot merge customers or ungrouped orders", () => {
+  const item = { customer_id: 1, order_id: "a", seq: 2, previous: { seq: 1 } };
+  assert.equal(designStatus(item), "V1 已开 · V2 未开");
+  assert.equal(designStatus({ ...item, sales_no: "SO42" }), "已开单 · SO42");
+  assert.notEqual(groupKey(item), groupKey({ ...item, order_id: "b" }));
+  assert.notEqual(
+    groupKey({ ...item, publish_group_id: "x" }),
+    groupKey({ ...item, publish_group_id: "x", customer_id: 2 }),
+  );
+});
+
+test("import persists atomically and rejects a draft changed during prefill", () => {
+  const storage = new Map();
+  const init = () => ({
+    customerKeyword: "",
+    selectedCustomer: null,
+    lines: [],
+    defaultWarehouseId: 2,
+    lineQty: 1,
+    productKeyword: "",
+    createTime: "",
+    payType: "wechat",
+    payStatus: "paid",
+  });
+  const start = () =>
+    createSalesDraftSession(7, init, () => ({
+      getItem: (k) => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, v),
+      removeItem: (k) => storage.delete(k),
+    }));
+  const session = start();
+  session.setField("note", "保留");
+  assert.equal(session.importDesigns(init(), 0), false);
+  assert.equal(session.getSnapshot().draft.note, "保留");
+  const next = { ...init(), designRequestId: "req", selectedCustomer: { id: 6 } };
+  assert.ok(session.importDesigns(next, session.getRevision()));
+  assert.deepEqual(start().getSnapshot().draft, next);
+});

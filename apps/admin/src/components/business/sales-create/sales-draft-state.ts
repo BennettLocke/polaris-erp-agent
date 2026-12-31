@@ -1,7 +1,11 @@
+import type { Design } from "./design-state";
 import type { CustomerItem, SalesOrderPayload } from "@/types";
 import type { SalesFormLine } from "./types";
 
 export type SalesDraft = {
+  designRequestId?: string;
+  pendingDesigns?: Design[];
+  confirmNewVersion?: boolean;
   note?: string;
   selectedCustomer: CustomerItem | null;
   customerKeyword: string;
@@ -55,7 +59,7 @@ function validDraft(value: unknown): value is SalesDraft {
     && draft.lines.every((line) => line && (positiveId(line.product_id) || (line.product_id === 0 && line.making && validNumber(line.making_total, 0)))
       && positiveId(line.unit_id) && positiveId(line.warehouse_id)
       && typeof line.title === "string" && typeof line.spec === "string"
-      && validNumber(line.buy_number, Number.MIN_VALUE) && validNumber(line.price, 0));
+      && validNumber(line.buy_number, line.design?.missing?.planned_quantity ? 0 : Number.MIN_VALUE) && validNumber(line.price, 0));
 }
 
 export function createSalesDraftSession(
@@ -123,6 +127,15 @@ export function createSalesDraftSession(
       snapshot = { ...snapshot, draft: { ...snapshot.draft, [field]: value }, hasDraft: true };
       persist();
       emit();
+    },
+    importDesigns(next: SalesDraft, expectedRevision: number) {
+      if (closed || snapshot.submitting || snapshot.needsSubmissionReview || revision !== expectedRevision) return false;
+      revision++;
+      generation++;
+      snapshot = { ...snapshot, draft: next, hasDraft: true };
+      persist();
+      emit();
+      return true;
     },
     initialize(patch: Partial<SalesDraft>, expectedRevision: number) {
       // Late default lookups must never replace restored or user-entered fields.

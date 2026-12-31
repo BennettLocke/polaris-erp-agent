@@ -1,3 +1,7 @@
+import { MyDesigns } from "./components/business/sales-create/my-designs";
+import { aggregateStock } from "./components/business/sales-create/design-state";
+import { TeaEditor } from "./components/business/orders/tea-order-editor";
+import { Checkbox } from "./components/ui/checkbox";
 import { SidebarTrigger } from "./components/ui/sidebar";
 import { editLabelPrice, validLabelPrice } from "./components/business/sales-create/label-price";
 import { MakingPage } from "./components/business/products/pouch-pricing";
@@ -5,7 +9,7 @@ import { MakingPage } from "./components/business/products/pouch-pricing";
 import * as Tabs from "@radix-ui/react-tabs";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import {
-  PanelLeft, LogOut,
+  PanelLeft, LogOut, Layers, LockKeyhole,
   Bot,
   BarChart3,
   Boxes,
@@ -126,10 +130,11 @@ import type {
 
 const PolarisPage = lazy(async () => ({ default: (await import("./PolarisPage")).PolarisPage }));
 
-type RouteKey = "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "making" | "products" | "media" | "miniapp-images" | "inventory" | "gift-purchases" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
+type RouteKey = "my-designs" | "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "making" | "products" | "media" | "miniapp-images" | "inventory" | "gift-purchases" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
 
 const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?: string }> = [
   { key: "dashboard", label: "工作台", icon: Home },
+  { key: "my-designs", label: "我的设计稿", icon: Layers },
   { key: "sales-new", label: "开单", icon: ShoppingCart },
   { key: "sales", label: "销售单", icon: ReceiptText },
   { key: "data", label: "数据", icon: BarChart3 },
@@ -146,13 +151,14 @@ const navItems: Array<{ key: RouteKey; label: string; icon: typeof Home; badge?:
 ];
 
 const navGroups: Array<AppNavGroup<RouteKey>> = [
-  { label: "主业务", items: navItems.filter((item) => ["dashboard", "sales-new", "sales", "data", "customers"].includes(item.key)) },
+  { label: "主业务", items: navItems.filter((item) => ["dashboard", "my-designs", "sales-new", "sales", "data", "customers"].includes(item.key)) },
   { label: "资产", items: navItems.filter((item) => ["products", "making", "inventory", "gift-purchases", "orders", "cases", "suppliers"].includes(item.key)) },
   { label: "系统", items: navItems.filter((item) => ["settings","polaris"].includes(item.key)) }
 ];
 
 const pageMap: Record<RouteKey, { title: string; desc: string; status: string }> = {
   dashboard: { title: "工作台", desc: "AI 对话、结构化确认和最近业务记录。", status: "已接入" },
+  "my-designs": { title: "我的设计稿", desc: "按客户与批次查看设计稿", status: "已接入" },
   "sales-new": { title: "开单", desc: "选择客户、商品、结款状态并创建销售单。", status: "已接入基础版" },
   sales: { title: "销售单", desc: "查看销售单卡片和账单详情。", status: "已接入基础版" },
   "sales-merge-preview": { title: "合并销售单预览", desc: "查看、打印或下载勾选销售单的连续明细。", status: "已接入" },
@@ -371,10 +377,16 @@ function defaultSalesDraft(): SalesDraft {
   };
 }
 
-function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, onLogout }: { onLogout:()=>void; draftSession: SalesDraftSession; active: boolean; onReviewSales: () => void; onReviewInventory: () => void }) {
+function SalesNewPage({ user, draftSession, active, onReviewSales, onReviewInventory, onLogout }: { user:AuthUser; onLogout:()=>void; draftSession: SalesDraftSession; active: boolean; onReviewSales: () => void; onReviewInventory: () => void }) {
   const queryClient = useQueryClient();
   const { draft, storageAvailable, submitting, needsSubmissionReview } = useSyncExternalStore(draftSession.subscribe, draftSession.getSnapshot);
   const { customerKeyword, selectedCustomer, productKeyword, defaultWarehouseId, lines, lineQty, createTime, payStatus, payType } = draft;
+  const canRestock = hasPermission(user,"调库存");
+  const [teaCustomer,setTeaCustomer] = useState<{id:number;name:string}|null>(null);
+  const pending = draft.pendingDesigns?.[0];
+  const designIssue = pending ? "请先补全设计稿缺项" : lines.find(l=>l.design?.missing?.artwork)?.design?.missing?.artwork
+    || (lines.some(l=>l.design && !l.buy_number) ? "请填写计划数量" : "")
+    || (draft.designRequestId && !lines.some(l=>l.design) ? "请清空本单后重新导入设计稿" : "");
   const setCustomerKeyword = (value: string) => draftSession.setField("customerKeyword", value);
   const setSelectedCustomer = (value: CustomerItem | null) => draftSession.setField("selectedCustomer", value);
   const setProductKeyword = (value: string) => draftSession.setField("productKeyword", value);
@@ -414,14 +426,14 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
   const totalAmount = lines.reduce((sum, line) => sum + (line.making_total ?? toNumber(line.buy_number) * toNumber(line.price)), 0);
   const selectedCustomerName = customerDisplayName(selectedCustomer);
   const invalidLabel = lines.some(line => line.making?.project_code === "label_print" && !validLabelPrice(String(line.price)));
-  const canSubmit = Boolean(selectedCustomer?.id && lines.length && !invalidLabel && createTime && !submitting && !addingProduct && !needsSubmissionReview);
-  const disabledReason = !selectedCustomer?.id
+  const canSubmit = Boolean(selectedCustomer?.id && lines.length && !designIssue && !invalidLabel && createTime && !submitting && !addingProduct && !needsSubmissionReview);
+  const disabledReason = designIssue || (!selectedCustomer?.id
     ? "请先选择客户"
     : !lines.length
       ? "请先加入商品明细"
       : !createTime
         ? "请选择开单时间"
-        : invalidLabel ? "标签单价必须为正数，最多两位小数" : "";
+        : invalidLabel ? "标签单价必须为正数，最多两位小数" : "");
 
   useEffect(() => {
     const revision = draftSession.getRevision();
@@ -442,6 +454,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
   useEffect(() => {
     const revision = draftSession.getRevision();
     let cancelled = false;
+    if (draftSession.getSnapshot().hasDraft) return;
     api.quickCustomers("散客")
       .then((list) => {
         if (cancelled) return;
@@ -553,6 +566,25 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
     }
   }
 
+  function attachDesign(line:SalesFormLine) {
+    if (!pending) return false;
+    if (pending.kind==="pouch" ? !line.making || !("bag_style" in line.making) || (pending.bag_style && line.making.bag_style!==pending.bag_style) : !!line.making) {
+      setError(pending.kind==="pouch" ? "请添加对应袋型的泡袋加工服务" : "请从商品搜索结果中选择真实 SKU");
+      return true;
+    }
+    if (!line.making && !pending.planned_quantity && !pending.quantityChecked) {
+      setError("请先填写计划数量");
+      return true;
+    }
+    setLines(prev=>[...prev,{...line,design:pending,screenPrint:pending.screen_print,teaPacking:pending.tea_packing}]);
+    draftSession.setField("pendingDesigns", (draft.pendingDesigns || []).slice(1));
+    setLineQty(draft.pendingDesigns?.[1]?.planned_quantity||1);
+    setProductResults([]);
+    setProductKeyword("");
+    setError("");
+    return true;
+  }
+
   async function addSalesLine(product: SalesProduct, variant: SalesProduct = product) {
     if (draftSession.getSnapshot().submitting || draftSession.getSnapshot().needsSubmissionReview) return;
     const generation = draftSession.getGeneration();
@@ -622,6 +654,8 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
         price_warning: priceWarning,
         price_reference_item_id: priceReferenceItemId
       };
+      if (pending && pending.order_id !== draftSession.getSnapshot().draft.pendingDesigns?.[0]?.order_id) return;
+      if (attachDesign(nextLine)) return;
       setLines((prev) => {
         const sharedPriceLine = prev.find((line) => (
           nextLine.spu_id
@@ -636,7 +670,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
               price_reference_item_id: sharedPriceLine.price_reference_item_id
             }
           : nextLine;
-        const index = prev.findIndex((line) => !line.making && line.product_id === resolvedLine.product_id && line.warehouse_id === resolvedLine.warehouse_id);
+        const index = prev.findIndex((line) => !line.design && !line.making && line.product_id === resolvedLine.product_id && line.warehouse_id === resolvedLine.warehouse_id);
         if (index < 0) return [...prev, resolvedLine];
         return prev.map((line, lineIndex) => (
           lineIndex === index
@@ -697,6 +731,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
   function buildSalesOrderPayload(): SalesOrderPayload {
     const cleanPayType = payStatus === "paid" ? payType : payStatus;
     return {
+      request_id:draft.designRequestId, confirm_new_version:draft.confirmNewVersion,
       customer_id: Number(selectedCustomer?.id || 0),
       customer_name: selectedCustomerName,
       ...salesNoteFields(draft.note ?? ""),
@@ -706,6 +741,8 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
       pay_type: cleanPayType,
       allow_negative_stock: false,
       products: lines.map((line) => ({
+        design:line.design && {order_id:line.design.order_id,version_id:line.design.version_id},
+        screen_print:line.screenPrint, tea_packing:line.teaPacking,
         making: line.making, making_total: line.making_total,
         product_id: line.product_id,
         unit_id: line.unit_id || 1,
@@ -728,8 +765,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
       && !warehouseList.some((warehouse) => Number(warehouse.id) === Number(line.warehouse_id || payload.warehouse_id)));
     if (missingWarehouseLine) throw new Error(`${missingWarehouseLine.title}的仓库已停用或不存在，请重新选择仓库`);
     const shortages: SalesStockShortageLine[] = [];
-    for (const line of lines) {
-      if (Number(line.is_stock_item ?? 1) === 0) continue;
+    for (const line of aggregateStock(lines,payload.warehouse_id)) {
       const warehouseId = Number(line.warehouse_id || payload.warehouse_id || defaultWarehouseId || 2);
       const data = await api.inventoryBalances({
         skuId: line.product_id,
@@ -743,7 +779,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
         Number(item.product_id || item.sku_id || item.id || 0) === Number(line.product_id)
         && Number(item.warehouse_id || 0) === warehouseId
       ));
-      const available = toNumber(row?.quantity ?? row?.inventory ?? row?.stock ?? row?.available_qty ?? 0);
+      const available = toNumber(row?.available_qty ?? row?.quantity ?? row?.inventory ?? row?.stock ?? 0);
       const requested = toNumber(line.buy_number, 1);
       if (available < requested) {
         const shortage = requested - available;
@@ -762,7 +798,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
       }
     }
     if (!shortages.length) return true;
-    if (shortages.some((item) => !item.unitName)) {
+    if (canRestock && shortages.some((item) => !item.unitName)) {
       const options = await queryClient.fetchQuery({ queryKey: queryKeys.products.options(), queryFn: () => api.productOptions() });
       if (!draftSession.isCurrent(generation)) return false;
       for (const item of shortages) {
@@ -780,9 +816,10 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
     void queryClient.invalidateQueries({ queryKey: queryKeys.inventory.root });
     void queryClient.invalidateQueries({ queryKey: queryKeys.sales.root });
     if (!draftSession.isCurrent(generation)) return null;
+    if (lines.some(l=>l.teaPacking)) setTeaCustomer({id:payload.customer_id,name:selectedCustomerName});
     setLastResult(result);
     setNotice(`开单成功${result.sales_no ? `：${result.sales_no}` : ""}`);
-    draftSession.reset({ ...draftSession.getSnapshot().draft, note: "", lines: [], productKeyword: "", lineQty: 1 });
+    draftSession.reset({ ...draftSession.getSnapshot().draft, designRequestId:undefined, pendingDesigns:undefined, confirmNewVersion:undefined, note: "", lines: [], productKeyword: "", lineQty: 1 });
     setProductResults([]);
     return result;
   }
@@ -797,6 +834,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
       setError("请先加入商品明细");
       return;
     }
+    if (designIssue) {setError(designIssue); return;}
     if (invalidLabel) {
       setError("标签单价必须为正数，最多两位小数");
       return;
@@ -823,7 +861,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
   }
 
   async function purchaseShortageAndCreateOrder() {
-    if (!stockShortage || draftSession.getSnapshot().submitting) return;
+    if (!canRestock || !stockShortage || draftSession.getSnapshot().submitting) return;
     const generation = draftSession.getGeneration();
     const current = stockShortage;
     draftSession.setSubmitting(true);
@@ -962,7 +1000,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
 
   function continueSameCustomer() {
     if (draftSession.getSnapshot().submitting) return;
-    draftSession.reset({ ...draftSession.getSnapshot().draft, note: "", productKeyword: "", lines: [], lineQty: 1, createTime: defaultDateTimeValue() });
+    draftSession.reset({ ...draftSession.getSnapshot().draft, designRequestId:undefined, pendingDesigns:undefined, confirmNewVersion:undefined, note: "", productKeyword: "", lines: [], lineQty: 1, createTime: defaultDateTimeValue() });
     setProductResults([]);
     setLastResult(null);
     setNotice("");
@@ -975,7 +1013,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
 
   function requestClearForm() {
     if (draftSession.getSnapshot().submitting) return;
-    if (lines.length) setClearConfirmOpen(true);
+    if (lines.length || pending) setClearConfirmOpen(true);
     else clearForm();
   }
 
@@ -994,11 +1032,11 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
   }
 
   return (
-    <section className="sales-create-page">
+    <section className={draft.designRequestId?"sales-create-page design-checkout":"sales-create-page"}>
       <header className="sale-head">
         <Toolbar title={<div className="sale-page-title">
           <SidebarTrigger className="topbar-sidebar-trigger"><PanelLeft /></SidebarTrigger>
-          <h1>手动开单</h1>
+          <h1>{draft.designRequestId?"设计稿开单":"手动开单"}</h1>
         </div>} actions={<>
           <Button variant="ghost" size="sm" disabled={submitting} onClick={requestClearForm}>清空本单</Button>
           <Button variant="ghost" size="icon-sm" title="退出" aria-label="退出" onClick={onLogout}><LogOut /></Button>
@@ -1024,7 +1062,10 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
         <CardContent>
           <fieldset className="sales-create-fields" disabled={submitting || needsSubmissionReview}>
               <FieldGroup className="sales-create-basic-grid">
-                <SalesCustomerField
+                {draft.designRequestId ? <div className="sales-create-field sales-create-field--customer">
+                  <div className="design-options"><LockKeyhole size={14}/>客户已锁定</div>
+                  <Input readOnly value={selectedCustomerName} aria-label="设计稿客户"/>
+                </div> : <SalesCustomerField
                   customerKeyword={customerKeyword}
                   customerResults={customerResults}
                   selectedCustomer={selectedCustomer}
@@ -1042,7 +1083,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
                     setNewCustomerName(customerKeyword);
                     setCreateCustomerOpen(true);
                   }}
-                />
+                />}
                 <SalesPaymentFields
                   createTime={createTime}
                   payStatus={payStatus}
@@ -1070,9 +1111,36 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
               <div className="section-title">
                 <h3>商品与加工服务明细</h3>
               </div>
+              {pending && <div className="design-warning" role="alert">
+                {pending.title} · V{pending.seq}　{Object.values(pending.missing||{}).join(" · ")}
+                {pending.kind==="gift_box" && !pending.planned_quantity && <label className="design-qty">计划数量
+                  <Input min={1} type="number" value={pending.quantityChecked ? lineQty : ""} onChange={event=>{
+                    const value=Number(event.target.value);
+                    draftSession.setField("pendingDesigns", rows=>rows?.map((row,i)=>i?row:{...row,quantityChecked:Number.isInteger(value)&&value>0}));
+                    setLineQty(Math.max(1,value));
+                  }}/>
+                </label>}
+                <div>{pending.kind==="pouch"?"下方添加对应加工服务并核对数量":"请核对加入数量，下一个选中的商品将关联此款"}</div>
+              </div>}
+              {lines.map((line,i)=>line.design && <div className="design-options" key={line.design.version_id}>
+                <div className="design-source">
+                  <img src={line.design.previews.front||Object.values(line.design.previews)[0]} alt={line.design.title}/>
+                  <strong>{i+1}. {line.design.title} · V{line.design.seq}</strong>
+                  <Badge variant="outline">{line.design.kind==="gift_box"?"礼盒 UV":"泡袋加工"}</Badge>
+                </div>
+                {!line.buy_number && <span className="design-warning">请在明细中填写计划数量</span>}
+                {line.design.missing?.artwork && <span className="design-warning">{line.design.missing.artwork}</span>}
+                {line.design.kind==="gift_box" && <label><Checkbox disabled={line.design.screen_print} checked={!!line.screenPrint}
+                  onCheckedChange={v=>setLines(rows=>rows.map(r=>r===line?{...r,screenPrint:!!v}:r))}/>提袋丝印</label>}
+                <label><Checkbox checked={!!line.teaPacking}
+                  onCheckedChange={v=>setLines(rows=>rows.map(r=>r===line?{...r,teaPacking:!!v}:r))}/>包茶（开单后补来料）</label>
+              </div>)}
               <SalesProductSearch
                 customerId={Number(selectedCustomer?.id) || undefined}
-                onAddMaking={line => setLines(prev => [...prev, {...line, warehouse_id: defaultWarehouseId || 2}])}
+                onAddMaking={line => {
+                  const next = {...line, warehouse_id:defaultWarehouseId||2};
+                  if (!attachDesign(next)) setLines(prev=>[...prev,next]);
+                }}
                 productKeyword={productKeyword}
                 productResults={productResults}
                 lineQty={lineQty}
@@ -1080,7 +1148,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
                 onKeywordChange={setProductKeyword}
                 onQtyChange={setLineQty}
                 onSearchProducts={() => void searchProducts()}
-                addedProductIds={lines.filter(line => !line.making).map((line) => line.product_id)}
+                addedProductIds={lines.filter(line => !line.making && !line.design).map((line) => line.product_id)}
                 onAddLine={(product, variant) => void addSalesLine(product, variant)}
               />
               <SalesLineTable
@@ -1130,6 +1198,12 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
         />
       </aside>
 
+      {teaCustomer && active && <TeaEditor order={null} initial={teaCustomer} canUpload={hasPermission(user,"图片上传")}
+        onClose={()=>setTeaCustomer(null)} onSaved={(order,again)=>{
+          setNotice("已创建包茶工单 "+order.order_no);
+          void queryClient.invalidateQueries({queryKey:["tea-orders"]});
+          setTeaCustomer(again?order.customer:null);
+        }} key={notice}/>}
       <PurchaseResultDialog result={active && purchaseResultOpen ? purchaseResult : null} onClose={() => setPurchaseResultOpen(false)} />
 
       <CreateCustomerDialog
@@ -1161,7 +1235,7 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
           <AlertDialogHeader>
             <AlertDialogTitle>库存不足</AlertDialogTitle>
             <AlertDialogDescription>
-              下面商品库存不够，直接开单会造成负库存。确认后会先按商品进货规则补货到对应仓库，再继续创建销售单。
+              {canRestock ? "下面商品库存不够，直接开单会造成负库存。确认后会先按商品进货规则补货到对应仓库，再继续创建销售单。" : "当前账号没有进货权限，请转管理员补货后再开单。本次未进货、未扣库存。"}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="sales-stock-shortage-list">
@@ -1175,22 +1249,22 @@ function SalesNewPage({ draftSession, active, onReviewSales, onReviewInventory, 
                   <span>库存 {salesQuantityText(item.available)}</span>
                   <span>开单 {salesQuantityText(item.requested)}</span>
                   <span>缺口 {salesQuantityText(item.shortage)}</span>
-                  <strong>
+                  {canRestock && <strong>
                     进货 {salesQuantityText(item.purchaseQuantity)} {item.unitName}
                     {item.caseCount && item.casePackQty ? `（${item.caseCount}件，${salesQuantityText(item.casePackQty)}${item.unitName}/件）` : ""}
-                  </strong>
+                  </strong>}
                 </div>
               </div>
             ))}
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={loading === "stock-purchase-submit"}>取消</AlertDialogCancel>
-            <AlertDialogAction disabled={loading === "stock-purchase-submit"} onClick={(event) => {
+            {canRestock && <AlertDialogAction disabled={loading === "stock-purchase-submit"} onClick={(event) => {
               event.preventDefault();
               void purchaseShortageAndCreateOrder();
             }}>
               {loading === "stock-purchase-submit" ? "处理中" : "先进货并开单"}
-            </AlertDialogAction>
+            </AlertDialogAction>}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -1569,14 +1643,17 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
   const [selectedRoute, setRoute] = useState<RouteKey>(routeFromLocation);
   const route = specialist ? "orders" : selectedRoute;
   const [salesDraftSession] = useState(() => createSalesDraftSession(Number(user.native_user_id || user.id), defaultSalesDraft));
+  const [importNumber,setImportNumber] = useState(0);
   const [salesVisited, setSalesVisited] = useState(() => !specialist && routeFromLocation() === "sales-new");
   const { submitting } = useSyncExternalStore(salesDraftSession.subscribe, salesDraftSession.getSnapshot);
   const managePolaris = user.is_admin === 1 || user.role === "admin";
+  const canDesign = managePolaris || user.role === "designer";
   const canPurchase = hasPermission(user, "调库存") && hasPermission(user, "供货商对账");
   const allowedNavGroups = useMemo(() => navGroups
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => (!specialist || item.key === "orders") && (item.key !== "polaris" || managePolaris)
+        && (item.key !== "my-designs" || canDesign)
         && (item.key !== "settings" || hasPermission(user, "设置"))
         && (item.key !== "gift-purchases" || canPurchase)
         && (item.key !== "suppliers" || hasPermission(user, "供货商对账")))
@@ -1595,7 +1672,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
   }, [route]);
 
   useEffect(() => {
-    if ((route === "polaris" && !managePolaris) ||
+    if ((route === "my-designs" && !canDesign) || (route === "polaris" && !managePolaris) ||
         (route === "settings" && !hasPermission(user, "设置")) ||
         (route === "gift-purchases" && !canPurchase) ||
         (route === "suppliers" && !hasPermission(user, "供货商对账"))) {
@@ -1651,10 +1728,13 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
       {route !== "sales-new" && <PageHeader title={activePage.title} onLogout={logout} />}
       {(salesVisited || route === "sales-new") ? (
         <div hidden={route !== "sales-new"}>
-          <SalesNewPage onLogout={logout} draftSession={salesDraftSession} active={route === "sales-new"} onReviewSales={() => navigate("sales")} onReviewInventory={() => navigate("inventory")} />
+          <SalesNewPage key={importNumber} user={user} onLogout={logout} draftSession={salesDraftSession} active={route === "sales-new"} onReviewSales={() => navigate("sales")} onReviewInventory={() => navigate("inventory")} />
         </div>
       ) : null}
-      {route === "polaris" && managePolaris ? (
+      {route === "my-designs" && canDesign ? (
+        <MyDesigns admin={managePolaris} session={salesDraftSession} defaults={defaultSalesDraft}
+          onImport={()=>{setImportNumber(v=>v+1); navigate("sales-new")}}/>
+      ) : route === "polaris" && managePolaris ? (
         <Suspense fallback="加载中…"><PolarisPage /></Suspense>
       ) : route === "dashboard" ? (
         <WorkbenchPage />

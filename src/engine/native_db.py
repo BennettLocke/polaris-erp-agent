@@ -9217,6 +9217,7 @@ class NativeDBClient:
         operator_user_id: Any = None,
         allow_negative_stock: Any | None = None,
         note: str | None = None,
+        design_checkout=None,
     ) -> dict:
         self._ensure_operator_columns()
         self._ensure_party_columns()
@@ -9241,6 +9242,8 @@ class NativeDBClient:
             customer = cursor.fetchone()
             if not customer:
                 raise DBError("客户不存在")
+            if design_checkout:
+                design_checkout.reserve(cursor, products, warehouse_id or default_out_warehouse_id, now)
             customer_is_monthly = int(customer.get("is_monthly_customer") or 0) == 1
             explicit_pay_status = pay_status not in (None, "")
             explicit_pay_type = pay_type not in (None, "")
@@ -9447,6 +9450,8 @@ class NativeDBClient:
                         now,
                     ),
                 )
+            if design_checkout:
+                design_checkout.finish(cursor, sales_id, customer_id, customer["name"], products, now)
         return {"code": 0, "data": {"id": sales_id, "sales_id": sales_id, "sales_no": sales_no}}
 
     def update_sales_order_prices(

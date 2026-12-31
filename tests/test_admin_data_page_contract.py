@@ -11,7 +11,7 @@ class AdminDataPageContractTest(unittest.TestCase):
 
         self.assertIn('"data"', app_source)
         self.assertIn('{ key: "data", label: "数据"', app_source)
-        self.assertIn('["dashboard", "sales-new", "sales", "data", "customers"]', app_source)
+        self.assertIn('["dashboard", "my-designs", "sales-new", "sales", "data", "customers"]', app_source)
         self.assertIn('data: { title: "数据"', app_source)
         self.assertIn("<DataPage />", app_source)
 
