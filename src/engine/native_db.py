@@ -6435,6 +6435,7 @@ class NativeDBClient:
         date_from: str = "",
         date_to: str = "",
         customer_id: int | None = None,
+        operator_id: int | None = None,
     ) -> tuple[list[dict], int]:
         self._ensure_operator_columns()
         self._ensure_sales_delete_columns()
@@ -6461,6 +6462,9 @@ class NativeDBClient:
         if customer_id:
             where.append("s.customer_id=%s")
             params.append(int(customer_id))
+        if operator_id is not None:
+            where.append("s.created_by_user_id=%s")
+            params.append(int(operator_id))
         from src.core.sales_search import sales_search
 
         condition, search_args, matched, match_args = sales_search(keyword)
@@ -7367,7 +7371,7 @@ class NativeDBClient:
         }
         return {"code": 0, "data": data}
 
-    def sales_merge_candidates(self, sales_id: int) -> dict:
+    def sales_merge_candidates(self, sales_id: int, *, operator_id: int | None = None) -> dict:
         base_rows = self.query(
             """
             SELECT s.id, s.customer_id, s.customer_name_snapshot, s.status, s.sales_at,
@@ -7401,13 +7405,18 @@ class NativeDBClient:
         date_to = date_to_value.isoformat()
 
         scope_params = (customer_id, date_from, date_to)
+        owner_sql = ""
+        if operator_id is not None:
+            scope_params += (operator_id,)
+            owner_sql = "AND s.created_by_user_id=%s"
         total_rows = self.query(
-            """
+            f"""
             SELECT COUNT(*) AS total
             FROM sales_order s
             WHERE s.customer_id=%s
               AND s.status NOT IN ('canceled', 'deleted')
               AND DATE(s.sales_at) BETWEEN %s AND %s
+              {owner_sql}
             """,
             scope_params,
         )
@@ -7416,7 +7425,7 @@ class NativeDBClient:
             raise DBError("7天内销售单超过200张，暂不能合并预览")
 
         order_rows = self.query(
-            """
+            f"""
             SELECT s.id, s.sales_no, s.customer_id, s.customer_name_snapshot,
                    s.status, s.pay_status, s.pay_type, s.total_quantity,
                    s.goods_amount, s.discount_amount, s.receivable_amount,
@@ -7428,6 +7437,7 @@ class NativeDBClient:
             WHERE s.customer_id=%s
               AND s.status NOT IN ('canceled', 'deleted')
               AND DATE(s.sales_at) BETWEEN %s AND %s
+              {owner_sql}
             ORDER BY s.sales_at ASC, s.id ASC
             """,
             scope_params,

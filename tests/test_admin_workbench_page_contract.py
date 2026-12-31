@@ -47,7 +47,7 @@ class AdminWorkbenchPageContractTest(unittest.TestCase):
         workbench_index = workbench_index_path.read_text(encoding="utf-8")
 
         self.assertIn('from "./components/business/workbench"', app_source)
-        self.assertIn("<WorkbenchPage />", app_source)
+        self.assertIn("<WorkbenchPage canViewData={canViewData} />", app_source)
         self.assertIn('dashboard: { title: "工作台", desc: "AI 对话、结构化确认和最近业务记录。"', app_source)
         self.assertNotIn("function DashboardCards", app_source)
         self.assertNotIn("function RecentList", app_source)

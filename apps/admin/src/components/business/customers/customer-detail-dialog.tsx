@@ -83,7 +83,7 @@ type Props = {
 function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", onClose, onChanged }: Props) {
   const queryClient = useQueryClient();
   const [current, setCurrent] = useState<CustomerItem | null>(customer);
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTab] = useState(hasPermission(currentUser, "调余额") ? initialTab : "profile");
   const [sales, setSales] = useState<CustomerSalesItem[]>([]);
   const [salesSummary, setSalesSummary] = useState<CustomerSalesSummary | null>(null);
   const [salesPage, setSalesPage] = useState(1);
@@ -329,9 +329,9 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
     setWechatBindings([]);
     setUnbindTarget(null);
     setNotice("");
-    setTab(initialTab || "overview");
+    setTab(canAdjustBalance ? initialTab || "overview" : "profile");
     if (customer) {
-      void loadDetail("", "", customer, 1, "all");
+      if (canAdjustBalance) void loadDetail("", "", customer, 1, "all");
       void loadWechatBindings(customer);
     }
   }, [customer?.id, initialTab]);
@@ -482,7 +482,7 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
               <Badge variant={Number(selected?.is_monthly_customer || 0) ? "secondary" : "outline"}>
                 {Number(selected?.is_monthly_customer || 0) ? "月结客户" : "普通客户"}
               </Badge>
-              <Badge variant={balance < 0 ? "destructive" : "outline"}>{money(balance)}</Badge>
+              {canAdjustBalance && <Badge variant={balance < 0 ? "destructive" : "outline"}>{money(balance)}</Badge>}
             </div>
           </div>
         </DialogHeader>
@@ -492,10 +492,10 @@ function CustomerDetailDialog({ customer, currentUser, initialTab = "overview", 
 
         <Tabs value={tab} onValueChange={changeTab} className="customer-detail-tabs">
           <TabsList>
-            <TabsTrigger value="overview">概览</TabsTrigger>
+            {canAdjustBalance && <><TabsTrigger value="overview">概览</TabsTrigger>
             <TabsTrigger value="sales">销售单</TabsTrigger>
             <TabsTrigger value="statement">对账单</TabsTrigger>
-            <TabsTrigger value="ledger">余额明细</TabsTrigger>
+            <TabsTrigger value="ledger">余额明细</TabsTrigger></>}
             <TabsTrigger value="prices">价格历史</TabsTrigger>
             <TabsTrigger value="wechat" className="whitespace-nowrap shrink-0">微信绑定 ({wechatBindings.length})</TabsTrigger>
             <TabsTrigger value="profile">资料</TabsTrigger>

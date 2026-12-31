@@ -1657,7 +1657,14 @@ function PlaceholderPage({ route }: { route: RouteKey }) {
 function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
   const specialist = user.workorder_scopes?.length === 1;
   const [selectedRoute, setRoute] = useState<RouteKey>(routeFromLocation);
-  const route = specialist ? "orders" : selectedRoute;
+  const canViewData = user.is_admin === 1 || user.role === "admin";
+  const denied = selectedRoute === "data" && !canViewData;
+  const route = specialist ? "orders" : denied ? "dashboard" : selectedRoute;
+  useEffect(() => {
+    if (!denied) return;
+    window.history.replaceState({}, "", specialist ? "/admin/orders" : "/admin");
+    setRoute(specialist ? "orders" : "dashboard");
+  }, [denied, specialist]);
   const [salesDraftSession] = useState(() => createSalesDraftSession(Number(user.native_user_id || user.id), defaultSalesDraft));
   const [importNumber,setImportNumber] = useState(0);
   const [salesVisited, setSalesVisited] = useState(() => !specialist && routeFromLocation() === "sales-new");
@@ -1669,6 +1676,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => (!specialist || item.key === "orders") && (item.key !== "polaris" || managePolaris)
+        && (item.key !== "data" || canViewData)
         && (item.key !== "my-designs" || canDesign)
         && (item.key !== "settings" || hasPermission(user, "设置"))
         && (item.key !== "gift-purchases" || canPurchase)
@@ -1731,6 +1739,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
   async function logout() {
     salesDraftSession.endSession();
     await api.logout().catch(() => undefined);
+    queryClient.clear();
     onLogout();
     window.history.replaceState({}, "", "/admin/login");
   }
@@ -1753,7 +1762,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
       ) : route === "polaris" && managePolaris ? (
         <Suspense fallback="加载中…"><PolarisPage /></Suspense>
       ) : route === "dashboard" ? (
-        <WorkbenchPage />
+        <WorkbenchPage canViewData={canViewData} />
       ) : route === "settings" || route === "media" || route === "miniapp-images" ? (
         <SettingsPage currentUser={user} />
       ) : route === "customers" ? (
@@ -1762,7 +1771,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
         null
       ) : route === "sales" ? (
         <SalesPage onCreate={() => navigate("sales-new")} />
-      ) : route === "data" ? (
+      ) : route === "data" && canViewData ? (
         <DataPage />
       ) : route === "making" ? (
         <MakingPage />

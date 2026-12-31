@@ -3104,6 +3104,15 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
+  useEffect(() => {
+    const id = Number(new URLSearchParams(location.search).get("editSku"));
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    const controller = new AbortController();
+    api.productDetail(id, { signal: controller.signal }).then(setEditingProduct).catch(() => {
+      if (!controller.signal.aborted) setError("商品已失效或不可访问");
+    });
+    return () => controller.abort();
+  }, []);
   const [confirmAction, setConfirmAction] = useState<ProductConfirmAction | null>(null);
   const [taobaoExportProduct, setTaobaoExportProduct] = useState<ProductItem | null>(null);
   const [bagExportProduct, setBagExportProduct] = useState<ProductItem | null>(null);

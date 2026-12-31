@@ -273,7 +273,7 @@ function CustomersPage({ currentUser }: { currentUser?: AuthUser } = {}) {
         />
       </CardHeader>
       <CardContent>
-        <div className="customer-summary-strip">
+        {canAdjustBalance && <><div className="customer-summary-strip">
           <div><span>当前筛选</span><strong>{summary.total}</strong></div>
           <div><span>月结客户</span><strong>{summary.monthly}</strong></div>
           <div><span>有欠款</span><strong>{summary.debt}</strong></div>
@@ -294,7 +294,7 @@ function CustomersPage({ currentUser }: { currentUser?: AuthUser } = {}) {
             <Badge variant="outline">{summary.monthlyDebt}</Badge>
             月结未结
           </Button>
-        </div>
+        </div></>}
 
         <form
           className="customer-toolbar"
@@ -314,7 +314,7 @@ function CustomersPage({ currentUser }: { currentUser?: AuthUser } = {}) {
         </form>
 
         <div className="customer-filter-row">
-          {customerFilterOptions.map((item) => (
+          {customerFilterOptions.filter(item => canAdjustBalance || ["all", "monthly", "normal", "no_phone"].includes(item.value)).map((item) => (
             <Button
               key={item.value}
               type="button"
