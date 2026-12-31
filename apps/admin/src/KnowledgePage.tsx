@@ -287,7 +287,7 @@ export default function KnowledgePage({ visible }: { visible: boolean }) {
       open(doc ? cardOf(doc) : blank(), up.revision);
       select("全部");
       find("");
-      say(actions[op] + "完成。" + (op === "publish" || op === "withdraw" ? "等待 B 回报当前版本。" : ""));
+      say(actions[op] + "完成。" + (op === "publish" || op === "withdraw" ? "等待客户端回报当前版本。" : ""));
     });
   }
   function organize() {
@@ -330,7 +330,7 @@ export default function KnowledgePage({ visible }: { visible: boolean }) {
         </div>
         <div className="pk-row">
           <span className={"pk-chip " + (synced ? "ok" : "")}>
-            {synced ? "B 已同步" : online ? "等待 B 加载" : "B 暂无回执"}
+            {synced ? "客户端已同步" : online ? "等待客户端加载" : "客户端暂无回执"}
           </span>
           <button
             disabled={busy}
@@ -661,7 +661,7 @@ export default function KnowledgePage({ visible }: { visible: boolean }) {
             天。一个问题可命中多个分类，总量按群和咨询编号去重。仅统计新版上线后的提问。
           </p>
           {!events.length && (
-            <div className="pk-empty">等待 B 回传第一条新提问。可以先到「试问」验证匹配。</div>
+            <div className="pk-empty">等待客户端回传第一条新提问。可以先到「试问」验证匹配。</div>
           )}
           {counts.map((x) => (
             <div className="pk-between pk-entry" key={x.k}>
