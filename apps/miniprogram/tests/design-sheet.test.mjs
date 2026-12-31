@@ -17,22 +17,18 @@ const map = (...items) => sheetCards(suiteStyle({ items }));
 const keys = card => [...card.main, ...card.pouches, ...card.extras, ...card.inner].flatMap(f => f.images.map(i => i.key));
 
 test('a suite joins the split back and keeps separate product titles and originals', () => {
-  const [card] = map(box, pouch);
+  const [card, separate] = map(pouch, box);
   assert.deepEqual(card.main.map(f => f.name), ['礼盒正面', '礼盒背面', '手提袋正面']);
-  assert.deepEqual(card.pouches.map(f => f.name), ['泡袋正面', '泡袋背面']);
-  assert.deepEqual(card.pouches[1].images.map(f => f.url), ['/backLeft', '/backRight']);
-  assert.equal(card.extras.length, 1);
+  assert.deepEqual(separate.pouches.map(f => f.name), ['泡袋正面', '泡袋背面']);
+  assert.deepEqual(separate.pouches[1].images.map(f => f.url), ['/backLeft', '/backRight']);
+  assert.equal(separate.extras.length, 1);
   assert.equal(card.displayTitle, '茶礼');
-  assert.equal(card.pouchTitle, '中封');
-  assert.equal(card.split, true);
+  assert.equal(separate.displayTitle, '中封');
   const combined = map(item('套装',['front','back','bagFront','pouchFront','pouchBack']));
-  assert.equal(combined.length, 1);
-  assert.equal(combined[0].pouchTitle, '');
-  assert.equal(combined[0].split, true);
+  assert.deepEqual(combined.map(keys), [['front','back','bagFront'], ['pouchFront','pouchBack']]);
 });
 
 test('missing parts, pure pouch and filters leave no empty panes', () => {
-  assert.equal(map(box)[0].split, false);
   assert.equal(map(box)[0].pouches.length, 0);
   assert.equal(map(pouch)[0].main.length, 0);
   assert.equal(map(pouch)[0].pouches.length, 2);
@@ -55,13 +51,13 @@ test('ten independent boxes sort naturally and identical digests share one cell 
 test('several boxes and a pouch in one style stay independent and do not mutate suiteStyle', () => {
   const style = suiteStyle({items:[box, pouch, {...box, displayTitle:'春茶', versionId:'v2'}]});
   const before = structuredClone(style);
-  assert.deepEqual(sheetCards(style).map(c => c.displayTitle), ['茶礼','中封','春茶']);
+  assert.deepEqual(sheetCards(style).map(c => c.displayTitle), ['茶礼','春茶','中封']);
   assert.deepEqual(style, before);
 });
 
 test('early V2 unclassified faces, board keys and render-only files are retained', () => {
   const old = item('历史', ['front','inner','smallBox4','bagSide','flap','pouchSideExtra','pouchSeal']);
-  assert.deepEqual(keys(map(old)[0]).sort(), Object.keys(old.faces).sort());
+  assert.deepEqual(map(old).flatMap(keys).sort(), Object.keys(old.faces).sort());
   const historic = legacyItem({ faceToBoard:{front:'cover'}, boards:{cover:{flat:'a'}, flap:{flat:'b'}},
     carryBag:{boards:{front:{flat:'c'}}}, resources:{a:{url:'/a'},b:{url:'/b'},c:{url:'/c'}} });
   assert.deepEqual(keys(map(historic)[0]).sort(), ['bagFront','flap','front']);
@@ -90,7 +86,48 @@ test('thin back strips fill the entire frame and keep their physical ratio', () 
 
 test('V2 unknown side flags do not discard a distinct back or right-only artwork', () => {
   const old = item('历史', ['bagBack','bagFront','pouchRight'], {schemaVersion:2});
-  assert.deepEqual(keys(map(old)[0]).sort(), Object.keys(old.faces).sort());
+  assert.deepEqual(map(old).flatMap(keys).sort(), Object.keys(old.faces).sort());
   const alias = legacyItem({faceToBoard:{front:'shared',back:'shared'},boards:{shared:{flat:'a'}}});
   assert.deepEqual(alias.faces, {front:'a',back:'a'});
+});
+
+test('cards and details stably rank boxes, standalone bags and pouches', () => {
+  const style = suiteStyle({items:[pouch, item('手袋', ['bagFront']), box,
+    item('泡袋二', ['front'], {productPreview:{packageType:'pouch'}}),
+    item('盒二', ['front']), item('手袋二', ['front'], {product_kind:'bag'})]});
+  const order = ['茶礼','盒二','手袋','手袋二','中封','泡袋二'];
+  assert.deepEqual(sheetCards(style).map(c => c.displayTitle), order);
+  assert.deepEqual(sheetDetails(style).map(r => r[1]), order);
+  assert.equal(sheetCards(style).at(-1).pouches.length, 1);
+});
+
+test('main row includes first inner, other panels never duplicate or disappear', () => {
+  for (const [extra, second, rest] of [
+    [[], ['back'], []],
+    [['bagFront'], ['back','bagFront'], []],
+    [['smallBox'], ['back','smallBox'], []],
+    [['bagFront','inner3','inner1','inner2'], ['back','bagFront','inner1'], ['inner2','inner3']],
+  ]) {
+    const [card] = map(item('盒', ['back','front', ...extra]));
+    assert.deepEqual(card.main.map(f => f.images[0].key), ['front', ...second]);
+    assert.deepEqual(card.inner.map(f => f.images[0].key), rest);
+  }
+});
+
+test('heading omits missing parts, detail rows skip empty products without losing the label', async () => {
+  const { sheetHeading } = await import('../src/utils/design-sheet.js');
+  assert.equal(sheetHeading('初见', '满庭芳'), '初见 · 满庭芳');
+  assert.equal(sheetHeading('初见', '', '单品'), '初见');
+  assert.equal(sheetHeading('', '满庭芳'), '满庭芳');
+  assert.deepEqual(sheetDetails({products:[{}, {title:'茶礼'}]}), [['礼盒 / 产品','茶礼']]);
+});
+
+test('shared inner is beside the bag, while a single pouch face stands alone', () => {
+  const keys = ['inner1','inner2','inner3'];
+  const shared = item('盒', ['front','back','bagFront',...keys], {face_shas:Object.fromEntries(keys.map(k => [k, 'same']))});
+  const [gift, single] = map(item('袋', ['pouchFront']), shared);
+  assert.equal(gift.columns, 3);
+  assert.equal(gift.main.at(-1).name, '小盒（×3 共用）');
+  assert.equal(gift.inner.length, 0);
+  assert.deepEqual(single.pouches.map(f => f.name), ['泡袋正面']);
 });

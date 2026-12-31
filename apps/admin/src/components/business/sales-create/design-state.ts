@@ -13,6 +13,7 @@ export type Design = DesignRef & {
   product_code: string;
   publish_group_id?: string;
   designer: string;
+  product_rank?: number;
   kind: "pouch" | "gift_box";
   screen_print: boolean;
   tea_packing?: boolean;
@@ -36,6 +37,11 @@ export function designStatus(d: Design) {
 
 export function groupKey(d: Design) {
   return JSON.stringify([d.customer_id, d.publish_group_id || null, d.publish_group_id ? null : d.order_id]);
+}
+
+export function previewMembers(items: Design[], current: Design) {
+  const rank = (d: Design) => d.product_rank ?? (d.kind === "pouch" ? 2 : 0);
+  return items.filter(d => groupKey(d) === groupKey(current)).sort((a, b) => rank(a) - rank(b));
 }
 
 export function selectDesigns(chosen: Design[], batch: Design[], checked: boolean) {

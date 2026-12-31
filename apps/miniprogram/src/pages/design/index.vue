@@ -32,8 +32,8 @@
       <view v-else-if="!busy && !orders.length" class="empty">没有匹配的设计单</view>
       <view v-for="order in orders" :key="order.key" class="order">
         <view class="row" @tap="open(order)">
-          <image v-if="order.cover" class="cover" :src="order.cover" mode="aspectFit" />
-          <view v-else-if="staff" class="cover pending">{{ order.failed ? '暂无预览' : '' }}</view>
+          <image v-if="order.cover" class="cover" :src="order.cover" mode="aspectFit" @error="order.cover = ''; order.failed = true" />
+          <view v-else class="cover pending">{{ staff && !order.failed ? '加载中…' : '设计稿' }}</view>
           <view v-if="order.batch" class="info">
             <view class="line">
               <text class="name truncate">{{ order.client }}</text>

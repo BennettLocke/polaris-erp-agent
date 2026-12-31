@@ -3,28 +3,29 @@
     <scroll-view scroll-y class="body">
       <view class="body-inner" :class="{ 'is-internal': internal }">
         <view class="heading">
-          <view>
-            <view class="title">肆计包装 · 定制设计稿确认单</view>
-            <view class="subtitle">{{ bannerTitle }}</view>
-          </view>
-          <view class="actions">
+          <view class="title">{{ bannerTitle }}</view>
+          <view v-if="internal" class="actions">
             <picker v-if="internal && versions.length > 1" :range="versions" :value="versionIndex" @change="$emit('pick-version', $event)">
               <view class="pill whitespace-nowrap shrink-0">切换版本 ▾</view>
             </picker>
-            <button v-if="active.models.length" class="pill whitespace-nowrap shrink-0" @tap="choose('model')">3D 预览</button>
             <slot />
           </view>
         </view>
+        <slot name="binding" />
+        <button v-if="active.models.length" class="model-entry" @tap="choose('model')">
+          <image class="icon" src="/static/icons/suite-cube.svg" />
+          <text>3D 立体实物预览</text><text class="hint"> · 点击旋转开盒体验 →</text>
+        </button>
         <view v-if="styles.length > 1" class="segments">
           <button v-for="(s,i) in styles" :key="i" :class="{ on: i === index }" @tap="select(i)">{{ s.name || ('款式 ' + (i+1)) }}</button>
         </view>
-        <view v-for="card in visibleCards" :key="card.id" class="product">
+        <view v-for="card in visibleCards" :key="card.id" class="product" :class="{ pouch: card.pouch }">
           <view v-if="card.showTitle" class="head">{{ card.displayTitle }}</view>
           <view v-for="group in card.groups" :key="group.kind">
             <view v-if="group.title" class="head">{{ group.title }}</view>
-            <view class="grid" :class="group.kind">
+            <view class="grid" :class="group.kind" :style="group.layout">
               <view v-for="(face,j) in group.faces" :key="j" class="sheet-face" :class="face.role" @tap="zoom(face.images)">
-                <view class="picture" :style="{ aspectRatio: face.ratio, maxWidth: group.kind === 'extras' ? (420 * face.ratio) + 'px' : '100%' }">
+                <view class="picture" :style="{ aspectRatio: face.ratio, maxWidth: card.pouch ? 'calc(var(--cap) * ' + face.ratio + ')' : group.kind === 'extras' ? (420 * face.ratio) + 'px' : '100%' }">
                   <image v-for="(f,k) in face.images" :key="k" class="part" :style="{ flex: face.fractions[k] }"
                     :src="f.src" :mode="face.images.length > 1 ? 'scaleToFill' : 'aspectFit'"
                     @tap.stop="zoom(face.images,k)" />
@@ -60,7 +61,7 @@
   </view>
 </template>
 <script>
-import { sheetCards, sheetDetails } from '../utils/design-sheet.js';
+import { sheetCards, sheetDetails, sheetHeading } from '../utils/design-sheet.js';
 import DesignTerms from './DesignTerms.vue';
 export default {
   components: { DesignTerms },
@@ -106,19 +107,20 @@ export default {
   },
   computed: {
     active() { return this.styles[this.index] || this.styles[0]; },
-    bannerTitle() { return [...new Set([this.customerName, this.active.name || this.title].filter(Boolean))].join(' · '); },
+    bannerTitle() { return sheetHeading(this.customerName, this.active.styleName, this.active.name || this.title); },
     details() { return sheetDetails(this.active, this.customerName, this.note); },
     flatTabs() { return this.active.tabs.filter(t => t.id !== 'model'); },
     visibleCards() {
       const cards = sheetCards(this.active, this.filter, false);
       return cards.map(card => ({
         id: card.id, displayTitle: card.displayTitle,
-        showTitle: cards.length > 1 || !!card.pouchTitle || !this.bannerTitle.includes(card.displayTitle),
+        pouch: card.kind === 'pouch',
+        showTitle: cards.length > 1 || !this.bannerTitle.includes(card.displayTitle),
         groups: [
-          { kind: 'main', faces: card.main },
-          { kind: 'pouches', faces: card.pouches, title: card.pouchTitle },
-          { kind: 'extras', faces: card.extras },
+          { kind: 'main', faces: card.main, layout: 'grid-template-columns:repeat(' + card.columns + ',minmax(0,1fr))' },
+          { kind: 'pouches', faces: card.pouches },
           { kind: 'inner', faces: card.inner, title: card.innerTitle },
+          { kind: 'extras', faces: card.extras },
         ].filter(g => g.faces.length),
       }));
     },
@@ -154,28 +156,38 @@ export default {
 .body{flex:1;height:0;min-height:0;width:100%}
 .body-inner{box-sizing:border-box;padding:12px 16px calc(134px + constant(safe-area-inset-bottom));padding:12px 16px calc(134px + env(safe-area-inset-bottom))}
 .body-inner.is-internal{padding-bottom:calc(82px + constant(safe-area-inset-bottom));padding-bottom:calc(82px + env(safe-area-inset-bottom))}
-$ink: mix($sj-success-foreground, $sj-info-foreground, 78%);
+$gold: mix($sj-warning-soft, $sj-warning, 78%);
 .heading,.actions,.segments,.row{display:flex;align-items:center;gap:6px}
 .heading,.actions,.segments{flex-wrap:wrap}
-.title{display:flex;align-items:center;font-size:17px;line-height:26px;font-weight:600}
-.title::before{content:"";height:18px;width:3px;background:$ink;margin-right:8px}
+.title{font-size:20px;line-height:28px;font-weight:600;word-break:break-all}
+.model-entry{display:flex;align-items:center;justify-content:center;gap:5px;margin:12px 0 0;padding:0 4px;line-height:48px;background:$sj-foreground;color:$gold;border-radius:12px;font-size:clamp(12px,3.7vw,15px);font-weight:600;white-space:nowrap;overflow:hidden}
+.model-entry .hint{color:$sj-surface;font-weight:400;font-size:.9em}
+.model-entry::after{border:0}
+@media (prefers-reduced-motion:no-preference){
+  .model-entry::before{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 40%,rgba($gold,.18),transparent 60%);animation:glint 6s ease-in-out infinite}
+}
+@keyframes glint{0%{transform:translateX(-100%)}35%,100%{transform:translateX(100%)}}
 .actions{max-width:100%;margin-left:auto;justify-content:flex-end}
 .pill{flex-shrink:0;white-space:nowrap;margin:0;padding:0 12px;font-size:13px;line-height:44px;background:$sj-surface-subtle;color:$sj-foreground;border-radius:999px}
 .pill::after,.dock button::after,.segments button::after,.render::after{border:0}
-.subtitle,.head{font-size:14px;line-height:22px;color:$ink;word-break:break-all}
-.heading{border-bottom:1px solid $sj-border-strong;padding-bottom:10px}
-.subtitle{margin-top:6px}
+.head{font-size:14px;line-height:22px;color:$sj-foreground;font-weight:500;word-break:break-all}
 .segments{margin-top:10px}
 .dock button,.segments button,.render{margin:0;padding:0 10px;white-space:nowrap;font-weight:500;line-height:44px;background:$sj-surface-subtle;border-radius:999px;color:$sj-text-secondary;font-size:13px}
 .dock button{flex:1;min-width:0}
 .segments button,.render{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .dock .on,.segments .on{background:$sj-primary;color:$sj-surface}
 .product+.product,.details{border-top:1px solid $sj-border;margin-top:16px;padding-top:12px}
+.product+.product>.head{margin-top:0}
 .head,.grid{margin-top:12px}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px}
 .sheet-face{min-width:0;font-size:12px;line-height:18px;color:$sj-text-secondary;word-break:break-all}
-.front,.main .sheet-face:only-child,.main .front+.sheet-face:last-child{grid-column:1/-1}
-.pouches .sheet-face:only-child{grid-column:1/-1;width:50%;justify-self:center}
+.front{grid-column:1/-1}
+.pouch{--cap:240px}
+.pouch .grid{width:70%;max-width:440px;margin-left:auto;margin-right:auto}
+.pouch .sheet-face,.pouch .picture{width:100%;justify-self:center;margin-left:auto;margin-right:auto;text-align:center}
+.pouch .picture{max-height:var(--cap)}
+@media (min-width:768px){.pouch{--cap:380px}}
+.pouch .sheet-face:only-child{grid-column:1/-1;width:50%}
 .picture{position:relative;display:flex;width:100%;margin-bottom:4px}
 .picture::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 1px $sj-border-strong;pointer-events:none}
 .part{min-width:0;width:0;height:100%}

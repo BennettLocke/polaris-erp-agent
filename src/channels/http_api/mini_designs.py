@@ -330,7 +330,7 @@ def customer_orders():
         c.execute("BEGIN")
         total = c.execute(f"SELECT COUNT(*) FROM ({base_sql})", params).fetchone()[0]
         rows = c.execute(
-            base_sql + " ORDER BY o.updated_at DESC, o.id LIMIT ? OFFSET ?",
+            base_sql + " ORDER BY product_rank(v.manifest), o.updated_at DESC, o.id LIMIT ? OFFSET ?",
             [*params, size, (page - 1) * size],
         ).fetchall()
         items = [_customer_safe_order(c, row, json.loads(row["manifest"])) for row in rows]

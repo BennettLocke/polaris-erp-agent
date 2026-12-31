@@ -88,10 +88,15 @@ export function createDesignAdmin({ api = defaultApi(), token = getAuthToken } =
     },
     async batchDetail(members) {
       const details = await Promise.all(members.map(member => client.detail(member)));
-      const styles = details.map(data => {
+      const grouped = new Map();
+      for (const data of details) {
         if (data.styles?.length !== 1) throw designError('VERSION_UNAVAILABLE');
-        return data.styles[0];
-      });
+        const style = data.styles[0];
+        const key = style.items[0]?.style_group_name || data.manifest.versionId;
+        if (!grouped.has(key)) grouped.set(key, { ...style, items: [] });
+        grouped.get(key).items.push(...style.items);
+      }
+      const styles = [...grouped.values()];
       const orders = new Map(details.map(data => [data.manifest.versionId, data.order]));
       const firstOrder = details[0].order;
       const customerName = details[0].customerName || firstOrder?.customer?.name || (typeof firstOrder?.customer === 'string' ? firstOrder.customer : '') || '';

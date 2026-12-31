@@ -11,7 +11,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from . import storage
-from .archive import Rejected, opaque, require, resource
+from .archive import Rejected, opaque, product_rank, require, resource
 from .studio_archive import CUSTOM_BOX, PLATE, viewer_manifest
 from .studio_layers import layer_ids
 
@@ -169,20 +169,36 @@ def _first_claim_summary(row):
 
 def cover_url(c, snapshots):
     """Use only public, complete faces from the pinned versions, never a plate or signed URL."""
+    candidates = []
+    has_non_pouch = False
     for m in snapshots:
+        rank = product_rank(m)
+        has_non_pouch = has_non_pouch or rank < 2
         if m.get("schema") == "studio-v1":
-            faces = m.get("faces", {})
-            ids = [faces[k] for k in sorted(faces, key=_face_order)
-                   if not PLATE.search(k) and faces[k] == "face_" + k]
+            faces = {k: rid for k, rid in m.get("faces", {}).items()
+                     if not PLATE.search(k) and rid == "face_" + k}
         else:
             mapping = m.get("faceToBoard", {})
-            ids = [m.get("boards", {}).get(mapping.get(side), {}).get("flat") for side in ("front", "back")]
-        for rid in ids:
+            faces = {}
+            for side in ("front", "back"):
+                board = m.get("boards", {}).get(mapping.get(side), {})
+                if not board.get("blank"):
+                    faces[side] = board.get("flat")
+        for key, rid in faces.items():
             spec = m.get("resources", {}).get(rid)
             if not spec or not spec.get("bytes") or spec.get("sha256") == (m.get("source") or {}).get("sha256"):
                 continue
-            if url := storage.location(c, spec):
-                return url + "?x-oss-process=image/resize,m_pad,w_500,h_400,color_F5F5F5/quality,q_92/format,jpg"
+            name = re.sub("[-_]", "", key.lower())
+            if rank == 0 and name.startswith(("pouch", "bag", "carrybag", "handbag")):
+                continue
+            side = re.sub("^(pouch|carrybag|handbag|bag)", "", name)
+            candidates.append((rank, _face_order(side), spec))
+    # Exhaust front faces across all gift boxes before considering a back or side.
+    for rank, _, spec in sorted(candidates, key=lambda entry: entry[:2]):
+        if rank == 2 and has_non_pouch:
+            break
+        if url := storage.location(c, spec):
+            return url + "?x-oss-process=image/resize,m_pad,w_500,h_400,color_F5F5F5/quality,q_92/format,jpg"
     return ""
 
 
@@ -220,8 +236,9 @@ def create(store, actor, oid, body):
         require(isinstance(members, list))
         if body.get("wholeBatch") is True:
             require(order["publish_group_id"] and order["customer_id"])
-            current = [r[0] for r in c.execute("""SELECT current_version FROM design_order
-                WHERE customer_id=? AND publish_group_id=? ORDER BY updated_at DESC,id""",
+            current = [r[0] for r in c.execute("""SELECT o.current_version FROM design_order o
+                JOIN design_version v ON v.id=o.current_version
+                WHERE o.customer_id=? AND o.publish_group_id=? ORDER BY product_rank(v.manifest),o.updated_at DESC,o.id""",
                 (order["customer_id"], order["publish_group_id"]))]
             require([vid, *members] == current, "批次已更新，请刷新后重试", "VERSION_CONFLICT", 409)
         else:
@@ -943,7 +960,7 @@ def build_styles(snapshots, sign_item, db=None, *, confirmed=False):
     from src.services.business import model_render
     current = None
     styles = {}
-    for i, raw in enumerate(snapshots):
+    for i, raw in enumerate(sorted(snapshots, key=product_rank)):
         if raw.get("schema") != "studio-v1" or not raw.get("faces"):
             continue
         item = preview(raw)
@@ -960,7 +977,7 @@ def build_styles(snapshots, sign_item, db=None, *, confirmed=False):
         group = raw.get("style_group_name") or ""
         item.update(
             style_group_name=group,
-            product_kind=raw.get("product_kind") or "",
+            product_kind=raw.get("product_kind") or ("", "bag", "pouch")[product_rank(raw)],
             bag_diff_sides=bool(raw.get("bag_diff_sides", False)),
             pouch_shared_side=raw.get("pouch_shared_side") is not False,
             has_3d_model=bool(model["glb_url"]),
