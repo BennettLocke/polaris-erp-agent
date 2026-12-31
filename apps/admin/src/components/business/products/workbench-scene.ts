@@ -11,7 +11,7 @@ import type {createBoxAnimation} from "./product-model-preview.helpers";
 export type Viewport={w:number;h:number;zoom:number;dx:number;dy:number};
 export type Scan={turn?:(face:Face)=>Face;faces:Face[];dimensions:number[];error?:string;box?:ClosedBox["size"];hasCover?:boolean};
 export type SceneTools={
-  calibrating?:boolean;
+  calibrating?:boolean;followPose?:boolean;
   bag?:BagSettings; onCoverColor?:(hex:string)=>void;
   inspect:(scan:Scan)=>void; pick?:(index:number,count:number)=>void;
   occupied?:string[];layout?:Layout; choose?:(f?:Face,error?:string)=>void; open?:boolean|number;
@@ -165,7 +165,7 @@ export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof sc
   animation:Motion,sync:()=>void,get:()=>SceneTools|undefined){
   const ortho=new T.OrthographicCamera(-1,1,1,-1,.01,200);
   ortho.layers.set(2);
-  let preview:string|undefined;
+  let preview:string|undefined,followed:string|undefined;
   let opened:boolean|number|undefined;
   function poseTime(open:boolean|number|undefined,duration:number){
     return duration*(typeof open==="number"?1-open/gltf.parser.json.asset.extras.animations.openClose.openAngleDeg:open?0:1);
@@ -267,6 +267,11 @@ export function sceneTools(gltf:GLTF,{parts,meshes,resolve}:ReturnType<typeof sc
         camera.position.copy(controls.target).addScaledVector(dir,distance);
         controls.update(0);
       }
+      const follow=tools?.followPose?tools.key:undefined;
+      if(animation&&follow&&(follow!==followed||opened!==tools?.open)){
+        animation.seek(poseTime(tools?.open,animation.getState().duration));sync();
+      }
+      followed=follow;
       preview=next;opened=tools?.open;
       // Enter after restoring the previous face/preview pose; keep manual toggles usable.
       if(tools?.calibrating && animation && beforeCalibration===undefined){

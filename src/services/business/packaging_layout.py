@@ -151,16 +151,24 @@ def palette(old, config, new):
         if any(k not in mapping for k in overrides):
             raise MigrationConflict([dict(key=sku, reason="分槽色材质已变更")])
         result.setdefault("material_colors", {})[sku] = {mapping[k]: v for k, v in overrides.items()}
-    if config.get("lining") and config["lining"].get("color") != old.get("liningBase"):
+    if config.get("lining") and (old.get("schemaVersion") == 3 or
+                                 config["lining"].get("color") != old.get("liningBase")):
         before = slots(old, config["lining"]["indices"])
         after = slots(new, new["auto_lining_indices"])
-        if not before or before.keys() != after.keys() or len(after) != len(new["auto_lining_indices"]):
+        # A V3 box with one declared lining maps by role even when the exporter
+        # renamed it. Never infer an index from the old material order.
+        unique_role = (old.get("schemaVersion") == 3 and old.get("packageType") == new["packageType"] == "box"
+                       and config["lining"]["indices"] == old.get("auto_lining_indices")
+                       and len(config["lining"]["indices"]) == len(new["auto_lining_indices"]) == 1)
+        if not unique_role and (not before or before.keys() != after.keys()
+                                or len(before) != len(config["lining"]["indices"])
+                                or len(after) != len(new["auto_lining_indices"])):
             raise MigrationConflict([dict(key="lining", reason="内衬槽已变更")])
         result["lining"] = dict(indices=new["auto_lining_indices"], color=config["lining"]["color"])
     return result
 
 
-def staged_palette(migrated, incoming):
+def staged_palette(migrated, incoming, defaults=None):
     """The staged editor has only seen the new model. Keep SKUs it hasn't painted."""
     result = dict(incoming)
     for key in ("sku_colors", "material_colors"):
@@ -169,9 +177,23 @@ def staged_palette(migrated, incoming):
     if not result.get("default_sku_key"):
         result["default_sku_key"] = migrated.get("default_sku_key")
     for field in ("lining", "pouch_shared_side"):
-        if field in migrated and field not in incoming:
+        if field in migrated and (field not in incoming or incoming[field] == (defaults or {}).get(field)):
             result[field] = migrated[field]
     return result
+
+
+def staged_proof(current, incoming, asset):
+    """Reconcile edits made before the workbench saw the binding migration."""
+    defaults = proof(asset, current["spuId"])
+    body = dict(incoming)
+    for key in ("enabled", "visible"):
+        if body.get(key) == defaults[key]:
+            body[key] = current[key]
+    if body.get("layout") == defaults["layout"]:
+        body.update(layout=current["layout"], boards=current["boards"])
+    elif current["layout"] != defaults["layout"] and body.get("layout") != current["layout"]:
+        raise MigrationConflict([dict(key="layout", reason="请先保存换模，再编辑设计区")])
+    return body
 
 
 def overrides(previous, current, updated):
@@ -194,7 +216,12 @@ def merge(old, saved, new, spu_id):
         return result
     if saved.get("boards") and not saved.get("layout"):
         raise MigrationConflict([dict(key="layout", reason="旧画板缺少面绑定，请先核对")])
-    baseline = {a["id"]: surface(a) for a in old.get("designAreas", [])} if old.get("schemaVersion") == 4 else {}
+    v4 = old.get("schemaVersion") == 4
+    # V3 generated its own labels, poses and inset cuts. Only carry deviations
+    # from that baseline onto the new physical faces (e.g. a split lid).
+    original = proof(old, spu_id) if v4 else old.get("auto_proof", {})
+    prior_layout = original.get("layout", {})
+    baseline = {s["id"]: s for s in prior_layout.get("surfaces", [])}
     layout = saved.get("layout", {})
     live = {s["id"]: s for s in layout.get("surfaces", [])}
     cleared = set(saved.get("_studio", {}).get("cleared", [])) | (baseline.keys()-live.keys() if layout else set())
@@ -220,7 +247,7 @@ def merge(old, saved, new, spu_id):
     if conflicts:
         raise MigrationConflict(conflicts)
     links = {p["face"]: p["sheet"] for p in layout.get("placements", [])}
-    defaults = {p["face"]: p["sheet"] for p in proof(old, spu_id)["layout"]["placements"]} if baseline else {}
+    defaults = {p["face"]: p["sheet"] for p in prior_layout.get("placements", [])}
     changed_links = {k for k in links if links[k] != defaults.get(k)}
     changed_links |= {links[k] for k in changed_links} | {defaults.get(k) for k in changed_links}
     kept, explicit, removed, edited = [], {}, [], {}
@@ -239,15 +266,16 @@ def merge(old, saved, new, spu_id):
         target = current.get("target", {})
         if "mesh" in target.get("binding", {}) and old["sha256"] != new["sha256"]:
             reviews.append(dict(previous=k, regionKey=key, reason="旧手点已改为自动定位，请核对方向"))
-        if base and any(base.get(f) != s.get(f) for f in
+        if v4 and base and any(base.get(f) != s.get(f) for f in
                         ("widthMm", "heightMm", "surfaceMode", "normalLocal", "rightLocal", "outline", "holes")):
             conflicts.append(dict(key=k, reason="尺寸、方向或轮廓变化", previous=base, incoming=s))
         edited[key] = prior.get("overrides", {}).get(k, [])
         for field in EDITABLE:
             value = current.get(field, target.get(field))
-            if field not in edited[key] and (value == base.get(field) or not base and value is None):
+            previous = base.get(field, base.get("target", {}).get(field))
+            if field not in edited[key] and value == previous:
                 continue
-            if base and field not in edited[key] and s.get(field) not in (base.get(field), value):
+            if v4 and base and field not in edited[key] and s.get(field) not in (previous, value):
                 conflicts.append(dict(key=k, reason=field+" 同时修改", previous=base.get(field),
                                       local=value, incoming=s.get(field)))
             if value is None:
@@ -255,7 +283,7 @@ def merge(old, saved, new, spu_id):
             else:
                 s[field] = value
         s["target"].update(label=s["label"], pose=s["pose"])
-        if current.get("cut") and current["cut"] != base.get("cut"):
+        if current.get("cut") and any(current.get(f) != base.get(f) for f in ("cut", "outline", "holes")):
             s.update({f: current[f] for f in ("cut", "outline", "holes")})
         if k in changed_links:
             explicit[key] = lookup[links[k]]

@@ -3079,10 +3079,11 @@ class NativeDBClient:
                 asset = cursor.fetchone()
                 if not asset or asset.get("deleted_at") is not None:
                     raise ValueError("model_config asset is missing or deleted")
-                config = validate_config(incoming, self._product_model_asset_dict(asset), sku_keys)
+                model = self._product_model_asset_dict(asset)
+                config = validate_config(incoming, model, sku_keys)
                 if migrating and old:
                     from src.services.business.packaging_layout import staged_palette
-                    config = staged_palette(old, config)
+                    config = staged_palette(old, config, model.get("auto_config"))
         if config is not None:
             # Match the binding's current read, not an earlier repeatable-read
             # snapshot that may predate another committed save's new SKUs.
@@ -3424,10 +3425,6 @@ class NativeDBClient:
                     payload = dict(payload)
                     if not (payload.get("model_config") or {}).get("sku_colors"):
                         payload.pop("model_config", None)
-                    if "model_proof" in payload:
-                        from src.services.business.packaging_layout import MigrationConflict
-                        if payload["model_proof"].get("layout") != merged["auto_proof"]["layout"]:
-                            raise MigrationConflict([dict(key="layout", reason="请先保存换模，再编辑设计区")])
 
             # Take binding locks after the SPU write and before any SKU write.
             # An explicit binding upsert already locked its current row; an

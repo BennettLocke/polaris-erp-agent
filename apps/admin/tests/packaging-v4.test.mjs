@@ -105,3 +105,32 @@ test('V4 tab selection trusts the package type even for physical keys resembling
   assert.deepEqual(suiteTabs({items:[item]}).map(t=>t.id),['all','box']);
   assert.equal(bagArtwork(item),null);
 });
+
+test('default-off inner lid keeps paper until explicitly printed, including baked foil', async () => {
+  for (const choice of ['off', 'blank', 'printed']) {
+    const {scene,shell,parser,item} = fixture();
+    const area = item.designAreas[1];
+    Object.assign(area, {id:'innerLid',regionKey:'innerLid',pose:'open',defaultEnabled:false,enabled:choice==='blank'});
+    const paper = shell.material.map = new T.Texture();
+    item.face_urls = choice==='blank' ? {} : {innerLid:'art'};
+    item.faces = {...item.face_urls};
+    if (choice==='printed') item.printedFaces = ['innerLid'];
+    item.proof3d = {version:1,faces:{innerLid:{mode:'baked',foilLayers:[{mask:'mask'}]}}};
+    item.resources = {mask:{url:'mask'}};
+    const requests = [];
+    const load = async url => { requests.push(url); return new T.Texture(); };
+    const maps = await loadV4Maps(item,load);
+    const layers = await loadProofLayers(item,load);
+    applyV4(scene,parser,item,maps,layers);
+    assert.equal(shell.material.map,paper);
+    assert.equal(shell.children[1].visible,false);
+    if (choice==='printed') {
+      assert.deepEqual(requests,['art','mask']);
+      assert.equal(shell.children[2].material.isMeshPhysicalMaterial,true);
+      assert.match(shell.children[2].material.customProgramCacheKey(),/proof3d-v1\/rgba/);
+    } else {
+      assert.deepEqual(requests,[]);
+      assert.equal(shell.children.length,2);
+    }
+  }
+});

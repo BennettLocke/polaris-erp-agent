@@ -105,11 +105,22 @@ def validate(body, catalog):
     require(recipe == finish and re.fullmatch(r"[0-9]{13}", body["rev"]))
     specs = body["resources"]
     boards, bag_boards = {}, {}
+    submitted = dict(body["boards"])
     if v4:
         layout = item.get("modelLayout") or item["layout"]
+        # An enabled optional surface may have no artwork. Freeze only printed
+        # sheets, so the native viewer never needs to invent a white plate.
+        for sheet in layout["sheets"]:
+            board = submitted.get(sheet["id"])
+            if board and board.get("blank") is True:
+                require(board == dict(sizeMm=sheet["size"], blank=True))
+                del submitted[sheet["id"]]
         active = {s["id"] for s in layout["surfaces"] if s.get("enabled", s["defaultEnabled"]) or s["required"]}
-        mapping = {p["face"]: p["sheet"] for p in layout["placements"] if p["face"] in active}
-        require(mapping.keys() == active and 1 <= len(active) <= 64, "请检查启用面和必印面")
+        mapping = {p["face"]: p["sheet"] for p in layout["placements"]
+                   if p["face"] in active and p["sheet"] in submitted}
+        active = set(mapping)
+        require(all(not s["required"] or s["id"] in active for s in layout["surfaces"]), "缺少必印面画板")
+        require(1 <= len(active) <= 64, "请检查启用面和必印面")
         layout = dict(layout, sheets=[s for s in layout["sheets"] if s["id"] in mapping.values()],
                       surfaces=[s for s in layout["surfaces"] if s["id"] in active],
                       placements=[p for p in layout["placements"] if p["face"] in active])
@@ -125,7 +136,7 @@ def validate(body, catalog):
     if not v4 and not sheets and len(item["boards"]) == 2:
         sheets = dict(zip(("front","back"),item["boards"]))
     if v4:
-        require(set(mapping.values()) == set(sheets) and set(sheets) <= body["boards"].keys(), "缺少启用面画板")
+        require(set(mapping.values()) == set(sheets) and set(sheets) <= submitted.keys(), "缺少启用面画板")
     else:
         require("front" in sheets and "back" in sheets)
     mode = body.get("bagMode","none")
@@ -148,7 +159,7 @@ def validate(body, catalog):
                      boards=bag_boards)
     ids = set()
     for face,size in sheets.items():
-        board = body["boards"][face]
+        board = submitted[face]
         is_bag = face in ("bagFront","bagBack") and (not v4 or face not in mapping.values())
         if is_bag and board.get("blank") is True:
             require(board == dict(sizeMm=size,blank=True))
@@ -173,7 +184,7 @@ def validate(body, catalog):
                      and abs(w*size[1]-h*size[0]) <= 1.1*max(size))
             dims.add((w,h))
         resource(len(dims) == 1)
-    resource(ids == set(specs) and set(sheets) == set(body["boards"]))
+    resource(ids == set(specs) and set(sheets) == set(submitted))
     if bag_boards:
         carry["printed"] = any(not b["blank"] for b in bag_boards.values())
     product = selected.get("sku_no") or item["codes"][item["skus"].index(selected)]

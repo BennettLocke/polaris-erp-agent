@@ -146,6 +146,11 @@ O_i = P_i - (u_i widthMm R + v_i heightMm D) / 1000
 - 禁止以 **_art、_white、_grain、_uv** 结尾。为同时通过现行 PLATE 和新协议，V4 统一拒绝不区分大小写的 `[-_](art|artwork|white|grain|uv|gold|mask|multiply|foil|roughness|normal)$`。现行 PLATE 未列 white，升级时补齐，仅对新写入生效。历史层名不得自动当设计面迁移。
 - 每 GLB 1–64 面，regionKey 全局唯一，planar 的 guideNodeName 全局唯一。aliases 不得重复、指向自身、占用任何现键、跨面重用或链式引用。旧名均平铺在最终面上。发布总计含附加提袋面也不得超过 64。
 - V3 盒键仅 front、back、inner1…12、panel1…999。若写 insertCount，旧逻辑取所有 startswith("inner") 的键与连续集合严格相等。V4 仅按 `^inner([1-9]|1[0-2])(?:_[a-zA-Z0-9_-]+)?$` 提取实体编号并去重，必须从 1 连续，声明数量时相等。innerLid 不计入内盒。panelN 仅作兼容，新增优先语义键。
+- **礼盒默认选面业务规矩（2026-12-31 定案，沿用 V4 不升版本号）**：协议技术上限为 1–64 面，但礼盒建模须按真实印刷面精简建面，避免给网站后台和「肆界」菜单制造无用设计面：
+  1. 常规礼盒默认仅建 **正面 + 背面**（含内小盒时再加 `inner1…N`）；
+  2. 正面存在分体结构时按实拆分正面：上下分盖拆为 `front`（正面主盖）+ `frontLip`（正面下折沿），左右对开盖拆为 `lidLeft`（左盖）+ `lidRight`（右盖）；
+  3. `innerLid`（内盖面）仅在有内盖印刷可能性的翻盖盒上按需附带，且必须设为 **`defaultEnabled: false`**（新建稿默认不建板，需要时在面栏手动勾选启用）；
+  4. **四个外侧面（`sideFront` / `sideBack` / `sideLeft` / `sideRight`）默认一律不建**，下表词典仅保留供明确有侧面印刷需求的特殊款选用。
 
 |类别|推荐键与中文名|
 |---|---|
@@ -290,9 +295,9 @@ Studio 请求头 Authorization: Bearer <access> 与 X-Studio-Device（32 位小�
 
 ## 8. 完整实操样例
 
-### 8.1 欢喜半斤 · 360 × 245 × 72 mm · 8 面
+### 8.1 欢喜半斤 · 360 × 245 × 72 mm · 4 面标准版（正面上下分盖 + 背面 + 默认隐藏内盖）
 
-整段复制到 asset.extras。配套 GLB 必须按下述结构建立节点、材质和动画（局部轴以实际导出 `box.sculta` 为准，以下按平放闭合态示意：观察者从 −Z 朝 +Z 看，+Y 向上，画面右为 −X；左壁位于 +X，右壁位于 −X）。顶盖外纸槽 0、内盖槽 1 分属随动顶盖的不同承印图元，槽 2 固定；欢喜为折脊分盖书型盒，顶盖正面净深 218.5 mm、前折沿面宽 24.5 mm 位于 2 mm 缝隙前方（218.5 + 2 + 24.5 = 245 mm）并挂载于一体包壳「底盖」，与顶盖正面同向但归属不同刚体且各自以 `clipToGuide: true` 严格防串面；前侧壁挂于「底盖」闭合态可见。辅助面名称见 `guideNodeName`，其节点 `extras` 必须另写 `guideOnly=true`。`LidClose` 从 95° 开到 0° 闭。示例采用矩形净区，实物有切角或孔洞时必须替换轮廓。`panel1…6` 仅为迁移示范，交付前须与线上该款实际手加面号核对。
+整段复制到 asset.extras。配套 GLB 必须按下述结构建立节点、材质和动画（局部轴以实际导出 `box.sculta` 为准，以下按平放闭合态示意：观察者从 −Z 朝 +Z 看，+Y 向上，画面右为 −X）。外皮（含顶盖正反面、底盖、后脊、前围与前折沿）共用槽 0、深咖内衬/侧壁/内托共用槽 1；欢喜为折脊分盖书型盒，顶盖正面净深 218.5 mm、前折沿面宽 24.5 mm 位于 2 mm 缝隙前方（218.5 + 2 + 24.5 = 245 mm）并挂载于一体包壳「底盖」，与顶盖正面同向但归属不同刚体且各自以 `clipToGuide: true` 严格防串面；**按礼盒默认选面业务规矩，仅建 `front` / `frontLip` / `back`（默认开启）与 `innerLid`（`defaultEnabled: false` 默认隐藏，开盖 95° 随动），不建 4 个无印刷需求的外侧面**（若未来特殊款需要侧面印刷，按 §4.2 词典扩展即可）。辅助面名称见 `guideNodeName`，其节点 `extras` 必须另写 `guideOnly=true`。`LidClose` 从 95° 开到 0° 闭。示例采用矩形净区，实物有切角或孔洞时必须替换轮廓。
 
 ```json
 {
@@ -307,7 +312,7 @@ Studio 请求头 Authorization: Bearer <access> 与 X-Studio-Device（32 位小�
   "size_mm": [360,245,72],
   "playOnce": true,
   "animations": {"openClose":{"clips":["LidClose"],"openAngleDeg":95}},
-  "paperFinish": {"name":"连续外纸","skuMaterials":[0],"liningMaterials":[1],"fixedMaterials":[2],"finishOverrides":[],"albedoMean":[0.94,0.94,0.94],"base":"#F5F5F5"},
+  "paperFinish": {"name":"连续外纸","skuMaterials":[0],"liningMaterials":[1],"fixedMaterials":[],"finishOverrides":[],"albedoMean":[0.91,0.91,0.91],"base":"#B11415"},
   "designAreas": [
     {
       "regionKey":"front", "id":"front", "label":"正面主盖", "part":"顶盖", "widthMm":360, "heightMm":218.5, "surfaceMode":"planar",
@@ -322,7 +327,7 @@ Studio 请求头 Authorization: Bearer <access> 与 X-Studio-Device（32 位小�
       "guideNodeName":"G_frontLip", "guideNode":"G_frontLip", "guideOnly":true, "materialIndex":0, "uvChannel":0,
       "normalLocal":[0,1,0], "rightLocal":[-1,0,0],
       "group":"exterior", "order":20, "defaultEnabled":true, "required":false, "pose":"closed",
-      "aliases":["panel1"],
+      "aliases":[],
       "clipToGuide":true, "outline":[[0,0],[360,0],[360,24.5],[0,24.5]], "holes":[], "safeInsetMm":2, "bleedMm":0
     },
     {
@@ -334,44 +339,12 @@ Studio 请求头 Authorization: Bearer <access> 与 X-Studio-Device（32 位小�
       "clipToGuide":true, "outline":[[0,0],[360,0],[360,245],[0,245]], "holes":[], "safeInsetMm":2, "bleedMm":0
     },
     {
-      "regionKey":"innerLid", "id":"innerLid", "label":"内盖面", "part":"顶盖", "widthMm":354, "heightMm":214.8, "surfaceMode":"planar",
-      "guideNodeName":"G_innerLid", "guideNode":"G_innerLid", "guideOnly":true, "materialIndex":1, "uvChannel":0,
+      "regionKey":"innerLid", "id":"innerLid", "label":"内盖面", "part":"顶盖", "widthMm":360, "heightMm":214.85, "surfaceMode":"planar",
+      "guideNodeName":"G_innerLid", "guideNode":"G_innerLid", "guideOnly":true, "materialIndex":0, "uvChannel":0,
       "normalLocal":[0,-1,0], "rightLocal":[-1,0,0],
-      "group":"interior", "order":40, "defaultEnabled":true, "required":false, "pose":"open",
-      "aliases":["panel2"],
-      "clipToGuide":true, "outline":[[0,0],[354,0],[354,214.8],[0,214.8]], "holes":[], "safeInsetMm":2, "bleedMm":0
-    },
-    {
-      "regionKey":"sideFront", "id":"sideFront", "label":"前侧面", "part":"底盖", "widthMm":360, "heightMm":72, "surfaceMode":"planar",
-      "guideNodeName":"G_sideFront", "guideNode":"G_sideFront", "guideOnly":true, "materialIndex":0, "uvChannel":0,
-      "normalLocal":[0,0,-1], "rightLocal":[-1,0,0],
-      "group":"exterior", "order":50, "defaultEnabled":false, "required":false, "pose":"closed",
-      "aliases":["panel3"],
-      "clipToGuide":true, "outline":[[0,0],[360,0],[360,72],[0,72]], "holes":[], "safeInsetMm":2, "bleedMm":0
-    },
-    {
-      "regionKey":"sideBack", "id":"sideBack", "label":"后脊面", "part":"底盖", "widthMm":360, "heightMm":65.6, "surfaceMode":"planar",
-      "guideNodeName":"G_sideBack", "guideNode":"G_sideBack", "guideOnly":true, "materialIndex":0, "uvChannel":0,
-      "normalLocal":[0,0,1], "rightLocal":[1,0,0],
-      "group":"exterior", "order":60, "defaultEnabled":false, "required":false, "pose":"closed",
-      "aliases":["panel4"],
-      "clipToGuide":true, "outline":[[0,0],[360,0],[360,65.6],[0,65.6]], "holes":[], "safeInsetMm":2, "bleedMm":0
-    },
-    {
-      "regionKey":"sideLeft", "id":"sideLeft", "label":"左侧面", "part":"底盖", "widthMm":245, "heightMm":68.8, "surfaceMode":"planar",
-      "guideNodeName":"G_sideLeft", "guideNode":"G_sideLeft", "guideOnly":true, "materialIndex":0, "uvChannel":0,
-      "normalLocal":[1,0,0], "rightLocal":[0,0,-1],
-      "group":"exterior", "order":70, "defaultEnabled":false, "required":false, "pose":"closed",
-      "aliases":["panel5"],
-      "clipToGuide":true, "outline":[[0,0],[245,0],[245,68.8],[0,68.8]], "holes":[], "safeInsetMm":2, "bleedMm":0
-    },
-    {
-      "regionKey":"sideRight", "id":"sideRight", "label":"右侧面", "part":"底盖", "widthMm":245, "heightMm":68.8, "surfaceMode":"planar",
-      "guideNodeName":"G_sideRight", "guideNode":"G_sideRight", "guideOnly":true, "materialIndex":0, "uvChannel":0,
-      "normalLocal":[-1,0,0], "rightLocal":[0,0,1],
-      "group":"exterior", "order":80, "defaultEnabled":false, "required":false, "pose":"closed",
-      "aliases":["panel6"],
-      "clipToGuide":true, "outline":[[0,0],[245,0],[245,68.8],[0,68.8]], "holes":[], "safeInsetMm":2, "bleedMm":0
+      "group":"interior", "order":40, "defaultEnabled":false, "required":false, "pose":"open",
+      "aliases":[],
+      "clipToGuide":true, "outline":[[0,0],[360,0],[360,214.85],[0,214.85]], "holes":[], "safeInsetMm":2, "bleedMm":0
     }
   ]
 }
@@ -428,7 +401,7 @@ Studio 请求头 Authorization: Bearer <access> 与 X-Studio-Device（32 位小�
 |用例|预期|
 |---|---|
 |旧 V2、V3 礼盒、老满膜、非连续材质 V3 袋|旧稿、配色、姿态、板和订单保持原行为，无重导|
-|欢喜八面|一次识别 8 面，默认启用 front/frontLip/back/innerLid（其余 4 侧面按需勾选），内盖开盖 95° 随动，前折沿与顶盖不跨缝不串面，旧 panel 逐一迁移|
+|欢喜四面标准版|一次识别 4 面，默认启用 front/frontLip/back，innerLid 默认关闭（`defaultEnabled: false`，按需勾选且开盖 95° 随动），前折沿与顶盖不跨缝不串面，不含无用外侧面|
 |五面袋|5 面默认合计 4 板，拆分后 5 板，右侧缺图不误贴|
 |64/65 面、同名节点、_white、别名冲突、退化 UV、0.051 mm 超差|64 面完成上传到发布回读，65 面和其余违规样本逐项拒绝|
 |换模重排、人工删面、并发编辑、旧分享|槽号重算，删面不复活，冲突 409，历史按原 SHA 恢复或降级平面|

@@ -185,7 +185,7 @@ export async function applyProof(faces, proof, resources, signal, api) {
           shader.fragmentShader = shader.fragmentShader.replace(
             '#include <alphamap_fragment>', 'diffuseColor.a *= texture2D(alphaMap, vAlphaMapUv).a;');
         };
-        overlay(T, source, mat);
+        overlay(T.Mesh, source, mat);
         resources.push(mat);
       }
       continue;

@@ -36,3 +36,74 @@ test('Studio snapshot uses original V4 keys and effective display labels', () =>
   assert.deepEqual(snap.proof.boards.map(b=>[b.id,b.name]),[['side_A','A'],['side-A','B'],['art','印面']]);
   snap.dispose();
 });
+
+test('four-face Studio cards honor frozen choices, even with a stale inner-lid resource', () => {
+  const keys=['front','frontLip','back','innerLid'];
+  const surfaces=keys.map(regionKey=>({regionKey,label:regionKey,defaultEnabled:regionKey!=='innerLid'}));
+  const image={mime:'image/png',width:16,height:32};
+  const productPreview={schemaVersion:4,modelLayout:{surfaces}};
+  const manifest={schema:'studio-v1',title:'欢喜半斤',versionNo:1,versionId:'v1',productPreview,
+    faces:Object.fromEntries(keys.map(k=>[k,k])),resources:Object.fromEntries(keys.map(k=>[k,image]))};
+  for (const printedFaces of [undefined, keys.slice(0,3), keys]) {
+    productPreview.printedFaces=printedFaces;
+    const snap=designSnapshot({},manifest);
+    assert.deepEqual(snap.proof.boards.map(b=>b.id),printedFaces??keys.slice(0,3));
+    snap.dispose();
+  }
+});
+
+test('native V4 scene skips disabled, missing and blank inner lid plates before loading', async () => {
+  const keys=['front','frontLip','back','innerLid'];
+  const surfaces=keys.map(id=>({id,regionKey:id,label:id,board:[20,10],pose:id==='innerLid'?'open':'closed',
+    defaultEnabled:id!=='innerLid',required:id==='front'}));
+  const faceToBoard=Object.fromEntries(keys.map(k=>[k,k]));
+  const boards={}, resources={model:{sha256:'sha'}};
+  for (const k of keys) {
+    boards[k]={sizeMm:[20,10],flat:k+'Flat',art:k+'Art',mask:k+'Mask',multiply:null};
+    for (const suffix of ['Flat','Art','Mask']) resources[k+suffix]={mime:'image/png',width:2,height:1};
+  }
+  const manifest={versionId:'v1',versionNo:1,schemaVersion:1,title:'欢喜',boxLabel:'半斤',boards,resources,faceToBoard,
+    layout:{version:3,surfaces,placements:keys.map(face=>({face,sheet:face,matrix:[1,0,0,1,0,0]}))},
+    model:{assetId:2,schemaVersion:4,modelSha256:'sha',glb:'model',closedAt:'end',defaultPose:'closed'},
+    color:{hex:'#B11415',skuKey:'20',indices:[0]},render:{engine:'three@0.186.1',renderRevision:1,profile:'profile',environment:'env'},
+    finish:{manualStrengthBaked:true,multiplyOpacityBaked:true,uvHeightMm:0,uvGlossPct:0,grainContrast:0}};
+  const downloads=[];
+  const client={active:true,async download(_,id){
+    downloads.push(id);
+    const view=new DataView(new ArrayBuffer(33));
+    view.setUint32(0,0x89504e47);view.setUint32(4,0x0d0a1a0a);view.setUint32(16,2);view.setUint32(20,1);
+    return view.buffer;
+  }};
+  const lid=boards.innerLid;
+  for (const mode of ['off','missing','blank','printed']) {
+    downloads.length=0;
+    surfaces[3].enabled=mode!=='off';
+    if (mode==='missing') delete boards.innerLid;
+    else boards.innerLid=mode==='blank'?{sizeMm:[20,10],blank:true}:lid;
+    const snapshot=designSnapshot(client,manifest);
+    const {config:{proof}}=await snapshot.scene();
+    const expected=mode==='printed'?keys:keys.slice(0,3);
+    assert.deepEqual(proof.surfaces.map(s=>s.id),expected);
+    assert.deepEqual(Object.keys(proof.faces),expected);
+    assert.deepEqual(Object.keys(proof.plates),expected);
+    assert.equal(downloads.some(id=>id.startsWith('innerLid')),mode==='printed');
+    snapshot.dispose();
+  }
+});
+
+test('native overlay follows its parent without replacing the original paper material', async () => {
+  const {applyProof}=await import('../src/package-model/three/proof/plate.js');
+  const part=new T.Mesh(new T.PlaneGeometry(),new T.MeshStandardMaterial({map:new T.Texture()}));
+  const paper=part.material;
+  const source={parent:part,geometry:part.geometry,matrix:new T.Matrix4()};
+  const proof={surfaces:[{id:'innerLid',board:[360,214.85]}],faces:{innerLid:'lid'},
+    plates:{lid:{art:'art',mask:'mask',multiply:null,width:1,height:1}}};
+  const api={getFileSystemManager:()=>({readFile({success}){
+    success({data:new Uint8Array([255,255,255,255]).buffer});
+  }})};
+  await applyProof({innerLid:{region:{board:[360,214.85]},meshes:[source]}},proof,[],{},api);
+  assert.equal(part.material,paper);
+  assert.equal(part.children.length,1);
+  assert.equal(part.children[0].material.transparent,true);
+  assert.equal(part.children[0].material.map.channel,0);
+});

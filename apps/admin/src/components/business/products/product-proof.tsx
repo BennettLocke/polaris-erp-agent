@@ -185,7 +185,7 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
   const rows=faces.map((f,i)=><button type="button" key={f.key} aria-pressed={index===i}
     onClick={()=>{select(i);setView({...view,zoom:1,dx:0,dy:0});}}>
     {f.label}<small>{f.board.join(" × ")}</small></button>);
-  const sheets=own.length;
+  const sheets=new Set(links.filter((_,i)=>faces[i].contract?.enabled!==false)).size;
   const mode=!mapped&&faces.length>2&&<div className="wb-seg">
     <button type="button" disabled={!compatible} aria-pressed={draft.mode==="shared"} onClick={shared}>统一设计</button>
     <button type="button" aria-pressed={draft.mode==="individual"} onClick={()=>update({mode:"individual"})}>独立设计</button>
@@ -206,7 +206,7 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
         <ModelViewport model={model} config={config} file={file} digest={model.sha256} activeColor={activeColor}
           comparison={{...comparison,visible:tab===1}} compare={tab===1} globalEdit={tab===5}
           tools={{inspect,calibrating:tab===1,layout:s.layout,choose:tab===3&&adding&&!busy?choose:undefined,occupied:faces.map(f=>f.sourceKey),open:typeof face?.pose==="number"?face.pose:face?.pose==="open",
-            bag:tab===6?bag:undefined,onCoverColor:setCover,
+            followPose:tab===3&&!!face?.contract,bag:tab===6?bag:undefined,onCoverColor:setCover,
             focus:tab===2?face?.sourceKey:undefined,viewport:view,key:face?.sourceKey,mask,pattern:tab===4?pattern:"off",
             pick:tab!==1||busy||calibrating?undefined:(i,n)=>{show("材质 #"+i+" · "+n+" 个部件共用");onPick(i);}}}
           overlay={tab===2&&face&&cut&&<Boundary face={face} cut={cut} change={change} mask={mask} view={view} setView={setView}/>}
@@ -282,10 +282,10 @@ export default function Workbench({uploading,calibrating,settings,model,config,a
                 const shared=links.filter(l=>l===links[i]).length>1;
                 return <div className="wb-plate" key={f.key}>
                 {f.contract?.group&&<div className="wb-row">
-                  <Badge variant="secondary">{groupLabels[f.contract.group]} · {f.contract.order}</Badge>
+                  <Badge variant="secondary">{groupLabels[f.contract.group]} · {f.key}</Badge>
                   <label>{f.contract.required?"必印":"启用"}<Switch aria-label={"启用"+f.label}
                     checked={f.contract.enabled} disabled={busy||f.contract.required}
-                    onCheckedChange={enabled=>rename(i,{contract:{...f.contract!,enabled,defaultEnabled:enabled}})}/></label>
+                    onCheckedChange={enabled=>{select(i);rename(i,{contract:{...f.contract!,enabled}});}}/></label>
                 </div>}
                 <div className="wb-row">
                   <input aria-label={"面名称 "+(i+1)} maxLength={24} value={f.label} onChange={e=>rename(i,{label:e.target.value})}/>

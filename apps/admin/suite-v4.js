@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { anchors, overlay, poseFraction } from '../shared/packaging-v4.js';
+import { anchors, overlay, poseFraction, isPrintedFace } from '../shared/packaging-v4.js';
 import { suiteMaterial } from './suite-art.js';
 import { printLayers, withArtwork } from './suite-scene.js';
 
@@ -8,7 +8,7 @@ export async function loadV4Maps(item, load) {
   const requests = new Map(), maps = Object.create(null);
   await Promise.all(item.modelLayout.surfaces.map(async surface => {
     const key = surface.regionKey;
-    if (!Object.hasOwn(item.face_urls, key) || !item.face_urls[key]) return;
+    if (!isPrintedFace(item, surface) || !Object.hasOwn(item.face_urls ?? {}, key) || !item.face_urls[key]) return;
     const sheet = item.faceSheets?.[key] ?? key;
     if (!requests.has(sheet)) requests.set(sheet, load(item.face_urls[key]));
     maps[key] = await requests.get(sheet);
@@ -55,7 +55,7 @@ export function applyV4(root, parser, item, maps, layers) {
   });
   for (const [key, {area,meshes}] of result) {
     const map = maps[key];
-    if (!map) continue;
+    if (!map || !isPrintedFace(item, area)) continue;
     map.channel = 0;
     map.flipY = false;
     const physical = item.designAreas.find(a => a.regionKey === key);
@@ -72,7 +72,7 @@ export function applyV4(root, parser, item, maps, layers) {
         material.transparent = true;
       }
       if (mask) { material.alphaMap = mask; material.alphaTest = .5; }
-      overlay(T, source, material);
+      overlay(T.Mesh, source, material);
     }
   }
   return result;

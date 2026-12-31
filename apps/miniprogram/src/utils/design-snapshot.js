@@ -1,4 +1,5 @@
 import { designError as failure, isDesignPng, validId } from '../api/design-api.js';
+import { isPrintedFace } from '../../../shared/packaging-v4.js';
 import { legacyItem } from './design-sheet.js';
 
 const size = a => Array.isArray(a) && a.length === 2 && a.every(n => Number.isFinite(n) && n > 0);
@@ -98,7 +99,8 @@ function studioSnapshot(client, manifest, api) {
   const surfaces = product.schemaVersion === 4 ? product.modelLayout?.surfaces : null;
   const order = new Map(surfaces?.map((s, i) => [s.regionKey, i]));
   const boards = Object.entries(faces)
-    .filter(([key, id]) => surfaces ? order.has(key) || key === 'bagFront' || key === 'bagBack'
+    .filter(([key, id]) => surfaces
+      ? (order.has(key) ? isPrintedFace(product, surfaces[order.get(key)]) : key === 'bagFront' || key === 'bagBack')
       : !plate.test(key) && !plate.test(id))
     .sort(([a], [b]) => surfaces ? (order.get(a) ?? 64) - (order.get(b) ?? 64) : rank(a) - rank(b))
     .map(([key, id], i) => {
@@ -142,8 +144,12 @@ export function designSnapshot(client, manifest, api) {
   if (manifest.schemaVersion !== 1 || !validId(versionId) || !Number.isInteger(manifest.versionNo) ||
       !manifest.title || !manifest.boxLabel || !v4 && (layout?.version !== 2 || layout.surfaces?.length !== 2) ||
       !validId(color?.skuKey) || !/^#[a-f0-9]{6}$/i.test(color.hex) || !Number.isInteger(model?.assetId)) throw failure();
-  const sides = v4 ? layout.surfaces.map(f => f.regionKey) : ['front','back'];
-  if (v4 && (new Set(sides).size !== sides.length ||
+  const sides = v4 ? layout.surfaces.filter(s => {
+    const board = boards[faceToBoard[s.regionKey]];
+    if (s.required && (!board || board.blank)) throw failure();
+    return isPrintedFace(model, s) && board && !board.blank;
+  }).map(s => s.regionKey) : ['front','back'];
+  if (v4 && (!sides.length || new Set(sides).size !== sides.length ||
       sides.some(k => !/^[a-z][a-zA-Z0-9_-]{0,47}$/.test(k)))) throw failure();
   const entries = sides.map(id => {
     const sheet = faceToBoard[id], b = boards[sheet];
@@ -152,7 +158,7 @@ export function designSnapshot(client, manifest, api) {
   });
   const { faces } = legacyItem(manifest);
   for (const [id, rid] of Object.entries(faces)) {
-    if (sides.includes(id)) continue;
+    if (sides.includes(id) || v4 && (id in boards || layout.surfaces.some(s => s.id === id))) continue;
     if (!validId(rid) || !image(resources[rid])) throw failure();
     entries.push({ id, name: faceName(id) || id, size: [resources[rid].width, resources[rid].height], src: '' });
   }
@@ -208,7 +214,8 @@ export function designSnapshot(client, manifest, api) {
       return { path, config:{ version:2, asset_id:model.assetId, material_indices:color.indices,
         default_pose:'closed', sku_colors:{ [color.skuKey]:color.hex },
         material_colors:{ [color.skuKey]:color.overrides ?? {} },
-        proof:{ surfaces, faces:faceToBoard, board:entries[0].size, plates, finish,
+        proof:{ surfaces, faces:v4 ? Object.fromEntries(sides.map(id => [id, faceToBoard[id]])) : faceToBoard,
+          board:entries[0].size, plates, finish,
           lighting:{ profile, environment, meta:render.environmentMeta } } } };
     },
   };

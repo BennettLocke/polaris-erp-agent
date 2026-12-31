@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import re
 import struct
-from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -110,6 +109,7 @@ def asset(raw, i=3):
     ("node", 0), ("materialIndex", 2), ("guideNodeName", "G_back"), ("holes", [[[0, 0], [3, 5], [5, 0]]])])
 def test_invalid_area(field, value):
     raw = example()
+    raw["designAreas"][3]["aliases"] = ["panel2"]
     data = model(raw, mutate=lambda d: d["asset"]["extras"]["designAreas"][0].update({field: value},
         **({"id": value} if field == "regionKey" else {})))
     with pytest.raises(ValueError, match="designAreas"):
@@ -145,7 +145,9 @@ def test_limits_and_holes():
 
 
 def test_alias_manual_and_conflict():
-    new = asset(example())
+    raw = example()
+    raw["designAreas"][1]["aliases"] = ["panel1"]
+    new = asset(raw)
     manual = dict(id="panel1", target=dict(label="自定义", binding=dict(mesh=8, triangle=10, turn=2), pose="closed"))
     saved = dict(layout=dict(surfaces=[manual], placements=[dict(face="panel1", sheet="panel1")]))
     result = layouts.merge(dict(sha256="old"), saved, new, 9)
@@ -157,8 +159,20 @@ def test_alias_manual_and_conflict():
         layouts.merge(dict(sha256="old"), saved, new, 9)
 
 
-def test_upload_bind_and_replace(monkeypatch, tmp_path):
+def assert_standard(faces):
+    assert [(s["id"], s["defaultEnabled"], s["enabled"], s["pose"]) for s in faces] == [
+        ("front", True, True, "closed"), ("frontLip", True, True, "closed"),
+        ("back", True, True, "closed"), ("innerLid", False, False, "open")]
+
+
+@pytest.fixture
+def model_upload(monkeypatch, tmp_path):
     db, conn = object.__new__(NativeDBClient), ModelConnection()
+    db._get_connection = lambda: conn
+    db._ensure_number_sequence_tables = lambda: None
+    db.resolve_sku_id = lambda sku_id, **kw: sku_id
+    db._default_is_stock_item_for_product = lambda *a: 1
+    db._replace_product_media = lambda *a, **kw: None
     monkeypatch.setattr(http_api, "_current_web_user", lambda: {"id": 7})
     monkeypatch.setattr(http_api, "_has_permission", lambda p: True)
     monkeypatch.setattr(http_api, "UPLOAD_DIR", tmp_path)
@@ -168,7 +182,10 @@ def test_upload_bind_and_replace(monkeypatch, tmp_path):
     execute = ModelCursor.execute
 
     def record(cur, sql, args=()):
-        if "INSERT INTO system_setting_log" in sql:
+        if sql.startswith(model_proof.BOUND):
+            row = cur.connection.state["assets"][args[0]]
+            cur.rows = [dict(row, spu_id=row["origin_spu_id"])]
+        elif "INSERT INTO system_setting_log" in sql:
             cur.connection.state.setdefault("setting_log", []).append(args)
         elif "INSERT INTO system_setting" in sql:
             cur.connection.state[args[0]] = json.loads(args[1])
@@ -179,10 +196,17 @@ def test_upload_bind_and_replace(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ModelCursor, "execute", record)
 
+    def upload_bytes(data, spu_id=10, auto=True):
+        return http_api.app.test_client().post("/api/product/models/upload", data=dict(
+            model=(BytesIO(data), "欢喜.glb"), spu_id=str(spu_id), auto_bind=str(auto)))
+    return db, conn, upload_bytes
+
+
+def test_upload_bind_and_replace(model_upload):
+    _, conn, upload_bytes = model_upload
+
     def post(raw):
-        with patch.object(db, "_get_connection", return_value=conn):
-            return http_api.app.test_client().post("/api/product/models/upload", data=dict(
-                model=(BytesIO(model(raw)), "欢喜.glb"), spu_id="10", auto_bind="true"))
+        return upload_bytes(model(raw))
 
     raw = example()
     first = post(raw).json["data"]
@@ -190,7 +214,7 @@ def test_upload_bind_and_replace(monkeypatch, tmp_path):
     assert first["auto_config"]["lining"]["indices"] == [1]
     current = conn.state["proof_model_v1_1"]
     faces = current["layout"]["surfaces"]
-    assert len(faces) == 8 and sum(f["enabled"] for f in faces) == 4
+    assert_standard(faces)
     faces[1].update(enabled=False, label="改名", bleedMm=2)
     faces[1]["target"]["label"] = "改名"
     conn.state["configs"][10] = json.dumps(dict(first["auto_config"], sku_colors={"20": "#112233"}))
@@ -234,6 +258,8 @@ def test_studio_snapshot(raw, publishing, client, upload, monkeypatch):
     layout = item["modelLayout"]
     assert layout["version"] == 3 and len(layout["surfaces"]) == len(raw["designAreas"])
     assert len(layout["sheets"]) == (4 if bag else len(raw["designAreas"]))
+    if not bag and len(raw["designAreas"]) == 4:
+        assert_standard(layout["surfaces"])
     uid = upload(session=None).json["data"]["uploadId"]
     faces = {s["id"]: uid for s in layout["surfaces"] if s["enabled"]}
     body = dict(requestId="test", customerId=1, templateId="spu:9", designRevision=item["designRevision"],
@@ -254,6 +280,9 @@ def test_studio_snapshot(raw, publishing, client, upload, monkeypatch):
     if bag:
         assert m["proof3d"]["faceSheets"]["right"] == "left"
     snapshot = sharing.suite_model(db, m, m["productPreview"])
+    if not bag and len(raw["designAreas"]) == 4:
+        assert set(snapshot["printedFaces"]) == set(faces)
+        assert "innerLid" not in m["faces"]
     assert snapshot["modelSha256"] == a["sha256"] and snapshot["modelLayout"] == layout
 
 
@@ -297,7 +326,7 @@ def test_split_and_removed_survive_model_revision():
     del saved["layout"]["sheets"][1]
     next_proof = layouts.merge(a, saved, a, 9)
     assert next_proof["_studio"]["cleared"] == ["frontLip"]
-    assert len(next_proof["boards"]) == 7
+    assert len(next_proof["boards"]) == 3
 
 
 def test_declared_insert_count_and_ambiguous_uv():
@@ -305,7 +334,7 @@ def test_declared_insert_count_and_ambiguous_uv():
     raw.update(insertCount=1)
     with pytest.raises(ValueError, match="insertCount"):
         asset(raw)
-    raw["designAreas"][4].update(regionKey="inner1_side", id="inner1_side")
+    raw["designAreas"][3].update(regionKey="inner1_side", id="inner1_side")
     assert asset(raw)["insertCount"] == 1
     raw = example(1)
     with pytest.raises(ValueError, match="materialName"):
@@ -347,6 +376,13 @@ def test_archive_open_keys_and_no_front_back(tmp_path):
     body["resources"] = {k.replace("front", "side_A"): v for k, v in body["resources"].items() if k.startswith("front")}
     result = validate(body, catalog)
     assert result["cover"] == "side_AFlat" and result["faceToBoard"] == {"side_A": "side_A"}
+    item["modelLayout"]["surfaces"][1].update(enabled=True)
+    for blank in (None, dict(blank=True, sizeMm=[40, 30])):
+        if blank:
+            body["boards"]["innerLid"] = blank
+        result = validate(body, catalog)
+        assert result["faceToBoard"] == {"side_A": "side_A"}
+        assert [s["id"] for s in result["layout"]["surfaces"]] == ["side_A"]
     body["boards"].clear()
     with pytest.raises(Rejected):
         validate(body, catalog)
@@ -391,3 +427,105 @@ def test_uv_discontinuity_across_primitive_boundary():
     uv[1, 0, 0] -= .00001
     with pytest.raises(ValueError, match="断缝"):
         continuous_edges([points[:1], points[1:]], [uv[:1], uv[1:]], "front")
+
+
+def huanxi_v3():
+    raw = example()
+    raw.update(schemaVersion=3, designRegionVersion=3)
+    raw["designAreas"] = [raw["designAreas"][i] for i in (0, 2)]
+    raw["designAreas"][0].update(heightMm=245, name="正面")
+    raw["designAreas"][1].update(name="背面")
+    raw["paperFinish"]["liningMaterials"] = [2]
+    return model(raw, mutate=lambda doc: doc["materials"][2].update(name="旧内托"))
+
+
+COLORS = dict(zip(map(str, range(20, 25)), ["#B11415", "#684A43", "#FF8400", "#A08268", "#69696D"]))
+
+
+def upgrade_huanxi(model_upload, binary, *, staged=False):
+    db, conn, upload_bytes = model_upload
+    conn.state["spus"][631] = "欢喜半斤"
+    conn.state["skus"] = {int(k): 631 for k in COLORS}
+    old = upload_bytes(huanxi_v3(), 631).json["data"]
+    original = conn.state["proof_model_v1_1"]
+    assert [s["id"] for s in original["layout"]["surfaces"]] == ["front", "back"]
+    original.update(enabled=True)
+    conn.state["configs"][631] = json.dumps(dict(old["auto_config"], sku_colors=COLORS,
+        default_sku_key="22", lining=dict(indices=[2], color="#584236")))
+    response = upload_bytes(binary, 631, not staged)
+    assert response.status_code == 200, response.json
+    asset = response.json["data"]
+    if staged:
+        incoming = dict(asset["auto_config"], sku_colors={"22": COLORS["22"]})
+        result = db.save_product(dict(id=20, title="欢喜半斤", base={k: dict(spec=k) for k in COLORS},
+            model_asset_id=asset["id"], model_config=incoming, model_proof=asset["auto_proof"]), operator_user_id=7)
+        assert result["code"] == 0 and result["data"]["spu_id"] == 631
+    assert conn.state["bindings"] == {631: 2}
+    config = json.loads(conn.state["configs"][631])
+    assert config["sku_colors"] == COLORS and config["default_sku_key"] == "22"
+    assert config["lining"] == dict(indices=[1], color="#584236")
+    saved = conn.state["proof_model_v1_2"]
+    assert saved["enabled"] and saved["spuId"] == 631
+    assert saved["layout"] == layouts.proof(asset, 631)["layout"]
+    assert_standard(saved["layout"]["surfaces"])
+    assert asset["animations"]["openClose"]["openAngleDeg"] == 95
+    public = http_api._mini_product_payload(dict(id=20, model=db.product_model_for_spu(631)))["model"]
+    assert_standard(public["modelLayout"]["surfaces"])
+    from src.engine.product_model_config import render_config
+    rendered = render_config(config)
+    assert rendered["material_colors"] == {k: {"1": "#584236"} for k in COLORS}
+    if not staged:
+        assert asset["auto_config"] == config
+        assert asset["auto_proof"]["layout"] == saved["layout"]
+    return asset, saved, config
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_huanxi_v3_to_v4(model_upload, staged):
+    upgrade_huanxi(model_upload, model(example()), staged=staged)
+
+
+def test_huanxi_manual_switch_preserves_model_default_and_binding_state():
+    from tests.test_model_workbench import ModelStore
+    a = asset(example())
+    initial = layouts.proof(a, 9)
+    assert_standard(initial["layout"]["surfaces"])
+    store = ModelStore(initial, a["auto_config"], pouch.pack(a["materials"], a), [8])
+    try:
+        for enabled in (True, False):
+            body = deepcopy(model_proof.workbench(store, 3)["proof"])
+            body["layout"]["surfaces"][3]["enabled"] = enabled
+            model_proof.workbench(store, 3, body, 7)
+            saved = model_proof.workbench(store, 3)["proof"]
+            lid = saved["layout"]["surfaces"][3]
+            assert lid["enabled"] is enabled and lid["defaultEnabled"] is False
+            assert lid["pose"] == lid["target"]["pose"] == "open"
+    finally:
+        store.conn.close()
+
+
+def test_huanxi_staged_switch_keeps_migrated_settings_and_rejects_concurrent_edits():
+    a = asset(example())
+    current = dict(layouts.proof(a, 631), enabled=True, visible=False)
+    incoming = layouts.proof(a, 0)
+    incoming["layout"]["surfaces"][3]["enabled"] = True
+    body = layouts.staged_proof(current, incoming, a)
+    assert body["enabled"] and not body["visible"]
+    assert body["layout"]["surfaces"][3]["enabled"]
+    current["layout"]["surfaces"][3]["label"] = "校对内盖"
+    with pytest.raises(layouts.MigrationConflict):
+        layouts.staged_proof(current, incoming, a)
+
+
+def test_v3_changed_crop_and_ambiguous_lining_still_require_review():
+    data = product_models.validate_model_bytes(huanxi_v3())
+    old = NativeDBClient._product_model_asset_dict(dict(id=1, sha256=data["sha256"],
+        materials_json=pouch.pack(data["materials"], data)))
+    new = asset(example())
+    saved = deepcopy(old["auto_proof"])
+    saved["layout"]["surfaces"][0]["cut"]["radius"] = 2
+    with pytest.raises(layouts.MigrationConflict, match="outline"):
+        layouts.merge(old, saved, new, 631)
+    new["auto_lining_indices"] = [1, 2]
+    with pytest.raises(layouts.MigrationConflict, match="内衬"):
+        layouts.palette(old, old["auto_config"], new)

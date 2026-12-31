@@ -1,3 +1,10 @@
+// A frozen order may explicitly opt into a default-off face. A stale URL alone
+// must never turn it on.
+export function isPrintedFace(item, surface) {
+  return Array.isArray(item.printedFaces) ? item.printedFaces.includes(surface.regionKey)
+    : (surface.enabled ?? surface.defaultEnabled ?? true);
+}
+
 // Shared between the browser and the native Three.js bundle. Always read glTF
 // identities before the viewer clones materials or adds any artwork meshes.
 export function poseFraction(pose, meta) {
@@ -80,8 +87,8 @@ export function anchors(root, parser, areas) {
   return { result, guides };
 }
 
-export function overlay(T, source, material) {
-  const layer = new T.Mesh(source.geometry, material);
+export function overlay(Mesh, source, material) {
+  const layer = new Mesh(source.geometry, material);
   layer.matrixAutoUpdate = false;
   layer.matrix.copy(source.matrix);
   material.polygonOffset = true;

@@ -281,10 +281,11 @@ def settings(db, asset_id, body=None, actor=None, *, cursor=None, spu_id=None):
         row, current = _read_settings(cur, asset_id, writing)
         if not writing:
             return current
+        staged = cursor is not None and body.get("spuId") == 0 and current["revision"] == 0
         if cursor is not None:
             if row["spu_id"] != spu_id:
                 raise ValueError("模型不属于当前商品")
-            if body.get("spuId") == 0 and current["revision"] == 0:
+            if staged:
                 body = dict(body, spuId=spu_id)
         _, family = pouch.unpack(decode(row.get("materials_json"), []))
         if family.get("schemaVersion") == 4:
@@ -293,6 +294,10 @@ def settings(db, asset_id, body=None, actor=None, *, cursor=None, spu_id=None):
             else:
                 cur.execute("SELECT animation_count FROM product_model_asset WHERE id=%s", (asset_id,))
                 family.update(cur.fetchone())
+            if staged and current.get("migration"):
+                from .packaging_layout import staged_proof
+                defaults = dict(family, id=asset_id, sha256=row["sha256"])
+                body = staged_proof(current, body, defaults)
         new = validate(current, body, asset=family)
         if new == current:
             return current

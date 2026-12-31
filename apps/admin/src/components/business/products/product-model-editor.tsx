@@ -49,6 +49,13 @@ export function reconcileProductModelConfig(config: ProductModelConfig | null, c
   };
 }
 
+export function replacementPalette(defaults:ProductModelConfig, previous:ProductModelConfig|null) {
+  if(!previous)return defaults;
+  const lining=previous.lining&&defaults.lining?.indices.length===1&&previous.lining.indices.length===1
+    ? {...defaults.lining,color:previous.lining.color}:defaults.lining;
+  return {...defaults,sku_colors:{...previous.sku_colors},default_sku_key:previous.default_sku_key,lining};
+}
+
 export function replaceProductModelConfig(config: ProductModelConfig | null, assetId: number): ProductModelConfig {
   return {
     version: 2,
@@ -217,8 +224,11 @@ export function ProductModelEditor({ model:bound, config, title, proof, staged, 
       onChange(asset);
       setMissing([]);
       if((asset.schemaVersion===3||asset.schemaVersion===4) && asset.auto_config){
-        onConfigChange(asset.auto_config);
-        setLocal({file,id:asset.id});setDraft(asset.auto_config);
+        const next=asset.schemaVersion===4
+          ? reconcileProductModelConfig(replacementPalette(asset.auto_config,latestDraft.current.config),latestDraft.current.colors)!
+          : asset.auto_config;
+        onConfigChange(next);
+        setLocal({file,id:asset.id});setDraft(next);
         filter(false);setActiveKey(null);setChannel("base");
         return;
       }
