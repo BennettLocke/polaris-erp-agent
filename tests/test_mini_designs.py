@@ -210,15 +210,26 @@ def test_inactive_links(env):
     path = env.path+"/shares"
     link = c.post(path, headers=ADMIN, json={}).json["data"]
     assert link["versionId"] == env.latest["versionId"]
+    assert link["isPermanent"] is True and link["expiresAt"] is None
     body = {"token":link["token"]}
-    url = c.post(RESOLVE, json=body).json["data"]["manifest"]["resources"]["render3d"]["url"]
+    resolved = c.post(RESOLVE, json=body).json["data"]
+    assert resolved["isPermanent"] is True and resolved["expiresAt"] is None
+    assert resolved["customerName"] == "privateCustomer"
+    url = resolved["manifest"]["resources"]["render3d"]["url"]
+    # Legacy timed share still enforces expiresAt
+    timed = c.post(path, headers=ADMIN, json={"ttlSeconds": 60}).json["data"]
+    assert timed["isPermanent"] is False and isinstance(timed["expiresAt"], int)
+    timed_url = c.post(RESOLVE, json={"token": timed["token"]}).json["data"]["manifest"]["resources"]["render3d"]["url"]
     with env.store.connection(True) as db:
         db.execute("UPDATE design_order SET status='disabled'")
     assert c.post(path, headers=ADMIN, json={}).status_code == 409
     assert c.get(url).json["error"] == "SHARE_DISABLED"
     with env.store.connection(True) as db:
-        db.execute("UPDATE design_share SET created_at=1,expires_at=2")
-    assert c.post(RESOLVE, json=body).json["error"] == c.get(url).json["error"] == "SHARE_EXPIRED"
+        db.execute("UPDATE design_share SET created_at=1,expires_at=2 WHERE id=?", (timed["shareId"],))
+    assert c.post(RESOLVE, json={"token": timed["token"]}).json["error"] == c.get(timed_url).json["error"] == "SHARE_EXPIRED"
+    # Active-only listing hides disabled/revoked/expired shares while full listing keeps audit history
+    assert c.get(path + "?active_only=1", headers=ADMIN).json["data"]["items"] == []
+    assert len(c.get(path, headers=ADMIN).json["data"]["items"]) == 2
 
 
 def test_legacy_scene(env):

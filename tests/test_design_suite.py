@@ -34,7 +34,9 @@ def test_suite_is_pinned_scoped_and_revocable(env):
     assert all(m["title"] == "配套泡袋" for m in items)
     assert items[0]["style_group_name"] == "马头岩" and items[0]["has_3d_model"]
     assert not items[0]["bag_diff_sides"] and items[0]["pouch_shared_side"]
-    assert items[0]["base_color_hex"] == "#ff0000" and "private" not in str(data)
+    assert data["customerName"] == "privateCustomer"
+    assert items[0]["base_color_hex"] == "#ff0000"
+    assert "private" not in str({k: v for k, v in data.items() if k != "customerName"})
     url = items[0]["face_urls"]["backLeft"]
     assert client.get(url).data == env.png
     confirm = "/api/mini/design-share/confirm"
@@ -137,7 +139,8 @@ def test_admin_3d_preview_token_auth_scoping_and_expiry(env):
     resolved = client.post(RESOLVE, json=dict(previewToken=token)).json["data"]
     assert resolved["internalPreview"] is True
     assert resolved["expiresAt"] == issued["expiresAt"]
-    assert "private" not in str(resolved)
+    assert resolved["customerName"] == "privateCustomer"
+    assert "private" not in str({k: v for k, v in resolved.items() if k != "customerName"})
     assert "source" not in resolved["manifest"] and "source" not in resolved["manifest"]["resources"]
     item = resolved["styles"][0]["items"][0]
     assert "source" not in item["resources"]
@@ -181,7 +184,8 @@ def test_resolve_bag_is_whitelisted_and_legacy_sizes_follow_closed_box(env):
         path = f"{BASE}/{receipt['orderId']}/shares"
         token = env.client.post(path, headers=ADMIN, json={}).json["data"]["token"]
         data = env.client.post(RESOLVE, json=dict(token=token)).json["data"]
-        assert "private" not in str(data)
+        assert data["customerName"] == "private"
+        assert "private" not in str({k: v for k, v in data.items() if k != "customerName"})
         return data["styles"][0]["items"][0]
 
     unsafe = dict(bag, internal="private", strap=dict(bag["strap"], note="private"),
@@ -246,3 +250,42 @@ def test_display_title(change, expected):
                color=dict(label="红色"), sku=dict(label="黄色"), style_group_name="款式 1",
                planned_quantity=6, planned_unit="套")
     assert display_title({**raw, **change}) == expected
+
+
+def test_combined_box_and_pouch_returns_clean_customer_name_and_per_item_display_titles(env):
+    client = env.client
+    image = env.store.stage("a", env.png, "image/png")["uploadId"]
+    source = env.store.stage("a", b"vectorcraft", "application/octet-stream")["uploadId"]
+    box = env.store.publish_studio(
+        "a", "privateDesigner",
+        dict(requestId="combo-box", productCode="SJ-BOX", title="发财礼盒", templateId="spu:10",
+             designRevision="r1", styleGroupName="款式 1", productKind="gift_box",
+             sku={"label": "黄色"}, planned_quantity=6, planned_unit="套",
+             faces=dict(front=image, back=image, bagFront=image), source=source),
+        dict(customerId=33, name="武夷山茗茶"),
+        product_preview=dict(title="【发财】半斤", dimensions=[370, 250, 75], hasModel=True, glb_url="https://example.org/box.glb"),
+    )
+    pouch = env.store.publish_studio(
+        "a", "privateDesigner",
+        dict(requestId="combo-pouch", productCode="SJ-POUCH", title="配套泡袋", templateId="pouch:15cm",
+             designRevision="r1", styleGroupName="款式 1", productKind="pouch",
+             pouch_color={"name": "红色"}, planned_quantity=500, planned_unit="个",
+             faces=dict(front=image, backLeft=image, backRight=image, left=image), source=source),
+        dict(customerId=33, name="武夷山茗茶"),
+        product_preview=dict(title="15CM中封泡袋", packageType="pouch", hasModel=True, glb_url="https://example.org/pouch.glb"),
+    )
+    share = client.post(
+        f"{BASE}/{box['orderId']}/shares",
+        headers=ADMIN,
+        json=dict(versionId=box["versionId"], versionIds=[pouch["versionId"]]),
+    ).json["data"]
+    assert share["isPermanent"] is True and share["expiresAt"] is None
+    resolved = client.post(RESOLVE, json=dict(token=share["token"])).json["data"]
+    assert resolved["customerName"] == "武夷山茗茶"
+    assert "33" not in resolved["customerName"]
+    assert len(resolved["styles"]) == 1
+    items = resolved["styles"][0]["items"]
+    assert [m["displayTitle"] for m in items] == [
+        "【发财】半斤 · 黄色 · 款式 1 · 6 套",
+        "15CM中封泡袋 · 红色 · 款式 1 · 500 个",
+    ]

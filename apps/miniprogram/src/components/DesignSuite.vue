@@ -3,38 +3,36 @@
     <scroll-view scroll-y class="body">
       <view class="body-inner" :class="{ 'is-internal': internal }">
       <view class="banner">
-        <text class="banner-title">{{ active.displayTitle || title }}</text>
-        <picker v-if="internal && versions.length > 1" :range="versions" :value="versionIndex" @change="$emit('pick-version', $event)">
-          <view class="ver-btn">切换版本 ▾</view>
-        </picker>
+        <text class="banner-title">{{ bannerTitle }}</text>
+        <view class="banner-actions">
+          <picker v-if="internal && versions.length > 1" :range="versions" :value="versionIndex" @change="$emit('pick-version', $event)">
+            <view class="ver-btn">切换版本 ▾</view>
+          </picker>
+          <slot />
+        </view>
       </view>
       <scroll-view v-if="styles.length > 1" scroll-x class="selector">
         <view class="segments">
           <button v-for="(s,i) in styles" :key="i" :class="{ on: i === index }" @tap="select(i)">{{ s.name }}</button>
         </view>
       </scroll-view>
-      <view v-if="tiles.length" class="card">
-        <view class="head">{{ filter === 'bag' ? '提袋' : '礼盒与配套设计' }}</view>
-        <view class="grid">
-          <view v-for="f in tiles" :key="f.version + f.key" class="tile" @tap="zoom([f])">
+      <view v-for="card in visibleCards" :key="card.id" class="card">
+        <view class="head">{{ card.displayTitle }}</view>
+        <view v-if="card.kind === 'box'" class="grid">
+          <view v-for="f in card.tiles" :key="f.version + f.key" class="tile" @tap="zoom([f])">
             <image class="art" :src="f.src" mode="aspectFit" />
             <view>{{ f.name }}</view>
           </view>
         </view>
-      </view>
-      <template v-if="filter === 'all' || filter === 'pouch'">
-        <view v-for="(p,i) in active.pouches" :key="i" class="card">
-          <view class="head">{{ p.title }}</view>
-          <view class="spread">
-            <view v-for="(c,j) in p.columns" :key="j" class="column" @tap="zoom(c.images)">
-              <view class="seam" :style="{ aspectRatio: c.ratio }">
-                <image v-for="(f,k) in c.images" :key="k" class="strip" :style="{ flex: f.ratio / c.ratio }" :src="f.src" mode="scaleToFill" @tap.stop="zoom(c.images,k)" />
-              </view>
-              <view>{{ c.name }}</view>
+        <view v-else class="spread">
+          <view v-for="(c,j) in card.columns" :key="j" class="column" @tap="zoom(c.images)">
+            <view class="seam" :style="{ aspectRatio: c.ratio }">
+              <image v-for="(f,k) in c.images" :key="k" class="strip" :style="{ flex: f.ratio / c.ratio }" :src="f.src" mode="scaleToFill" @tap.stop="zoom(c.images,k)" />
             </view>
+            <view>{{ c.name }}</view>
           </view>
         </view>
-      </template>
+      </view>
       <view v-if="filter === 'all' && !active.models.length">
         <button v-for="r in active.renders" :key="r.version" class="render" @tap="$emit('render', r.version)">查看效果图 · {{ r.title }}</button>
       </view>
@@ -62,6 +60,7 @@ export default {
   options: { virtualHost: true },
   props: {
     styles: { type: Array, required: true },
+    customerName: { type: String, default: '' },
     title: { type: String, default: '' },
     hasPouch: Boolean, hasCustomBox: Boolean,
     confirmed: { type: Boolean, default: false },
@@ -99,7 +98,26 @@ export default {
   },
   computed: {
     active() { return this.styles[this.index] || this.styles[0]; },
+    bannerTitle() { return this.customerName || this.title || '设计稿预览'; },
     tiles() { return this.active.tiles.filter(f => this.filter === 'all' || this.filter === f.type); },
+    visibleCards() {
+      const source = Array.isArray(this.active?.cards) && this.active.cards.length
+        ? this.active.cards
+        : [
+          ...(this.active?.tiles?.length ? [{ id: 'box', kind: 'box', displayTitle: this.active.displayTitle || this.title, tiles: this.active.tiles }] : []),
+          ...(this.active?.pouches || []).map((p, i) => ({ id: 'pouch-' + i, kind: 'pouch', displayTitle: p.displayTitle || p.title, columns: p.columns })),
+        ];
+      const out = [];
+      for (const card of source) {
+        if (card.kind === 'pouch') {
+          if (this.filter === 'all' || this.filter === 'pouch') out.push(card);
+        } else {
+          const filtered = (card.tiles || []).filter(f => this.filter === 'all' || this.filter === f.type);
+          if (filtered.length) out.push({ ...card, tiles: filtered });
+        }
+      }
+      return out;
+    },
   },
   methods: {
     validStyleIndex(i) {
@@ -134,20 +152,21 @@ export default {
 .body-inner.is-internal{padding-bottom:calc(82px + constant(safe-area-inset-bottom));padding-bottom:calc(82px + env(safe-area-inset-bottom))}
 .tips{margin:9px 10px}
 .banner,.card,.selector{margin:9px 10px;border-radius:13px;box-sizing:border-box}
-.banner{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-radius:11px;background:$sj-primary;color:$sj-surface;font-weight:600;font-size:15px}
+.banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;min-height:46px;border-radius:11px;background:$sj-primary;color:$sj-surface;font-weight:600;font-size:15px}
 .banner-title{min-width:0;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
-.ver-btn{flex:none;white-space:nowrap;font-size:11px;font-weight:500;padding:2px 9px;border-radius:999px;background:$sj-primary-hover;color:$sj-surface-subtle;line-height:18px}
-.selector{width:calc(100% - 20px);background:white;white-space:nowrap}
+.banner-actions{display:flex;align-items:center;gap:6px;flex:none;flex-shrink:0}
+.ver-btn{flex:none;white-space:nowrap;font-size:11px;font-weight:500;padding:3px 9px;border-radius:999px;background:$sj-primary-hover;color:$sj-surface-subtle;line-height:20px}
+.selector{width:calc(100% - 20px);background:$sj-surface;white-space:nowrap}
 .segments,.row,.spread,.head{display:flex;align-items:center;gap:5px}
 .segments{padding:4px}
-.suite button{flex:1;min-width:0;margin:0;background:$sj-surface-subtle;border-radius:9px;font-size:14px;padding:0 7px;white-space:nowrap;font-weight:600;color:$sj-text-secondary;line-height:42px}
-.suite button:after{border:none}
-.segments button{flex-shrink:0;flex-basis:auto;font-size:12px;line-height:32px;background:white}
-.suite .on{background:#18181b;color:white}
-.card{padding:11px;background:white}
-.head{justify-content:space-between;font-size:14px;font-weight:700;margin-bottom:9px}
+.dock button,.segments button,.suite .render{flex:1;min-width:0;margin:0;background:$sj-surface-subtle;border-radius:9px;font-size:14px;padding:0 7px;white-space:nowrap;font-weight:600;color:$sj-text-secondary;line-height:42px}
+.dock button:after,.segments button:after,.suite .render:after{border:none}
+.segments button{flex-shrink:0;flex-basis:auto;font-size:12px;line-height:32px;background:$sj-surface}
+.dock .on,.segments .on{background:$sj-primary;color:$sj-surface}
+.card{padding:11px;background:$sj-surface}
+.head{justify-content:space-between;font-size:14px;line-height:20px;font-weight:700;color:$sj-heading;margin-bottom:9px;word-break:break-word}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-.tile,.column{text-align:center;font-size:11px;color:#52525b;font-weight:600}
+.tile,.column{text-align:center;font-size:11px;color:$sj-text-secondary;font-weight:600}
 .tile{padding:8px 3px}
 .art{display:block;width:100%;height:15vh;margin-bottom:6px}
 .spread{justify-content:space-evenly;flex-wrap:wrap;padding:12px 2px}
@@ -159,6 +178,6 @@ export default {
 .suite .tab{height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;line-height:14px;font-size:11px;padding:0;white-space:nowrap}
 .suite .tab text{white-space:nowrap}
 .icon{width:22px;height:22px}
-.suite .render{margin:8px 10px;background:white;overflow:hidden;text-overflow:ellipsis}
-.retry{text-align:center;padding:10px;color:#b91c1c}
+.suite .render{margin:8px 10px;background:$sj-surface;overflow:hidden;text-overflow:ellipsis}
+.retry{text-align:center;padding:10px;color:$sj-danger-foreground}
 </style>

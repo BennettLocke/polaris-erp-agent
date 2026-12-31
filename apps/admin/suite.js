@@ -447,6 +447,7 @@ async function start() {
   if (rawToken !== 'embed') buildTabs(style);
   buildTopbar(style, models);
   function checkExpiry() {
+    if (!data.expiresAt) return;
     const delay = data.expiresAt * 1000 - Date.now();
     if (delay > 0) return setTimeout(checkExpiry, Math.min(86400000, delay));
     generation++;

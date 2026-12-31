@@ -7,19 +7,38 @@ import './src/styles/tokens.generated.css';
 import './src/styles/design-share.css';
 
 function sheets(style) {
-  const { tiles, pouches, models } = suiteStyle(style);
+  const { cards = [], models } = suiteStyle(style);
+  const byVersion = new Map(style.items.map(item => [item.versionId, item]));
   const resources = new Map(style.items.map(item => [item.versionId, item.resources]));
   const url = f => resources.get(f.version)[f.id].url;
-  const faces = tiles.map(f => ({ name: f.name, urls: [url(f)] }));
-  for (const pouch of pouches) {
-    for (const column of pouch.columns) {
-      faces.push({ name: column.name, urls: column.images.map(url) });
+  const usedRender = new Set();
+  const productCards = cards.map(card => {
+    const faces = card.kind === 'pouch'
+      ? card.columns.map(column => ({
+        name: column.name,
+        urls: column.images.map(url),
+        ratio: column.ratio,
+        ratios: column.images.map(f => f.ratio),
+      }))
+      : card.tiles.map(f => ({ name: f.name, urls: [url(f)] }));
+    const item = byVersion.get(card.versionId);
+    if (item?.render3d && !usedRender.has(item.versionId) && item.resources?.[item.render3d]?.url) {
+      usedRender.add(item.versionId);
+      faces.push({ name: '效果图', urls: [item.resources[item.render3d].url] });
+    }
+    return { id: card.id, kind: card.kind, displayTitle: card.displayTitle, faces };
+  }).filter(card => card.faces.length > 0);
+  for (const item of style.items) {
+    if (item.render3d && !usedRender.has(item.versionId) && item.resources?.[item.render3d]?.url) {
+      productCards.push({
+        id: (item.versionId || 'render') + ':render',
+        kind: 'box',
+        displayTitle: item.displayTitle || item.productPreview?.title || item.title || '设计稿',
+        faces: [{ name: '效果图', urls: [item.resources[item.render3d].url] }],
+      });
     }
   }
-  for (const item of style.items) {
-    if (item.render3d) faces.push({ name: '效果图', urls: [item.resources[item.render3d].url] });
-  }
-  return { faces, hasModel: models.length > 0 };
+  return { cards: productCards, hasModel: models.length > 0 };
 }
 
 function legacy(m) {
@@ -29,10 +48,15 @@ function legacy(m) {
     const url = m.resources[board?.flat]?.url;
     if (url) faces.push({ name, urls: [url] });
   }
-  if (m.render3d) faces.push({ name: '效果图', urls: [m.resources[m.render3d].url] });
+  if (m.render3d && m.resources?.[m.render3d]?.url) {
+    faces.push({ name: '效果图', urls: [m.resources[m.render3d].url] });
+  }
   const hasModel = m.schemaVersion === 1 && [m.model?.glb, m.render?.profile, m.render?.environment]
     .every(id => m.resources[id]?.url);
-  return { faces, hasModel };
+  const cards = faces.length
+    ? [{ id: m.versionId || 'legacy', kind: 'box', displayTitle: m.displayTitle || m.title || '设计稿', faces }]
+    : [];
+  return { cards, hasModel };
 }
 
 function LegacyModel({ manifest }) {
@@ -56,12 +80,29 @@ function LegacyModel({ manifest }) {
 function Artwork({ face, full = false }) {
   const [failed, setFailed] = useState(false);
   if (failed) return <span role="status">图片加载失败，请重新打开分享</span>;
-  return <span className="artwork">{face.urls.map((url, i) =>
-    <img key={i} alt={face.name} src={full ? url : designThumbnail(url)} style={{ width: 100 / face.urls.length + '%' }}
+  if (face.urls.length > 1) {
+    const ratios = Array.isArray(face.ratios) && face.ratios.length === face.urls.length
+      ? face.ratios.map(r => (Number(r) > 0 ? Number(r) : 1))
+      : face.urls.map(() => 1);
+    const totalRatio = Number(face.ratio) > 0 ? Number(face.ratio) : ratios.reduce((sum, r) => sum + r, 0);
+    return <span className={full ? 'artwork artwork-seam artwork-seam-full' : 'artwork artwork-seam'}
+      style={{ aspectRatio: String(totalRatio) }}>
+      {face.urls.map((url, i) =>
+        <img key={i} alt={face.name} src={full ? url : designThumbnail(url)} style={{ flex: ratios[i] }}
+          onError={event => {
+            if (event.currentTarget.getAttribute('src') !== url) event.currentTarget.src = url;
+            else setFailed(true);
+          }} />)}
+    </span>;
+  }
+  const url = face.urls[0];
+  return <span className="artwork">
+    <img alt={face.name} src={full ? url : designThumbnail(url)}
       onError={event => {
         if (event.currentTarget.getAttribute('src') !== url) event.currentTarget.src = url;
         else setFailed(true);
-      }} />)}</span>;
+      }} />
+  </span>;
 }
 
 function Gallery({ data }) {
@@ -70,20 +111,22 @@ function Gallery({ data }) {
   const [zoom, enlarge] = useState(null);
   const { manifest, styles = [] } = data;
   const style = styles[index];
-  const { faces, hasModel } = style ? sheets(style) : legacy(manifest);
-  const title = style?.displayTitle || style?.items[0]?.displayTitle || style?.name || manifest.displayTitle || manifest.title;
+  const { cards, hasModel } = style ? sheets(style) : legacy(manifest);
+  const customerTitle = (typeof data.customerName === 'string' && data.customerName.trim())
+    || manifest.title
+    || '设计稿预览';
   return <main>
     <header>
       <div className="brand">肆计包装 <span>设计稿预览</span></div>
-      <div className="heading">
-        <h1>{title}</h1>
+      <div className="customer-banner">
+        <h1 className="customer-name">{customerTitle}</h1>
         {hasModel && <button className="switch whitespace-nowrap shrink-0" onClick={() => showModel(!model)}>
           {model ? <Images /> : <Box />}{model ? '平面稿' : '3D 立体'}
         </button>}
       </div>
       {styles.length > 1 && <nav aria-label="选择款式">{styles.map((s, i) =>
         <button key={i} aria-pressed={index === i} title={s.name} className="whitespace-nowrap shrink-0"
-          onClick={() => { select(i); showModel(false); }}>款式 {i + 1}</button>)}</nav>}
+          onClick={() => { select(i); showModel(false); }}>{s.name || ('款式 ' + (i + 1))}</button>)}</nav>}
     </header>
     {model && hasModel ? style
       ? <iframe key={index} className="model" title="3D 立体预览" src="/api/mini/design-share/3d#embed"
@@ -91,12 +134,16 @@ function Gallery({ data }) {
             styles: [style], expiresAt: data.expiresAt, manifest: { confirmedAt: manifest.confirmedAt },
           }, location.origin)} />
       : <LegacyModel manifest={manifest} />
-    : <section key={index}>
-      {!faces.length && <p>该历史版本缺少完整平面预览图，请联系分享人重新发布。</p>}
-      <div className="gallery">{faces.map((face, i) =>
-        <button key={i} className="face" onClick={() => enlarge(face)}>
-          <Artwork face={face} /><span className="caption">{face.name}<ZoomIn /></span>
-        </button>)}</div>
+    : <section key={index} className="cards">
+      {!cards.length && <p className="empty-copy">该历史版本缺少完整平面预览图，请联系分享人重新发布。</p>}
+      {cards.map(card =>
+        <article key={card.id} className="product-card" data-kind={card.kind}>
+          <h2 className="product-card-title">{card.displayTitle}</h2>
+          <div className={card.kind === 'pouch' ? 'gallery gallery-pouch' : 'gallery'}>{card.faces.map((face, i) =>
+            <button key={i} className="face" onClick={() => enlarge(face)}>
+              <Artwork face={face} /><span className="caption">{face.name}<ZoomIn /></span>
+            </button>)}</div>
+        </article>)}
     </section>}
     {zoom && <dialog ref={node => node?.showModal()} onClose={() => enlarge(null)} onClick={e => {
       if (e.target === e.currentTarget) enlarge(null);
@@ -131,7 +178,9 @@ function Preview({ token }) {
           return;
         }
         setData(body.data);
-        const remaining = body.data.expiresAt * 1000 - (Date.parse(response.headers.get('Date')) || Date.now());
+        const remaining = body.data.expiresAt
+          ? body.data.expiresAt * 1000 - (Date.parse(response.headers.get('Date')) || Date.now())
+          : 540000;
         // Refresh before signed assets expire, and re-check revocation on resume.
         timer = setTimeout(resolve, Math.min(540000, Math.max(1000, remaining)));
       } catch {

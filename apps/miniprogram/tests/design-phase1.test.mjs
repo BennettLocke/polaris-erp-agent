@@ -141,9 +141,10 @@ test('DesignSuite removes 提出修改意见, keeps 3D立体 + DesignTerms + pur
   assert.match(suiteUtil, /model:\s*'3D立体'/);
 
   const indexVue = readFileSync(new URL('../src/pages/design/index.vue', import.meta.url), 'utf8');
-  assert.doesNotMatch(indexVue, /重置首位|resetClaim|resetShareClaim/);
-  assert.match(indexVue, /生成 V/);
+  assert.doesNotMatch(indexVue, /重置首位|resetClaim|resetShareClaim|SHARE_TTL_DAYS|1 天|7 天|30 天/);
   assert.match(indexVue, /生成新分享/);
+  assert.match(indexVue, /永久有效/);
+  assert.match(indexVue, /activeOnly:\s*true/);
 });
 
 test('design list prefetches recoverable active shares into memory only, handles race/legacy/revoked', async () => {
@@ -194,13 +195,14 @@ test('design list prefetches recoverable active shares into memory only, handles
 
   const manageDone = list.manage(list.orders[0]);
   await new Promise(r => setImmediate(r));
+  // Revoked shares are hidden from the share modal list
+  assert.equal(list.shares.length, 2);
+  assert.equal(list.shares.some(s => s.shareId === 's_rev'), false);
   // Non-blocking preparing state while reveal is in flight
   assert.equal(list.shares[0].revealing, true);
   assert.equal(list.shares[0].forwardable, false);
   // Legacy unrecoverable card is marked non-recoverable
   assert.equal(list.shares[1].recoverable, false);
-  // Revoked card is NOT auto-reopened
-  assert.equal(list.shares[2].status, 'revoked');
 
   resolveReveal({
     shareId: 's_rec',
@@ -294,29 +296,37 @@ test('preview public share runs silent claim and Scheme Y authorize without phon
   preview.onUnload();
 });
 
-test('bound customer list opens a managed read-only suite and 3D without management or WeChat claims', async () => {
+test('bound customer list opens a managed read-only suite, 3D, and safe read-only forwarding', async () => {
   const storage = {};
   const paths = [];
   const calls = [];
+  const menuOps = [];
+  const digest = 'c'.repeat(64);
+  const coverUrl = 'https://img.513sjbz.com/design_archive/' + 'a'.repeat(32) + '/' + digest + '.png?x-oss-process=image/resize,m_pad,w_500,h_400,color_F5F5F5/quality,q_92/format,jpg';
   const manifest = {
-    schema: 'studio-v1', title: '云涧历史礼盒', versionId: 'v1', versionNo: 1,
+    schema: 'studio-v1', title: '云涧历史礼盒', displayTitle: '【发财】半斤 · 黄色 · 款式 1 · 6 套', versionId: 'v1', versionNo: 1,
     faces: { front: 'face_front' }, resources: { face_front: {
-      sha256: 'c'.repeat(64), width: 500, height: 400, mime: 'image/png',
-      url: 'https://img.513sjbz.com/design_archive/' + 'a'.repeat(32) + '/' + 'c'.repeat(64) + '.png',
+      sha256: digest, width: 500, height: 400, mime: 'image/png',
+      url: 'https://img.513sjbz.com/design_archive/' + 'a'.repeat(32) + '/' + digest + '.png',
     } }, has_3d_model: true, glb_url: 'https://example.org/model.glb',
   };
   const token = 'adm1.' + 'b'.repeat(32) + '.' + 'a'.repeat(64);
-  const order = { orderId: 'o1', versionId: 'v1', title: manifest.title, versionNo: 1 };
+  const order = { orderId: 'o1', versionId: 'v1', title: manifest.title, customerName: '云涧茶业', versionNo: 1 };
   const { customerList, preview, stack, setAuthSession } = await loadPages({
     getStorageSync: key => storage[key] || '',
     setStorageSync: (key, value) => { storage[key] = value; },
     getWindowInfo: () => ({}),
     navigateTo: opts => paths.push(opts.url),
+    showShareMenu: opts => menuOps.push(['show', opts.menus]),
+    hideShareMenu: opts => menuOps.push(['hide', opts.menus]),
     request(req) {
       calls.push(req);
       if (req.url.endsWith('/designs')) return req.success(ok({ items: [order], total: 1 }));
       if (req.url.endsWith('/o1')) return req.success(ok({
-        order, manifest, styles: [{ name: order.title, items: [manifest] }], readOnly: true,
+        order, customerName: '云涧茶业', manifest, styles: [{ name: order.title, items: [manifest] }], readOnly: true,
+      }));
+      if (req.url.endsWith('/forward-share')) return req.success(ok({
+        shareId: 's_cust_1', versionId: 'v1', token: TOKEN, coverUrl, isPermanent: true, expiresAt: null, status: 'active',
       }));
       if (req.url.endsWith('/preview-token')) return req.success(ok({ token }));
       throw new Error(req.url);
@@ -332,20 +342,78 @@ test('bound customer list opens a managed read-only suite and 3D without managem
   preview.onLoad({ customer: '1', orderId: 'o1', versionId: 'v1' });
   preview.onShow();
   await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
   assert.equal(preview.mode, 'customer');
-  assert.equal(preview.canForward, false);
+  assert.equal(preview.customerName, '云涧茶业');
+  assert.equal(preview.canForward, true);
   assert.equal(preview.showAuthButton, false);
+  const card = preview.onShareAppMessage();
+  assert.equal(card.path, '/pages/design/preview?s=' + TOKEN);
+  assert.equal(card.imageUrl, coverUrl);
+  assert.doesNotMatch(card.path, /customer=1/);
+  assert.deepEqual(menuOps.at(-1), ['show', ['shareAppMessage']]);
   assert.ok(preview.styles[0].tabs.some(tab => tab.name === '3D立体'));
   preview.confirmVersion();
   assert.equal(preview.dialog, false);
   await preview.openModel(0);
   assert.equal(paths[1], '/pages/design/model?p=' + token + '&style=0');
   assert.deepEqual(calls.map(req => new URL(req.url).pathname), [
-    '/api/mini/customer/designs', '/api/mini/customer/designs/o1', '/api/mini/customer/designs/o1/preview-token',
+    '/api/mini/customer/designs',
+    '/api/mini/customer/designs/o1',
+    '/api/mini/customer/designs/o1/forward-share',
+    '/api/mini/customer/designs/o1/preview-token',
   ]);
   assert.ok(calls.every(req => req.header.Authorization === 'Bearer customer-session'));
   preview.onUnload();
   customerList.onUnload();
+});
+
+test('public share permanent link enables friend forwarding and never shows nav button or standalone claim bar', async () => {
+  const menuOps = [];
+  const digest = 'd'.repeat(64);
+  const coverUrl = 'https://img.513sjbz.com/design_archive/' + 'a'.repeat(32) + '/' + digest + '.png?x-oss-process=image/resize,m_pad,w_500,h_400,color_F5F5F5/quality,q_92/format,jpg';
+  const manifest = {
+    schema: 'studio-v1', title: '永久稿', displayTitle: '【发财】半斤 · 黄色 · 款式 1 · 6 套',
+    versionId: 'v1', versionNo: 1, faces: { front: 'face_front' },
+    resources: { face_front: { url: 'https://img.513sjbz.com/design_archive/' + 'a'.repeat(32) + '/' + digest + '.png', sha256: digest, width: 500, height: 400, mime: 'image/png' } },
+  };
+  const { preview } = await loadPages({
+    getStorageSync: () => '',
+    setStorageSync: () => {},
+    getWindowInfo: () => ({}),
+    showShareMenu: opts => menuOps.push(['show', opts.menus]),
+    hideShareMenu: opts => menuOps.push(['hide', opts.menus]),
+    login: ({ success }) => success({ code: 'wx_guest_1' }),
+    request(req) {
+      if (req.url.endsWith('/resolve')) {
+        return req.success(ok({
+          manifest, customerName: '武夷山茗茶', isPermanent: true, expiresAt: null, coverUrl,
+          styles: [{ name: '款式 1', displayTitle: manifest.displayTitle, items: [manifest] }],
+        }));
+      }
+      if (req.url.endsWith('/claim')) {
+        return req.success(ok({ isFirstExternal: false, showAuthButton: false, authStatus: 'locked_other', hasCustomer: true }));
+      }
+      throw new Error(req.url);
+    },
+  });
+  preview.onLoad({ s: TOKEN });
+  preview.onShow();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(preview.customerName, '武夷山茗茶');
+  assert.equal(preview.canForward, true);
+  assert.equal(preview.showAuthButton, false);
+  const card = preview.onShareAppMessage();
+  assert.equal(card.path, '/pages/design/preview?s=' + TOKEN);
+  assert.equal(card.imageUrl, coverUrl);
+  assert.deepEqual(menuOps.at(-1), ['show', ['shareAppMessage']]);
+  preview.onUnload();
+
+  const previewSrc = readFileSync(new URL('../src/pages/design/preview.vue', import.meta.url), 'utf8');
+  assert.doesNotMatch(previewSrc, /class="first-claim-bar"|生成分享 · 7 天|class="forward"/);
+  assert.match(previewSrc, /<text class="proof-nav-title">设计稿预览<\/text>/);
+  assert.match(previewSrc, /生成分享/);
 });
 
 test('H5 design-share remains pure read-only and customer design client works without resetShareClaim', () => {

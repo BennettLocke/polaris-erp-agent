@@ -266,19 +266,53 @@ test('six service pouches keep five UV0 panels and tint only the approved slots'
   }
 });
 
-test('preview uses the active display title and keeps specs only for confirmation', () => {
+test('preview separates customer banner from per-product displayTitle cards for single and combined box+pouch', () => {
   assert.equal(style().displayTitle, '茶礼');
-  const displayTitle = '茶礼 · 黄色 · 款式 1 · 6 套';
+  const displayTitle = '【发财】半斤 · 黄色 · 款式 1 · 6 套';
+  const pouchTitle = '15CM中封泡袋 · 红色 · 款式 1 · 500 个';
   const active = style({ displayTitle, dimensions:[370,250,75], planned_quantity:6, planned_unit:'套' });
   assert.equal(active.displayTitle, displayTitle);
   assert.equal(active.name, '茶礼');
   assert.match(active.specs[0], /370 × 250 × 75 mm.*6 套/);
+
+  const res = { sha256: 'abc', width: 500, height: 400 };
+  const combined = suiteStyle({
+    name: '款式 1',
+    displayTitle,
+    items: [
+      {
+        versionId: 'v-box', title: '发财礼盒', displayTitle, product_kind: 'gift_box',
+        faces: { front: 'face_front', back: 'face_back', bagFront: 'face_bagFront' },
+        resources: { face_front: res, face_back: res, face_bagFront: res },
+      },
+      {
+        versionId: 'v-pouch', title: '泡袋', displayTitle: pouchTitle, product_kind: 'pouch',
+        faces: { front: 'face_front', backLeft: 'face_bl', backRight: 'face_br', left: 'face_left' },
+        resources: { face_front: res, face_bl: res, face_br: res, face_left: res },
+      },
+    ],
+  });
+  assert.equal(combined.cards.length, 2);
+  assert.equal(combined.cards[0].kind, 'box');
+  assert.equal(combined.cards[0].displayTitle, displayTitle);
+  assert.deepEqual(combined.cards[0].tiles.map(t => t.name), ['主盒正面', '主盒背面', '提袋']);
+  assert.equal(combined.cards[1].kind, 'pouch');
+  assert.equal(combined.cards[1].displayTitle, pouchTitle);
+  assert.equal(combined.pouches[0].displayTitle, pouchTitle);
+
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
   const suite = read('../src/components/DesignSuite.vue');
   const preview = read('../src/pages/design/preview.vue');
-  assert.match(suite, /active\.displayTitle/);
-  assert.doesNotMatch(suite, /active\.specs|class="specs"/);
-  assert.doesNotMatch(preview, /legacy-spec|class="dimensions|proof\.product\.dimensions/);
+  const h5 = read('../../admin/design-share.jsx');
+  const viewer = read('../../admin/suite.js');
+  assert.match(suite, /bannerTitle/);
+  assert.match(suite, /card\.displayTitle/);
+  assert.doesNotMatch(suite, /礼盒与配套设计|active\.specs|class="specs"/);
+  assert.doesNotMatch(preview, /legacy-spec|class="dimensions|proof\.product\.dimensions|生成分享 · 7 天/);
   assert.match(preview, /s\.name, \.\.\.s\.specs/);
   assert.match(preview, /shareCard\(\{ title: this\.proof\?\.title/);
+  assert.match(h5, /data\.customerName/);
+  assert.match(h5, /card\.displayTitle/);
+  assert.match(viewer, /if\s*\(!data\.expiresAt\)\s*return;/);
+  assert.match(viewer, /m\.displayTitle/);
 });

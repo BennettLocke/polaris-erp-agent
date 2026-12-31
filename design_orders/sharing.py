@@ -16,6 +16,39 @@ from .studio_archive import CUSTOM_BOX, PLATE, viewer_manifest
 from .studio_layers import layer_ids
 
 TOKEN_KEY_VERSION = "v1"
+# Sentinel timestamp (2100-01-01T00:00:00Z) satisfying SQLite expires_at > created_at NOT NULL for permanent shares.
+PERMANENT_EXPIRES_AT = 4102444800
+
+
+def clean_customer_name(raw, manifest=None):
+    """Return a clean customer display name without customer IDs or internal metadata."""
+    candidates = [raw]
+    if isinstance(manifest, dict):
+        candidates.append(manifest.get("customerName"))
+        candidates.append(manifest.get("customer"))
+    for candidate in candidates:
+        if isinstance(candidate, dict):
+            candidate = candidate.get("name")
+        if isinstance(candidate, str):
+            cleaned = candidate.strip()
+            if cleaned:
+                return cleaned
+    return ""
+
+
+def _is_permanent(row):
+    return bool(row and row["is_permanent"])
+
+
+def _is_expired(row, now=None):
+    if _is_permanent(row):
+        return False
+    current = time.time() if now is None else now
+    return row["expires_at"] <= current
+
+
+def _public_expires_at(row):
+    return None if _is_permanent(row) else row["expires_at"]
 
 
 def digest(token):
@@ -162,19 +195,27 @@ def share_cover(c, sid):
 
 
 def create(store, actor, oid, body):
-    ttl = body.get("ttlSeconds", 7 * 86400)
-    require(type(ttl) is int and 1 <= ttl <= 30 * 86400, "分享时长须为 1 至 2592000 秒")
+    raw_ttl = body.get("ttlSeconds")
+    if raw_ttl is None:
+        permanent = True
+        ttl = None
+    else:
+        permanent = False
+        ttl = raw_ttl
+        require(type(ttl) is int and 1 <= ttl <= 30 * 86400, "分享时长须为 1 至 2592000 秒")
     token, sid = secrets.token_urlsafe(32), opaque()
     with store.connection(True) as c:
         order = store.order(c, oid)
         require(order["status"] == "published", "设计单已停用", "ORDER_DISABLED", 409)
         vid = store.version(c, oid, body.get("versionId", order["current_version"]))["id"]
         now = int(time.time())
+        expires_at = max(PERMANENT_EXPIRES_AT, now + 86400) if permanent else now + ttl
         ciphertext, nonce, key_version = encrypt_token(store, sid, oid, vid, token)
         c.execute("""INSERT INTO design_share(id,order_id,issued_version,token_digest,
                      token_ciphertext,token_nonce,token_key_version,scope,
-                     created_by,request_id,created_at,expires_at) VALUES(?,?,?,?,?,?,?,'link',?,?,?,?)""",
-                  (sid, oid, vid, digest(token), ciphertext, nonce, key_version, actor, opaque(), now, now+ttl))
+                     created_by,request_id,created_at,expires_at,is_permanent) VALUES(?,?,?,?,?,?,?,'link',?,?,?,?,?)""",
+                  (sid, oid, vid, digest(token), ciphertext, nonce, key_version, actor, opaque(), now, expires_at,
+                   1 if permanent else 0))
         members = body.get("versionIds", [])
         require(isinstance(members, list))
         if body.get("wholeBatch") is True:
@@ -206,10 +247,103 @@ def create(store, actor, oid, body):
         token=token,
         coverUrl=cover,
         createdAt=now,
-        expiresAt=now+ttl,
+        expiresAt=None if permanent else expires_at,
+        isPermanent=permanent,
         status="active",
         recoverable=True,
         firstClaim=dict(status="unclaimed", claimedAt=None, authorizedAt=None, authorizedPartyId=None),
+    )
+
+
+def customer_forward_share(store, *, user_id, party_id, openid, oid, version_id=None):
+    """Issue or reuse a permanent read-only share locked to the bound customer so friends cannot claim/bind."""
+    holder = str(openid or "").strip() or f"customer_owner:{int(party_id)}:{int(user_id)}"
+    actor = f"customer:{int(user_id)}"
+    with store.connection(True) as c:
+        order = store.order(c, oid)
+        require(
+            order["status"] == "published" and order["customer_id"] is not None and int(order["customer_id"]) == int(party_id),
+            "无权转发该设计稿",
+            "FORBIDDEN",
+            403,
+        )
+        vid = store.version(c, oid, version_id or order["current_version"])["id"]
+        now = int(time.time())
+        candidates = c.execute(
+            """SELECT s.id,s.issued_version,s.token_digest,s.token_ciphertext,s.token_nonce,
+                      s.token_key_version,s.created_at,fc.openid_hmac
+               FROM design_share s
+               JOIN design_share_first_claim fc ON fc.share_id=s.id
+               WHERE s.order_id=? AND s.issued_version=? AND s.scope='link'
+                 AND s.created_by=? AND s.revoked_at IS NULL AND s.is_permanent=1
+                 AND s.token_ciphertext IS NOT NULL AND s.token_nonce IS NOT NULL
+                 AND fc.auth_status='authorized' AND fc.authorized_party_id=?
+                 AND NOT EXISTS(SELECT 1 FROM design_share_member m WHERE m.share_id=s.id)
+               ORDER BY s.created_at DESC, s.id DESC""",
+            (oid, vid, actor, int(party_id)),
+        ).fetchall()
+        for existing in candidates:
+            expected_mac = claim_hmac(store, existing["id"], holder)
+            if not existing["openid_hmac"] or not hmac.compare_digest(bytes(existing["openid_hmac"]), expected_mac):
+                continue
+            try:
+                token = decrypt_token(
+                    store,
+                    existing["id"],
+                    oid,
+                    vid,
+                    existing["token_ciphertext"],
+                    existing["token_nonce"],
+                    existing["token_key_version"] or TOKEN_KEY_VERSION,
+                )
+            except Rejected:
+                continue
+            if hmac.compare_digest(digest(token), bytes(existing["token_digest"])):
+                cover = share_cover(c, existing["id"])
+                return dict(
+                    shareId=existing["id"],
+                    versionId=vid,
+                    versionIds=[vid],
+                    token=token,
+                    coverUrl=cover,
+                    createdAt=existing["created_at"],
+                    expiresAt=None,
+                    isPermanent=True,
+                    status="active",
+                    recoverable=True,
+                )
+
+        token, sid = secrets.token_urlsafe(32), opaque()
+        expires_at = max(PERMANENT_EXPIRES_AT, now + 86400)
+        ciphertext, nonce, key_version = encrypt_token(store, sid, oid, vid, token)
+        c.execute(
+            """INSERT INTO design_share(id,order_id,issued_version,token_digest,
+               token_ciphertext,token_nonce,token_key_version,scope,
+               created_by,request_id,created_at,expires_at,is_permanent)
+               VALUES(?,?,?,?,?,?,?,'link',?,?,?,?,1)""",
+            (sid, oid, vid, digest(token), ciphertext, nonce, key_version, actor, opaque(), now, expires_at),
+        )
+        mac = claim_hmac(store, sid, holder)
+        c.execute(
+            """INSERT INTO design_share_first_claim
+               (share_id,openid_hmac,claimed_at,auth_status,authorized_at,authorized_user_id,authorized_party_id,updated_at)
+               VALUES(?,?,?,'authorized',?,?,?,?)""",
+            (sid, mac, now, now, int(user_id), int(party_id), now),
+        )
+        event(c, sid, vid, "create", now)
+        _audit(c, sid, "authorize", actor=actor, detail={"partyId": int(party_id), "source": "customer_forward"}, now=now)
+        cover = share_cover(c, sid)
+    return dict(
+        shareId=sid,
+        versionId=vid,
+        versionIds=[vid],
+        token=token,
+        coverUrl=cover,
+        createdAt=now,
+        expiresAt=None,
+        isPermanent=True,
+        status="active",
+        recoverable=True,
     )
 
 
@@ -218,17 +352,29 @@ def event(c, sid, vid, action, now):
               (sid, vid, action, now))
 
 
-def listing(store, oid, page, size):
+def listing(store, oid, page, size, *, active_only=False):
     with store.connection() as c:
         c.execute("BEGIN")
         order = store.order(c, oid)
-        query = " FROM design_share WHERE order_id=? AND scope='link'"
-        total = c.execute("SELECT count(*)"+query, (oid,)).fetchone()[0]
+        now = time.time()
+        where = ["s.order_id=?", "s.scope='link'"]
+        params = [oid]
+        if active_only:
+            if order["status"] != "published":
+                return dict(items=[], total=0, page=page, pageSize=size)
+            where.append("s.revoked_at IS NULL")
+            where.append("(s.is_permanent=1 OR s.expires_at>?)")
+            params.append(now)
+            where.append("""NOT EXISTS(SELECT 1 FROM design_share_member m JOIN design_version v ON v.id=m.version_id
+                            JOIN design_order o ON o.id=v.order_id WHERE m.share_id=s.id
+                            AND o.status!='published')""")
+        where_sql = " WHERE " + " AND ".join(where)
+        total = c.execute("SELECT count(*) FROM design_share s" + where_sql, params).fetchone()[0]
         rows = c.execute("""SELECT s.id AS shareId,s.issued_version AS versionId,s.created_at AS createdAt,
                             EXISTS(SELECT 1 FROM design_share_member m JOIN design_version v ON v.id=m.version_id
                                    JOIN design_order o ON o.id=v.order_id WHERE m.share_id=s.id
                                    AND o.status!='published') AS member_disabled,
-                            s.expires_at AS expiresAt,s.revoked_at AS revokedAt,
+                            s.expires_at AS expires_at,s.is_permanent AS is_permanent,s.revoked_at AS revokedAt,
                             (s.token_ciphertext IS NOT NULL AND s.token_nonce IS NOT NULL) AS recoverable,
                             (SELECT confirmed_at FROM design_share_confirmation
                              WHERE share_id=s.id) AS confirmedAt,
@@ -237,21 +383,21 @@ def listing(store, oid, page, size):
                             fc.authorized_at AS authorized_at,
                             fc.authorized_party_id AS authorized_party_id
                             FROM design_share s
-                            LEFT JOIN design_share_first_claim fc ON fc.share_id=s.id
-                            WHERE s.order_id=? AND s.scope='link'
-                            ORDER BY s.created_at DESC,s.id LIMIT ? OFFSET ?""", (oid, size, (page-1)*size))
-        now = time.time()
+                            LEFT JOIN design_share_first_claim fc ON fc.share_id=s.id""" + where_sql + """
+                            ORDER BY s.created_at DESC,s.id LIMIT ? OFFSET ?""", [*params, size, (page-1)*size])
         items = []
         for row in rows:
+            permanent = _is_permanent(row)
             status = ("revoked" if row["revokedAt"] is not None else
-                      "expired" if row["expiresAt"] <= now else
+                      "expired" if _is_expired(row, now) else
                       "disabled" if order["status"] != "published" or row["member_disabled"] else "active")
             items.append(dict(
                 shareId=row["shareId"],
                 versionId=row["versionId"],
                 versionIds=_share_version_ids(c, row["shareId"], row["versionId"]),
                 createdAt=row["createdAt"],
-                expiresAt=row["expiresAt"],
+                expiresAt=_public_expires_at(row),
+                isPermanent=permanent,
                 revokedAt=row["revokedAt"],
                 confirmedAt=row["confirmedAt"],
                 status=status,
@@ -266,7 +412,7 @@ def reveal(store, actor, oid, sid):
     with store.connection(True) as c:
         row = c.execute("""SELECT s.id,s.order_id,s.issued_version,s.token_digest,
                                   s.token_ciphertext,s.token_nonce,s.token_key_version,
-                                  s.created_at,s.expires_at,s.revoked_at,o.status AS order_status,
+                                  s.created_at,s.expires_at,s.is_permanent,s.revoked_at,o.status AS order_status,
                                   r.confirmed_at
                            FROM design_share s
                            JOIN design_order o ON o.id=s.order_id
@@ -275,7 +421,7 @@ def reveal(store, actor, oid, sid):
         require(row, "分享不存在", "SHARE_NOT_FOUND", 404)
         require(row["revoked_at"] is None, "分享已撤销，不会自动重开", "SHARE_REVOKED", 410)
         now = int(time.time())
-        require(row["expires_at"] > now, "分享已过期，请重新生成", "SHARE_EXPIRED", 410)
+        require(not _is_expired(row, now), "分享已过期，请重新生成", "SHARE_EXPIRED", 410)
         require(row["order_status"] == "published", "设计稿已停用", "SHARE_DISABLED", 410)
         members(c, sid)
         if row["token_ciphertext"] is None or row["token_nonce"] is None:
@@ -302,7 +448,8 @@ def reveal(store, actor, oid, sid):
         token=token,
         coverUrl=cover,
         createdAt=row["created_at"],
-        expiresAt=row["expires_at"],
+        expiresAt=_public_expires_at(row),
+        isPermanent=_is_permanent(row),
         confirmedAt=row["confirmed_at"],
         status="active",
         recoverable=True,
@@ -312,14 +459,14 @@ def reveal(store, actor, oid, sid):
 def _active_share_by_token(c, token):
     require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", token),
             "分享不存在，请检查链接", "SHARE_NOT_FOUND", 404)
-    row = c.execute("""SELECT s.id,s.order_id,s.issued_version,s.revoked_at,s.expires_at,
+    row = c.execute("""SELECT s.id,s.order_id,s.issued_version,s.revoked_at,s.expires_at,s.is_permanent,
                               o.status AS order_status,o.customer_id,o.customer
                        FROM design_share s
                        JOIN design_order o ON o.id=s.order_id
                        WHERE s.scope='link' AND s.token_digest=?""", (digest(token),)).fetchone()
     require(row, "分享不存在，请检查链接", "SHARE_NOT_FOUND", 404)
     require(row["revoked_at"] is None, "分享已撤销，请联系分享人", "SHARE_REVOKED", 410)
-    require(row["expires_at"] > time.time(), "分享已过期，请联系分享人", "SHARE_EXPIRED", 410)
+    require(not _is_expired(row), "分享已过期，请联系分享人", "SHARE_EXPIRED", 410)
     require(row["order_status"] == "published", "设计稿已停用，请联系分享人", "SHARE_DISABLED", 410)
     members(c, row["id"])
     return row
@@ -453,7 +600,7 @@ def confirm(store, token, version, terms_version=None):
         now = int(time.time())
         row = c.execute("""SELECT 1 FROM design_share s JOIN design_order o ON o.id=s.order_id
                            WHERE s.id=? AND s.issued_version=? AND s.revoked_at IS NULL
-                           AND s.expires_at>? AND o.status='published'""", (sid, version, now)).fetchone()
+                           AND (s.is_permanent=1 OR s.expires_at>?) AND o.status='published'""", (sid, version, now)).fetchone()
         require(row, "分享已失效", "SHARE_DISABLED", 410)
         members(c, sid)
         c.execute("""INSERT INTO design_share_confirmation
@@ -472,7 +619,7 @@ def members(c, sid):
     return [json.loads(r["manifest"]) for r in rows]
 
 
-def resolve(store, *, token=None, sid=None, bundle=None, version=None):
+def resolve(store, *, token=None, sid=None, bundle=None, version=None, meta=None):
     if sid is None:
         require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", token),
                 "分享不存在，请检查链接", "SHARE_NOT_FOUND", 404)
@@ -482,16 +629,16 @@ def resolve(store, *, token=None, sid=None, bundle=None, version=None):
         clause, value = "s.id=?", sid
     with store.connection() as c:
         c.execute("BEGIN")
-        row = c.execute("""SELECT s.id,s.revoked_at,s.expires_at,o.status,v.manifest,
+        row = c.execute("""SELECT s.id,s.revoked_at,s.expires_at,s.is_permanent,o.status,o.customer,v.manifest,
                            r.confirmed_at AS confirmed, r.terms_version
                            FROM design_share s JOIN design_order o ON o.id=s.order_id
                            LEFT JOIN design_share_confirmation r ON r.share_id=s.id
                            JOIN design_version v ON v.order_id=o.id AND v.id=s.issued_version
                            WHERE s.scope='link' AND """+clause, (value,)).fetchone()
-        extra = members(c, row["id"]) if row and not row["revoked_at"] and row["expires_at"] > time.time() else []
+        extra = members(c, row["id"]) if row and not row["revoked_at"] and not _is_expired(row) else []
     require(row, "分享不存在，请检查链接", "SHARE_NOT_FOUND", 404)
     require(row["revoked_at"] is None, "分享已撤销，请联系分享人", "SHARE_REVOKED", 410)
-    require(row["expires_at"] > time.time(), "分享已过期，请联系分享人", "SHARE_EXPIRED", 410)
+    require(not _is_expired(row), "分享已过期，请联系分享人", "SHARE_EXPIRED", 410)
     require(row["status"] == "published", "设计稿已停用，请联系分享人", "SHARE_DISABLED", 410)
     # Confirmation belongs only to this link and its immutable version.
     snapshots = [json.loads(row["manifest"]), *extra]
@@ -502,7 +649,10 @@ def resolve(store, *, token=None, sid=None, bundle=None, version=None):
     manifest = preview(selected)
     if row["confirmed"]:
         manifest.update(confirmedAt=row["confirmed"], termsVersion=row["terms_version"])
-    return row["id"], row["expires_at"], manifest
+    if meta is not None:
+        meta["customerName"] = clean_customer_name(row["customer"], selected)
+        meta["isPermanent"] = _is_permanent(row)
+    return row["id"], _public_expires_at(row), manifest
 
 
 def pick(data, fields):

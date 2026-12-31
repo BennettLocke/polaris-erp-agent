@@ -55,6 +55,14 @@ export function createCustomerDesigns({ api = defaultApi(), token = getAuthToken
       if (!validPreviewToken(data?.token)) throw designError('RESOURCE_INVALID');
       return data;
     },
+    async forwardShare(orderId, versionId) {
+      if (versionId !== undefined && versionId !== '' && !validId(versionId)) throw designError('INVALID_INPUT');
+      return request({
+        path: order(orderId) + '/forward-share',
+        method: 'POST',
+        data: versionId ? { versionId } : {},
+      });
+    },
     viewer(data) {
       const { orderId } = data.order;
       const versionId = data.manifest.versionId;

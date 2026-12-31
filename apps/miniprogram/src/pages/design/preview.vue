@@ -4,22 +4,7 @@
       <button v-if="managed" class="proof-back" aria-label="返回设计单管理" @tap="leave">
         <image class="back-icon" src="/static/icons/lucide/model-back.svg" />
       </button>
-      <template v-if="mode === 'admin' && proof">
-        <button v-if="canForward" class="forward" open-type="share">转发给客户</button>
-        <button v-else-if="prefetchingShare" class="forward" disabled>准备转发…</button>
-        <button v-else class="forward" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享 · 7 天' }}</button>
-      </template>
-      <text v-else>礼盒设计预览</text>
-    </view>
-    <view v-if="mode === 'share' && proof && !gone && showAuthButton" class="first-claim-bar">
-      <view class="first-claim-copy">
-        <text class="first-claim-title">{{ claimAuthStatus === 'authorized' ? '已授权绑定客户账号' : '绑定客户账号查看订单进度' }}</text>
-        <text class="first-claim-sub">{{ claimAuthStatus === 'authorized' ? '可随时在「订单 → 设计稿」查看历史设计稿与订单进度' : '无需输入手机号，一键完成客户身份关联' }}</text>
-      </view>
-      <view v-if="claimAuthStatus === 'authorized'" class="first-claim-done">已授权</view>
-      <button v-else class="first-claim-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
-        {{ authorizingClaim ? '授权中…' : '一键授权' }}
-      </button>
+      <text class="proof-nav-title">设计稿预览</text>
     </view>
     <view v-if="proof && !gone && confirmed" class="receipt">✓ 已确认定稿 · {{ confirmedTime }}{{ termsLabel }}</view>
     <view v-if="isolating" class="proof-stage"></view>
@@ -36,13 +21,41 @@
         <button v-if="remoteError" class="action" @tap="resolveRemote">重新读取</button>
       </view>
     </view>
-    <DesignSuite v-else-if="styles.length" :styles="styles" :title="proof.displayTitle || proof.title" :confirmed="confirmed" :has-pouch="hasPouch" :has-custom-box="hasCustomBox"
+    <DesignSuite v-else-if="styles.length" :styles="styles" :customer-name="customerName" :title="proof.title || '设计稿预览'" :confirmed="confirmed" :has-pouch="hasPouch" :has-custom-box="hasCustomBox"
       :busy="confirming" :error="paperError" :loaded="suiteReady" :internal="mode !== 'share'"
       :versions="mode === 'admin' && history.length > 1 ? versionLabels : []" :version-index="versionIndex"
       :active-tab="suiteTab" :active-style="suiteStyleIndex" @select="loadStyle" @model="openModel"
       @render="openRender" @confirm="confirmVersion" @retry="resolveRemote" @pick-version="pickVersion"
-      @tab-change="suiteTab = $event" />
+      @tab-change="suiteTab = $event">
+      <template v-if="mode === 'admin' && proof">
+        <button v-if="canForward" class="banner-btn" open-type="share">转发给客户</button>
+        <button v-else-if="prefetchingShare" class="banner-btn" disabled>准备中…</button>
+        <button v-else class="banner-btn" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享' }}</button>
+      </template>
+      <template v-else-if="mode === 'share' && proof && !gone && showAuthButton">
+        <view v-if="claimAuthStatus === 'authorized'" class="banner-badge">已授权</view>
+        <button v-else class="banner-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
+          {{ authorizingClaim ? '授权中…' : '一键授权' }}
+        </button>
+      </template>
+    </DesignSuite>
     <template v-else>
+      <view class="legacy-banner">
+        <text class="legacy-banner-title">{{ customerName || proof.title || '设计稿预览' }}</text>
+        <view class="legacy-banner-actions">
+          <template v-if="mode === 'admin' && proof">
+            <button v-if="canForward" class="banner-btn" open-type="share">转发给客户</button>
+            <button v-else-if="prefetchingShare" class="banner-btn" disabled>准备中…</button>
+            <button v-else class="banner-btn" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享' }}</button>
+          </template>
+          <template v-else-if="mode === 'share' && proof && !gone && showAuthButton">
+            <view v-if="claimAuthStatus === 'authorized'" class="banner-badge">已授权</view>
+            <button v-else class="banner-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
+              {{ authorizingClaim ? '授权中…' : '一键授权' }}
+            </button>
+          </template>
+        </view>
+      </view>
       <view class="heading">
         <view>
           <view class="title">{{ proof.displayTitle || proof.title }}</view>
@@ -157,7 +170,7 @@ export default {
   components: { SjModelLoading, DesignSuite, DesignConfirm, DesignTerms },
   data() {
     return { styles: [], suiteReady: false, suiteTab: 'all', suiteStyleIndex: 0, dialog: false,
-      confirmedTime: '', termsLabel: '', spec: '', hasPouch: false, hasCustomBox: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
+      customerName: '', confirmedTime: '', termsLabel: '', spec: '', hasPouch: false, hasCustomBox: false, confirming: false, proof: null, flat: true, visible: false, scenePath: '', size: {}, progress: '正在准备礼盒',
       canForward: false, issuing: false, prefetchingShare: false, managed: false, isolating: false, navTop: 0, navHeight: 0,
       showAuthButton: false, claimAuthStatus: '', authorizingClaim: false,
       mode: 'share', remoteError: '', gone: '', paperError: '', history: [], versionId: '',
@@ -346,17 +359,37 @@ export default {
       if (!this.members && Number.isInteger(payload?.style) && payload.style >= 0) this.suiteStyleIndex = payload.style;
     },
     message(e) { return this.mode === 'staff' ? staffMessage(e) : designMessage(e); },
+    async prepareCustomerForwardShare(id) {
+      if (this.mode !== 'customer' || !this.client || !this.params?.orderId || this.canForward) return;
+      if (typeof this.client.forwardShare !== 'function') return;
+      try {
+        const grant = await this.client.forwardShare(this.params.orderId, this.versionId);
+        if (this.generation !== id || !this.client.active || !this.proof) return;
+        this.updateShare(grant);
+      } catch {
+        // Keep forwarding disabled if issuing the read-only customer forward token fails.
+      }
+    },
+    extractCustomerName(data) {
+      const raw = data?.customerName || data?.order?.customerName || data?.order?.customer?.name
+        || (typeof data?.order?.customer === 'string' ? data.order.customer : '');
+      return typeof raw === 'string' ? raw.trim() : '';
+    },
     async source() {
       if (this.mode === 'staff') {
         const client = staffSession();
         if (!client) throw Object.assign(failure('LOGIN_REQUIRED'), { msg: '请返回设计单管理重新连接测试站' });
         const data = await client.detail(this.params);
-        return { manifest: data.manifest, styles: data.styles, viewer: client, viewerFor: () => client, history: data.history || [] };
+        return { customerName: this.extractCustomerName(data), manifest: data.manifest, styles: data.styles, viewer: client, viewerFor: () => client, history: data.history || [] };
       }
       if (this.mode === 'admin' || this.mode === 'customer') {
-        if (this.mode === 'admin' && this.members) return this.client.batchDetail(this.members);
+        if (this.mode === 'admin' && this.members) {
+          const data = await this.client.batchDetail(this.members);
+          return { ...data, customerName: this.extractCustomerName(data) };
+        }
         const data = await this.client.detail({ orderId: this.params.orderId, versionId: this.params.versionId || undefined });
         return {
+          customerName: this.extractCustomerName(data),
           manifest: data.manifest,
           styles: data.styles,
           viewer: this.client.viewer(data),
@@ -365,10 +398,17 @@ export default {
         };
       }
       const data = await this.client.resolve();
-      this.expiresAt = Number(data.expiresAt) || 0;
+      this.expiresAt = data.expiresAt ? Number(data.expiresAt) : 0;
       this.clockAhead = this.expiresAt > 0 && this.expiresAt * 1000 <= Date.now();
       return {
-        grant: { status: 'active', token: this.params.s, expiresAt: this.expiresAt, coverUrl: data.coverUrl },
+        customerName: this.extractCustomerName(data),
+        grant: {
+          status: 'active',
+          token: this.params.s,
+          expiresAt: data.expiresAt ?? null,
+          isPermanent: Boolean(data.isPermanent || data.expiresAt == null),
+          coverUrl: data.coverUrl,
+        },
         styles: data.styles,
         manifest: data.manifest,
         viewer: this.client.viewer(data),
@@ -442,6 +482,7 @@ export default {
       this.prefetchingShare = false;
       this.showAuthButton = false;
       this.claimAuthStatus = '';
+      this.customerName = '';
       this.dialog = false;
       this.styles = [];
       this.suiteReady = false;
@@ -449,8 +490,9 @@ export default {
       this.flat = true;
       this.remoteError = this.error = this.paperError = this.gone = '';
       try {
-        const { grant, manifest, viewer, viewerFor, styles, history = [] } = await this.source();
+        const { grant, customerName = '', manifest, viewer, viewerFor, styles, history = [] } = await this.source();
         if (this.generation !== id) return;
+        this.customerName = customerName;
         this.setReceipt(manifest);
         this.spec = specTags([manifest]).join('');
         this.hasPouch = isPouch(manifest);
@@ -470,6 +512,7 @@ export default {
           this.history = history;
           this.updateShare(grant || this.grants?.find(this.versionId));
           if (this.mode === 'admin' && !this.canForward) this.prefetchAdminShare(id);
+          if (this.mode === 'customer') this.prepareCustomerForwardShare(id);
           if (this.mode === 'share') this.checkFirstExternalClaim(id);
           this.loadStyle(0);
           this.watchExpiry();
@@ -484,6 +527,7 @@ export default {
         this.proof = proof;
         this.updateShare(grant || this.grants?.find(this.versionId));
         if (this.mode === 'admin' && !this.canForward) this.prefetchAdminShare(id);
+        if (this.mode === 'customer') this.prepareCustomerForwardShare(id);
         if (this.mode === 'share') this.checkFirstExternalClaim(id);
         if (proof.missingFlat) {
           this.resetPaper();
@@ -722,18 +766,17 @@ export default {
 
 <style lang="scss" scoped>
 .receipt{flex:none;text-align:center;background:$sj-success-soft;color:$sj-success-foreground;padding:9px 5px;font-size:12px;line-height:18px;font-weight:600}
-.first-claim-bar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;background:$sj-surface;border-bottom:1px solid $sj-border}
-.first-claim-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
-.first-claim-title{font-size:13px;line-height:18px;font-weight:600;color:$sj-foreground}
-.first-claim-sub{font-size:11px;line-height:16px;color:$sj-muted}
-.first-claim-btn{flex:none;margin:0;padding:0 14px;height:32px;line-height:32px;border-radius:999px;background:$sj-foreground;color:$sj-surface;font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0}
-.first-claim-btn::after{border:none}
-.first-claim-btn[disabled]{opacity:.55}
-.first-claim-done{flex:none;padding:4px 12px;border-radius:999px;background:$sj-surface-subtle;color:$sj-foreground;font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0}
+.banner-btn{flex:none;flex-shrink:0;width:auto;margin:0;padding:0 12px;height:28px;line-height:28px;border-radius:999px;background:$sj-surface;color:$sj-foreground;font-size:12px;font-weight:600;white-space:nowrap}
+.banner-btn::after{border:none}
+.banner-btn[disabled]{opacity:.65}
+.banner-badge{flex:none;flex-shrink:0;padding:0 10px;height:26px;line-height:26px;border-radius:999px;background:$sj-primary-hover;color:$sj-primary-foreground;font-size:12px;font-weight:500;white-space:nowrap}
+.legacy-banner{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 10px 0;padding:10px 14px;min-height:46px;box-sizing:border-box;border-radius:11px;background:$sj-primary;color:$sj-surface;font-weight:600;font-size:15px}
+.legacy-banner-title{min-width:0;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.legacy-banner-actions{display:flex;align-items:center;gap:6px;flex:none;flex-shrink:0}
 .legacy-tips{height:20vh;flex:none}
-.proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:#fff;color:#18181b;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
-.forward{margin:5px auto;padding:0 10px;width:fit-content;line-height:34px;font-size:14px;white-space:nowrap;color:var(--sj-surface);background:var(--sj-foreground)}
-.proof-nav{position:relative;flex:none;box-sizing:border-box;text-align:center;font-size:16px;font-weight:600;line-height:44px}
+.proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:$sj-surface;color:$sj-foreground;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
+.proof-nav{position:relative;flex:none;box-sizing:border-box;text-align:center;font-size:16px;font-weight:600;line-height:44px;background:$sj-surface;color:$sj-foreground}
+.proof-nav-title{display:inline-block;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:top}
 .proof-back{position:absolute;bottom:0;left:6px;display:flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;margin:0;background:transparent}
 .proof-back::after{border:0}
 .back-icon{width:24px;height:24px}

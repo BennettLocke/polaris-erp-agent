@@ -226,9 +226,15 @@ test('shareCard emits read-only preview path only for live tokens and never targ
   assert.equal(live.imageUrl, SHARE_CARD_IMAGE);
   assert.match(live.title, /云涧三茗/);
 
+  const permanent = shareCard({ title: '云涧三茗', token: TOKEN, share: { status: 'active', isPermanent: true, expiresAt: null } });
+  assert.equal(permanent.path, '/pages/design/preview?s=' + TOKEN);
+  assert.equal(shareRow({ shareId: 'sp1', versionId: 'v1', status: 'active', isPermanent: true, expiresAt: null }).expiresLabel, '永久有效');
+  assert.equal(shareRow({ shareId: 'sp1', versionId: 'v1', status: 'active', isPermanent: true, expiresAt: null }).status, 'active');
+
   for (const bad of [
     { title: '云涧三茗', token: '', share: { status: 'active', expiresAt: future } },
     { title: '云涧三茗', token: TOKEN, share: { status: 'revoked', expiresAt: future } },
+    { title: '云涧三茗', token: TOKEN, share: { status: 'revoked', isPermanent: true, expiresAt: null } },
     { title: '云涧三茗', token: TOKEN, share: { status: 'active', expiresAt: 1 } },
     { title: '云涧三茗', token: 'bad-token', share: { status: 'active', expiresAt: future } },
   ]) {
