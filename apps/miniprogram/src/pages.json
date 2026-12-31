@@ -30,6 +30,10 @@
       "style": { "navigationBarTitleText": "设计单管理" }
     },
     {
+      "path": "pages/design/customer-list",
+      "style": { "navigationBarTitleText": "我的设计稿" }
+    },
+    {
       "path": "pages/design/model",
       "style": { "navigationBarTitleText": "3D立体预览" }
     },

@@ -70,6 +70,10 @@ class SQLiteCompatCursor:
 class FakeERPDB(NativeDBClient):
     """Real NativeDBClient methods backed by an isolated SQLite DB."""
 
+    def __new__(cls):
+        # Bypass the production singleton even if another test initialized it.
+        return object.__new__(cls)
+
     def __init__(self):
         self._conn = sqlite3.connect(":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -272,12 +276,42 @@ def env(monkeypatch, tmp_path):
     with store.connection(True) as c:
         c.execute("UPDATE design_order SET customer_id=NULL WHERE id=?", (order_no_customer["orderId"],))
 
+    order_other_customer = store.publish_studio(
+        "a",
+        "林设计师",
+        dict(requestId="r3", productCode="SJ-03", title="清溪岩茶礼盒", templateId="spu:201", designRevision="v1",
+             faces={"front": img}, render3d=img, source=src),
+        dict(customerId=20, name="清溪茶舍"),
+        product_preview=dict(hasModel=True, glb_url="https://example.org/qx.glb"),
+    )
+    order_disabled = store.publish_studio(
+        "a",
+        "林设计师",
+        dict(requestId="r4", productCode="SJ-04", title="云涧停用旧稿", templateId="spu:101", designRevision="v1",
+             faces={"front": img}, render3d=img, source=src),
+        dict(customerId=10, name="云涧茶业"),
+    )
+    with store.connection(True) as c:
+        c.execute("UPDATE design_order SET status='disabled' WHERE id=?", (order_disabled["orderId"],))
+
+    order_a_3d = store.publish_studio(
+        "a",
+        "林设计师",
+        dict(requestId="r5", productCode="SJ-05", title="云涧大红袍3D套盒", templateId="spu:102", designRevision="v1",
+             faces={"front": img}, render3d=img, source=src),
+        dict(customerId=10, name="云涧茶业"),
+        product_preview=dict(hasModel=True, glb_url="https://example.org/yj.glb", dimensions=[280, 205, 68]),
+    )
+
     return SimpleNamespace(
         client=api.app.test_client(),
         erp_db=erp_db,
         auth_service=auth_service,
         store=store,
         order_a=order_a,
+        order_a_3d=order_a_3d,
+        order_other_customer=order_other_customer,
+        order_disabled=order_disabled,
         order_no_customer=order_no_customer,
     )
 
@@ -470,19 +504,32 @@ def test_first_external_claim_scheme_y_multi_wechat_conflict_and_unbind(env, mon
     verified_boss = env.auth_service.verify_token(boss_token)
     assert verified_boss is not None and verified_boss["linked_party_id"] == 10
 
-    # 5. Reset first-claim slot (admin/designer) and bind a 2nd WeChat (Buyer) to the SAME customer!
-    reset_resp = c.post(f"{shares_url}/{sid}/reset-claim", headers=DESIGNER_HEADERS, json={})
-    assert reset_resp.status_code == 200
-    assert reset_resp.json["data"]["firstClaim"]["status"] == "unclaimed"
-    assert reset_resp.json["data"]["firstClaim"]["resetCount"] == 1
+    # 5. Reset-claim and /api/admin/designs are completely removed (404)
+    assert not hasattr(sharing, "reset_claim")
+    assert c.post(f"{shares_url}/{sid}/reset-claim", headers=DESIGNER_HEADERS, json={}).status_code == 404
+    assert not any(rule.rule.startswith("/api/admin/designs") for rule in api.app.url_map.iter_rules())
 
-    r_buyer_claim = c.post(f"{SHARE_BASE}/claim", json={"token": token, "loginCode": "code_buyer"})
+    # Designer can directly issue a NEW share card while old share stays active (not auto-revoked)
+    share2_resp = c.post(shares_url, headers=DESIGNER_HEADERS, json={"ttlSeconds": 7 * 86400})
+    assert share2_resp.status_code == 200
+    share2 = share2_resp.json["data"]
+    sid2, token2 = share2["shareId"], share2["token"]
+    assert sid2 != sid
+    assert share2["firstClaim"]["status"] == "unclaimed"
+    assert "resetCount" not in share2["firstClaim"]
+    # Both share1 and share2 remain active
+    listed_shares = c.get(shares_url, headers=DESIGNER_HEADERS).json["data"]["items"]
+    assert {s["shareId"]: s["status"] for s in listed_shares}[sid] == "active"
+    assert {s["shareId"]: s["status"] for s in listed_shares}[sid2] == "active"
+
+    # 2nd WeChat (Buyer) claims the NEW share card and binds to the SAME customer 10!
+    r_buyer_claim = c.post(f"{SHARE_BASE}/claim", json={"token": token2, "loginCode": "code_buyer"})
     assert r_buyer_claim.json["data"]["isFirstExternal"] is True
     assert r_buyer_claim.json["data"]["showAuthButton"] is True
 
     r_buyer_auth = c.post(
         f"{SHARE_BASE}/authorize",
-        json={"token": token, "loginCode": "code_buyer_2", "profile": {"nickName": "采购小李"}},
+        json={"token": token2, "loginCode": "code_buyer_2", "profile": {"nickName": "采购小李"}},
     )
     assert r_buyer_auth.status_code == 200
     buyer_token = r_buyer_auth.json["data"]["token"]
@@ -502,9 +549,9 @@ def test_first_external_claim_scheme_y_multi_wechat_conflict_and_unbind(env, mon
         linked_party_id=20,
         wechat_openid="wx_ext_party20_004",
     )
-    c.post(f"{shares_url}/{sid}/reset-claim", headers=ADMIN_HEADERS, json={})
-    assert c.post(f"{SHARE_BASE}/claim", json={"token": token, "loginCode": "code_conflict"}).json["data"]["isFirstExternal"] is True
-    conflict_resp = c.post(f"{SHARE_BASE}/authorize", json={"token": token, "loginCode": "code_conflict_2"})
+    share3 = c.post(shares_url, headers=ADMIN_HEADERS, json={"ttlSeconds": 7 * 86400}).json["data"]
+    assert c.post(f"{SHARE_BASE}/claim", json={"token": share3["token"], "loginCode": "code_conflict"}).json["data"]["isFirstExternal"] is True
+    conflict_resp = c.post(f"{SHARE_BASE}/authorize", json={"token": share3["token"], "loginCode": "code_conflict_2"})
     assert conflict_resp.status_code == 409
     assert conflict_resp.json["error"] == "CUSTOMER_BINDING_CONFLICT"
     # Original binding to customer 20 is completely intact
@@ -527,13 +574,97 @@ def test_first_external_claim_scheme_y_multi_wechat_conflict_and_unbind(env, mon
     assert len(bindings_after) == 1
     assert bindings_after[0]["user_id"] == boss_user["id"]
 
-    # 8. Admin web designs endpoint shows customer 10's shares and resets first claim
-    admin_designs_resp = c.get("/api/admin/designs?customer_id=10")
-    assert admin_designs_resp.status_code == 200
-    assert admin_designs_resp.json["data"]["items"][0]["shares"][0]["shareId"] == sid
-    admin_reset = c.post(f"/api/admin/designs/{env.order_a['orderId']}/shares/{sid}/reset-claim", json={})
-    assert admin_reset.status_code == 200
-    assert admin_reset.json["data"]["firstClaim"]["resetCount"] == 3
+    # 8. Customer read-only historical design endpoints: strictly isolated, no management access
+    boss_headers = {"Authorization": f"Bearer {boss_token}", "X-SJ-Client": "miniapp"}
+    buyer_headers = {"Authorization": f"Bearer {buyer_token}", "X-SJ-Client": "miniapp"}
+
+    # Customer is strictly forbidden from /api/mini/designs (management blueprint)
+    assert c.get(BASE, headers=boss_headers).status_code == 403
+    assert c.get(f"{BASE}/{env.order_a['orderId']}", headers=boss_headers).status_code == 403
+
+    # Unbound / revoked buyer is rejected with 401
+    assert c.get("/api/mini/customer/designs", headers=buyer_headers).status_code == 401
+
+    # Boss sees ONLY customer 10's published designs (order_a + order_a_3d), NOT other customer, disabled, or NULL-customer
+    cust_list = c.get("/api/mini/customer/designs", headers=boss_headers)
+    assert cust_list.status_code == 200
+    cust_items = cust_list.json["data"]["items"]
+    returned_ids = {item["orderId"] for item in cust_items}
+    assert returned_ids == {env.order_a["orderId"], env.order_a_3d["orderId"]}
+    assert env.order_other_customer["orderId"] not in returned_ids
+    assert env.order_disabled["orderId"] not in returned_ids
+    assert env.order_no_customer["orderId"] not in returned_ids
+    # Verify customer-safe projection only (no internal fields, no share/manage abilities)
+    for item in cust_items:
+        assert "internalName" not in item
+        assert "owner" not in item
+        assert "shares" not in item
+        assert "actions" not in item
+
+    # Customer can open detail + signed file + 3D preview-token for own published design
+    cust_detail = c.get(f"/api/mini/customer/designs/{env.order_a_3d['orderId']}", headers=boss_headers)
+    assert cust_detail.status_code == 200
+    detail_data = cust_detail.json["data"]
+    assert detail_data["readOnly"] is True
+    assert "source" not in detail_data["manifest"]
+    assert "source" not in detail_data["manifest"]["resources"]
+    assert len(detail_data["styles"]) == 1
+    face_url = detail_data["styles"][0]["items"][0]["face_urls"]["front"]
+    assert "/api/mini/customer/designs/file/" in face_url
+    assert c.get(face_url).status_code == 401
+    assert c.get(face_url, headers=boss_headers).status_code == 200
+
+    pt_resp = c.post(f"/api/mini/customer/designs/{env.order_a_3d['orderId']}/preview-token", headers=boss_headers, json={})
+    assert pt_resp.status_code == 200
+    pt = pt_resp.json["data"]["token"]
+    assert pt.startswith("adm1.")
+    resolved_3d = c.post(f"{SHARE_BASE}/resolve", json={"previewToken": pt})
+    assert resolved_3d.status_code == 200
+    assert resolved_3d.json["data"]["styles"][0]["items"][0]["has_3d_model"] is True
+    model_face = resolved_3d.json["data"]["styles"][0]["items"][0]["face_urls"]["front"]
+    assert c.get(model_face).status_code == 200
+    assert c.get(model_face.replace("face_front", "source")).status_code == 403
+    assert c.get("/api/mini/customer/designs?customer_id=20&keyword=清溪", headers=boss_headers).json["data"]["total"] == 0
+    assert c.get("/api/mini/customer/designs", headers=DESIGNER_HEADERS).status_code == 403
+    for change in ("kind='supplier'", "deleted_at=datetime('now')"):
+        env.erp_db.execute(f"UPDATE party SET {change} WHERE id=10")
+        assert c.get("/api/mini/customer/designs", headers=boss_headers).status_code == 403
+        assert c.get(face_url, headers=boss_headers).status_code == 403
+        assert c.get(model_face).status_code == 403
+        assert c.post(f"{SHARE_BASE}/resolve", json={"previewToken": pt}).status_code == 403
+        env.erp_db.execute("UPDATE party SET kind='customer', deleted_at=NULL WHERE id=10")
+
+    # Cross-customer, disabled, and null-customer detail / preview-token are hard-rejected (403)
+    for forbidden_oid in (
+        env.order_other_customer["orderId"],
+        env.order_disabled["orderId"],
+        env.order_no_customer["orderId"],
+    ):
+        assert c.get(f"/api/mini/customer/designs/{forbidden_oid}", headers=boss_headers).status_code == 403
+        assert c.post(f"/api/mini/customer/designs/{forbidden_oid}/preview-token", headers=boss_headers, json={}).status_code == 403
+
+    # Unbound customer account (linked_party_id=None) is rejected with 403
+    unbound_uid = env.erp_db.seed_user(
+        username="wechat:unbound_guest",
+        display_name="未绑定访客",
+        role="customer",
+        linked_party_id=None,
+        wechat_openid="wx_unbound_999",
+    )
+    env.erp_db._conn.execute(
+        "INSERT INTO auth_session(user_id,token_hash,client_type,expires_at,created_at) VALUES(?,?,'miniapp',datetime('now','+30 days'),datetime('now'))",
+        (unbound_uid, auth.token_hash("unbound-tok")),
+    )
+    env.erp_db._conn.commit()
+    assert c.get(
+        "/api/mini/customer/designs",
+        headers={"Authorization": "Bearer unbound-tok", "X-SJ-Client": "miniapp"},
+    ).status_code == 403
+
+    assert c.delete(f"/api/customers/10/wechat-bindings/{boss_user['id']}").status_code == 200
+    assert c.get(face_url, headers=boss_headers).status_code == 401
+    assert c.get(model_face).status_code == 403
+    assert c.post(f"{SHARE_BASE}/resolve", json={"previewToken": pt}).status_code == 403
 
 
 def test_design_without_customer_rejects_authorize_and_confirm_creates_no_orders(env):

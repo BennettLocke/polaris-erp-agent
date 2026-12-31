@@ -112,20 +112,19 @@ CREATE TABLE IF NOT EXISTS design_share_confirmation (
 
 CREATE TABLE IF NOT EXISTS design_share_first_claim (
   share_id TEXT PRIMARY KEY REFERENCES design_share(id),
-  openid_hmac BLOB CHECK(openid_hmac IS NULL OR length(openid_hmac)=32),
-  claimed_at INTEGER,
-  auth_status TEXT NOT NULL DEFAULT 'claimed' CHECK(auth_status IN ('unclaimed','claimed','authorized')),
+  openid_hmac BLOB NOT NULL CHECK(length(openid_hmac)=32),
+  claimed_at INTEGER NOT NULL,
+  auth_status TEXT NOT NULL DEFAULT 'claimed' CHECK(auth_status IN ('claimed','authorized')),
   authorized_at INTEGER,
   authorized_user_id INTEGER,
   authorized_party_id INTEGER,
-  reset_count INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS design_share_audit (
   id INTEGER PRIMARY KEY,
   share_id TEXT NOT NULL REFERENCES design_share(id),
-  action TEXT NOT NULL CHECK(action IN ('reveal','claim','authorize','reset_claim')),
+  action TEXT NOT NULL CHECK(action IN ('reveal','claim','authorize')),
   actor TEXT,
   detail TEXT,
   occurred_at INTEGER NOT NULL

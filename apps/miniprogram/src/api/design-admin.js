@@ -50,7 +50,7 @@ export function shareRow(item, { versions = {}, tokens, revealing = false, revea
     recoverable,
     revealing: status === 'active' && Boolean(revealing) && !tokens?.has(item.shareId),
     revealFailed: status === 'active' && Boolean(revealFailed) && !tokens?.has(item.shareId),
-    firstClaim: item.firstClaim || { status: 'unclaimed', claimedAt: null, authorizedAt: null, authorizedPartyId: null, resetCount: 0 },
+    firstClaim: item.firstClaim || { status: 'unclaimed', claimedAt: null, authorizedAt: null, authorizedPartyId: null },
     forwardable: status === 'active' && !!tokens?.has(item.shareId),
   };
 }
@@ -121,10 +121,6 @@ export function createDesignAdmin({ api = defaultApi(), token = getAuthToken } =
     async revealShare(orderId, shareId) {
       if (!validId(shareId)) throw designError('INVALID_INPUT');
       return request({ path: order(orderId) + '/shares/' + encodeURIComponent(shareId) + '/reveal', method: 'POST', data: {} });
-    },
-    async resetShareClaim(orderId, shareId) {
-      if (!validId(shareId)) throw designError('INVALID_INPUT');
-      return request({ path: order(orderId) + '/shares/' + encodeURIComponent(shareId) + '/reset-claim', method: 'POST', data: {} });
     },
     /** A snapshot source for one version: downloads renew signatures through the same version's detail. */
     viewer(data) {

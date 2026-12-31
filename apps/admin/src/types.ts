@@ -987,52 +987,6 @@ export type CustomerWechatBindingsResult = {
   total: number;
 };
 
-export type DesignShareFirstClaim = {
-  status: "unclaimed" | "claimed" | "authorized" | string;
-  claimedAt?: number | null;
-  authorizedAt?: number | null;
-  authorizedPartyId?: number | null;
-  resetCount: number;
-};
-
-export type AdminDesignShareItem = {
-  shareId: string;
-  versionId: string;
-  versionIds?: string[];
-  createdAt: number;
-  expiresAt: number;
-  revokedAt?: number | null;
-  confirmedAt?: number | null;
-  status: "active" | "revoked" | "expired" | "disabled" | string;
-  recoverable: boolean;
-  firstClaim?: DesignShareFirstClaim;
-  coverUrl?: string;
-};
-
-export type AdminDesignOrderItem = {
-  orderId: string;
-  orderNo: string;
-  customer: string;
-  designer: string;
-  title: string;
-  boxLabel?: string;
-  productCode?: string;
-  color?: string;
-  updatedAt: string;
-  versionId: string;
-  versionNo: number;
-  status: string;
-  shares?: AdminDesignShareItem[];
-  shareTotal?: number;
-};
-
-export type AdminDesignsResult = {
-  items: AdminDesignOrderItem[];
-  total: number;
-  page: number;
-  pageSize: number;
-};
-
 export type SalesOrderPayload = {
   customer_id: number;
   note?: string;

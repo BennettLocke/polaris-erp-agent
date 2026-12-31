@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 import { canManageDesigns, createDesignAdmin, shareRow } from '../src/api/design-admin.js';
+import { canViewCustomerDesigns, createCustomerDesigns } from '../src/api/design-customer.js';
 import { createShareViewer } from '../src/api/design-share.js';
 
 const TOKEN = 'A'.repeat(43);
@@ -18,7 +19,9 @@ async function loadPages(api) {
       contents: `
         export { default as preview } from './pages/design/preview.vue';
         export { default as list } from './pages/design/index.vue';
+        export { default as customerList } from './pages/design/customer-list.vue';
         export { default as orderflow } from './pages/orderflow/index.vue';
+        export { setAuthSession, clearAuthSession } from './stores/auth.js';
       `,
     },
     bundle: true,
@@ -48,17 +51,23 @@ async function loadPages(api) {
     return Object.assign(page, options);
   };
   return {
+    stack,
     preview: instantiate(mod.exports.preview),
     list: instantiate(mod.exports.list),
+    customerList: instantiate(mod.exports.customerList),
     orderflow: instantiate(mod.exports.orderflow),
+    setAuthSession: mod.exports.setAuthSession,
+    clearAuthSession: mod.exports.clearAuthSession,
   };
 }
 
-test('orderflow top bar adds 设计稿 only for admin/designer and navigates without mutating state', async () => {
+test('orderflow top bar shows 3 tabs for admin/designer, 2 tabs (订单与工单/设计稿) for bound customer, and no 设计稿 for staff', async () => {
   const navigated = [];
   const toasts = [];
-  const { orderflow } = await loadPages({
+  const { orderflow, setAuthSession, clearAuthSession } = await loadPages({
     getStorageSync: () => '',
+    setStorageSync: () => {},
+    removeStorageSync: () => {},
     navigateTo: opts => navigated.push(opts.url),
     showToast: opts => toasts.push(opts),
   });
@@ -88,8 +97,27 @@ test('orderflow top bar adds 设计稿 only for admin/designer and navigates wit
   assert.equal(orderflow.keyword, '云涧');
   assert.equal(orderflow.activeStatus, 'pending_make');
 
-  // Regular staff with inventory view does NOT see 设计稿
+  // Bound customer sees 订单与工单 + 设计稿 (NO 查库存) and navigates to read-only customer-list
+  navigated.length = 0;
+  setAuthSession({ token: 'sj_cust_1', user: { id: 88, role: 'customer', linked_party_id: 10 } });
   orderflow.workCenter = null;
+  orderflow.customerMode = true;
+  orderflow.permissions = { canQuery: true, canEdit: false };
+  assert.deepEqual(
+    orderflow.orderModeOptions.map(o => o.value),
+    ['orders', 'designs'],
+  );
+  await orderflow.handleModeChange('designs');
+  assert.deepEqual(navigated, ['/pages/design/customer-list']);
+  setAuthSession({ token: 'sj_unbound', user: { role: 'customer', linked_party_id: null, customer_id: 10 } });
+  assert.deepEqual(orderflow.orderModeOptions, []);
+  orderflow.workCenter = { role: 'uv_staff', scopes: ['uv'] };
+  assert.deepEqual(orderflow.orderModeOptions, []);
+
+  // Regular staff with inventory view does NOT see 设计稿
+  clearAuthSession();
+  orderflow.workCenter = null;
+  orderflow.customerMode = false;
   orderflow.permissions = { canQuery: true, canEdit: true };
   assert.deepEqual(
     orderflow.orderModeOptions.map(o => o.value),
@@ -101,12 +129,21 @@ test('orderflow top bar adds 设计稿 only for admin/designer and navigates wit
   assert.match(myPage, /设计单管理/);
 });
 
-test('DesignSuite removes 提出修改意见 contact button and keeps pure confirm button', () => {
+test('DesignSuite removes 提出修改意见, keeps 3D立体 + DesignTerms + pure confirm button, and design list removes 重置首位', () => {
   const suite = readFileSync(new URL('../src/components/DesignSuite.vue', import.meta.url), 'utf8');
   assert.doesNotMatch(suite, /提出修改意见/);
   assert.doesNotMatch(suite, /open-type="contact"/);
   assert.match(suite, /@tap="\$emit\('confirm'\)"/);
   assert.match(suite, /已确认定稿/);
+  assert.match(suite, /DesignTerms/);
+
+  const suiteUtil = readFileSync(new URL('../src/utils/design-suite.js', import.meta.url), 'utf8');
+  assert.match(suiteUtil, /model:\s*'3D立体'/);
+
+  const indexVue = readFileSync(new URL('../src/pages/design/index.vue', import.meta.url), 'utf8');
+  assert.doesNotMatch(indexVue, /重置首位|resetClaim|resetShareClaim/);
+  assert.match(indexVue, /生成 V/);
+  assert.match(indexVue, /生成新分享/);
 });
 
 test('design list prefetches recoverable active shares into memory only, handles race/legacy/revoked', async () => {
@@ -257,13 +294,72 @@ test('preview public share runs silent claim and Scheme Y authorize without phon
   preview.onUnload();
 });
 
-test('H5 design-share remains pure read-only without wx.login, claim or authorize', () => {
+test('bound customer list opens a managed read-only suite and 3D without management or WeChat claims', async () => {
+  const storage = {};
+  const paths = [];
+  const calls = [];
+  const manifest = {
+    schema: 'studio-v1', title: '云涧历史礼盒', versionId: 'v1', versionNo: 1,
+    faces: { front: 'face_front' }, resources: { face_front: {
+      sha256: 'c'.repeat(64), width: 500, height: 400, mime: 'image/png',
+      url: 'https://img.513sjbz.com/design_archive/' + 'a'.repeat(32) + '/' + 'c'.repeat(64) + '.png',
+    } }, has_3d_model: true, glb_url: 'https://example.org/model.glb',
+  };
+  const token = 'adm1.' + 'b'.repeat(32) + '.' + 'a'.repeat(64);
+  const order = { orderId: 'o1', versionId: 'v1', title: manifest.title, versionNo: 1 };
+  const { customerList, preview, stack, setAuthSession } = await loadPages({
+    getStorageSync: key => storage[key] || '',
+    setStorageSync: (key, value) => { storage[key] = value; },
+    getWindowInfo: () => ({}),
+    navigateTo: opts => paths.push(opts.url),
+    request(req) {
+      calls.push(req);
+      if (req.url.endsWith('/designs')) return req.success(ok({ items: [order], total: 1 }));
+      if (req.url.endsWith('/o1')) return req.success(ok({
+        order, manifest, styles: [{ name: order.title, items: [manifest] }], readOnly: true,
+      }));
+      if (req.url.endsWith('/preview-token')) return req.success(ok({ token }));
+      throw new Error(req.url);
+    },
+  });
+  setAuthSession({ token: 'customer-session', user: { role: 'customer', linked_party_id: 10 } });
+  customerList.onShow();
+  await new Promise(r => setImmediate(r));
+  assert.equal(customerList.orders.length, 1);
+  customerList.open(customerList.orders[0]);
+  assert.equal(paths[0], '/pages/design/preview?customer=1&orderId=o1&versionId=v1');
+  stack.unshift({ route: 'pages/design/customer-list' });
+  preview.onLoad({ customer: '1', orderId: 'o1', versionId: 'v1' });
+  preview.onShow();
+  await new Promise(r => setImmediate(r));
+  assert.equal(preview.mode, 'customer');
+  assert.equal(preview.canForward, false);
+  assert.equal(preview.showAuthButton, false);
+  assert.ok(preview.styles[0].tabs.some(tab => tab.name === '3D立体'));
+  preview.confirmVersion();
+  assert.equal(preview.dialog, false);
+  await preview.openModel(0);
+  assert.equal(paths[1], '/pages/design/model?p=' + token + '&style=0');
+  assert.deepEqual(calls.map(req => new URL(req.url).pathname), [
+    '/api/mini/customer/designs', '/api/mini/customer/designs/o1', '/api/mini/customer/designs/o1/preview-token',
+  ]);
+  assert.ok(calls.every(req => req.header.Authorization === 'Bearer customer-session'));
+  preview.onUnload();
+  customerList.onUnload();
+});
+
+test('H5 design-share remains pure read-only and customer design client works without resetShareClaim', () => {
   const h5 = readFileSync(new URL('../../admin/design-share.jsx', import.meta.url), 'utf8');
   assert.doesNotMatch(h5, /\/claim|\/authorize|wx\.login|uni\.login|一键授权/);
   assert.match(h5, /\/api\/mini\/design-share\/resolve/);
   assert.equal(canManageDesigns('tok', { role: 'designer' }), true);
+  assert.equal(canViewCustomerDesigns('tok', { role: 'customer', linked_party_id: 10 }), true);
+  assert.equal(canViewCustomerDesigns('tok', { role: 'customer', linked_party_id: 0 }), false);
+  assert.equal(canViewCustomerDesigns('tok', { role: 'designer', linked_party_id: 10 }), false);
   assert.equal(typeof createDesignAdmin({ token: 'tok' }).revealShare, 'function');
-  assert.equal(typeof createDesignAdmin({ token: 'tok' }).resetShareClaim, 'function');
+  assert.equal(createDesignAdmin({ token: 'tok' }).resetShareClaim, undefined);
+  assert.equal(typeof createCustomerDesigns({ token: 'tok' }).list, 'function');
+  assert.equal(typeof createCustomerDesigns({ token: 'tok' }).previewToken, 'function');
   assert.equal(typeof createShareViewer(TOKEN).claim, 'function');
   assert.equal(typeof createShareViewer(TOKEN).authorize, 'function');
   assert.equal(shareRow({ shareId: 's1', versionId: 'v1', status: 'active', recoverable: true, expiresAt: 9999999999 }).recoverable, true);

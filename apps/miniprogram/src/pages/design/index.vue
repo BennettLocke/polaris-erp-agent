@@ -74,14 +74,14 @@
           <template v-else>
             <view class="label">历史版本{{ staff ? '' : ' · 选择要分享的版本' }}</view>
             <view v-if="historyMessage" class="detail">{{ historyMessage }}</view>
-            <scroll-view scroll-y class="history">
+            <view class="history">
               <view v-for="v in history" :key="v.versionId" class="option" :class="{ chosen: v.versionId === pickedVersion }"
                 @tap="pickVersion(v)">
                 <view class="info">V{{ v.versionNo }} · {{ v.title }}<view class="detail">{{ v.designer }} · {{ v.publishedAt }}</view></view>
                 <text class="status">{{ v.versionId === latest ? '当前版' : '' }}</text>
                 <button v-if="!staff" class="preview" @tap.stop="open(selected, v.versionId)">预览</button>
               </view>
-            </scroll-view>
+            </view>
           </template>
           <template v-if="!staff">
             <template v-if="!selected.batch">
@@ -97,7 +97,7 @@
                   <button v-for="n in ttlDays" :key="n" class="period" :class="{ picked: days === n }" @tap="days = n">{{ n }} 天</button>
                 </view>
                 <button class="primary" :disabled="shareBusy || !pickedVersion || selected.status !== 'published'" @tap="createShare">
-                  生成 V{{ pickedNo }} 分享</button>
+                  {{ hasActiveShare ? '生成新分享' : '生成 V' + pickedNo + ' 分享' }}</button>
               </view>
               <view v-if="selected.status !== 'published'" class="detail revoke">设计单已停用，不能创建分享</view>
             </template>
@@ -109,7 +109,6 @@
               </view>
               <view v-if="s.status === 'active'" class="actions">
                 <button class="revoke" @tap="revoke(s)">撤销分享</button>
-                <button v-if="canResetClaim(s)" class="preview" @tap="resetClaim(s)">重置首位</button>
                 <template v-if="s.forwardable">
                   <button class="preview" @tap="copy(s)">复制链接</button>
                   <button class="preview" @tap="visit(s)">客户视角</button>
@@ -168,6 +167,7 @@ export default {
     },
     selected() { return this.orders.find(o => o.key === this.current); },
     pickedNo() { return this.history.find(v => v.versionId === this.pickedVersion)?.versionNo || ''; },
+    hasActiveShare() { return this.shares.some(s => s.status === 'active'); },
   },
   watch: {
     menuShare(share) { if (this.shown) setDesignMenu(!!share); },
@@ -329,9 +329,6 @@ export default {
       if (st === 'claimed') return ' · 首位待授权';
       return '';
     },
-    canResetClaim(share) {
-      return share?.status === 'active' && ['claimed', 'authorized'].includes(share?.firstClaim?.status);
-    },
     async manage(order) {
       this.sheetSeq = (this.sheetSeq || 0) + 1;
       this.bundleIds = [];
@@ -405,23 +402,6 @@ export default {
       if (!share || this.shareBusy) return;
       if (share.versionId) this.pickedVersion = share.versionId;
       return this.createShare();
-    },
-    resetClaim(share) {
-      const key = this.current;
-      if (!key || !this.admin || typeof this.admin.resetShareClaim !== 'function') return;
-      uni.showModal({
-        title: '重置首位授权名额？',
-        content: '重置后，下一位点开该分享的外部微信将成为新的首位点开者并可一键授权（不影响已绑定的客户账号）。',
-        success: async ({ confirm }) => {
-          if (!confirm || key !== this.current || !this.admin) return;
-          try {
-            const result = await this.admin.resetShareClaim(key, share.shareId);
-            this.shares = this.shares.map(s => s.shareId === share.shareId
-              ? { ...s, firstClaim: result.firstClaim || { status: 'unclaimed', resetCount: 1 } } : s);
-            uni.showToast({ title: '已重置首位名额', icon: 'none' });
-          } catch (e) { uni.showToast({ title: designMessage(e), icon: 'none' }); }
-        },
-      });
     },
     async loadShares(page) {
       const key = this.current, client = this.admin, seq = this.sheetSeq;
@@ -590,7 +570,9 @@ export default {
 .share .actions{border-top:0;margin-top:4px;padding-top:0}
 .login{padding:40px 20px;max-width:430px;margin:auto}
 .access{height:44px;background:var(--sj-surface);padding:0 12px;border-radius:6px;margin:18px 0}
-.history{max-height:36vh}
+.sheet button{white-space:nowrap;flex-shrink:0}
+.sheet .option{flex-wrap:wrap}
+.share .actions button{font-size:13px;padding:0 9px;min-width:0}
 .exit{margin:0}
 .more{margin:auto;display:block}
 .pending{background:var(--sj-surface-subtle);text-align:center;font-size:12px;line-height:85px;color:var(--sj-muted)}

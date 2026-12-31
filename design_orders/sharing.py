@@ -125,14 +125,12 @@ def _first_claim_summary(row):
             claimedAt=None,
             authorizedAt=None,
             authorizedPartyId=None,
-            resetCount=int(row["reset_count"] or 0) if row and "reset_count" in row.keys() else 0,
         )
     return dict(
         status=row["claim_status"],
         claimedAt=row["claimed_at"],
         authorizedAt=row["authorized_at"],
         authorizedPartyId=row["authorized_party_id"],
-        resetCount=int(row["reset_count"] or 0),
     )
 
 
@@ -211,7 +209,7 @@ def create(store, actor, oid, body):
         expiresAt=now+ttl,
         status="active",
         recoverable=True,
-        firstClaim=dict(status="unclaimed", claimedAt=None, authorizedAt=None, authorizedPartyId=None, resetCount=0),
+        firstClaim=dict(status="unclaimed", claimedAt=None, authorizedAt=None, authorizedPartyId=None),
     )
 
 
@@ -237,8 +235,7 @@ def listing(store, oid, page, size):
                             fc.auth_status AS claim_status,
                             fc.claimed_at AS claimed_at,
                             fc.authorized_at AS authorized_at,
-                            fc.authorized_party_id AS authorized_party_id,
-                            fc.reset_count AS reset_count
+                            fc.authorized_party_id AS authorized_party_id
                             FROM design_share s
                             LEFT JOIN design_share_first_claim fc ON fc.share_id=s.id
                             WHERE s.order_id=? AND s.scope='link'
@@ -352,23 +349,14 @@ def claim_first_external(store, token, openid, *, is_internal=False):
         if existing is None:
             c.execute(
                 """INSERT INTO design_share_first_claim
-                   (share_id,openid_hmac,claimed_at,auth_status,reset_count,updated_at)
-                   VALUES(?,?,?,'claimed',0,?)
+                   (share_id,openid_hmac,claimed_at,auth_status,updated_at)
+                   VALUES(?,?,?,'claimed',?)
                    ON CONFLICT(share_id) DO NOTHING""",
                 (sid, mac, now, now),
             )
             newly_claimed = True
-        elif existing["openid_hmac"] is None:
-            c.execute(
-                """UPDATE design_share_first_claim
-                   SET openid_hmac=?,claimed_at=?,auth_status='claimed',
-                       authorized_at=NULL,authorized_user_id=NULL,authorized_party_id=NULL,updated_at=?
-                   WHERE share_id=? AND openid_hmac IS NULL""",
-                (mac, now, now, sid),
-            )
-            newly_claimed = True
         claim_row = c.execute(
-            """SELECT openid_hmac,auth_status,claimed_at,authorized_at,authorized_user_id,authorized_party_id,reset_count
+            """SELECT openid_hmac,auth_status,claimed_at,authorized_at,authorized_user_id,authorized_party_id
                FROM design_share_first_claim WHERE share_id=?""",
             (sid,),
         ).fetchone()
@@ -438,40 +426,6 @@ def mark_claim_authorized(store, sid, openid, *, user_id, party_id):
         _audit(c, sid, "authorize", actor=f"user:{int(user_id)}", detail={"partyId": int(party_id)}, now=now)
         row = c.execute("SELECT authorized_at FROM design_share_first_claim WHERE share_id=?", (sid,)).fetchone()
     return row["authorized_at"] if row else now
-
-
-def reset_claim(store, actor, oid, sid):
-    with store.connection(True) as c:
-        row = c.execute(
-            "SELECT id,issued_version FROM design_share WHERE id=? AND order_id=? AND scope='link'",
-            (sid, oid),
-        ).fetchone()
-        require(row, "分享不存在", "SHARE_NOT_FOUND", 404)
-        now = int(time.time())
-        existing = c.execute("SELECT reset_count FROM design_share_first_claim WHERE share_id=?", (sid,)).fetchone()
-        if existing:
-            next_count = int(existing["reset_count"] or 0) + 1
-            c.execute(
-                """UPDATE design_share_first_claim
-                   SET openid_hmac=NULL,claimed_at=NULL,auth_status='unclaimed',
-                       authorized_at=NULL,authorized_user_id=NULL,authorized_party_id=NULL,
-                       reset_count=?,updated_at=?
-                   WHERE share_id=?""",
-                (next_count, now, sid),
-            )
-        else:
-            next_count = 1
-            c.execute(
-                """INSERT INTO design_share_first_claim
-                   (share_id,openid_hmac,claimed_at,auth_status,reset_count,updated_at)
-                   VALUES(?,NULL,NULL,'unclaimed',?,?)""",
-                (sid, next_count, now),
-            )
-        _audit(c, sid, "reset_claim", actor=actor, detail={"resetCount": next_count}, now=now)
-    return dict(
-        shareId=sid,
-        firstClaim=dict(status="unclaimed", claimedAt=None, authorizedAt=None, authorizedPartyId=None, resetCount=next_count),
-    )
 
 
 def revoke(store, actor, oid, sid):

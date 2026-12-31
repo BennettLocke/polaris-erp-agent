@@ -14,7 +14,7 @@
     <view v-if="mode === 'share' && proof && !gone && showAuthButton" class="first-claim-bar">
       <view class="first-claim-copy">
         <text class="first-claim-title">{{ claimAuthStatus === 'authorized' ? '已授权绑定客户账号' : '绑定客户账号查看订单进度' }}</text>
-        <text class="first-claim-sub">{{ claimAuthStatus === 'authorized' ? '可随时在小程序查看该客户的历史订单与状态' : '无需输入手机号，一键完成客户身份关联' }}</text>
+        <text class="first-claim-sub">{{ claimAuthStatus === 'authorized' ? '可随时在「订单 → 设计稿」查看历史设计稿与订单进度' : '无需输入手机号，一键完成客户身份关联' }}</text>
       </view>
       <view v-if="claimAuthStatus === 'authorized'" class="first-claim-done">已授权</view>
       <button v-else class="first-claim-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
@@ -140,9 +140,10 @@ import SjModelLoading from '../../components/SjModelLoading.vue';
 import { followsDesignManager, previewEntry, previewMode } from '../../utils/design-preview-entry.js';
 import { staffBuild, staffSession, staffMessage, failure } from '../../api/design-staff.js';
 import { createDesignAdmin, formatTime } from '../../api/design-admin.js';
+import { createCustomerDesigns } from '../../api/design-customer.js';
 import { createShareViewer, liveShare, setDesignMenu, shareCard } from '../../api/design-share.js';
 import { designMessage, isShareGone, designThumbnail } from '../../api/design-api.js';
-import { setAuthSession } from '../../stores/auth.js';
+import { refreshCurrentUser, setAuthSession } from '../../stores/auth.js';
 import { designSnapshot } from '../../utils/design-snapshot.js';
 import { acquireModelScene } from '../../utils/model-resource.js';
 import { buildModelRenderConfig, buildModelRenderRetry } from '../../utils/model-render.js';
@@ -177,7 +178,7 @@ export default {
     paperStyle() { return { transform: 'translate(' + this.x + 'px,' + this.y + 'px) scale(' + this.scale + ')' }; },
     subtitle() {
       const p = this.proof || {};
-      return [p.label, p.colorName, 'V' + p.version, { staff: '员工测试', admin: '管理员预览' }[this.mode]].filter(Boolean).join(' · ');
+      return [p.label, p.colorName, 'V' + p.version, { staff: '员工测试', admin: '管理员预览', customer: '历史设计稿' }[this.mode]].filter(Boolean).join(' · ');
     },
     versionLabels() { return this.history.map(v => 'V' + v.versionNo + (v.publishedAt ? ' · ' + formatTime(v.publishedAt) : '')); },
     versionIndex() { return Math.max(0, this.history.findIndex(v => v.versionId === this.versionId)); },
@@ -196,6 +197,7 @@ export default {
     this.grants = entry.grants;
     this.mode = previewMode(params, this.managed, staffBuild());
     if (this.mode === 'admin') this.client = createDesignAdmin();
+    if (this.mode === 'customer') this.client = createCustomerDesigns();
     if (this.mode === 'share') this.client = createShareViewer(params.s);
     if (entry.restart) {
       this.isolating = true;
@@ -310,6 +312,7 @@ export default {
         if (!this.client.active) return;
         if (res?.token || res?.user) {
           setAuthSession({ token: res.token, user: res.user });
+          refreshCurrentUser().catch(() => {});
         }
         this.claimAuthStatus = 'authorized';
         uni.showToast({ title: '授权成功，已关联客户账号', icon: 'none' });
@@ -352,15 +355,15 @@ export default {
         const data = await client.detail(this.params);
         return { manifest: data.manifest, styles: data.styles, viewer: client, viewerFor: () => client, history: data.history || [] };
       }
-      if (this.mode === 'admin') {
-        if (this.members) return this.client.batchDetail(this.members);
+      if (this.mode === 'admin' || this.mode === 'customer') {
+        if (this.mode === 'admin' && this.members) return this.client.batchDetail(this.members);
         const data = await this.client.detail({ orderId: this.params.orderId, versionId: this.params.versionId || undefined });
         return {
           manifest: data.manifest,
           styles: data.styles,
           viewer: this.client.viewer(data),
           viewerFor: item => this.client.viewer({ order: data.order, manifest: item }),
-          history: data.history || [],
+          history: this.mode === 'admin' ? data.history || [] : [],
         };
       }
       const data = await this.client.resolve();
@@ -391,7 +394,7 @@ export default {
         uni.navigateTo({ url: '/pages/design/model?s=' + encodeURIComponent(this.params.s) + '&style=' + style });
         return;
       }
-      if (this.mode === 'admin') {
+      if (this.mode === 'admin' || this.mode === 'customer') {
         if (this.openingModel) return;
         this.openingModel = true;
         try {

@@ -1,6 +1,5 @@
 import type { BagImageExportPreview } from "./components/business/products/bag-image-export-types";
 import type {
-  AdminDesignsResult,
   ApiResult,
   AgentChatResponse,
   AgentHistoryResult,
@@ -20,7 +19,6 @@ import type {
   CustomerBalanceLedgerResult,
   CustomerPriceHistoryItem,
   CustomerWechatBindingsResult,
-  DesignShareFirstClaim,
   AuthUser,
   CustomerItem,
   CustomerListResult,
@@ -563,19 +561,6 @@ export const api = {
     request<{ customer_id: number; user_id: number; unbound: boolean }>(
       `/api/customers/${customerId}/wechat-bindings/${userId}`,
       { method: "DELETE" }
-    ),
-  adminDesigns: (options: { customerId?: number; keyword?: string; page?: number; pageSize?: number } = {}) => {
-    const params = new URLSearchParams();
-    if (options.customerId) params.set("customer_id", String(options.customerId));
-    if (options.keyword) params.set("keyword", options.keyword);
-    params.set("page", String(options.page || 1));
-    params.set("page_size", String(options.pageSize || 20));
-    return request<AdminDesignsResult>(`/api/admin/designs?${params.toString()}`);
-  },
-  resetAdminDesignShareClaim: (orderId: string, shareId: string) =>
-    request<{ shareId: string; firstClaim: DesignShareFirstClaim }>(
-      `/api/admin/designs/${encodeURIComponent(orderId)}/shares/${encodeURIComponent(shareId)}/reset-claim`,
-      { method: "POST", body: JSON.stringify({}) }
     ),
   salesCards: (query: SalesListQuery | string = "", page = 1, pageSize = 20, requestOptions?: ApiRequestOptions) => {
     const salesQuery: SalesListQuery = typeof query === "string" ? { keyword: query, page, pageSize } : query;

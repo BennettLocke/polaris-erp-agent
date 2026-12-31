@@ -9,6 +9,7 @@ export const PAGE_ROUTES = {
   order: '/pages/orderflow/index',
   my: '/pages/my/index',
   designOrders: '/pages/design/index',
+  customerDesigns: '/pages/design/customer-list',
   designPreview: '/pages/design/preview',
   salesOrders: '/pages/sales-orders/index',
   settings: '/pages/settings/index',

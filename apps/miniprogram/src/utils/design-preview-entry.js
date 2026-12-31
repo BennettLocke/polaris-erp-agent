@@ -5,7 +5,7 @@ import { previewPath } from '../api/design-share.js';
 let pending = null;
 
 function managementUrl(params) {
-  for (const mode of ['staff', 'admin']) {
+  for (const mode of ['staff', 'admin', 'customer']) {
     if (params[mode] === '1' && !('s' in params)) {
       return '/pages/design/preview?' + mode + '=1&orderId=' + encodeURIComponent(params.orderId)
         + (params.versionId ? '&versionId=' + encodeURIComponent(params.versionId) : '');
@@ -22,15 +22,17 @@ export function openManagedPreview(api, params) {
 }
 
 export function followsDesignManager(pages) {
-  return pages[pages.length - 2]?.route === 'pages/design/index';
+  const prev = pages[pages.length - 2]?.route;
+  return prev === 'pages/design/index' || prev === 'pages/design/customer-list';
 }
 
-// 'staff' (design-test build) and 'admin' need a one-shot managed entry; anything else is the
-// anonymous read-only share view, whatever other parameters a forwarded card carries.
+// 'staff' (design-test build), 'admin', and 'customer' need a one-shot managed entry; anything else
+// is the anonymous read-only share view, whatever other parameters a forwarded card carries.
 export function previewMode(params, managed, staff) {
   if (managed && !('s' in params)) {
     if (params.staff === '1' && staff) return 'staff';
     if (params.admin === '1') return 'admin';
+    if (params.customer === '1') return 'customer';
   }
   return 'share';
 }
