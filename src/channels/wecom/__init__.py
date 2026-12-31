@@ -18,5 +18,7 @@ async def run():
     configured()
     client = Client(bot_id, secret)
     bot = Bot(client, Agent())
+    client.on_status = bot.report_status
+    bot.report_status(ws_connected=False, status="starting")
     async with await serve(client):
         await client.run(bot.on_frame)

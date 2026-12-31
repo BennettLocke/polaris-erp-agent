@@ -22,9 +22,11 @@ CONSOLE_DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "age
 MAX_AUDIT_ROWS = 2000
 MAX_QUESTION_SUMMARY_CHARS = 160
 MAX_REPLY_SUMMARY_CHARS = 220
+WECOM_HEARTBEAT_STALE_SECONDS = 180
 
 _CONTROLS_LOCK = threading.RLock()
 _AUDIT_LOCK = threading.RLock()
+_WECOM_STATUS_LOCK = threading.RLock()
 
 # Canonical channel metadata (labels only; live runtime states are probed dynamically).
 CHANNEL_LABELS: dict[str, str] = {
@@ -117,6 +119,138 @@ def controls_file() -> Path:
 
 def audit_db_path() -> Path:
     return _data_dir() / "audit.sqlite3"
+
+
+def wecom_status_file() -> Path:
+    """Resolve non-secret WeCom heartbeat status file path (env-overridable)."""
+    override = (
+        os.getenv("POLARIS_WECOM_STATUS_FILE", "").strip()
+        or os.getenv("WECOM_STATUS_FILE", "").strip()
+    )
+    if override:
+        return Path(override)
+    return _data_dir() / "wecom_status.json"
+
+
+def wecom_heartbeat_stale_seconds() -> int:
+    raw = os.getenv("POLARIS_WECOM_HEARTBEAT_STALE_SECONDS", "").strip()
+    try:
+        val = int(raw) if raw else WECOM_HEARTBEAT_STALE_SECONDS
+        return max(10, val)
+    except ValueError:
+        return WECOM_HEARTBEAT_STALE_SECONDS
+
+
+def write_wecom_status(
+    *,
+    ws_connected: bool,
+    status: str = "",
+    authorized_groups_count: int = 0,
+    registered_groups_count: int = 0,
+    allow_internal_dm: bool = False,
+    dm_mode: str = "",
+    secret_configured: bool = True,
+    pid: int | None = None,
+) -> Path:
+    """Atomically write strictly non-secret WeCom process heartbeat with 0600 permissions."""
+    now = _shanghai_now()
+    clean_status = str(status or ("online" if ws_connected else "offline")).strip().lower()
+    if clean_status not in {"online", "connecting", "reconnecting", "starting", "offline"}:
+        clean_status = "online" if ws_connected else "offline"
+
+    clean_dm_mode = sanitize_audit_text(
+        dm_mode or ("已开启（企微内部成员）" if allow_internal_dm else "已关闭"),
+        max_len=80,
+    )
+    payload: dict[str, Any] = {
+        "status": clean_status,
+        "ws_connected": bool(ws_connected),
+        "updated_at": now.isoformat(timespec="seconds"),
+        "updated_ts": int(now.timestamp()),
+        "authorized_groups_count": max(0, int(authorized_groups_count or 0)),
+        "registered_groups_count": max(0, int(registered_groups_count or 0)),
+        "allow_internal_dm": bool(allow_internal_dm),
+        "dm_mode": clean_dm_mode,
+        "secret_configured": bool(secret_configured),
+        "pid": int(pid if pid is not None else os.getpid()),
+    }
+
+    path = wecom_status_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    with _WECOM_STATUS_LOCK:
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=path.parent,
+                prefix=".wecom_status-",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = Path(fh.name)
+                os.chmod(tmp_path, 0o600)
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, path)
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+    return path
+
+
+def read_wecom_status() -> dict[str, Any] | None:
+    """Read non-secret WeCom heartbeat status file and evaluate freshness."""
+    path = wecom_status_file()
+    if not path.exists():
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+        if not isinstance(raw, dict):
+            return None
+    except Exception as exc:
+        logger.warning(f"读取企微状态文件失败: {type(exc).__name__}")
+        return None
+
+    now_ts = _shanghai_now().timestamp()
+    updated_at = str(raw.get("updated_at") or "").strip()
+    updated_ts: float | None = None
+    if isinstance(raw.get("updated_ts"), (int, float)):
+        updated_ts = float(raw["updated_ts"])
+    elif updated_at:
+        try:
+            dt = datetime.fromisoformat(updated_at)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=_shanghai_now().tzinfo)
+            updated_ts = dt.timestamp()
+        except ValueError:
+            updated_ts = None
+
+    age_seconds = max(0, int(round(now_ts - updated_ts))) if updated_ts is not None else None
+    stale_limit = wecom_heartbeat_stale_seconds()
+    stale = age_seconds is None or age_seconds > stale_limit
+    ws_connected = bool(raw.get("ws_connected", False))
+    allow_dm = bool(raw.get("allow_internal_dm", False))
+    dm_mode = sanitize_audit_text(
+        raw.get("dm_mode") or ("已开启（企微内部成员）" if allow_dm else "已关闭"),
+        max_len=80,
+    )
+    return {
+        "status": sanitize_audit_text(raw.get("status") or ("online" if ws_connected else "offline"), max_len=24),
+        "ws_connected": ws_connected,
+        "updated_at": updated_at,
+        "age_seconds": age_seconds,
+        "stale": stale,
+        "stale_seconds": stale_limit,
+        "authorized_groups_count": max(0, int(raw.get("authorized_groups_count") or 0)),
+        "registered_groups_count": max(0, int(raw.get("registered_groups_count") or 0)),
+        "allow_internal_dm": allow_dm,
+        "dm_mode": dm_mode,
+        "secret_configured": bool(raw.get("secret_configured", False)),
+    }
 
 
 def secret_status(env_var: str, *, min_length: int = 1) -> dict[str, Any]:
@@ -754,10 +888,11 @@ def get_channels_overview(agent: Any = None) -> dict[str, Any]:
     control_map = {c["channel"]: c for c in controls}
     usage = get_today_usage()
 
-    # 1. WeCom official bot
+    # 1. WeCom official bot (prefer zero-secret heartbeat file from standalone sjagent-wecom.service)
+    wecom_hb = read_wecom_status()
     wecom_bot_id_set = bool(os.getenv("WECOM_BOT_ID", "").strip())
     wecom_secret_info = secret_status("WECOM_BOT_SECRET", min_length=8)
-    wecom_configured = wecom_bot_id_set and wecom_secret_info["configured"]
+    wecom_env_configured = wecom_bot_id_set and wecom_secret_info["configured"]
     wecom_dm_all = os.getenv("WECOM_ALLOW_INTERNAL_DM", "0").strip() == "1"
     wecom_allowlist = [
         item.strip()
@@ -799,7 +934,42 @@ def get_channels_overview(agent: Any = None) -> dict[str, Any]:
         pass
 
     wecom_paused = control_map["wecom"]["paused"]
-    wecom_status = "paused" if wecom_paused else ("online" if wecom_configured else "unconfigured")
+    wecom_heartbeat_state = "none"
+    wecom_heartbeat_updated_at = ""
+    wecom_heartbeat_age_seconds: int | None = None
+    wecom_ws_connected = False
+    wecom_secret_mask = wecom_secret_info["mask"]
+    wecom_configured = wecom_env_configured
+
+    if wecom_hb is not None:
+        wecom_heartbeat_updated_at = str(wecom_hb.get("updated_at") or "")
+        wecom_heartbeat_age_seconds = wecom_hb.get("age_seconds")
+        wecom_ws_connected = bool(wecom_hb.get("ws_connected", False))
+        hb_configured = bool(wecom_hb.get("secret_configured", False))
+        wecom_configured = hb_configured or wecom_env_configured
+        if hb_configured:
+            wecom_secret_mask = "独立进程已配置（主进程隔离）"
+        wecom_dm_enabled = bool(wecom_hb.get("allow_internal_dm", False))
+        wecom_dm_mode = str(wecom_hb.get("dm_mode") or ("已开启（企微内部成员）" if wecom_dm_enabled else "已关闭"))
+        wecom_groups_info = {
+            "authorized_count": int(wecom_hb.get("authorized_groups_count") or 0),
+            "registered_count": max(
+                int(wecom_hb.get("registered_groups_count") or 0),
+                int(wecom_hb.get("authorized_groups_count") or 0),
+            ),
+            "source": "heartbeat",
+        }
+        if wecom_hb.get("stale"):
+            wecom_heartbeat_state = "timeout"
+            wecom_status = "paused" if wecom_paused else "heartbeat_timeout"
+        elif wecom_ws_connected:
+            wecom_heartbeat_state = "fresh"
+            wecom_status = "paused" if wecom_paused else "online"
+        else:
+            wecom_heartbeat_state = "disconnected"
+            wecom_status = "paused" if wecom_paused else "offline"
+    else:
+        wecom_status = "paused" if wecom_paused else ("online" if wecom_configured else "unconfigured")
 
     # 2. B-machine desktop & external inbound gateway
     read_token_info = secret_status("SJAGENT_AGENT_READ_TOKEN", min_length=8)
@@ -841,11 +1011,16 @@ def get_channels_overview(agent: Any = None) -> dict[str, Any]:
             "policy_label": POLICY_META[channel_policy.INTERNAL]["label"],
             "meta": {
                 "bot_configured": wecom_configured,
-                "secret_mask": wecom_secret_info["mask"],
+                "secret_mask": wecom_secret_mask,
                 "authorized_groups": wecom_groups_info["authorized_count"],
                 "registered_groups": wecom_groups_info["registered_count"],
                 "dm_enabled": wecom_dm_enabled,
                 "dm_mode": wecom_dm_mode,
+                "ws_connected": wecom_ws_connected,
+                "heartbeat_state": wecom_heartbeat_state,
+                "heartbeat_updated_at": wecom_heartbeat_updated_at,
+                "heartbeat_age_seconds": wecom_heartbeat_age_seconds,
+                "status_source": wecom_groups_info["source"],
             },
         },
         {
@@ -867,11 +1042,14 @@ def get_channels_overview(agent: Any = None) -> dict[str, Any]:
             "name": "网站对话框",
             "status": "online" if web_ready else "standby",
             "paused": False,
-            "policy": "web_skill_engine",
-            "policy_label": "主脑全能力（含受控写确认）",
+            "policy": channel_policy.WEB_ADMIN,
+            "policy_label": "统一新大脑（多轮工具调用 + 受控写确认）",
             "meta": {
                 "endpoint": "/api/agent/chat",
-                "engine": "SkillEngine",
+                "stream_endpoint": "/api/agent/chat/stream",
+                "engine": "ChannelAgent",
+                "engine_label": "ChannelAgent（统一多轮 Tool-Calling 主脑）",
+                "tool_count": len(channel_policy.WEB_ADMIN_TOOLS),
                 "skill_count": len(skills),
                 "agent_ready": web_ready,
             },

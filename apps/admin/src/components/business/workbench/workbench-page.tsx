@@ -357,6 +357,26 @@ function labelFromPath(path: string) {
   return labels[last] || last;
 }
 
+const HIDDEN_PENDING_PREVIEW_KEYS = new Set([
+  "allow_sales",
+  "correction_batch_id",
+  "correction_id",
+  "correction_required",
+  "correction_session_id",
+  "draft_mode",
+  "customers",
+  "order_params",
+  "optional_order_params",
+  "stock_summary",
+  "raw_quantity",
+  "raw_unit",
+  "order_images",
+  "preview_url",
+  "source_image_path",
+  "source_filename",
+  "is_screen_print",
+]);
+
 function flattenState(value: unknown, prefix = "", rows: PendingField[] = []): PendingField[] {
   if (rows.length >= 18) return rows;
   if (Array.isArray(value)) {
@@ -364,8 +384,11 @@ function flattenState(value: unknown, prefix = "", rows: PendingField[] = []): P
     return rows;
   }
   if (value && typeof value === "object") {
-    Object.entries(value as Record<string, unknown>).forEach(([key, item]) => {
+    const record = value as Record<string, unknown>;
+    Object.entries(record).forEach(([key, item]) => {
       if (rows.length >= 18) return;
+      if (HIDDEN_PENDING_PREVIEW_KEYS.has(key)) return;
+      if (key === "customer_name" && record.customer) return;
       const path = prefix ? `${prefix}.${key}` : key;
       if (item && typeof item === "object") {
         flattenState(item, path, rows);

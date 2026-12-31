@@ -46,6 +46,9 @@
 | WECOM_ALLOW_INTERNAL_DM | 默认 0。白名单为空时仅 1 开放可见范围内的内部单聊 |
 | WECOM_ALLOWED_USER_IDS | 可选内部成员 UserID，英文逗号分隔。非空优先，非法项拒绝全部单聊 |
 | WECOM_AUTO_LOCK_FIRST_GROUP | 默认 0。设为 1 且没有配置群、手工授权或移除记录时，首次群内 @ 文本回调锁定一个群 |
+| POLARIS_WECOM_STATUS_FILE | 可选。企微非敏感心跳状态文件路径，默认 `data/agent_console/wecom_status.json`（权限 `0600`，不含任何密钥） |
+
+企微独立进程（`sjagent-wecom.service`）会在启动、长连接建立/重连及每 30 秒心跳时原子写入 `wecom_status.json`（仅含连接状态、心跳时间、授权群数、私聊开关及 `secret_configured` 布尔值，严禁写入明文密钥）。主进程 `sjagent.service` 无需读取 `/etc/polaris/sjagent-wecom.env`，仅只读该状态文件即可在总控台准确展示「运行中 / 离线 / 心跳超时」。请确保 `sjagent-wecom.service` 与 `sjagent.service` 使用同一 Linux 用户，且 `data/agent_console` 目录归属该用户（权限 `0700` 或 `0750`）。
 
 HTTP 和机器人使用相同白名单环境及同一业务库。修改环境后重启相关服务。使用现有 SJAGENT_CORE_DB_HOST、SJAGENT_CORE_DB_PORT、SJAGENT_CORE_DB_NAME、SJAGENT_CORE_DB_USER、SJAGENT_CORE_DB_PASSWORD。无需运行迁移。群状态保存在 system_setting 的 wecom_groups_v1 行。管理员移除优先于环境配置，重新 allow 可解除移除。
 

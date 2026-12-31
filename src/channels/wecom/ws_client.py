@@ -14,12 +14,29 @@ ACK_TIMEOUT_SECONDS = 10
 
 
 class Client:
-    def __init__(self, bot_id, secret):
+    def __init__(self, bot_id, secret, *, on_status=None):
         self.bot_id = bot_id
         self.secret = secret
+        self.on_status = on_status
         self.pending = {}
         self.ready = False
         self.tasks = set()
+
+    async def _publish_status(self, *, ws_connected: bool, status: str):
+        callback = self.on_status
+        if not callable(callback):
+            return
+        try:
+            if asyncio.iscoroutinefunction(callback):
+                await callback(ws_connected=ws_connected, status=status)
+            else:
+                result = await asyncio.to_thread(
+                    callback, ws_connected=ws_connected, status=status
+                )
+                if asyncio.iscoroutine(result):
+                    await result
+        except Exception as exc:  # noqa: BLE001 - status heartbeat must never break WS loop
+            log.warning(f"WeCom status callback failed ({type(exc).__name__})")
 
     async def command(self, cmd, body=None, req_id=None):
         stream = (body or {}).get("stream", {})
@@ -76,12 +93,15 @@ class Client:
             "aibot_subscribe", {"bot_id": self.bot_id, "secret": self.secret}
         )
         self.ready = True
+        await self._publish_status(ws_connected=True, status="online")
         while True:
             await asyncio.sleep(30)
             await self.command("ping")
+            await self._publish_status(ws_connected=True, status="online")
 
     async def run(self, callback):
         delay = 1
+        await self._publish_status(ws_connected=False, status="connecting")
         while True:
             try:
                 async with websockets.connect(
@@ -97,6 +117,7 @@ class Client:
                         if self.ready:
                             delay = 1
                         self.ready = False
+                        await self._publish_status(ws_connected=False, status="reconnecting")
                         for future in list(self.pending.values()):
                             future.cancel()
                         tasks = loops + list(self.tasks)
@@ -104,6 +125,7 @@ class Client:
                             task.cancel()
                         await asyncio.gather(*tasks, return_exceptions=True)
             except Exception as exc:  # noqa: BLE001 - reconnect boundary
+                await self._publish_status(ws_connected=False, status="reconnecting")
                 log.warning(f"WeCom reconnecting in {delay}s ({type(exc).__name__})")
             await asyncio.sleep(delay)
             delay = min(60, delay * 2)

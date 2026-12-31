@@ -163,7 +163,9 @@ export function AuditLogPanel({
                           </TableCell>
                           <TableCell className="pac-mono pac-nowrap">{item.actor_masked}</TableCell>
                           <TableCell>
-                            <div className="pac-audit-text">{item.question_summary || "—"}</div>
+                            <div className="pac-audit-text" title={item.question_summary || ""}>
+                              {item.question_summary || "—"}
+                            </div>
                           </TableCell>
                           <TableCell>
                             <div className="pac-chip-row">
@@ -187,7 +189,9 @@ export function AuditLogPanel({
                           </TableCell>
                           <TableCell className="pac-mono pac-nowrap">{item.elapsed_ms} ms</TableCell>
                           <TableCell>
-                            <div className="pac-audit-reply">{item.reply_summary || "—"}</div>
+                            <div className="pac-audit-reply" title={item.reply_summary || ""}>
+                              {item.reply_summary || "—"}
+                            </div>
                           </TableCell>
                         </TableRow>
                       );

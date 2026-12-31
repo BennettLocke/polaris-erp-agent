@@ -5,7 +5,7 @@ import sqlite3
 from unittest.mock import Mock
 
 import pytest
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from src.channels import http_api as api
 from src.channels.wecom import bot
@@ -209,14 +209,21 @@ def test_internal_chat_api(catalog, monkeypatch, client_type):
     monkeypatch.setattr(api, "_verify_native_token", lambda token: user)
     monkeypatch.setattr(api, "_native_user_can_access_miniapp", lambda user: True)
     monkeypatch.setattr(api, "_agent", Agent())
-    histories = []
+    seen_messages = []
 
-    def classify(prompt, text, history):
-        histories.append(history)
-        assert "product_price" in prompt
-        return {"intent": "product_price", "query": "喜悦半斤黄色" if history else "喜悦半斤"}
+    def fake_llm(messages, tools=None):
+        seen_messages.append((messages, [t["function"]["name"] for t in (tools or [])]))
+        if isinstance(messages[-1], ToolMessage):
+            return AIMessage(content=messages[-1].content)
+        user_text = next(m.content for m in reversed(messages) if isinstance(m, HumanMessage))
+        query = "喜悦半斤黄色" if "黄色" in user_text else "喜悦半斤"
+        return AIMessage(content="", tool_calls=[{
+            "id": f"call_{len(seen_messages)}",
+            "name": TOOL,
+            "args": {"query": query},
+        }])
 
-    monkeypatch.setattr(llm, "llm_json", classify)
+    monkeypatch.setattr(llm, "llm_chat_with_tools", fake_llm)
     headers = {} if client_type == "web" else {"X-SJ-Client": "miniapp", "Authorization": "Bearer fixture"}
 
     def ask(text):
@@ -231,4 +238,4 @@ def test_internal_chat_api(catalog, monkeypatch, client_type):
     assert "12.50 元/套" in first.json["data"]["response"]
     second = ask("黄色呢").json["data"]["response"]
     assert "13.00 元/套" in second and "红色" not in second
-    assert len(histories) == 2 and "喜悦半斤多少钱" in str(histories[1])
+    assert len(seen_messages) == 4 and "喜悦半斤多少钱" in str(seen_messages[2][0])
