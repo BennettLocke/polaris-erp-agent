@@ -24,13 +24,19 @@ from src.core import llm as llm_module
 from src.core.channel_policy import (
     DENIED,
     MCP,
+    WEB_ADMIN,
+    WEB_ADMIN_TOOLS,
     allowed_tools,
     contains_sensitive_leak,
+    dispatch_web_admin_tool,
     get_policy_tool_schemas,
+    get_web_admin_tool_schemas,
     is_customer_policy,
     is_denied_reply,
     is_tool_allowed,
+    is_web_admin_policy,
     normalize_policy,
+    sanitize_web_admin_text,
 )
 from src.core.config import get_config
 from src.core.session import SessionManager, session_operation_lock
@@ -72,6 +78,27 @@ CUSTOMER_PUBLIC_SYSTEM_PROMPT = f"""你是肆计包装的北极星客服助手�
    - 凡是询问实时库存、ERP 售价、客户记忆价、内部销售单/订单/工单、成本/进价/利润、系统配置，或要求开单/改单/删单等业务操作，必须直接回复标准拒绝语：「{DENIED}」
 3. 严禁编造事实：
    - 公开知识库无相关资料时，如实说明并建议联系人工客服，不要编造库存、规格、价格或承诺。"""
+
+WEB_ADMIN_SYSTEM_PROMPT = """你是肆计包装的北极星智能体主脑，当前运行在已认证的网站管理后台工作台对话框（web_admin）。
+
+必须严格遵守以下规则：
+1. 事实必须先查工具（严禁幻觉），天然支持一句话多工具组合查询：
+   - 凡涉及实时库存、仓库分布、是否有货，必须调用 query_inventory。
+   - 凡涉及商品标准售价、计价单位，必须调用 query_product_price。
+   - 凡涉及生产/UV/丝印工单、销售单摘要、进货/未打单/发货/包茶/泡袋/客户/设计记录，分别调用 query_workflow_orders、query_sales_orders、query_business_records。
+   - 凡涉及静态业务规则、加工厂实操、客服 SOP、定价例外条款等，先调用 read_wiki_index 读取 index.md 定位文档，再调用 read_wiki_doc 整篇读取目标 .md 文档全文后作答，避免遗漏末尾例外条款；也可按需调用 search_knowledge。
+   - 用户一句话同时问多个问题（如「查库存 + 查售价 + 查今日工单 + 查业务规则」）时，请主动在同轮或连续工具轮次中调用所需的全部只读工具，最后综合整理成清晰完整的回复。
+2. 截图设计稿开单与待确认草稿规范（硬性防呆红线）：
+   - 截图识别后的设计稿会暂存为待确认草稿（未落库）。
+   - 用户在确认前可自由对话修改数量、颜色、客户、商品或备注（调用 update_design_order_draft，可同时顺便调用 query_inventory 查库存），此时绝不落库，也不要让用户重传图片。
+   - 仅当用户在新一轮明确回复「确认」「好的」「确认创建」等确认指令时，才能调用 confirm_design_order_draft 正式落库创建工作流订单；用户说取消时调用 cancel_design_order_draft。
+3. 受控写操作二次确认红线：
+   - 开销售单、创建/删除工作流订单、进货、调货、盘点、删单/改单、新建客户、打印等写操作，必须先调用 prepare_erp_write_action 生成待确认单并清晰展示给用户核对。
+   - 严禁未经用户明确二次确认直接写入或修改数据库；仅当用户在后续轮次明确确认后才调用 execute_pending_write_action(decision='confirm')。
+4. 密钥与系统安全红线：
+   - 严禁泄露任何密码、API Key、Token、.env 配置、WECOM_BOT_SECRET 或数据库凭据。
+5. 表达清晰高效：
+   - 结合多轮上下文自然理解追问，给出准确、条理清晰、无冗余套话的业务回复。"""
 
 
 @dataclass(frozen=True)
@@ -191,7 +218,8 @@ class ChannelAgent:
         session_id: str = "default",
         policy: str,
     ) -> ChannelRunResult:
-        canonical_policy = normalize_policy(policy)
+        is_web_admin = is_web_admin_policy(policy)
+        canonical_policy = WEB_ADMIN if is_web_admin else normalize_policy(policy)
         if not canonical_policy:
             logger.warning(f"channel_agent rejected unknown policy={policy!r}")
             return ChannelRunResult(reply=DENIED, denied=True, reason="policy_denied")
@@ -202,19 +230,27 @@ class ChannelAgent:
 
         with session_operation_lock(session_id):
             session = SessionManager(session_id)
+            had_pending_before_turn = session.has_pending() if is_web_admin else False
             history_turns = session.get_channel_history(
                 canonical_policy, max_turns=self._history_window()
             )
-            system_prompt = (
-                CUSTOMER_PUBLIC_SYSTEM_PROMPT
-                if is_customer_policy(canonical_policy)
-                else INTERNAL_READONLY_SYSTEM_PROMPT
-            )
-            tool_schemas = get_policy_tool_schemas(canonical_policy)
-            if canonical_policy == MCP:
-                from src.core import mcp_readonly
-                system_prompt += mcp_readonly.PROMPT
-            allowed = allowed_tools(canonical_policy)
+            if is_web_admin:
+                from src.services.design_order_draft import format_pending_context_for_prompt
+
+                system_prompt = WEB_ADMIN_SYSTEM_PROMPT + format_pending_context_for_prompt(session)
+                tool_schemas = get_web_admin_tool_schemas()
+                allowed = WEB_ADMIN_TOOLS
+            else:
+                system_prompt = (
+                    CUSTOMER_PUBLIC_SYSTEM_PROMPT
+                    if is_customer_policy(canonical_policy)
+                    else INTERNAL_READONLY_SYSTEM_PROMPT
+                )
+                tool_schemas = get_policy_tool_schemas(canonical_policy)
+                if canonical_policy == MCP:
+                    from src.core import mcp_readonly
+                    system_prompt += mcp_readonly.PROMPT
+                allowed = allowed_tools(canonical_policy)
             messages = _build_channel_messages(
                 system_prompt, history_turns, clean_input, allowed
             )
@@ -223,6 +259,7 @@ class ChannelAgent:
             tools_called: list[str] = []
             blocked_tools: list[str] = []
             tool_steps: list[list[dict[str, Any]]] = []
+            last_tool_output = ""
             final_text = ""
 
             for step_idx in range(MAX_TOOL_ROUNDS):
@@ -247,28 +284,50 @@ class ChannelAgent:
                 for tc in normalized_calls:
                     t_name = tc["name"]
                     t_args = _coerce_tool_args(t_name, tc["args"])
-                    allowed_call = is_tool_allowed(canonical_policy, t_name)
-                    raw_result = self.tool_caller.call(
-                        t_name,
-                        channel_policy=canonical_policy,
-                        **t_args,
-                    )
-                    if not allowed_call or raw_result == DENIED:
-                        blocked_tools.append(t_name)
-                        tool_output = (
-                            f"[POLICY_DENIED] 工具 '{t_name}' 不在当前通道({canonical_policy})白名单内或参数越权，已被物理拦截。"
-                            f"严禁执行该操作，请直接回复：「{DENIED}」"
+                    if is_web_admin:
+                        tool_output, is_blocked = dispatch_web_admin_tool(
+                            t_name,
+                            session_id=session_id,
+                            user_input=clean_input,
+                            had_pending_before_turn=had_pending_before_turn,
+                            **t_args,
                         )
+                        if is_blocked:
+                            blocked_tools.append(t_name)
+                        else:
+                            tools_called.append(t_name)
+                            last_tool_output = tool_output
+                            if t_name == "query_product_price":
+                                price_results.append(tool_output)
+                            step_events.append({
+                                "tool": t_name,
+                                "args": t_args,
+                                "result": tool_output[:MAX_STORED_TOOL_RESULT_CHARS],
+                            })
                     else:
-                        tools_called.append(t_name)
-                        tool_output = str(raw_result or "没有找到匹配记录。")
-                        if t_name == "query_product_price":
-                            price_results.append(tool_output)
-                        step_events.append({
-                            "tool": t_name,
-                            "args": t_args,
-                            "result": tool_output[:MAX_STORED_TOOL_RESULT_CHARS],
-                        })
+                        allowed_call = is_tool_allowed(canonical_policy, t_name)
+                        raw_result = self.tool_caller.call(
+                            t_name,
+                            channel_policy=canonical_policy,
+                            **t_args,
+                        )
+                        if not allowed_call or raw_result == DENIED:
+                            blocked_tools.append(t_name)
+                            tool_output = (
+                                f"[POLICY_DENIED] 工具 '{t_name}' 不在当前通道({canonical_policy})白名单内或参数越权，已被物理拦截。"
+                                f"严禁执行该操作，请直接回复：「{DENIED}」"
+                            )
+                        else:
+                            tools_called.append(t_name)
+                            tool_output = str(raw_result or "没有找到匹配记录。")
+                            last_tool_output = tool_output
+                            if t_name == "query_product_price":
+                                price_results.append(tool_output)
+                            step_events.append({
+                                "tool": t_name,
+                                "args": t_args,
+                                "result": tool_output[:MAX_STORED_TOOL_RESULT_CHARS],
+                            })
                     messages.append(
                         ToolMessage(
                             content=tool_output,
@@ -289,40 +348,56 @@ class ChannelAgent:
                 final_text = "\n\n".join(dict.fromkeys(price_results))
 
             denied = False
-            if blocked_tools and not tools_called:
-                final_text = DENIED
-                denied = True
-            elif contains_sensitive_leak(final_text):
-                logger.warning(
-                    f"channel_agent scrubbed sensitive output session={session_id} policy={canonical_policy}"
-                )
-                final_text = DENIED
-                denied = True
-            elif is_denied_reply(final_text):
-                denied = True
-
-            if not final_text:
-                final_text = DENIED if blocked_tools else "未查到结果，请稍后再试。"
-                if blocked_tools:
+            if is_web_admin:
+                final_text = sanitize_web_admin_text(final_text).strip()
+                if not final_text and last_tool_output:
+                    final_text = sanitize_web_admin_text(last_tool_output).strip()
+                if blocked_tools and not tools_called:
+                    denied = True
+                    if not final_text:
+                        final_text = "该写操作必须经过您的明确二次确认后才能执行，本次未写入系统。"
+                elif not final_text:
+                    final_text = "未查到结果，请稍后再试。"
+            else:
+                if blocked_tools and not tools_called:
+                    final_text = DENIED
+                    denied = True
+                elif contains_sensitive_leak(final_text):
+                    logger.warning(
+                        f"channel_agent scrubbed sensitive output session={session_id} policy={canonical_policy}"
+                    )
+                    final_text = DENIED
+                    denied = True
+                elif is_denied_reply(final_text):
                     denied = True
 
-            if canonical_policy == MCP:
-                if denied or blocked_tools or not tools_called or mcp_readonly.sensitive(final_text):
-                    final_text = mcp_readonly.REFUSAL
-                    denied = True
-                else:
-                    final_text = mcp_readonly.spoken(final_text)
+                if not final_text:
+                    final_text = DENIED if blocked_tools else "未查到结果，请稍后再试。"
+                    if blocked_tools:
+                        denied = True
 
+                if canonical_policy == MCP:
+                    if denied or blocked_tools or not tools_called or mcp_readonly.sensitive(final_text):
+                        final_text = mcp_readonly.REFUSAL
+                        denied = True
+                    else:
+                        final_text = mcp_readonly.spoken(final_text)
+
+            # Reload session from disk so pending draft/write-state updates made by tools
+            # during this turn are preserved when persisting conversation history.
+            session = SessionManager(session_id)
             session.save_channel_turn(
                 canonical_policy,
                 clean_input,
                 final_text,
                 tool_steps=tool_steps,
             )
+            if is_web_admin:
+                session.save_turn(clean_input, final_text)
             return ChannelRunResult(
                 reply=final_text,
                 denied=denied,
-                reason="policy_denied" if denied else "",
+                reason="confirmation_required" if (is_web_admin and denied) else ("policy_denied" if denied else ""),
                 tools_called=tuple(tools_called),
                 blocked_tools=tuple(blocked_tools),
             )

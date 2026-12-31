@@ -9,11 +9,11 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from src.channels.base import ChannelAdapter, ChannelMessage
-from src.core.agent_console import is_channel_paused, record_audit_event
+from src.core.agent_console import is_channel_paused, record_audit_event, write_wecom_status
 from src.core.channel_policy import INTERNAL, is_denied_reply
 from src.core.session import session_operation_lock
 
-from .groups import groups, valid
+from .groups import configured, groups, valid
 from .pusher import send_group
 
 FAST_QUERY_SECONDS = 0.8
@@ -85,6 +85,19 @@ def direct_block_reason(body, bot_id, user):
     elif os.getenv("WECOM_ALLOW_INTERNAL_DM", "0") != "1":
         return "disabled", set()
     return None, set()
+
+
+def describe_dm_mode() -> tuple[bool, str]:
+    """Return non-secret internal DM switch status (never exposes user IDs)."""
+    raw_allowlist = os.getenv("WECOM_ALLOWED_USER_IDS", "")
+    members = [item.strip() for item in raw_allowlist.split(",") if item.strip()]
+    if raw_allowlist.strip():
+        if members and all(map(valid, members)):
+            return True, f"仅白名单成员（{len(members)} 人）"
+        return False, "白名单配置无效（已保护性关闭）"
+    if os.getenv("WECOM_ALLOW_INTERNAL_DM", "0").strip() == "1":
+        return True, "已开启（企微可见范围内部成员）"
+    return False, "已关闭"
 
 
 class Bot(ChannelAdapter):
@@ -228,6 +241,41 @@ class Bot(ChannelAdapter):
 
     def send_message(self, user_id, content):
         return send_group(user_id, content)
+
+    def report_status(self, *, ws_connected: bool, status: str = ""):
+        """Atomically publish non-secret WeCom process heartbeat for the Agent Console."""
+        authorized_count = 0
+        registered_count = 0
+        try:
+            g_data = groups("list")
+            authorized_count = len(g_data.get("allowed") or [])
+            registered_count = len(g_data.get("registered") or [])
+        except Exception:
+            try:
+                env_ids = configured()
+                authorized_count = len(env_ids)
+                registered_count = len(env_ids)
+            except Exception:
+                authorized_count = 0
+                registered_count = 0
+
+        allow_dm, dm_mode = describe_dm_mode()
+        secret_configured = bool(
+            getattr(self.client, "bot_id", "") and getattr(self.client, "secret", "")
+        )
+        try:
+            return write_wecom_status(
+                ws_connected=ws_connected,
+                status=status or ("online" if ws_connected else "offline"),
+                authorized_groups_count=authorized_count,
+                registered_groups_count=registered_count,
+                allow_internal_dm=allow_dm,
+                dm_mode=dm_mode,
+                secret_configured=secret_configured,
+            )
+        except Exception as exc:  # noqa: BLE001 - heartbeat write must never crash bot
+            self.logger.warning(f"WeCom status heartbeat write failed ({type(exc).__name__})")
+            return None
 
     async def _query(self, message):
         if message.is_group:

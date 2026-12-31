@@ -289,12 +289,6 @@ class WorkflowOrderWorkflow(BaseWorkflow):
     def _is_confirmation(self, user_input: str) -> bool:
         text = user_input.strip().lower()
         if len(text) <= 8:
-            return any(w in text for w in ["确认", "是", "对", "好的", "删", "删除", "yes", "ok"])
-        return False
-
-    def _is_confirmation(self, user_input: str) -> bool:
-        text = user_input.strip().lower()
-        if len(text) <= 8:
             return any(w in text for w in ["确认", "是", "对", "好的", "可以", "执行", "创建", "删除", "yes", "ok"])
         return False
 
@@ -575,7 +569,7 @@ class WorkflowOrderWorkflow(BaseWorkflow):
             parsed["color"] = parsed["color"] or first.get("color", "")
 
         text = user_input.strip()
-        customer_match = re.search(r'(?:客户|客户[:：])\s*([^\s，,]+)', text)
+        customer_match = re.search(r'客户[:：]?\s*([^\s，,]+)', text)
         if customer_match:
             parsed["customer"] = customer_match.group(1).strip()
 

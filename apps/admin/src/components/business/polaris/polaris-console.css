@@ -615,19 +615,29 @@
 }
 
 .pac-audit-text {
-  max-width: 260px;
+  min-width: 120px;
+  max-width: 185px;
   overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 1.45;
   color: var(--sj-foreground);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .pac-audit-reply {
-  max-width: 280px;
+  min-width: 140px;
+  max-width: 210px;
   overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.45;
   color: var(--sj-text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .pac-audit-card {

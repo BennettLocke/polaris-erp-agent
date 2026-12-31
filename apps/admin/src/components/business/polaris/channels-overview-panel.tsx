@@ -39,6 +39,10 @@ function statusLabel(status: ChannelStatus): { text: string; tone: "ok" | "dange
       return { text: "运行中", tone: "ok" };
     case "paused":
       return { text: "已急停", tone: "danger" };
+    case "offline":
+      return { text: "已离线", tone: "danger" };
+    case "heartbeat_timeout":
+      return { text: "心跳超时", tone: "warn" };
     case "misconfigured":
       return { text: "配置待补齐", tone: "warn" };
     case "disabled":
@@ -48,6 +52,12 @@ function statusLabel(status: ChannelStatus): { text: string; tone: "ok" | "dange
     default:
       return { text: "待命", tone: "muted" };
   }
+}
+
+function formatHeartbeatTime(iso?: unknown): string {
+  const text = String(iso || "").trim();
+  if (!text) return "";
+  return text.replace("T", " ").slice(5, 19);
 }
 
 function formatUnix(sec?: number): string {
@@ -112,12 +122,22 @@ function ChannelCard({
             <span className="pac-kv-value">{String(meta.dm_mode || "已关闭")}</span>
           </div>
           <div className="pac-kv">
-            <span className="pac-kv-label">机器人凭据</span>
-            <span className="pac-kv-value">{String(meta.secret_mask || "未配置")}</span>
+            <span className="pac-kv-label">长连接心跳</span>
+            <span className="pac-kv-value">
+              {meta.heartbeat_state === "fresh"
+                ? `在线${formatHeartbeatTime(meta.heartbeat_updated_at) ? ` · ${formatHeartbeatTime(meta.heartbeat_updated_at)}` : ""}`
+                : meta.heartbeat_state === "timeout"
+                  ? `心跳超时${formatHeartbeatTime(meta.heartbeat_updated_at) ? ` · ${formatHeartbeatTime(meta.heartbeat_updated_at)}` : ""}`
+                  : meta.heartbeat_state === "disconnected"
+                    ? `连接断开${formatHeartbeatTime(meta.heartbeat_updated_at) ? ` · ${formatHeartbeatTime(meta.heartbeat_updated_at)}` : ""}`
+                    : meta.bot_configured
+                      ? "本机环境变量模式"
+                      : "未检测到进程心跳"}
+            </span>
           </div>
           <div className="pac-kv">
-            <span className="pac-kv-label">热控状态</span>
-            <span className="pac-kv-value">{item.paused ? "已急停拦截" : "允许自动回复"}</span>
+            <span className="pac-kv-label">机器人凭据</span>
+            <span className="pac-kv-value">{String(meta.secret_mask || "未配置")}</span>
           </div>
         </div>
       ) : item.key === "external_inbound" ? (
@@ -157,7 +177,7 @@ function ChannelCard({
           <div className="pac-kv">
             <span className="pac-kv-label">主脑执行引擎</span>
             <span className="pac-kv-value">
-              {String(meta.engine || "SkillEngine")}（{Number(meta.skill_count || 0)} 个业务 Skill）
+              {String(meta.engine || "ChannelAgent")}（{Number(meta.tool_count || 0)} 工具 · {Number(meta.skill_count || 0)} 桥接 Skill）
             </span>
           </div>
           <div className="pac-kv">
@@ -194,6 +214,11 @@ function ChannelCard({
 
       <div className="pac-channel-foot">
         <div className="pac-chip-row">
+          {item.key === "wecom" ? (
+            <span className="pac-subtle-note">
+              热控状态：{item.paused ? "已急停拦截" : "允许自动回复"}
+            </span>
+          ) : null}
           {item.key === "mcp" && Array.isArray(meta.tools)
             ? (meta.tools as Array<{ name: string }>).map((t) => (
                 <span key={t.name} className="pac-pill pac-mono">

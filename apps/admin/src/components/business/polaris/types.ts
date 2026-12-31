@@ -1,4 +1,12 @@
-export type ChannelStatus = "online" | "paused" | "disabled" | "unconfigured" | "misconfigured" | "standby";
+export type ChannelStatus =
+  | "online"
+  | "paused"
+  | "offline"
+  | "heartbeat_timeout"
+  | "disabled"
+  | "unconfigured"
+  | "misconfigured"
+  | "standby";
 
 export type ConsoleChannelItem = {
   key: "wecom" | "external_inbound" | "web_chat" | "mcp" | string;

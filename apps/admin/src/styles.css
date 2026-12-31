@@ -1139,6 +1139,18 @@
   }
 }
 
+@media (max-width: 600px) {
+  .conversation-panel .sj-card-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .conversation-panel .sj-card-action {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+  }
+}
+
 @media (max-width: 900px) {
   .workbench-status-strip,
   .workbench-shell {
