@@ -48,17 +48,27 @@ def cards(cur):
                 category=row["category"],
                 categories=[],
                 images=[],
+                image_kinds=[],
                 status=None,
                 revision=None,
                 supplier_label=None,
             ),
         )
         card["categories"].append(row["category_id"])
-        for url in [
-            _normalize_public_image_url(row[k]) for k in ("cover", "main_image_url")
-        ] + _normalize_public_image_urls(row["detail_image_urls"]):
+        # Match the product list cover, keeping the source of every additional image.
+        candidates = [
+            ("main", _normalize_public_image_url(row["cover"])),
+            ("sku", _normalize_public_image_url(row["main_image_url"])),
+        ]
+        candidates.extend(
+            ("detail", url) for url in _normalize_public_image_urls(row["detail_image_urls"])
+        )
+        for kind, url in candidates:
             if url and url not in card["images"]:
+                if kind == "sku" and not card["images"]:
+                    kind = "main"
                 card["images"].append(url)
+                card["image_kinds"].append(kind)
     for tag in _rows(
         cur, "SELECT spu_id,status,revision,supplier_label FROM bag_maker_tag_staging"
     ):

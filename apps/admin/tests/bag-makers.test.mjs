@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { safeReturnTo } from "../src/lib/return-to.ts";
-import { matches } from "../src/lib/bag-queue.ts";
+import { matches, pictureLabel } from "../src/lib/bag-queue.ts";
 
 test("admin return targets", () => {
   for (const path of ["/admin/bag-makers", "/admin/products?q=bag#top"]) assert.equal(safeReturnTo(path), path);
@@ -37,4 +37,11 @@ test("queue filters", () => {
     assert.ok(!matches({ ...card, status }, "new", false, 0));
     assert.ok(matches({ ...card, status }, status, false, 0));
   }
+});
+
+test("picture labels distinguish detail fallbacks from catalog covers", () => {
+  assert.equal(pictureLabel("main"), "商品主图");
+  assert.equal(pictureLabel("sku"), "规格图");
+  assert.equal(pictureLabel("detail"), "详情图");
+  assert.equal(pictureLabel(undefined), "商品图片");
 });

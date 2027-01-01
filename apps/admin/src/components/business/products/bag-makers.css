@@ -68,34 +68,41 @@ body:has(.bm-page) {
   width: 52%;
 }
 .bm-picture {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
   place-items: center;
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
-}
-.bm-picture .sj-button {
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  position: relative;
-  padding: 0;
-  background: var(--sj-page);
+  gap: 4px;
 }
 .bm-picture img,
 .bm-light img {
+  display: block;
   width: 100%;
   height: 100%;
+  min-width: 0;
   min-height: 0;
   object-fit: contain;
 }
-.bm-picture .sj-button svg {
-  position: absolute;
-  bottom: 8px;
-  right: 8px;
+.bm-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
-.bm-picture div {
+.bm-picture .bm-zoom {
+  position: static;
+}
+.bm-zoom::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.bm-controls .bm-arrows {
+  position: relative;
+}
+.bm-empty {
   color: var(--sj-muted);
   display: grid;
   justify-items: center;
@@ -169,7 +176,19 @@ body:has(.bm-page) {
   width: 100vw;
   border: 0;
   border-radius: 0;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.bm-light .sj-dialog-title {
+  padding-right: 40px;
+  overflow-wrap: anywhere;
+}
+.bm-light .sj-dialog-title span {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--sj-muted);
 }
 .bm-counts {
   grid-template-columns: repeat(4, 1fr);

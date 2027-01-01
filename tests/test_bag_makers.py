@@ -215,3 +215,25 @@ def test_preview_required_and_bound_to_admin(store, monkeypatch):
     actor["id"] = 1
     assert post("apply", token=token).json["data"]["count"] == 1
     assert post("apply", token=token).status_code == 400
+
+
+def test_card_gallery_uses_catalog_cover_and_identifies_fallbacks(store):
+    with store.transaction() as cur:
+        cur.execute("""UPDATE product_sku SET main_image_url='https://img.513sjbz.com/sku.jpg',
+            detail_image_urls='["https://513sjbz.oss-cn-beijing.aliyuncs.com/sku.jpg","detail.jpg"]'
+            WHERE spu_id=4""")
+        cur.execute("""INSERT INTO product_media VALUES
+            (1,4,NULL,'main_image','old.jpg',1,0),
+            (2,4,NULL,'main_image','cover.jpg',1,0),
+            (3,4,NULL,'main_image','inactive.jpg',0,0),
+            (4,4,5,'main_image','variant.jpg',1,0),
+            (5,4,NULL,'main_image','later.jpg',1,1)""")
+        card = bags.cards(cur)["items"][1]
+        assert card["images"] == ["cover.jpg", "https://img.513sjbz.com/sku.jpg", "detail.jpg"]
+        assert card["image_kinds"] == ["main", "sku", "detail"]
+        cur.execute("DELETE FROM product_media WHERE spu_id=4")
+        card = bags.cards(cur)["items"][1]
+        assert card["images"] == ["https://img.513sjbz.com/sku.jpg", "detail.jpg"]
+        assert card["image_kinds"] == ["main", "detail"]
+        cur.execute("UPDATE product_sku SET main_image_url=NULL WHERE spu_id=4")
+        assert bags.cards(cur)["items"][1]["image_kinds"] == ["detail", "detail"]
