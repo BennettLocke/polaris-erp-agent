@@ -61,7 +61,7 @@
 | 商品类型 | SPU 怎么放 | SKU 怎么放 | 库存策略 | 关键结构字段 |
 |---|---|---|---|---|
 | 礼盒类 | 一款一组，例如 `【见喜】一两` | 颜色/规格为 SKU，例如红色、黄色 | 查库存，销售扣库存 | `series`、`box_size`、`color`、`piece_ratio`、`min_purchase_rule` |
-| 泡袋类 | SJ 编号或茶类款式可作为组 | 每个 SJ 编号/版型为 SKU | 默认弱库存或不查库存，按业务再开 | `sku_no`、`tea_type`、`bag_type`；`bag_type` 只放长泡袋/短泡袋/红茶袋/宽版/空白，公版放分类 |
+| 泡袋类 | SJ 编号或茶类款式可作为组 | 每个 SJ 编号/版型为 SKU | 默认弱库存或不查库存，按业务再开 | `sku_no`、`tea_type`、`bag_type`；`bag_type` 按岩茶高度放 15cm泡袋、16cm泡袋等，其他版型放短泡袋/红茶袋/宽版/空白，公版放分类 |
 | 辅料 | 可按品类建组 | 具体规格为 SKU | 视品类决定是否查库存 | `material_type`、`unit_id`、`price` |
 | 加工服务 | 服务项为 SPU | 服务档位为 SKU | 不查库存 | `service_type`、`pricing_rule` |
 | 快递纸箱/包装耗材 | 品类为 SPU | 尺寸/规格为 SKU | 可查库存 | `size`、`unit_id`、`warehouse_id` |

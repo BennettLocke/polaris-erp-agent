@@ -69,7 +69,7 @@
 | `primary_category_id` | BIGINT | 否 | 主分类 | 指向 `product_category.id`，用于最常用的列表筛选和排序 |
 | `category_ids` | JSON | 否 | 所属分类列表 | 保存这个 SKU 属于哪些分类 ID，例如 `[3,18]`；包含主分类 |
 | `color` | VARCHAR(60) | 否 | 标准颜色 | 只存红色、黄色、蓝色这类标准颜色；旧规格只在迁移时用来清洗 |
-| `bag_type` | VARCHAR(40) | 否 | 泡袋版型 | 只存：长泡袋、短泡袋、红茶袋、宽版、空白；公版属于分类，不放这里 |
+| `bag_type` | VARCHAR(40) | 否 | 泡袋版型 | 岩茶按高度存 15cm泡袋、16cm泡袋等，其他版型为短泡袋、红茶袋、宽版、空白；公版属于分类，不放这里 |
 | `tea_type` | VARCHAR(80) | 否 | 茶类 | 肉桂、水仙、大红袍、红茶、品种茶；从分类/标题解析 |
 | `material_type` | VARCHAR(80) | 否 | 辅料类型 | 内衬袋、纸箱、标签、提袋等 |
 | `service_type` | VARCHAR(80) | 否 | 服务类型 | 机器包茶、烫金、UV、丝印、入盒烫膜等 |
@@ -248,11 +248,11 @@
 
 | 示例字段 | 示例值 | 说明 |
 |---|---|---|
-| `product_spu.title` | `【SJ0506】九龙窠肉桂-长泡袋` | 单编号泡袋可一组一 SKU |
+| `product_spu.title` | `【SJ0506】九龙窠肉桂-15cm泡袋` | 单编号泡袋可一组一 SKU |
 | `product_spu.product_type` | `bag` | 泡袋类 |
 | `product_spu.tea_type` | `肉桂` | 茶类 |
 | `product_sku.sku_no` | `SJ0506` | 唯一业务编号 |
-| `product_sku.bag_type` | `长泡袋` | 泡袋版型 |
+| `product_sku.bag_type` | `15cm泡袋` | 泡袋版型 |
 | `product_sku.unit_id` | `捆` | 销售单位 |
 | `product_sku.retail_price` | `18.00` | 默认价格 |
 | `product_sku.inventory_policy` | `none` 或 `weak` | 按业务决定是否查库存 |

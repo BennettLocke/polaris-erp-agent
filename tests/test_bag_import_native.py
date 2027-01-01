@@ -38,7 +38,10 @@ class BagCursor(ModelCursor):
         state = connection.state
         self.rows = []
         self.rowcount = 1
-        if "GET_LOCK(" in normalized:
+        if normalized.startswith(("UPDATE product_spu SET size_label=", "SELECT id, normalized_alias",
+                                  "INSERT INTO product_alias")):
+            pass
+        elif "GET_LOCK(" in normalized:
             connection.lock_depth += 1
             connection.events.append(("get_lock", connection.lock_depth))
             self.rows = [{"acquired": 1}]
@@ -104,6 +107,20 @@ class BagImportNativeTest(unittest.TestCase):
     def reserve(self, task_id="own", code="SJ1001", **extra):
         self.connection.state["tasks"][task_id] = {
             "reserved_code": code, "status": "draft", **extra}
+
+    def test_cm_bag_save_writes_size_search_and_aliases(self):
+        payload = dict(self.payload(), title="【SJ1001】奇兰-16cm泡袋", bag_type="16cm泡袋")
+        result = self.db.save_product(payload)
+        self.assertEqual(result["code"], 0)
+        statements = self.connection.statements
+        size, = [args[0] for sql, args in statements if sql.startswith("UPDATE product_spu SET size_label=")]
+        self.assertEqual(size, "奇兰-16cm泡袋")
+        sku, = [args for sql, args in statements if sql.startswith("INSERT INTO product_sku")]
+        self.assertIn("16cm泡袋", sku)
+        self.assertIn("【SJ1001】奇兰-16cm泡袋 Red SJ1001", sku)
+        names = {args[1] for sql, args in statements if sql.startswith("INSERT INTO product_alias")}
+        self.assertTrue({"16厘米", "长泡袋", "16CM"} <= names)
+        self.assertNotIn("15CM", names)
 
     def test_external_cursor_never_owns_transaction_or_runs_schema_ddl(self):
         self.reserve()

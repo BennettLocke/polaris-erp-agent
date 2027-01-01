@@ -12,7 +12,7 @@ from PIL import Image
 from scripts.render.bag_template.bag_dimensions import bag_target_size, resolve_bag_dimensions
 
 from src.utils import get_logger
-from src.skills.bag_upload.workflow import BAG_TYPES
+from src.skills.bag_upload.workflow import bag_suffix
 from .bag_import_rules import create_editor_preview, make_auto_geometry, outdated_wide_preview, prepared_fingerprint, safe_file, transform_source, validate_source, MAX_WORKING_PIXELS, WIDE_TEMPLATE_VERSION
 from .bag_import_store import BagImportStore, dumps, number_lock, product_fingerprint
 from .listing_terms import apply_bag_terms, check_supplier, sync_bag_binding
@@ -165,7 +165,8 @@ class BagImportService(BagImportStore):
         keep = False
         try:
             assets = self.workflow._generate_preview_assets(image_path=str(transformed), code=row["code"],
-                title=data["title"], bag_type=data["bag_type"], already_prepared=reusable or manual, publish_preview=False,
+                title=self.workflow._display_title_from_filename(data["title"]), bag_type=data["bag_type"],
+                already_prepared=reusable or manual, publish_preview=False,
                 capture_geometry=not reusable and not manual, dimensions_mm=data.get("dimensions_mm"),
                 layout_dimensions_mm=data.get("prepared_layout_dimensions_mm") if reusable else None)
             generated = {"prepared_fingerprint": prepared_fingerprint(data),
@@ -209,6 +210,8 @@ class BagImportService(BagImportStore):
         for kind in ("main", "detail"):
             key = f"product_bag_import/{row['id']}/{row['revision']}/{kind}.png"
             urls[kind] = self.upload_asset(safe_file(self.root, data[kind + "_path"]), key)["url"]
+        suffix = bag_suffix(data["bag_type"], data.get("dimensions_mm"))
+        title = self.workflow._format_core_title(row["code"], data["title"], suffix)
         target = data.get("target_product")
         if target:
             try:
@@ -219,14 +222,12 @@ class BagImportService(BagImportStore):
                 raise ValueError("原商品已失效，不能覆盖更新")
             payload = self.workflow._update_existing_product_images(existing_product={"id": target["id"], "title": target["title"]},
                 code=row["code"], category_id=data["category_id"], main_url=urls["main"], detail_url=urls["detail"],
-                price=data["price"], product_detail=product, is_listed=data["is_listed"], _payload_only=True)
-            # In the reviewed importer, explicit name edits are authoritative too.
-            payload["title"] = self.workflow._format_core_title(row["code"], data["title"], BAG_TYPES[data["bag_type"]]["suffix"])
+                price=data["price"], product_detail=product, core_title=title,
+                is_listed=data["is_listed"], _payload_only=True)
         else:
-            payload = self.workflow._save_product_to_core(title=self.workflow._format_core_title(row["code"], data["title"], BAG_TYPES[data["bag_type"]]["suffix"]),
+            payload = self.workflow._save_product_to_core(title=title,
                 code=row["code"], category_id=data["category_id"], main_url=urls["main"], detail_url=urls["detail"],
                 price=data["price"], is_listed=data["is_listed"], _payload_only=True)
-        payload["bag_type"] = self.workflow._bag_type_from_title(payload["title"])
         apply_bag_terms(payload, data)
         if data["is_listed"]:
             payload["status"] = 0

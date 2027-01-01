@@ -13,7 +13,7 @@ _DEFAULTS = {
     "wide": (65, 130),
 }
 _ALIASES = {
-    "rock-tea": {"rock", "rock-tea", "yancha", "岩茶", "长泡袋"},
+    "rock-tea": {"rock", "rock-tea", "yancha", "岩茶", "长泡袋", "长款泡袋", "15cm泡袋", "16cm泡袋"},
     "black-tea": {"red", "black-tea", "hongcha", "红茶", "短泡袋"},
     "wide": {"wide", "wide-bag", "宽版", "宽版泡袋"},
 }
@@ -30,7 +30,7 @@ def resolve_bag_dimensions(bag_type, value=None):
     if key is None:
         raise ValueError("未知泡袋类型，请选择岩茶、红茶或宽版模板")
     if value is None:
-        width, height = _DEFAULTS[key]
+        width, height = (55, 160) if name == "16cm泡袋" else _DEFAULTS[key]
         return {"width": width, "height": height}
     if not isinstance(value, dict) or set(value) != {"width", "height"}:
         raise ValueError("泡袋尺寸必须是且仅包含 width（宽度）和 height（高度）的对象")

@@ -24,6 +24,7 @@ from typing import Any, Iterable, Optional
 import pymysql
 from pymysql.cursors import DictCursor
 
+from src.engine.bag_names import CM_SUFFIX, sync_bag_aliases
 from src.engine.exceptions import DBError
 from src.engine.orderflow import literal_like
 from src.engine.product_model_config import project_config, validate_config
@@ -3290,6 +3291,12 @@ class NativeDBClient:
             return {"code": 400, "msg": "商品名称不能为空"}
         product_type = str(payload.get("product_type") or "gift_box").strip() or "gift_box"
         default_bag_type = str(payload.get("bag_type") or "").strip()
+        cm_bag = (product_type in ("bag", "bubble_bag") and CM_SUFFIX.fullmatch(default_bag_type)
+                  and title.endswith(default_bag_type))
+        if cm_bag:
+            size_label = re.sub(r"^【[^】]+】", "", title)
+            if len(size_label) > 80:  # The title column can hold longer names.
+                size_label = default_bag_type
         category_ids = payload.get("product_category_id") or payload.get("product_category_ids") or payload.get("categoryIds") or []
         if type(category_ids) is int:
             category_ids = [category_ids]
@@ -3410,6 +3417,9 @@ class NativeDBClient:
                     ),
                 )
 
+            if cm_bag:
+                cursor.execute("UPDATE product_spu SET size_label=%s WHERE id=%s",
+                               (size_label, spu_id))
             if "dimensions_mm" in payload:
                 from src.services.business.gift_dimensions import validate_dimensions
                 validate_dimensions(payload["dimensions_mm"])
@@ -3559,6 +3569,8 @@ class NativeDBClient:
                         ),
                     )
                     sku_id = cursor.lastrowid
+                if cm_bag:
+                    sync_bag_aliases(cursor, sku_id, title, default_bag_type)
                 if "min_purchase_qty" in spec_payload:
                     minimum = int(spec_payload["min_purchase_qty"])
                     if not 1 <= minimum <= 99999:
@@ -6877,7 +6889,7 @@ class NativeDBClient:
                     {"key": "other", "name": "其他", "is_stock_item": 1},
                 ],
                 "units": ["套", "捆", "个", "张", "斤"],
-                "bag_types": ["长泡袋", "短泡袋", "红茶袋", "宽版", "空白"],
+                "bag_types": ["15cm泡袋", "16cm泡袋", "短泡袋", "红茶袋", "宽版", "空白"],
                 "default_case_pack_qty": "",
                 "default_unit": "套",
                 "default_is_stock_item": 1,
