@@ -558,11 +558,14 @@ def _operational_read(path):
 
 @app.after_request
 def _private_business_data(response):
-    from src.services.business.visibility import operational_payload
+    from src.services.business.visibility import operational_payload, public_product_payload
+    if response.is_json and _miniapp_path_is_public(request.path):
+        response.set_data(app.json.dumps(public_product_payload(response.get_json())))
     if _business_report(request.path) or _operational_read(request.path):
         if not response.cache_control.no_store:
             response.headers["Cache-Control"] = "private, no-store"
-        if (response.is_json and response.status_code == 200 and _operational_read(request.path)
+        if (response.is_json and (response.status_code == 200 or request.path.startswith("/api/product/"))
+                and _operational_read(request.path)
                 and not getattr(request, "business_admin", False)):
             payload = operational_payload(response.get_json())
             if request.path == "/api/stock-documents":
@@ -576,6 +579,11 @@ def _private_business_data(response):
 
 @app.before_request
 def _miniapp_auth_guard():
+    if request.path.startswith("/api/admin/bag-makers/"):
+        if not _current_web_user():
+            return jsonify(code=401, msg="请先登录"), 401
+        if not _current_web_user_is_admin():
+            return jsonify(code=403, msg="仅管理员可认厂家"), 403
     # Resolve the supplied identity exactly once, before public routes or HTML redirects.
     if request.method != "OPTIONS" and _business_report(request.path):
         token = _auth_token_from_request()
@@ -614,6 +622,9 @@ def _miniapp_auth_guard():
     return None
 
 
+from .bag_makers import bag_makers
+
+app.register_blueprint(bag_makers)
 app.register_blueprint(studio_api)
 app.register_blueprint(design_checkout)
 app.register_blueprint(designs)
@@ -1568,7 +1579,8 @@ def _mini_product_content(product: dict, detail_images: list[str]) -> str:
 
 
 def _mini_product_payload(product: dict, *, list_item: bool = False) -> dict:
-    product = dict(product or {})
+    from src.services.business.visibility import public_product_payload
+    product = public_product_payload(dict(product or {}))
     product_id = product.get("id") or product.get("product_id")
     detail_images = _mini_unique_images(product.get("detail_image_urls"))
     images = _mini_unique_images(

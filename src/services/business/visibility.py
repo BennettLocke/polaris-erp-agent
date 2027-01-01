@@ -11,9 +11,28 @@ _PRIVATE_FIELDS = frozenset(
 )
 
 
-def operational_payload(value):
-    if isinstance(value, list):
-        return [operational_payload(item) for item in value]
+def _manufacturer_field(key):
+    name = str(key).lower()
+    return name in {"manufacturer", "manufacturers", "supplier", "suppliers", "default_supplier"} or name.startswith(
+        ("default_supplier_", "manufacturer_", "supplier_")
+    )
+
+
+def _project(value, private):
+    if isinstance(value, (list, tuple)):
+        return [_project(item, private) for item in value]
     if isinstance(value, dict):
-        return {key: operational_payload(item) for key, item in value.items() if key not in _PRIVATE_FIELDS}
+        return {
+            key: _project(item, private)
+            for key, item in value.items()
+            if key not in private and not _manufacturer_field(key)
+        }
     return value
+
+
+def public_product_payload(value):
+    return _project(value, ())
+
+
+def operational_payload(value):
+    return _project(value, _PRIVATE_FIELDS)

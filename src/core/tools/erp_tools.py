@@ -16,7 +16,7 @@ from src.services.business import (
     get_product_service,
     get_sales_service,
 )
-from src.services.business.visibility import operational_payload
+from src.services.business.visibility import operational_payload, public_product_payload
 from src.utils import get_logger
 
 logger = get_logger("sjagent.tools.erp")
@@ -46,9 +46,11 @@ def query_product_price(query: str) -> str:
 
 
 def _inventory_rows(query: Callable[[InventoryService], list[dict]]) -> list[dict]:
-    """Keep the service's full rows, including zero balances and legacy field names."""
+    """Preserve original inventory rows unless manufacturer fields need removal."""
     try:
-        return query(_inventory_service())
+        rows = query(_inventory_service())
+        projected = public_product_payload(rows)
+        return rows if projected == rows else projected
     except Exception as e:
         logger.error(f"native inventory query failed: {e}")
         return []
@@ -142,7 +144,7 @@ def customer_create(name: str, contacts_name: str = "", contacts_tel: str = "") 
             contacts_tel=contacts_tel,
         )
         logger.info(f"native customer created: name={name}, result={result}")
-        return result
+        return public_product_payload(result)
     except Exception as e:
         logger.error(f"native customer create failed: {e}")
         return {"error": str(e)}
@@ -171,7 +173,7 @@ def sales_add(
             workflow_order_ids=workflow_order_ids,
         )
         logger.info(f"native sales order created: {result}")
-        return result
+        return public_product_payload(result)
     except Exception as e:
         logger.error(f"native sales order create failed: {e}")
         return {"error": str(e)}
@@ -186,7 +188,7 @@ def sales_delete(ids: str) -> dict:
             if item:
                 results.append(_sales_service().delete_order(int(item)))
         logger.info(f"native sales order deleted: ids={ids}, result={results}")
-        return {"code": 0, "data": results}
+        return {"code": 0, "data": public_product_payload(results)}
     except Exception as e:
         logger.error(f"native sales order delete failed: {e}")
         return {"error": str(e)}
@@ -213,7 +215,7 @@ def other_enter_add(
             note = "智能体进货"
         result = _inventory_service().create_stock_in(warehouse_id=warehouse_id, products=products, note=note)
         logger.info(f"native stock-in created: {result}")
-        return result
+        return public_product_payload(result)
     except Exception as e:
         logger.error(f"native stock-in failed: {e}")
         return {"error": str(e)}
@@ -234,7 +236,7 @@ def inventory_transfer(
             note=note,
         )
         logger.info(f"native transfer created: {result}")
-        return result
+        return public_product_payload(result)
     except Exception as e:
         logger.error(f"native transfer failed: {e}")
         return {"error": str(e)}
@@ -245,7 +247,7 @@ def inventory_sync(warehouse_id: int, products: list[dict], note: str = "智能�
     try:
         result = _inventory_service().create_stocktake(warehouse_id=warehouse_id, products=products, note=note)
         logger.info(f"native stocktake created: {result}")
-        return result
+        return public_product_payload(result)
     except Exception as e:
         logger.error(f"native stocktake failed: {e}")
         return {"error": str(e)}
@@ -273,7 +275,7 @@ def sales_detail(sales_id: int) -> dict:
             "SELECT id FROM sales_order WHERE id=%s AND created_by_user_id=%s", (sales_id, owner)
         ):
             return {"error": "仅可查看本人销售单"}
-        return service.detail(sales_id)
+        return public_product_payload(service.detail(sales_id))
     except Exception as e:
         logger.error(f"native sales detail failed: {e}")
         return {"error": str(e)}
@@ -291,7 +293,7 @@ def sales_list(keyword: str = None, customer_id: int = None, status: int = None,
             status=status,
             customer_id=customer_id,
         )
-        return {"code": 0, "data": {"list": cards, "total": total, "page": page, "page_size": page_size}}
+        return {"code": 0, "data": {"list": public_product_payload(cards), "total": total, "page": page, "page_size": page_size}}
     except Exception as e:
         logger.error(f"native sales list failed: {e}")
         return {"error": str(e)}
@@ -300,7 +302,7 @@ def sales_list(keyword: str = None, customer_id: int = None, status: int = None,
 @tool("warehouse_list", "仓库列表")
 def warehouse_list() -> list[dict]:
     try:
-        return _inventory_service().warehouse_list()
+        return public_product_payload(_inventory_service().warehouse_list())
     except Exception as e:
         logger.error(f"native warehouse list failed: {e}")
         return []

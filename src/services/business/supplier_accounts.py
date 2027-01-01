@@ -55,7 +55,7 @@ def _month_range(month):
     return start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
 
 
-def _catalog(cur):
+def _catalog(cur, overrides=None):
     suppliers = _rows(
         cur,
         """SELECT id,name,status FROM party
@@ -75,8 +75,9 @@ def _catalog(cur):
         ORDER BY p.id,s.id""",
     ):
         key, name = _series(r["spu"], r["product_type"], r["title"], r["series"])
-        if r["default_supplier_id"]:
-            defaults[key].add(r["default_supplier_id"])
+        default = (overrides or {}).get(r["spu"], r["default_supplier_id"])
+        if default:
+            defaults[key].add(default)
         k = (r["spu"], r["unit_id"])
         product = products.setdefault(
             k,
@@ -132,21 +133,26 @@ def _suggest(row, products):
     return p, None, None
 
 
+def _posting(row, products, active):
+    product, cost, origin = _suggest(row, products)
+    supplier = product.get("supplier")
+    # The historical flag records provenance only. Use the same checks on every sync.
+    if supplier not in active or row["related_party_id"] not in (None, 0, supplier):
+        supplier = None
+    if row["doc_type"] == "other_enter" and not re.fullmatch(r"IN\d{17}(?:-[0-9a-f]{12})?", row["doc_no"]):
+        supplier = None
+    ready = bool(supplier and cost)
+    amount = _amount(row["quantity"], cost) if ready else None
+    return product, cost, origin, supplier, ready, amount
+
+
 def _sync(cur, boundary, suppliers, products):
     active = {p["id"] for p in suppliers if p["status"] == "active"}
     pending = _rows(cur, _LINES + " AND (r.item_id IS NULL OR r.state='pending') ORDER BY i.id")
     values = []
     posted = 0
     for row in pending:
-        product, cost, origin = _suggest(row, products)
-        supplier = product.get("supplier")
-        # The historical flag records provenance only. Use the same checks on every sync.
-        if supplier not in active or row["related_party_id"] not in (None, 0, supplier):
-            supplier = None
-        if row["doc_type"] == "other_enter" and not re.fullmatch(r"IN\d{17}(?:-[0-9a-f]{12})?", row["doc_no"]):
-            supplier = None
-        ready = bool(supplier and cost)
-        amount = _amount(row["quantity"], cost) if ready else None
+        product, cost, origin, supplier, ready, amount = _posting(row, products, active)
         if row["item_id"] is not None:
             if not ready:
                 continue
