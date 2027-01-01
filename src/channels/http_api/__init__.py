@@ -1318,6 +1318,7 @@ def _db_product_list(
     listed_state: str = "",
     stock_mode: str = "",
     quality: str = "",
+    admin_supplier=None,
 ) -> tuple[list[dict], int]:
     return get_product_service().list(
         keyword=keyword,
@@ -1333,6 +1334,7 @@ def _db_product_list(
         listed_state=listed_state,
         stock_mode=stock_mode,
         quality=quality,
+        **({"admin_supplier": admin_supplier} if admin_supplier is not None else {}),
     )
 
 def _db_product_categories(
@@ -4864,6 +4866,16 @@ def product_list():
     quality = str(request.args.get("quality") or "").strip()
     group = request.args.get("group", default=1, type=int) == 1
 
+    admin_supplier = None
+    if getattr(request, "business_admin", False):
+        from src.engine.native_db import AdminSupplierFilter
+
+        supplier_id = request.args.get("supplier_id", type=int)
+        if request.args.get("supplier_filter") == "unset":
+            supplier_id = 0
+        counts = [] if group and _request_truthy_arg("supplier_counts") else None
+        admin_supplier = AdminSupplierFilter(supplier_id, counts)
+
     try:
         items, total = _db_product_list(
             keyword,
@@ -4878,6 +4890,7 @@ def product_list():
             listed_state=listed_state,
             stock_mode=stock_mode,
             quality=quality,
+            admin_supplier=admin_supplier,
         )
         return jsonify({
             "code": 0,
@@ -4887,6 +4900,8 @@ def product_list():
                 "total": total,
                 "list": items,
                 "source": "db",
+                **({"supplier_counts": admin_supplier.counts}
+                   if admin_supplier is not None and admin_supplier.counts is not None else {}),
             }
         })
     except Exception as e:

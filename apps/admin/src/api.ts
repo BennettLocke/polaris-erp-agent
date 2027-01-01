@@ -46,6 +46,7 @@ import type {
   ProductManufacturer,
   ProductCategorySavePayload,
   ProductItem,
+  SupplierCount,
   ProductMediaAsset,
   ProductModelAsset,
   ProductOptions,
@@ -600,6 +601,8 @@ export const api = {
       withRequestOptions(undefined, options)
     ),
   productList: (options: {
+    supplierId?: number;
+    supplierCounts?: boolean;
     keyword?: string;
     page?: number;
     pageSize?: number;
@@ -619,7 +622,10 @@ export const api = {
     if (options.listedState) params.set("listed_state", options.listedState);
     if (options.stockMode) params.set("stock_mode", options.stockMode);
     if (options.quality) params.set("quality", options.quality);
-    return request<ListResult<ProductItem>>(`/api/product/list?${params.toString()}`, withRequestOptions(undefined, requestOptions));
+    if (options.supplierId === 0) params.set("supplier_filter", "unset");
+    else if (options.supplierId) params.set("supplier_id", String(options.supplierId));
+    if (options.supplierCounts) params.set("supplier_counts", "1");
+    return request<ListResult<ProductItem> & { supplier_counts?: SupplierCount[] }>(`/api/product/list?${params.toString()}`, withRequestOptions(undefined, requestOptions));
   },
   productCategories: (options?: ApiRequestOptions) =>
     request<ListResult<ProductCategory>>("/api/product/categories", withRequestOptions(undefined, options)),

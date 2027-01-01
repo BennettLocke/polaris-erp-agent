@@ -56,6 +56,7 @@ import {
 } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldContent, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { SupplierFilter, type SupplierChoice } from "./supplier-filter";
 import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
@@ -102,6 +103,7 @@ import { useBagImageExport } from "./use-bag-image-export";
 import type { BagImageExportTask } from "./bag-image-export-types";
 import type {
   ProductCategory,
+  SupplierCount,
   ProductItem,
   ProductManufacturer,
   ProductMediaAsset,
@@ -2148,7 +2150,7 @@ function ProductToolbar({
         event.preventDefault();
         onSearch();
       }}>
-        <Input value={keyword} placeholder="搜索商品、颜色、编号" onChange={(event) => onKeywordChange(event.target.value)} />
+        <Input value={keyword} placeholder={canTag ? "搜索商品、颜色、编号、厂家" : "搜索商品、颜色、编号"} onChange={(event) => onKeywordChange(event.target.value)} />
         <Button type="submit" variant="outline" disabled={loading}>
           <Search data-icon="inline-start" />
           搜索
@@ -2171,6 +2173,7 @@ function ProductToolbar({
 }
 
 function ProductQuickFilters({
+  supplierFilter,
   missingCount,
   listedState,
   stockMode,
@@ -2182,6 +2185,7 @@ function ProductQuickFilters({
   listedState: string;
   stockMode: string;
   quality: string;
+  supplierFilter?: React.ReactNode;
   missingCount?: number;
   onListedStateChange: (value: string) => void;
   onStockModeChange: (value: string) => void;
@@ -2196,6 +2200,7 @@ function ProductQuickFilters({
     <div className="products-quick-filters">
       {groups.map((group) => (
         <div className="products-filter-group" key={group.label}>
+          {group.label === "上架" && supplierFilter}
           <span className="products-filter-label">{group.label}</span>
           {group.options.map((option) => (
             <Button
@@ -2283,6 +2288,7 @@ function ProductCategoryFilter({
 }
 
 type ProductCardProps = {
+  showSupplier?: boolean;
   staleCount?:number;
   onLabels?: (id:number) => void;
   product: ProductItem;
@@ -2542,7 +2548,7 @@ function expiredTaobaoTask(task: TaobaoExportTask): TaobaoExportTask {
   };
 }
 
-function ProductCard({ product, staleCount, actionBusy, onEdit, onPrepareEdit, onToggleShelves, onExportTaobaoDetail, onExportBagImages, onDelete, onLabels }: ProductCardProps) {
+function ProductCard({ showSupplier, product, staleCount, actionBusy, onEdit, onPrepareEdit, onToggleShelves, onExportTaobaoDetail, onExportBagImages, onDelete, onLabels }: ProductCardProps) {
   const image = productImageUrl(product);
   const colors = productColorNames(product);
   const isListed = Number(product.system_goods_is_shelves ?? product.is_listed ?? 0) === 1;
@@ -2553,6 +2559,10 @@ function ProductCard({ product, staleCount, actionBusy, onEdit, onPrepareEdit, o
     <Card size="sm" className="product-spu-card">
       <div className="product-spu-thumb">
         {image ? <img src={image} alt={productName} loading="lazy" /> : <span>无图</span>}
+        {showSupplier && <Badge variant="outline" className="product-supplier-badge whitespace-nowrap shrink-0"
+          title={product.default_supplier_name || "未设厂家"}>
+          <span>{product.default_supplier_name || "未设厂家"}</span>
+        </Badge>}
         {!!staleCount&&<span className="product-calibration-flag" title="全局灯光已更新">需重新校色 · {staleCount}</span>}
       </div>
       <CardHeader>
@@ -2971,6 +2981,7 @@ function ProductSummaryStrip({ total, items, loading }: { total: number; items: 
 }
 
 function ProductCardGrid({
+  showSupplier,
   staleCounts,
   items,
   loading,
@@ -2986,6 +2997,7 @@ function ProductCardGrid({
   onDelete
 }: {
   items: ProductItem[];
+  showSupplier?: boolean;
   staleCounts:Record<string,number>;
   onLabels?: (id:number) => void;
   loading: boolean;
@@ -3005,6 +3017,7 @@ function ProductCardGrid({
     <div className="products-grid" ref={gridRef}>
       {items.map((product) => (
         <ProductCard
+          showSupplier={showSupplier}
           key={product.spu_id || product.id || product.product_id}
           staleCount={staleCounts[String(product.spu_id)]}
           product={product}
@@ -3089,6 +3102,8 @@ function useCalibrationStatus(items:ProductItem[]){
 }
 
 export function ProductsPage({ printAccount, canTag }: { printAccount?:number; canTag?:boolean } = {}) {
+  const [supplier, setSupplier] = useState<SupplierChoice>(null);
+  const [supplierCounts, setSupplierCounts] = useState<SupplierCount[]>([]);
   const [labelSpu,setLabelSpu] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const [bagImportMode, setBagImportMode] = useState<"new" | "tasks" | null>(null);
@@ -3142,12 +3157,14 @@ export function ProductsPage({ printAccount, canTag }: { printAccount?:number; c
     nextListedState = listedState,
     nextStockMode = stockMode,
     nextQuality = quality,
-    nextPageSize = pageSize
+    nextPageSize = pageSize,
+    nextSupplier = supplier
   ) {
     setLoading(true);
     setError("");
     const serial = ++requestId.current;
     const query = {
+      ...(canTag ? { supplierId: nextSupplier?.id, supplierCounts: true } : {}),
       keyword: nextKeyword,
       page: nextPage,
       pageSize: nextPageSize,
@@ -3161,14 +3178,15 @@ export function ProductsPage({ printAccount, canTag }: { printAccount?:number; c
       const data = await queryClient.fetchQuery({
         queryKey: queryKeys.products.list(query),
         queryFn: ({ signal }) => api.productList(query, { signal }),
-        staleTime: 30_000
+        staleTime: canTag ? 0 : 30_000
       });
       if (serial !== requestId.current) return;
+      setSupplierCounts(data.supplier_counts ?? []);
       setItems(data.list || []);
       setTotal(data.total || 0);
       setPage(nextPage);
       if(nextQuality==="missing_color") setMissingCount(data.total || 0);
-      else void api.productList({...query,page:1,pageSize:1,quality:"missing_color"})
+      else void api.productList({...query,supplierCounts:false,page:1,pageSize:1,quality:"missing_color"})
         .then(result=>{if(serial===requestId.current)setMissingCount(result.total || 0);})
         .catch(()=>{if(serial===requestId.current)setMissingCount(undefined);});
       return data;
@@ -3191,7 +3209,8 @@ export function ProductsPage({ printAccount, canTag }: { printAccount?:number; c
       setListedState("unlisted");
       setStockMode("");
       setQuality("");
-      await loadProducts(1, context.title, "", "", "unlisted", "", "");
+      setSupplier(null);
+      await loadProducts(1, context.title, "", "", "unlisted", "", "", pageSize, null);
       return;
     }
     const data = await loadProducts(page, keyword, categoryId, productType, listedState, stockMode, quality);
@@ -3215,7 +3234,8 @@ export function ProductsPage({ printAccount, canTag }: { printAccount?:number; c
     setListedState(DEFAULT_LISTED_STATE);
     setStockMode("");
     setQuality("");
-    void loadProducts(1, "", "", "", DEFAULT_LISTED_STATE, "", "");
+    setSupplier(null);
+    void loadProducts(1, "", "", "", DEFAULT_LISTED_STATE, "", "", pageSize, null);
   }
 
   async function toggleProductShelves(product: ProductItem, state: number) {
@@ -3404,7 +3424,7 @@ export function ProductsPage({ printAccount, canTag }: { printAccount?:number; c
       observer?.disconnect();
       window.removeEventListener("resize", scheduleSync);
     };
-  }, [gridElement, items.length, page, keyword, categoryId, productType, listedState, stockMode, quality]);
+  }, [gridElement, items.length, page, keyword, categoryId, productType, listedState, stockMode, quality, supplier]);
 
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const allProductsTotal = Number(categories.find((category) => !category.id)?.total || total);
@@ -3449,6 +3469,10 @@ export function ProductsPage({ printAccount, canTag }: { printAccount?:number; c
         }}
       />
       <ProductQuickFilters
+        supplierFilter={canTag && <SupplierFilter counts={supplierCounts} value={supplier} onChange={choice => {
+          setSupplier(choice);
+          void loadProducts(1, keyword, categoryId, productType, listedState, stockMode, quality, pageSize, choice);
+        }} />}
         missingCount={missingCount}
         listedState={listedState}
         stockMode={stockMode}
@@ -3471,6 +3495,7 @@ export function ProductsPage({ printAccount, canTag }: { printAccount?:number; c
       <ProductNotice message={notice} tone="success" />
       {!!printAccount && labelSpu !== null && <LabelDialog spu={labelSpu} account={printAccount} close={()=>setLabelSpu(null)} />}
       <ProductCardGrid
+        showSupplier={canTag}
         staleCounts={calibration.counts}
         onLabels={printAccount ? setLabelSpu : undefined}
         items={items}

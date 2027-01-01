@@ -97,9 +97,9 @@ class AdminProductsRedesignContractTest(unittest.TestCase):
         self.assertNotIn('{ value: "", label: "全部状态" }', product_source)
         self.assertIn('void loadProducts(1, "", "", "", DEFAULT_LISTED_STATE);', page_source)
         self.assertIn('setListedState(DEFAULT_LISTED_STATE);', page_source)
-        self.assertIn('void loadProducts(1, "", "", "", DEFAULT_LISTED_STATE, "", "");', page_source)
+        self.assertIn('void loadProducts(1, "", "", "", DEFAULT_LISTED_STATE, "", "", pageSize, null);', page_source)
         self.assertIn('setListedState("unlisted");', page_source)
-        self.assertIn('await loadProducts(1, context.title, "", "", "unlisted", "", "");', page_source)
+        self.assertIn('await loadProducts(1, context.title, "", "", "unlisted", "", "", pageSize, null);', page_source)
 
     def test_product_page_size_tracks_visible_grid_capacity(self):
         product_source = (

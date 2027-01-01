@@ -627,6 +627,7 @@ export type SalesProduct = {
 };
 
 export type ProductItem = SalesProduct;
+export type SupplierCount = { id: number | null; name: string | null; total: number };
 
 export type ProductStatusOption = {
   value: string | number;
