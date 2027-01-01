@@ -10,7 +10,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { ApiError, request } from "@/api";
-import { matches } from "@/lib/bag-queue";
+import { matches, pictureLabel } from "@/lib/bag-queue";
 import { loginPath } from "@/lib/return-to";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -38,6 +38,7 @@ type Card = Tag & {
   current_id: number | null;
   listed: boolean;
   images: string[];
+  image_kinds?: string[];
 };
 type Catalog = {
   items: Card[];
@@ -102,6 +103,7 @@ export function BagMakers({ back }: { back: () => void }) {
   const queue = data.items.filter((c) => !seen.includes(c.id) && matches(c, tab, offline, category));
   const card = data.items.find((c) => c.id === focus) ?? queue[0];
   const image = card?.images[index];
+  const label = pictureLabel(card?.image_kinds?.[index]);
   const staged = data.items.filter((c) => c.status === "tagged" || c.status === "pending");
   function reset() {
     setFocus(undefined);
@@ -282,18 +284,29 @@ export function BagMakers({ back }: { back: () => void }) {
       </fieldset>
       <section className="bm-picture">
         {image ? (
-          <Button variant="ghost" aria-label="放大图片" onClick={() => setModal("image")}>
+          <>
             <img src={image} alt={card.title} />
-            <Maximize2 />
-          </Button>
+            <div className="bm-controls">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="bm-zoom whitespace-nowrap shrink-0"
+                aria-label={`放大${label}`}
+                onClick={() => setModal("image")}
+              >
+                <Maximize2 />
+                {label}
+              </Button>
+              {arrows}
+            </div>
+          </>
         ) : (
-          <div>
+          <div className="bm-empty">
             <ImageOff size={32} />
             {card ? "暂无图片，可按品名和编号判断" : busy ? "正在加载" : "当前队列已完成"}
           </div>
         )}
       </section>
-      {arrows}
       {card && (
         <section className="bm-name">
           <strong>{card.title}</strong>
@@ -334,7 +347,10 @@ export function BagMakers({ back }: { back: () => void }) {
       >
         {modal === "image" ? (
           <DialogContent className="bm-light" aria-describedby={undefined}>
-            <DialogTitle>{card.title}</DialogTitle>
+            <DialogTitle>
+              {card.title}
+              <span>{label}</span>
+            </DialogTitle>
             <img src={image} alt={card.title} />
             {arrows}
           </DialogContent>
