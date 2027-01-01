@@ -1,5 +1,4 @@
-import { TOKEN_STORAGE_KEY } from '../config';
-import { request } from './request';
+import { getAuthToken, request, writeToken } from './request';
 
 export function extractAuthToken(data = {}) {
   return (
@@ -17,11 +16,11 @@ export function extractAuthUser(data = {}) {
 
 export function saveAuthToken(token) {
   if (!token) return;
-  uni.setStorageSync(TOKEN_STORAGE_KEY, token);
+  writeToken(token);
 }
 
 export function clearAuthToken() {
-  uni.removeStorageSync(TOKEN_STORAGE_KEY);
+  writeToken('');
 }
 
 function persistTokenFromResult(data) {
@@ -72,9 +71,13 @@ export function updateProfile(data = {}) {
 }
 
 export function changePassword(data = {}) {
+  const token = getAuthToken();
   return request('/api/auth/change-password', {
     method: 'POST',
     data,
+  }).then((result) => {
+    if (token && getAuthToken() === token) clearAuthToken();
+    return result;
   });
 }
 
@@ -85,7 +88,12 @@ export function bindPhone(data = {}) {
   });
 }
 
-export function logout() {
-  clearAuthToken();
-  return Promise.resolve();
+export async function logout() {
+  const token = getAuthToken();
+  if (!token) return;
+  try {
+    await request('/api/auth/logout', { method: 'POST', token });
+  } finally {
+    if (token === getAuthToken()) clearAuthToken();
+  }
 }

@@ -151,14 +151,6 @@ function cleanText(value) {
   return String(value || '').trim();
 }
 
-function authSnapshot() {
-  const state = getAuthState();
-  return {
-    token: state.token || '',
-    user: state.user || null,
-  };
-}
-
 function truncateText(value, maxLength) {
   const text = cleanText(value);
   if (!text || text.length <= maxLength) return text;
@@ -257,7 +249,7 @@ export default {
       modelSkuKey: '',
       modelPreviewHeight: 0,
       product: {},
-      authState: authSnapshot(),
+      authState: getAuthState(),
       favoriteActive: false,
       sharePosterImage: '',
       sharePosterTaskId: 0,
@@ -411,7 +403,7 @@ export default {
       }
     },
     syncAuthState() {
-      this.authState = authSnapshot();
+      this.authState = getAuthState();
     },
     recordCurrentProductView() {
       if (!this.ready) return;

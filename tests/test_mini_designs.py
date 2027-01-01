@@ -19,7 +19,9 @@ ADMIN = {"Authorization": "Bearer official", "X-SJ-Client": "miniapp"}
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
-    sessions = {auth.token_hash(role): dict(id=i, role=role, is_active=1, approval_status="approved")
+    sessions = {auth.token_hash(role): dict(id=i, role=role, is_active=1, approval_status="approved",
+                                           session_created="2026-01-01", session_now="2026-01-01",
+                                           session_expires="2026-01-31")
                 for i, role in enumerate(("admin", "staff", "customer", "guest"), 1)}
     sessions[auth.token_hash("official")] = dict(sessions[auth.token_hash("admin")], id=5)
     db = SimpleNamespace(query=lambda sql, args: [sessions[args[0]]] if args[0] in sessions else [])

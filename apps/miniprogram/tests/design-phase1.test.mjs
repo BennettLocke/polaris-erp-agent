@@ -64,10 +64,11 @@ async function loadPages(api) {
 test('orderflow top bar shows 3 tabs for admin/designer, 2 tabs (订单与工单/设计稿) for bound customer, and no 设计稿 for staff', async () => {
   const navigated = [];
   const toasts = [];
+  let stored = '';
   const { orderflow, setAuthSession, clearAuthSession } = await loadPages({
-    getStorageSync: () => '',
-    setStorageSync: () => {},
-    removeStorageSync: () => {},
+    getStorageSync: () => stored,
+    setStorageSync: (_, value) => { stored = value; },
+    removeStorageSync: () => { stored = ''; },
     navigateTo: opts => navigated.push(opts.url),
     showToast: opts => toasts.push(opts),
   });
@@ -431,4 +432,32 @@ test('H5 design-share remains pure read-only and customer design client works wi
   assert.equal(typeof createShareViewer(TOKEN).claim, 'function');
   assert.equal(typeof createShareViewer(TOKEN).authorize, 'function');
   assert.equal(shareRow({ shareId: 's1', versionId: 'v1', status: 'active', recoverable: true, expiresAt: 9999999999 }).recoverable, true);
+});
+
+test('share authorization cannot replace staff sessions, including a login during authorization', async () => {
+  let stored = '';
+  const { preview, setAuthSession, clearAuthSession } = await loadPages({
+    getStorageSync: () => stored,
+    setStorageSync: (_, value) => { stored = value; },
+    removeStorageSync: () => { stored = ''; },
+    showToast() {},
+  });
+  let calls = 0;
+  const login = () => setAuthSession({ token: 'staff-session', user: { role: 'admin' } });
+  Object.assign(preview, {
+    mode: 'share', showAuthButton: true, wechatLoginCode: async () => 'code',
+    client: { active: true, async authorize() {
+      calls++;
+      login();
+      return { token: 'customer-session', user: { role: 'customer' } };
+    } },
+  });
+  login();
+  await preview.authorizeFirstExternal();
+  assert.equal(calls, 0);
+  assert.equal(stored, 'staff-session');
+  clearAuthSession();
+  await preview.authorizeFirstExternal();
+  assert.equal(calls, 1);
+  assert.equal(stored, 'staff-session');
 });

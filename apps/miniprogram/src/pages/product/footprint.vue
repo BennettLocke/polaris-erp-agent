@@ -64,14 +64,6 @@ function cleanText(value) {
   return String(value || '').trim();
 }
 
-function authSnapshot() {
-  const state = getAuthState();
-  return {
-    token: state.token || '',
-    user: state.user || null,
-  };
-}
-
 function productId(product = {}) {
   return cleanText(product.id || product.goods_id || product.product_id || product.productCode || product.product_code);
 }
@@ -88,7 +80,7 @@ export default {
       recent: [],
       frequent: [],
       salesProducts: [],
-      authState: authSnapshot(),
+      authState: getAuthState(),
       salesLoading: false,
       footprintTabs: [
         { label: '收藏', value: 'favorites' },
@@ -177,7 +169,7 @@ export default {
   },
   methods: {
     syncAuthState() {
-      this.authState = authSnapshot();
+      this.authState = getAuthState();
     },
     setupNavLayout() {
       const fallbackWidth = 375;

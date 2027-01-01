@@ -38,6 +38,10 @@ _FAKE_UNSET = object()
 
 
 class FakeDB:
+    def transaction(self):
+        from contextlib import nullcontext
+        return nullcontext(self)
+
     def __init__(self):
         self.calls: list[tuple[str, dict]] = []
         self.auth_users: dict[int, dict] = {
@@ -379,7 +383,8 @@ class FakeDB:
                 }
             ]
         if "FROM auth_session s" in sql:
-            return [self.auth_users[1]]
+            return [{**self.auth_users[1], "session_now": "2026-01-01", "session_created": "2026-01-01",
+                     "session_expires": "2026-01-31"}]
         if "FROM auth_user u" in sql and "WHERE u.id=%s" in sql:
             user = self.auth_users.get(int(params[0]))
             return [user] if user else []

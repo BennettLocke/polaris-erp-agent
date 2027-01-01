@@ -5236,7 +5236,16 @@ class NativeDBClient:
         updates.append("updated_at=%s")
         params.append(_now())
         params.append(int(user_id))
-        affected = self.execute(f"UPDATE auth_user SET {', '.join(updates)} WHERE id=%s", params)
+        sql = f"UPDATE auth_user SET {', '.join(updates)} WHERE id=%s"
+        if (is_active is not None and not int(is_active or 0)) or linked_party_id is None:
+            from src.services.business.auth import invalidate_user_tokens, revoke_user_sessions
+
+            with self.transaction() as cursor:
+                affected = cursor.execute(sql, params)
+                revoke_user_sessions(cursor, user_id)
+            invalidate_user_tokens(user_id)
+        else:
+            affected = self.execute(sql, params)
         return {"code": 0, "data": {"affected": affected, "id": int(user_id)}}
 
     def _identity_user_by_id(self, cursor, user_id: int) -> dict | None:
@@ -5896,17 +5905,10 @@ class NativeDBClient:
                 """,
                 (now, int(user_id)),
             )
-            try:
-                cursor.execute(
-                    """
-                    UPDATE auth_session
-                    SET revoked_at=%s
-                    WHERE user_id=%s AND revoked_at IS NULL
-                    """,
-                    (now, int(user_id)),
-                )
-            except Exception:
-                pass
+            from src.services.business.auth import invalidate_user_tokens, revoke_user_sessions
+
+            revoke_user_sessions(cursor, user_id)
+        invalidate_user_tokens(user_id)
         return {
             "code": 0,
             "data": {

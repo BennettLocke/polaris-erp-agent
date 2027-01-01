@@ -47,16 +47,6 @@ function cleanText(value) {
   return String(value || '').trim();
 }
 
-function authSnapshot() {
-  const state = getAuthState();
-  return {
-    token: state.token || '',
-    user: state.user || null,
-    loading: Boolean(state.loading),
-    ready: Boolean(state.ready),
-  };
-}
-
 function toast(title) {
   if (typeof uni !== 'undefined' && typeof uni.showToast === 'function') {
     uni.showToast({ title, icon: 'none' });
@@ -69,7 +59,7 @@ export default {
   components: { SjLoginPage, SjMyPage },
   data() {
     return {
-      authState: authSnapshot(),
+      authState: getAuthState(),
       loginLoading: false,
       loginMode: 'phone',
       guestMode: false,
@@ -125,7 +115,7 @@ export default {
   },
   methods: {
     syncAuthState() {
-      this.authState = authSnapshot();
+      this.authState = getAuthState();
     },
     async loadCustomerSummary() {
       if (this.customerSummaryLoading) return;

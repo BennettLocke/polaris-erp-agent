@@ -166,7 +166,7 @@ export function buildHomePayload({
       },
       {
         key: 'hot_products',
-        title: '热销榜',
+        title: '精选商品',
         type: 'product-shelf',
         products: hotProducts,
       },

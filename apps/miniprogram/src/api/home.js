@@ -1,5 +1,5 @@
 import { getCategories } from './categories';
-import { getHotProducts, getProducts } from './products';
+import { getProducts } from './products';
 import { request } from './request';
 import { buildHomePayload } from '../utils/home';
 
@@ -148,54 +148,23 @@ export function getMiniappConfig() {
   });
 }
 
-export function getHomeData() {
-  return Promise.allSettled([
-    getMiniappConfig(),
-    getCategories(),
-    getProducts({ page: 1, page_size: 12, sort: 'latest' }),
-    getHotProducts({ period: 'week', limit: 6, dimension: 'product', category_names: FEATURED_HOT_CATEGORY_NAMES }),
-    getHotProducts({ period: '30d', limit: 6, dimension: 'product', category_names: FEATURED_HOT_CATEGORY_NAMES }),
-    getHotProducts({ period: '7d', limit: 6, dimension: 'product', category_names: GIFT_RECOMMEND_CATEGORY_NAMES }),
-    getHotProducts({ period: '7d', limit: 6, dimension: 'product', category_names: PVC_RECOMMEND_CATEGORY_NAMES }),
-    getProducts({ page: 1, page_size: 8 }),
-  ]).then(async ([
-    configResult,
-    categoriesResult,
-    newProductsResult,
-    featuredHotProductsResult,
-    hotProductsResult,
-    giftRecommendationResult,
-    pvcRecommendationResult,
-    productsResult,
-  ]) => {
-    const categories = categoriesResult.status === 'fulfilled' ? categoriesResult.value : [];
-    const featuredHotProductPage = featuredHotProductsResult.status === 'fulfilled' ? featuredHotProductsResult.value : {};
-    const hotProductPage = hotProductsResult.status === 'fulfilled' ? hotProductsResult.value : {};
-    const pvcRecommendationPage = pvcRecommendationResult.status === 'fulfilled' ? pvcRecommendationResult.value : {};
-    const pvcRecommendationFallbackResult = hotItemsFromPage(pvcRecommendationPage).length
-      ? { status: 'fulfilled', value: {} }
-      : await getLatestPvcProducts(categories)
-        .then((value) => ({ status: 'fulfilled', value }))
-        .catch((reason) => ({ status: 'rejected', reason }));
-    const pouchRecommendationResult = await getLatestProductsByCategoryNames(categories, POUCH_RECOMMEND_CATEGORY_NAMES, 6)
-      .then((value) => ({ status: 'fulfilled', value }))
-      .catch((reason) => ({ status: 'rejected', reason }));
-    const featuredKeyword = selectFeaturedSeriesKeyword(featuredHotProductPage);
-    const featuredProductsResult = await getProducts({ page: 1, page_size: 4, keyword: featuredKeyword })
-      .then((value) => ({ status: 'fulfilled', value }))
-      .catch((reason) => ({ status: 'rejected', reason }));
-
-    return buildHomePayload({
-      config: configResult.status === 'fulfilled' ? configResult.value : {},
-      categories,
-      featuredProductPage: featuredProductsResult.status === 'fulfilled' ? featuredProductsResult.value : {},
-      newProductPage: newProductsResult.status === 'fulfilled' ? newProductsResult.value : {},
-      hotProductPage,
-      giftRecommendationPage: giftRecommendationResult.status === 'fulfilled' ? giftRecommendationResult.value : {},
-      pouchRecommendationPage: pouchRecommendationResult.status === 'fulfilled' ? pouchRecommendationResult.value : {},
-      pvcRecommendationPage,
-      pvcRecommendationFallbackPage: pvcRecommendationFallbackResult.status === 'fulfilled' ? pvcRecommendationFallbackResult.value : {},
-      productPage: productsResult.status === 'fulfilled' ? productsResult.value : {},
-    });
+export async function getHomeData() {
+  const [config, categories, newProductPage, productPage] = await Promise.all([
+    getMiniappConfig().catch(() => ({})),
+    getCategories().catch(() => []),
+    getProducts({ page: 1, page_size: 12, sort: 'latest' }).catch(() => ({})),
+    getProducts({ page: 1, page_size: 8 }).catch(() => ({})),
+  ]);
+  const [hotProductPage, giftRecommendationPage, pouchRecommendationPage, pvcRecommendationPage] = await Promise.all([
+    getLatestProductsByCategoryNames(categories, FEATURED_HOT_CATEGORY_NAMES, 6).catch(() => ({})),
+    getLatestProductsByCategoryNames(categories, GIFT_RECOMMEND_CATEGORY_NAMES, 6).catch(() => ({})),
+    getLatestProductsByCategoryNames(categories, POUCH_RECOMMEND_CATEGORY_NAMES, 6).catch(() => ({})),
+    getLatestPvcProducts(categories).catch(() => ({})),
+  ]);
+  const featuredKeyword = selectFeaturedSeriesKeyword(hotProductPage);
+  const featuredProductPage = await getProducts({ page: 1, page_size: 4, keyword: featuredKeyword }).catch(() => ({}));
+  return buildHomePayload({
+    config, categories, featuredProductPage, newProductPage, hotProductPage, giftRecommendationPage,
+    pouchRecommendationPage, pvcRecommendationPage, productPage,
   });
 }

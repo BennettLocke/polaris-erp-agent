@@ -23,19 +23,11 @@ function cleanText(value) {
   return String(value || '').trim();
 }
 
-function authSnapshot() {
-  const state = getAuthState();
-  return {
-    token: state.token || '',
-    user: state.user || null,
-  };
-}
-
 export default {
   components: { SjAccountProfilePage },
   data() {
     return {
-      authState: authSnapshot(),
+      authState: getAuthState(),
     };
   },
   computed: {
@@ -74,7 +66,7 @@ export default {
   },
   methods: {
     syncAuthState() {
-      this.authState = authSnapshot();
+      this.authState = getAuthState();
     },
     async refreshProfile() {
       try {
