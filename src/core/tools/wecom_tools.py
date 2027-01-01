@@ -1,15 +1,16 @@
 """Privileged WeCom tools. Actor and session come only from verified adapters."""
+import json
+import os
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-import json
-import os
-import re
 from zoneinfo import ZoneInfo
 
 from src.core import wecom_voice
+
 from .registry import ToolRegistry
 from .wecom_gateway import Gateway, Unavailable
 
@@ -217,9 +218,7 @@ def resolve(gateway, names):
             full = user["name"]
             alias = user.get("alias") or ""
             segments = re.split(r"[:：·/\-\s()（）]+", f"{full} {alias}")
-            if name in (full, alias) or name in segments or (short and full.startswith(keyword)):
-                matches[user["userid"]] = full
-            elif user["userid"] in local:
+            if name in (full, alias) or name in segments or (short and full.startswith(keyword)) or user["userid"] in local:
                 matches[user["userid"]] = full
         if result.get("hint") or result.get("users_count", len(users)) > len(users):
             candidates = "、".join(list(matches.values())[:10])
@@ -347,7 +346,7 @@ def _execute(name, args=None, **unexpected):
         return str(exc)
     except ValueError:
         return "无法确认参数或截止时间，请核对姓名、内容及日期时间后重试。"
-    except Exception:
+    except Exception:  # noqa: BLE001 - do not retry or expose gateway failures
         return "企微待办或通讯录暂不可用，结果未确认，请先查询核对，避免重复创建。"
     finally:
         record_audit_event(
@@ -360,7 +359,11 @@ def _execute(name, args=None, **unexpected):
 
 
 def dispatch(policy, session, question, name, args):
-    from src.core.channel_policy import DENIED, contains_sensitive_leak, sanitize_web_admin_text
+    from src.core.channel_policy import (
+        DENIED,
+        contains_sensitive_leak,
+        sanitize_web_admin_text,
+    )
 
     if name not in permitted(policy, session):
         return Result(DENIED)
@@ -380,3 +383,8 @@ def dispatch(policy, session, question, name, args):
 for _name, (_, _description, _, _) in TOOLS.items():
     ToolRegistry.register(_name, partial(_execute, _name), _description,
                           access="controlled_write" if _name in WRITES else "readonly")
+
+
+def is_verified_dm(session, actor):
+    return bool(actor and session.startswith("wecom_d_") and
+                _identity.get() == ("internal_readonly", session, actor))

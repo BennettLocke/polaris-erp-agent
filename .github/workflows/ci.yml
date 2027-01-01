@@ -24,8 +24,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-lock.txt -r requirements-pouch-vision-test.txt
 
-      - name: Ruff (pouch vision)
-        run: ruff check src/services/pouch_vision src/core/pouch_vision_client.py tests/test_pouch_vision*.py
+      - name: Ruff (pouch vision and WeCom)
+        run: >-
+          ruff check src/services/pouch_vision src/core/pouch_vision_client.py src/core/pouch_rules.py
+          src/channels/wecom src/core/tools/wecom_tools.py tests/test_pouch_vision*.py tests/test_wecom_pouch.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
