@@ -14,6 +14,7 @@ from src.core.agent_console import (
 )
 from src.core.channel_policy import INTERNAL, is_denied_reply
 from src.core.session import session_operation_lock
+from src.core.tools.wecom_tools import verified_actor
 
 from .groups import configured, groups, valid
 from .pusher import send_group
@@ -213,7 +214,9 @@ class Bot(ChannelAdapter):
                     elapsed_ms=int((time.monotonic() - started) * 1000),
                 )
                 return paused_reply
-            with audit_channel_errors(started, **event):
+            with audit_channel_errors(started, **event), verified_actor(
+                INTERNAL, message.session_id, None if message.is_group else message.user_id
+            ):
                 if hasattr(self.agent, "run_channel"):
                     run_result = self.agent.run_channel(
                         message.content,

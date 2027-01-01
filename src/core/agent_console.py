@@ -1274,3 +1274,10 @@ def get_channels_overview(agent: Any = None) -> dict[str, Any]:
         "usage": usage,
         "server_time": _shanghai_now().isoformat(timespec="seconds"),
     }
+
+
+def wecom_staff_aliases() -> dict[str, str]:
+    """Only direct-message keys identify individuals. Never use group aliases."""
+    with closing(_connect_audit()) as conn:
+        return {key.partition(":")[2]: alias for key, alias in _aliases(conn).items()
+                if key.startswith("wecom_dm:")}

@@ -2899,6 +2899,14 @@ def _paused_web_chat(user_id, session_id, message, sub_channel):
     return jsonify(code=503, msg=reply, reason="kill_switch"), 503
 
 
+def _todo_web_actor():
+    # Never take the operator from request JSON, including for SSE.
+    user = _request_user_for_permission()
+    if user and get_auth_service().is_admin(user):
+        return str(user.get("native_user_id") or user.get("id") or "")
+    return None
+
+
 @app.route("/api/agent/chat", methods=["POST"])
 @_serialize_session_operation
 def chat():
@@ -2932,6 +2940,7 @@ def chat():
 
     if not message:
         return jsonify({"code": 400, "msg": "message is required"}), 400
+    todo_actor = _todo_web_actor()
     paused = _paused_web_chat(user_id, session_id, message, "web_chat")
     if paused:
         return paused
@@ -2946,12 +2955,14 @@ def chat():
         denied = False
         reason = ""
         if hasattr(_agent, "run_channel"):
-            run_result = _agent.run_channel(
-                user_input=message,
-                user_id=user_id,
-                session_id=session_id,
-                channel_policy=WEB_ADMIN,
-            )
+            from src.core.tools.wecom_tools import verified_actor
+            with verified_actor(WEB_ADMIN, session_id, todo_actor):
+                run_result = _agent.run_channel(
+                    user_input=message,
+                    user_id=user_id,
+                    session_id=session_id,
+                    channel_policy=WEB_ADMIN,
+                )
             response = run_result.reply
             tools_called = run_result.tools_called
             blocked_tools = run_result.blocked_tools
@@ -3115,6 +3126,7 @@ def chat_stream():
 
     if not message:
         return jsonify({"code": 400, "msg": "message is required"}), 400
+    todo_actor = _todo_web_actor()
     paused = _paused_web_chat(user_id, session_id, message, "web_stream")
     if paused:
         return paused
@@ -3131,12 +3143,14 @@ def chat_stream():
             reason = ""
             with session_operation_lock(session_id):
                 if hasattr(_agent, "run_channel"):
-                    run_result = _agent.run_channel(
-                        user_input=message,
-                        user_id=user_id,
-                        session_id=session_id,
-                        channel_policy=WEB_ADMIN,
-                    )
+                    from src.core.tools.wecom_tools import verified_actor
+                    with verified_actor(WEB_ADMIN, session_id, todo_actor):
+                        run_result = _agent.run_channel(
+                            user_input=message,
+                            user_id=user_id,
+                            session_id=session_id,
+                            channel_policy=WEB_ADMIN,
+                        )
                     response = str(run_result.reply or "")
                     tools_called = run_result.tools_called
                     blocked_tools = run_result.blocked_tools
@@ -3596,7 +3610,7 @@ def history():
     try:
         from src.core.session import SessionManager
         session = SessionManager(session_id)
-        hist = session.get_history()
+        hist = session.get_history(include_wecom_admin=bool(_todo_web_actor()))
         return jsonify({
             "code": 0,
             "data": {
