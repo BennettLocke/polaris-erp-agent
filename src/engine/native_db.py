@@ -17,6 +17,7 @@ import time
 import contextvars
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, DecimalException
 from typing import Any, Iterable, Optional
@@ -33,6 +34,20 @@ from src.utils import get_logger
 logger = get_logger("sjagent.native_db")
 
 _UNSET = object()
+
+
+@dataclass
+class AdminSupplierFilter:
+    """Only constructed for authenticated catalog administrators. Zero means unassigned."""
+    supplier_id: int | None = None
+    counts: list[dict] | None = None
+
+    def apply(self, where, params):
+        if self.supplier_id == 0:
+            return where + " AND sp.default_supplier_id IS NULL", params
+        if self.supplier_id is not None:
+            return where + " AND sp.default_supplier_id = %s", params + [self.supplier_id]
+        return where, params
 
 
 class _ProductModelBindingSnapshotChanged(Exception):
@@ -1165,6 +1180,7 @@ class NativeDBClient:
         listed_state: str = "",
         stock_mode: str = "",
         quality: str = "",
+        search_suppliers: bool = False,
     ) -> tuple[str, list[Any]]:
         where = ["s.deleted_at IS NULL", "sp.deleted_at IS NULL"]
         params: list[Any] = []
@@ -1251,26 +1267,37 @@ class NativeDBClient:
         for term in self._keyword_terms(keyword):
             term_parts = []
             for variant in self._keyword_variants(term):
-                like = f"%{variant}%"
+                like = literal_like(variant)
                 term_parts.append(
                     "("
-                    "s.sku_no LIKE %s OR sp.title LIKE %s OR sp.series LIKE %s "
-                    "OR s.color LIKE %s OR s.search_text LIKE %s "
+                    "s.sku_no LIKE %s ESCAPE '=' OR sp.title LIKE %s ESCAPE '=' OR sp.series LIKE %s ESCAPE '=' "
+                    "OR s.color LIKE %s ESCAPE '=' OR s.search_text LIKE %s ESCAPE '=' "
                     "OR s.id IN ("
                     "  SELECT pa.target_id FROM product_alias pa "
                     "  WHERE pa.is_enabled = 1 "
                     "    AND pa.target_type='sku' "
-                    "    AND (pa.alias LIKE %s OR pa.normalized_alias LIKE %s)"
+                    "    AND (pa.alias LIKE %s ESCAPE '=' OR pa.normalized_alias LIKE %s ESCAPE '=')"
                     ") "
                     "OR sp.id IN ("
                     "  SELECT pa.target_id FROM product_alias pa "
                     "  WHERE pa.is_enabled = 1 "
                     "    AND pa.target_type='spu' "
-                    "    AND (pa.alias LIKE %s OR pa.normalized_alias LIKE %s)"
+                    "    AND (pa.alias LIKE %s ESCAPE '=' OR pa.normalized_alias LIKE %s ESCAPE '=')"
                     ")"
                     ")"
                 )
                 params.extend([like, like, like, like, like, like, like, like, like])
+            if search_suppliers:
+                term_parts.append(
+                    "sp.default_supplier_id IN (SELECT id FROM party "
+                    "WHERE deleted_at IS NULL AND kind IN ('supplier','both') AND name LIKE %s ESCAPE '=')"
+                )
+                # A title such as 云雾15cm泡袋 may only mention 岩茶 in its category.
+                term_parts.append(
+                    "s.primary_category_id IN (SELECT id FROM product_category "
+                    "WHERE is_enabled = 1 AND name LIKE %s ESCAPE '=')"
+                )
+                params.extend([literal_like(term)] * 2)
             where.append("(" + " OR ".join(term_parts) + ")")
         return " AND ".join(where), params
 
@@ -1590,6 +1617,7 @@ class NativeDBClient:
         listed_state: str = "",
         stock_mode: str = "",
         quality: str = "",
+        admin_supplier: AdminSupplierFilter | None = None,
     ) -> tuple[list[dict], int]:
         page = max(1, int(page or 1))
         page_size = max(1, min(int(page_size or 20), 200))
@@ -1608,7 +1636,11 @@ class NativeDBClient:
             listed_state="" if group_listed_filter else listed_state,
             stock_mode=stock_mode,
             quality=quality,
+            search_suppliers=admin_supplier is not None,
         )
+        base_where, base_params = where_sql, params
+        if admin_supplier is not None:
+            where_sql, params = admin_supplier.apply(where_sql, params)
         if not group:
             order_sql = "s.updated_at DESC, s.id DESC"
             if sort_mode == "price_asc":
@@ -1645,22 +1677,34 @@ class NativeDBClient:
             else:
                 listed_having_sql = "HAVING listed_sku_count = 0"
 
-        total_rows = self.query(
-            f"""
-            SELECT COUNT(*) AS total
-            FROM (
-                SELECT sp.id AS spu_id,
-                       SUM(CASE WHEN s.status = 'active' AND s.is_listed = 1 THEN 1 ELSE 0 END) AS listed_sku_count
-                FROM product_sku s
-                JOIN product_spu sp ON sp.id = s.spu_id
-                WHERE {where_sql}
-                GROUP BY sp.id
-                {listed_having_sql}
-            ) grouped_product
-            """,
-            params,
-        )
-        total = int(total_rows[0].get("total") or 0) if total_rows else 0
+        # Count matched SPUs before applying the supplier choice. This replaces the
+        # regular total query and keeps the other options available when switching.
+        with_counts = admin_supplier is not None and admin_supplier.counts is not None
+        count_where, count_params = (base_where, base_params) if with_counts else (where_sql, params)
+        supplier_column = ", sp.default_supplier_id" if with_counts else ""
+        grouped_sql = f"""
+            SELECT sp.id AS spu_id{supplier_column},
+                   SUM(CASE WHEN s.status = 'active' AND s.is_listed = 1 THEN 1 ELSE 0 END) AS listed_sku_count
+            FROM product_sku s
+            JOIN product_spu sp ON sp.id = s.spu_id
+            WHERE {count_where}
+            GROUP BY sp.id{supplier_column}
+            {listed_having_sql}
+        """
+        if with_counts:
+            counts = self.query(f"""
+                SELECT g.default_supplier_id AS id, p.name, COUNT(*) AS total
+                FROM ({grouped_sql}) g
+                LEFT JOIN party p ON p.id = g.default_supplier_id AND p.deleted_at IS NULL
+                GROUP BY g.default_supplier_id, p.name
+                ORDER BY total DESC, g.default_supplier_id
+            """, count_params)
+            admin_supplier.counts[:] = counts
+            total = sum(int(row["total"]) for row in counts
+                        if admin_supplier.supplier_id is None or (row["id"] or 0) == admin_supplier.supplier_id)
+        else:
+            total_rows = self.query(f"SELECT COUNT(*) AS total FROM ({grouped_sql}) grouped_product", count_params)
+            total = int(total_rows[0].get("total") or 0) if total_rows else 0
         # Keep the next item stable even when saving an incomplete product updates its timestamp.
         group_order_sql = "latest_time DESC, latest_id DESC"
         if quality == "missing_color":

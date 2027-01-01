@@ -9914,3 +9914,48 @@ textarea,
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.supplier-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(360px, var(--radix-popover-content-available-height));
+  overflow-y: auto;
+}
+
+.supplier-picker > *,
+.supplier-trigger,
+.product-supplier-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.supplier-option.sj-button {
+  justify-content: flex-start;
+}
+
+.supplier-trigger,
+.supplier-option {
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.supplier-trigger span,
+.supplier-option span,
+.product-supplier-badge span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.supplier-trigger span {
+  max-width: 10em;
+}
+
+.product-spu-thumb .product-supplier-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  background: var(--sj-surface);
+  color: var(--sj-muted);
+}

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from src.engine.native_db import AdminSupplierFilter
+
 from .base import BusinessService
 
 
@@ -29,23 +31,13 @@ class ProductService(BusinessService):
         listed_state: str = "",
         stock_mode: str = "",
         quality: str = "",
+        admin_supplier: AdminSupplierFilter | None = None,
     ) -> tuple[list[dict], int]:
+        options = {}
         if str(product_type or "").strip():
-            return self.db.product_list(
-                keyword=keyword,
-                page=page,
-                page_size=page_size,
-                status=status,
-                category_id=category_id,
-                group=group,
-                category_ids=category_ids,
-                product_type=product_type,
-                listed_only=listed_only,
-                sort=sort,
-                listed_state=listed_state,
-                stock_mode=stock_mode,
-                quality=quality,
-            )
+            options["product_type"] = product_type
+        if admin_supplier is not None:
+            options["admin_supplier"] = admin_supplier
         return self.db.product_list(
             keyword=keyword,
             page=page,
@@ -59,6 +51,7 @@ class ProductService(BusinessService):
             listed_state=listed_state,
             stock_mode=stock_mode,
             quality=quality,
+            **options,
         )
 
     def categories(self, *, listed_only: bool = False, exclude_names: Iterable[str] | None = None) -> list[dict]:
