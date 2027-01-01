@@ -12,9 +12,10 @@ from src.channels.base import ChannelAdapter, ChannelMessage
 from src.core.agent_console import (
     audit_channel_errors, is_channel_paused, record_audit_event, sanitize_audit_text, write_wecom_status,
 )
-from src.core.channel_policy import INTERNAL, is_denied_reply
+from src.core.channel_policy import INTERNAL, contains_sensitive_leak, is_denied_reply
 from src.core.session import session_operation_lock
 from src.core.tools.wecom_tools import verified_actor
+from src.core.wecom_voice import voice_turn
 
 from .groups import configured, groups, valid
 from .pusher import send_group
@@ -23,6 +24,21 @@ FAST_QUERY_SECONDS = 0.8
 AGENT_QUERY_TIMEOUT_SECONDS = 90
 MAX_STREAM_CHARS = 1200
 TEXT_HINT = "请发送 1 至 2000 字的文字消息。"
+VOICE_HINT = "这段语音没听清，麻烦再说一次或直接发文字"
+
+
+@dataclass
+class WecomMessage(ChannelMessage):
+    transcript: str | None = None
+    quoted: bool = False
+
+
+def echo(transcript):
+    text = sanitize_audit_text(transcript, max_len=MAX_STREAM_CHARS - 120)
+    if contains_sensitive_leak(text):
+        text = "敏感内容已隐藏"
+    text = re.sub(r"([\\`*_[\]<>])", r"\\\1", text)
+    return f"🎙️ 识别为：「{text}」"
 
 
 def digest(value):
@@ -163,17 +179,30 @@ class Bot(ChannelAdapter):
                 return None
         elif not self._direct_allowed(body, user):
             return None
-        text = body.get("text") if body.get("msgtype") == "text" else None
+        kind = body.get("msgtype")
+        quote = body.get("quote")
+        quoted = kind == "text" and isinstance(quote, dict) and quote.get("msgtype") == "voice"
+        text = body.get("text") if kind == "text" else None
         value = text.get("content") if isinstance(text, dict) else None
         content = value.strip() if isinstance(value, str) else ""
         if group:
-            content = re.sub(r"^@\S+\s+", "", content).strip()
-            if not content or len(content) > 2000:
-                return None
-        elif len(content) > 2000:
+            mention = r"^@\S+(?:\s+|$)" if quoted else r"^@\S+\s+"
+            content = re.sub(mention, "", content).strip()
+        transcript = None
+        if quoted or (kind == "voice" and not group):
+            voice = (quote if quoted else body).get("voice")
+            raw_text = voice.get("content") if isinstance(voice, dict) else None
+            transcript = raw_text.strip() if isinstance(raw_text, str) else ""
+            if quoted and transcript:
+                content = f"{content}\n【引用语音】{transcript}"
+            else:
+                content = transcript
+        if group and transcript is None and (not content or len(content) > 2000):
+            return None
+        if len(content) > 2000:
             content = ""
-        return ChannelMessage(
-            user, session_key(user, chat), content, [], "wecom", raw, chat, group
+        return WecomMessage(
+            user, session_key(user, chat), content, [], "wecom", raw, chat, group, transcript, quoted
         )
 
     def authorized(self, message):
@@ -195,9 +224,15 @@ class Bot(ChannelAdapter):
             if not message.content:
                 return TEXT_HINT
             body = (message.raw or {}).get("body") or {}
+            question = message.content
+            transcript = getattr(message, "transcript", None)
+            quoted = getattr(message, "quoted", False)
+            if transcript:
+                question = ("[quote.voice] " if quoted else "[voice] ") + question
             event = dict(
                 channel="wecom", sub_channel=sub_channel, policy=INTERNAL,
-                actor_id=message.session_id if message.is_group else message.user_id, question=message.content,
+                actor_id=message.session_id if message.is_group else message.user_id,
+                question=question,
                 target_id=message.chat_id if message.is_group else message.user_id,
                 sender_id=message.user_id,
                 sender_name=(body.get("from") or {}).get("name", ""),
@@ -214,8 +249,10 @@ class Bot(ChannelAdapter):
                     elapsed_ms=int((time.monotonic() - started) * 1000),
                 )
                 return paused_reply
-            with audit_channel_errors(started, **event), verified_actor(
-                INTERNAL, message.session_id, None if message.is_group else message.user_id
+            with (
+                audit_channel_errors(started, **event),
+                voice_turn(transcript, quoted, direct=not message.is_group),
+                verified_actor(INTERNAL, message.session_id, None if message.is_group else message.user_id),
             ):
                 if hasattr(self.agent, "run_channel"):
                     run_result = self.agent.run_channel(
@@ -388,7 +425,7 @@ class Bot(ChannelAdapter):
                 )
 
             if not msg.content:
-                await reply(TEXT_HINT, True)
+                await reply(VOICE_HINT if msg.transcript == "" else TEXT_HINT, True)
                 return
 
             # Every supported message goes to the unified Agent.
@@ -431,6 +468,9 @@ class Bot(ChannelAdapter):
                 else self.authorized(msg)
             )
             if allowed:
+                if msg.transcript:
+                    prefix = echo(msg.transcript)
+                    result = prefix + "\n\n" + result.removeprefix(prefix).lstrip()
                 final_text = result[:MAX_STREAM_CHARS]
                 elapsed_ms = int((time.monotonic() - started) * 1000)
                 self.logger.info(

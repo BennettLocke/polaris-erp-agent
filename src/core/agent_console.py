@@ -1281,3 +1281,12 @@ def wecom_staff_aliases() -> dict[str, str]:
     with closing(_connect_audit()) as conn:
         return {key.partition(":")[2]: alias for key, alias in _aliases(conn).items()
                 if key.startswith("wecom_dm:")}
+
+
+def wecom_staff_names() -> list[str]:
+    """Names already observed on authenticated direct-message threads."""
+    with closing(_connect_audit()) as conn:
+        return [row[0] for row in conn.execute(
+            "SELECT DISTINCT sender_name FROM agent_audit_log "
+            "WHERE channel='wecom' AND sub_channel='wecom_dm' AND sender_name<>''"
+        )]
