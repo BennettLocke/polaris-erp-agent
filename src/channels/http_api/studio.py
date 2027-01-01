@@ -120,6 +120,8 @@ def issue(auth, user, device, computer, remember, old=None):
 @studio.post("/version")
 @studio.route("/customers", methods=["GET", "POST"])
 @studio.get("/customers/<customer_id>")
+@studio.post("/design/upscale")
+@studio.post("/design/ocr")
 @studio.post("/designs/upload")
 @studio.post("/designs/approve-order")
 @studio.post("/designs/publish")
@@ -128,15 +130,16 @@ def issue(auth, user, device, computer, remember, old=None):
 @studio.get("/designs/file/<version_id>/<resource_id>")
 def desktop(**params):
     route = request.path.removeprefix("/api/studio/")
+    media = route in ("design/upscale", "design/ocr")
     extended = route.startswith(("customers", "designs/"))
     body = {}
-    if not extended and request.method == "POST":
+    if not media and not extended and request.method == "POST":
         body = request.get_json(silent=True) if 0 < (request.content_length or 0) <= 8192 else None
         if not isinstance(body, dict):
             return reply(400, "请求格式错误")
     device = request.headers.get("X-Studio-Device", "")
     if not re.fullmatch("[0-9a-f]{32}", device):
-        return reply(400, "设备标识无效")
+        return reply(401 if media else 400, "设备标识无效")
     auth = get_auth_service()
     if route == "auth/login":
         if not all(isinstance(body.get(k), str) and body[k] for k in ("username","password","device_name")):
@@ -168,12 +171,17 @@ def desktop(**params):
     if (not user or not auth.web_user_can_access_admin(user) or
             not hmac.compare_digest(session["credential_stamp"], digest(user["password_hash"]))):
         auth.db.execute("UPDATE studio_session SET revoked=%s WHERE id=%s", (now, session["id"]))
-        return reply(403, "账号状态或密码已变更，请重新登录")
+        return reply(401 if media else 403, "账号状态或密码已变更，请重新登录")
     if renewal:
         return issue(auth, user, device, session["device_name"],
                      session["expires_at"] - session["last_seen"] == REMEMBER_LIFE, session)
     if session["last_seen"] + ACCESS_LIFE <= now:
         return reply(401, "请续期登录")
+    if media:
+        if not auth.is_admin(user) and user.get("role") != "designer":
+            return reply(403, "仅限管理员或设计师使用")
+        from .design_ocr import studio_tool
+        return studio_tool(route == "design/upscale", user)
     if extended:
         if route == "customers" and request.method == "POST" and not auth.has_permission("开单", user):
             return reply(403, "没有开单权限")

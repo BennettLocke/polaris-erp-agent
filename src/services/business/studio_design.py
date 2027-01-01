@@ -159,6 +159,16 @@ def enrich(item, row, meta, history):
         if saved_layout:
             item["modelLayout"] = item["layout"]
         flat_design.project(item, draft, rectangle)
+    if v4 and not is_pouch:
+        from .composite_canvas import canvases
+        layout = item["modelLayout"]
+        groups = item.pop("compositeCanvases", None)
+        if groups is None:
+            groups = canvases(layout["surfaces"], item.get("size_mm"))
+        available = {s["regionKey"] for s in layout["surfaces"]}
+        groups = [g for g in groups if all(m["regionKey"] in available for m in g["members"])]
+        if groups:
+            item["modelLayout"] = dict(layout, compositeCanvases=groups)
     bag = item.get("bag") or (size and default_bag(size))
     if bag:
         item["bag"] = bag_fields(bag)

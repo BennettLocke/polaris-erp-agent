@@ -899,7 +899,7 @@ PACKAGING_FIELDS = "schemaVersion packageType sealStyle designRegions size_mm fr
 
 PACKAGING_V4_FIELDS = (PACKAGING_FIELDS + " designAreas animations contractRevision modelSha256 modelLayout"
                        " assetId designRevision seriesKey specKey designRegionVersion insertCount playOnce"
-                       " paperFinish liningBase faceSheets printedFaces")
+                       " paperFinish liningBase faceSheets printedFaces compositePreviews")
 
 
 def packaging(row):

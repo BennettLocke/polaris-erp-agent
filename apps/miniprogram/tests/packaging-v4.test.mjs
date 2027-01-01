@@ -107,3 +107,15 @@ test('native overlay follows its parent without replacing the original paper mat
   assert.equal(part.children[0].material.transparent,true);
   assert.equal(part.children[0].material.map.channel,0);
 });
+
+test('Studio composite card shows the whole front even when only left and right guides exist', () => {
+  for (const printedFaces of [['front','frontLip'],['lidLeft','lidRight']]) {
+    const surfaces = printedFaces.map(regionKey => ({regionKey,label:regionKey}));
+    const compositeCanvases = [{flatPreviewKey:'front',label:'正面'}];
+    const productPreview = {schemaVersion:4,printedFaces,compositePreviews:['front'],modelLayout:{surfaces,compositeCanvases}};
+    const snap = designSnapshot({}, {schema:'studio-v1',title:'样品',versionNo:1,versionId:'v1',
+      productPreview,faces:{front:'whole'},resources:{whole:{mime:'image/png',width:360,height:245}}});
+    assert.deepEqual(snap.proof.boards.map(b => [b.resource,b.name]), [['whole','正面']]);
+    snap.dispose();
+  }
+});

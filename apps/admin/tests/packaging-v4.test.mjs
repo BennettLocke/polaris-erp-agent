@@ -134,3 +134,29 @@ test('default-off inner lid keeps paper until explicitly printed, including bake
     }
   }
 });
+
+test('composite front uses two cropped textures on independent rigid guides at 95 degrees', async () => {
+  const {scene,shell,parser,item} = fixture();
+  const base = new T.Mesh(shell.geometry, shell.material);
+  base.add(shell.children[1]);
+  scene.add(base);
+  const keys = ['front','frontLip'];
+  keys.forEach((regionKey,i) => Object.assign(item.designAreas[i], {regionKey,id:regionKey}));
+  Object.assign(item, {faces:{front:'flat'}, face_urls:{front:'whole'}, printedFaces:keys,
+    compositePreviews:['front'], resources:{a:{url:'upper'},b:{url:'lower'}},
+    proof3d:{version:1,faces:{front:{mode:'rgba',art:'a'},frontLip:{mode:'rgba',art:'b'}}}});
+  const load = async url => Object.assign(new T.Texture(), {name:url});
+  const maps = await loadV4Maps(item,load);
+  assert.deepEqual(Object.keys(maps),[]);
+  const layers = await loadProofLayers(item,load);
+  applyV4(scene,parser,item,maps,layers);
+  assert.deepEqual(keys.map(key => maps[key].name), ['upper','lower']);
+  shell.rotation.x = 95*Math.PI/180;
+  scene.updateMatrixWorld(true);
+  for (const part of [shell,base]) {
+    const [guide,overlay] = part.children;
+    assert.equal(overlay.geometry,guide.geometry);
+    assert.ok(overlay.matrixWorld.equals(guide.matrixWorld));
+  }
+  assert.ok(!shell.matrixWorld.equals(base.matrixWorld));
+});

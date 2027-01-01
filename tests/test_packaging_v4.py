@@ -231,8 +231,8 @@ def test_upload_bind_and_replace(model_upload):
     assert len(conn.state["setting_log"]) == 2
 
 
-@pytest.mark.parametrize("raw", [example(), example(1), many(64)], ids=["box", "pouch", "64"])
-def test_studio_snapshot(raw, publishing, client, upload, monkeypatch):
+@pytest.mark.parametrize("raw, composite", [(example(), False), (example(), True), (example(1), False), (many(64), False)], ids=["box", "split", "pouch", "64"])
+def test_studio_snapshot(raw, composite, publishing, client, upload, monkeypatch):
     db, _ = client
     a = asset(raw)
     bag = a["packageType"] == "pouch"
@@ -264,6 +264,15 @@ def test_studio_snapshot(raw, publishing, client, upload, monkeypatch):
     faces = {s["id"]: uid for s in layout["surfaces"] if s["enabled"]}
     body = dict(requestId="test", customerId=1, templateId="spu:9", designRevision=item["designRevision"],
                 productCode="X", faces=faces)
+    if composite:
+        assert layout["compositeCanvases"][0]["heightMm"] == 245
+        del faces["frontLip"]
+        art = upload(session="test").json["data"]["uploadId"]
+        body["proof3d"] = dict(version=1, faces={k: dict(mode="rgba", artUploadId=art)
+                                                for k in ("front", "frontLip", "back")})
+    elif bag or len(raw["designAreas"]) == 64:
+        assert "compositeCanvases" not in layout
+
     def publish(**kw):
         return publishing("designs/publish", json={**body, **kw})
     assert publish(designRevision="old").status_code == 409
@@ -281,7 +290,12 @@ def test_studio_snapshot(raw, publishing, client, upload, monkeypatch):
         assert m["proof3d"]["faceSheets"]["right"] == "left"
     snapshot = sharing.suite_model(db, m, m["productPreview"])
     if not bag and len(raw["designAreas"]) == 4:
-        assert set(snapshot["printedFaces"]) == set(faces)
+        assert set(snapshot["printedFaces"]) == set(faces) | ({"frontLip"} if composite else set())
+        if composite:
+            view = sharing.preview(m)
+            assert set(view["faces"]) == {"front", "back"}
+            assert set(view["proof3d"]["faces"]) == {"front", "frontLip", "back"}
+            assert snapshot["compositePreviews"] == ["front"]
         assert "innerLid" not in m["faces"]
     assert snapshot["modelSha256"] == a["sha256"] and snapshot["modelLayout"] == layout
 
@@ -529,3 +543,50 @@ def test_v3_changed_crop_and_ambiguous_lining_still_require_review():
     new["auto_lining_indices"] = [1, 2]
     with pytest.raises(layouts.MigrationConflict, match="内衬"):
         layouts.palette(old, old["auto_config"], new)
+
+
+def test_composite_layouts():
+    from src.services.business.composite_canvas import canvases
+    raw = example()
+    a, b = raw["designAreas"][:2]
+    canvas, = canvases([a, b], raw["size_mm"])
+    assert canvas == dict(canvasKey="frontComposite", label="正面", orientation="vertical",
+        widthMm=360, heightMm=245, flatPreviewKey="front",
+        members=[dict(regionKey="front", xMm=0, yMm=0, widthMm=360, heightMm=218.5),
+                 dict(regionKey="frontLip", xMm=0, yMm=220.5, widthMm=360, heightMm=24.5)],
+        noPrintZones=[dict(xMm=0, yMm=218.5, widthMm=360, heightMm=2, label="合盖缝 · 禁止设计区")])
+    left = dict(a, regionKey="lidLeft", widthMm=170, heightMm=245)
+    right = dict(b, regionKey="lidRight", widthMm=187, heightMm=245)
+    horizontal, = canvases([right, left], raw["size_mm"])
+    assert horizontal["orientation"] == "horizontal"
+    assert horizontal["members"][1]["xMm"] == 173
+    assert horizontal["noPrintZones"] == [dict(xMm=170, yMm=0, widthMm=3, heightMm=245, label="合盖缝 · 禁止设计区")]
+    assert not canvases([a], raw["size_mm"])
+    assert not canvases([a, b], [360, 200, 70])
+    raw["compositeCanvases"] = [dict(regionKeys=["front", "frontLip"], orientation="vertical",
+                                     gapMm=3, label="上下盖", canvasKey="covers")]
+    group, = asset(raw)["compositeCanvases"]
+    assert group["heightMm"] == 246 and group["label"] == "上下盖" and group["canvasKey"] == "covers"
+    raw["compositeCanvases"][0]["gapMm"] = -1
+    with pytest.raises(ValueError, match="gapMm"):
+        asset(raw)
+
+
+def test_horizontal_proof_keeps_virtual_front_out_of_printed_faces():
+    from design_orders.archive import Rejected
+    from design_orders.studio_archive import v4_faces
+    keys = ["lidLeft", "lidRight"]
+    canvas = dict(flatPreviewKey="front", label="正面", members=[dict(regionKey=k) for k in keys])
+    layout = dict(surfaces=[dict(id=k, required=True) for k in keys], compositeCanvases=[canvas],
+                  placements=[dict(face=k, sheet=k) for k in keys])
+    product = dict(modelLayout=layout, packageType="box")
+    proof = dict(version=1, faces={k: dict(mode="rgba", artUploadId=k) for k in keys})
+    flat = dict(front="whole")
+    v4_faces(product, {}, flat, proof)
+    assert product["printedFaces"] == keys and flat == {"front": "whole"}
+    assert product["names"] == {"front": "正面"}
+    with pytest.raises(Rejected):
+        v4_faces(product, {}, flat, dict(proof, faceSheets=dict(lidLeft="lidRight", lidRight="lidLeft")))
+    proof["faces"]["lidLeft"] = dict(mode="baked")
+    with pytest.raises(Rejected):
+        v4_faces(product, {}, flat, proof)

@@ -98,12 +98,15 @@ function studioSnapshot(client, manifest, api) {
   };
   const surfaces = product.schemaVersion === 4 ? product.modelLayout?.surfaces : null;
   const order = new Map(surfaces?.map((s, i) => [s.regionKey, i]));
+  const previews = new Map(product.modelLayout?.compositeCanvases
+    ?.filter(c => product.compositePreviews?.includes(c.flatPreviewKey)).map(c => [c.flatPreviewKey, c.label]));
   const boards = Object.entries(faces)
     .filter(([key, id]) => surfaces
-      ? (order.has(key) ? isPrintedFace(product, surfaces[order.get(key)]) : key === 'bagFront' || key === 'bagBack')
+      ? previews.has(key) || (order.has(key) ? isPrintedFace(product, surfaces[order.get(key)]) : key === 'bagFront' || key === 'bagBack')
       : !plate.test(key) && !plate.test(id))
     .sort(([a], [b]) => surfaces ? (order.get(a) ?? 64) - (order.get(b) ?? 64) : rank(a) - rank(b))
     .map(([key, id], i) => {
+      if (previews.has(key)) return card(key, id, previews.get(key));
       const label = product.names?.[key];
       if (surfaces && order.has(key)) return card(key, id, surfaces[order.get(key)].label);
       const name = typeof label === 'string' && /[\u3400-\u9fff]/.test(label) ? label : faceName(key);

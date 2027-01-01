@@ -396,3 +396,15 @@ def test_pouch_catalog_isolation(store, kind):
     assert side_item["pouchConfig"]["sealStyle"] == "side_seal"
     store.conn.execute("DELETE FROM product_model_binding")
     assert model_proof.catalog(store, workspace=True)["items"] == []
+
+
+def test_calibrated_materials_stay_independent_of_photo_palette(store):
+    import json
+    config = dict(version=2, material_indices=[0, 2], sku_colors={"6": "#A3251A"},
+                  material_colors={"6": {"2": "#303537"}}, lining=dict(indices=[1], color="#584236"),
+                  samples={"6": {"closed": {"target": "#B11415"}}})
+    store.conn.execute("UPDATE product_model_binding SET model_config=?", (json.dumps(config),))
+    item = read(store)
+    assert item["skuColors"] == {"6": "#B11415"}
+    assert item["config"]["sku_colors"] == {"6": "#A3251A"}
+    assert item["config"]["material_colors"] == {"6": {"1": "#584236", "2": "#303537"}}
