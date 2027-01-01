@@ -1,3 +1,5 @@
+import { loginPath, resumePath } from "./lib/return-to";
+import { BagMakers } from "./components/business/products/bag-makers";
 import { MyDesigns } from "./components/business/sales-create/my-designs";
 import { aggregateStock } from "./components/business/sales-create/design-state";
 import { TeaEditor } from "./components/business/orders/tea-order-editor";
@@ -131,7 +133,7 @@ import type {
 
 const PolarisPage = lazy(async () => ({ default: (await import("./PolarisPage")).PolarisPage }));
 
-type RouteKey = "my-designs" | "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "making" | "products" | "media" | "miniapp-images" | "inventory" | "gift-purchases" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
+type RouteKey = "bag-makers" | "my-designs" | "dashboard" | "sales-new" | "sales" | "sales-merge-preview" | "data" | "customers" | "making" | "products" | "media" | "miniapp-images" | "inventory" | "gift-purchases" | "orders" | "cases" | "suppliers" | "polaris" | "settings";
 
 const navGroups: Array<AppNavGroup<RouteKey>> = [
   {
@@ -150,6 +152,7 @@ const navGroups: Array<AppNavGroup<RouteKey>> = [
       { key: "my-designs", label: "设计稿", icon: Layers },
       { key: "cases", label: "案例库", icon: Images },
       { key: "products", label: "商品库", icon: Package },
+      { key: "bag-makers", label: "泡袋认厂家", icon: Building2 },
       { key: "making", label: "加工服务", icon: Wrench }
     ]
   },
@@ -181,6 +184,7 @@ const pageMap: Record<RouteKey, { title: string; desc: string; status: string }>
   data: { title: "经营数据", desc: "查看销售额、订单、客户和热销商品。", status: "已接入" },
   customers: { title: "客户", desc: "查看客户卡片、最近消费和余额。", status: "已接入基础版" },
   making: { title: "加工服务", desc: "管理加工服务的阶梯价、规格售价和计价单位。", status: "已接入" },
+  "bag-makers": { title: "泡袋认厂家", desc: "暂存与核对", status: "已接入" },
   products: { title: "商品库", desc: "维护商品 SPU、SKU、颜色、件规、价格、上下架和图片绑定。", status: "已接入" },
   media: { title: "图片资产", desc: "在设置页集中维护图片上传、裁切、绑定、删除和小程序图片。", status: "已整合到设置" },
   "miniapp-images": { title: "小程序图片", desc: "维护首页、分类和底部导航使用的图片地址。", status: "已接入" },
@@ -232,7 +236,6 @@ function LoginView({ onLogin }: { onLogin: (user: AuthUser) => void }) {
     try {
       const data = await api.login(username, password);
       onLogin(data.user);
-      window.history.replaceState({}, "", "/admin");
     } catch (err) {
       setError(err instanceof Error ? err.message : "登录失败");
     } finally {
@@ -1668,7 +1671,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
   const specialist = user.workorder_scopes?.length === 1;
   const [selectedRoute, setRoute] = useState<RouteKey>(routeFromLocation);
   const canViewData = user.is_admin === 1 || user.role === "admin";
-  const denied = selectedRoute === "data" && !canViewData;
+  const denied = (selectedRoute === "data" && !canViewData) || (selectedRoute === "bag-makers" && !canViewData);
   const route = specialist ? "orders" : denied ? "dashboard" : selectedRoute;
   useEffect(() => {
     if (!denied) return;
@@ -1686,6 +1689,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => (!specialist || item.key === "orders") && (item.key !== "polaris" || managePolaris)
+        && (item.key !== "bag-makers" || managePolaris)
         && (item.key !== "data" || canViewData)
         && (item.key !== "my-designs" || canDesign)
         && (item.key !== "settings" || hasPermission(user, "设置"))
@@ -1754,6 +1758,8 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
     window.history.replaceState({}, "", "/admin/login");
   }
 
+  if (route === "bag-makers" && managePolaris) return <BagMakers back={() => navigate("products")} />;
+
   if (route === "sales-merge-preview") {
     return <SalesMergePreviewPage />;
   }
@@ -1786,7 +1792,7 @@ function AdminArea({ user, onLogout }: { user: AuthUser; onLogout: () => void })
       ) : route === "making" ? (
         <MakingPage />
       ) : route === "products" ? (
-        <ProductsPage printAccount={hasPermission(user, "打印") ? Number(user.native_user_id || user.id) : undefined} />
+        <ProductsPage canTag={managePolaris} printAccount={hasPermission(user, "打印") ? Number(user.native_user_id || user.id) : undefined} />
       ) : route === "inventory" ? (
         <InventoryPage currentUser={user} onGiftPurchase={canPurchase ? () => navigate("gift-purchases") : undefined} />
       ) : route === "gift-purchases" && canPurchase ? (
@@ -1815,14 +1821,14 @@ function AppContent() {
         setUser(data.user);
         setNeedsLogin(false);
         if (window.location.pathname.startsWith("/admin/login")) {
-          window.history.replaceState({}, "", "/admin");
+          window.history.replaceState({}, "", resumePath());
         }
       })
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) {
           setNeedsLogin(true);
           if (!window.location.pathname.startsWith("/admin/login")) {
-            window.history.replaceState({}, "", "/admin/login");
+            window.history.replaceState({}, "", loginPath());
           }
         }
       })
@@ -1830,6 +1836,7 @@ function AppContent() {
   }, []);
 
   function handleLogin(nextUser: AuthUser) {
+    window.history.replaceState({}, "", resumePath());
     setUser(nextUser);
     setNeedsLogin(false);
   }

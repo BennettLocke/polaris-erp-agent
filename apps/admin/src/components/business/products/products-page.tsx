@@ -1,3 +1,4 @@
+import { MakerLinks } from "./bag-makers";
 ﻿import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent, type WheelEvent } from "react";
 import { ChevronLeft, ChevronRight, Download, ImagePlus, Maximize2, MoreHorizontal, Pencil, Plus, Printer, RefreshCw, Search, Trash2, Upload, X } from "lucide-react";
 import { LabelDialog } from "../price-labels/labels";
@@ -2104,6 +2105,7 @@ function ProductEditorDialog({
 }
 
 function ProductToolbar({
+  canTag,
   keyword,
   page,
   pageCount,
@@ -2130,6 +2132,7 @@ function ProductToolbar({
   onCreate: () => void;
   onBatchBagExport: () => void;
   onLabels?: () => void;
+  canTag?: boolean;
   onBagTasks: () => void;
 }) {
   return (
@@ -2154,6 +2157,7 @@ function ProductToolbar({
           <RefreshCw data-icon="inline-start" />
           重置
         </Button>
+        {canTag && <MakerLinks />}
         <Button type="button" disabled={loading} onClick={onCreate}>
           <Plus data-icon="inline-start" />
           添加商品
@@ -3084,7 +3088,7 @@ function useCalibrationStatus(items:ProductItem[]){
   return status;
 }
 
-export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
+export function ProductsPage({ printAccount, canTag }: { printAccount?:number; canTag?:boolean } = {}) {
   const [labelSpu,setLabelSpu] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const [bagImportMode, setBagImportMode] = useState<"new" | "tasks" | null>(null);
@@ -3407,7 +3411,7 @@ export function ProductsPage({ printAccount }: { printAccount?:number } = {}) {
 
   return (
     <section className="products-page">
-      <ProductToolbar
+      <ProductToolbar canTag={canTag}
         keyword={keyword}
         page={page}
         pageCount={pageCount}
