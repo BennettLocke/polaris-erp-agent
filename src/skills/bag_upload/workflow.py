@@ -22,6 +22,7 @@ from pathlib import Path
 
 from src.services.business import get_product_service
 from src.services.bag_archive import MAX_BAG_MEMBER_BYTES, validate_bag_archive
+from src.engine.bag_names import BAG_SUFFIXES, CM_SUFFIX, cm_label
 from src.skills.base import BaseWorkflow
 from src.utils import get_logger
 from scripts.render.bag_template.bag_dimensions import bag_target_size, resolve_bag_dimensions
@@ -43,7 +44,7 @@ BAG_UPLOAD_WORKERS = max(1, min(4, int(os.environ.get("BAG_UPLOAD_WORKERS", "3")
 
 BAG_TYPES = {
     "岩茶": {
-        "suffix": "长泡袋",
+        "suffix": "15cm泡袋",
         "template": "岩茶泡袋模板",
         "render_template": "rock-tea",
         "target_width": 550,
@@ -76,6 +77,12 @@ BAG_CATEGORIES = [
     ("小种", 12, "红茶泡袋"),
     ("红茶", 12, "红茶泡袋"),
 ]
+
+
+def bag_suffix(bag_type, dimensions_mm=None):
+    if bag_type == "岩茶":
+        return cm_label(resolve_bag_dimensions(bag_type, dimensions_mm)["height"])
+    return BAG_TYPES[bag_type]["suffix"]
 
 
 def parse_bag_upload_options(bag_type, price, is_listed) -> dict:
@@ -181,7 +188,8 @@ class BagUploadWorkflow(BaseWorkflow):
                 assets = self._generate_preview_assets(
                     image_path=image,
                     code=draft["coding_preview"],
-                    title=draft.get("product_name") or "",
+                    title=self._display_title_from_filename(draft["title"]),
+                    dimensions_mm=state.get("dimensions_mm"),
                     bag_type=state.get("bag_type") or "岩茶",
                 )
             except Exception as e:
@@ -234,13 +242,14 @@ class BagUploadWorkflow(BaseWorkflow):
         meta = BAG_TYPES.get(bag_type, BAG_TYPES["岩茶"])
         name = state.get("product_name") or ""
         code = self._next_sj_code()
-        title = f"【{code}】{name}-{meta['suffix']}"
+        suffix = bag_suffix(bag_type, state.get("dimensions_mm"))
+        title = self._format_core_title(code, name, suffix)
         return {
             **state,
             "coding_preview": code,
             "title": title,
             "template_name": meta["template"],
-            "suffix": meta["suffix"],
+            "suffix": suffix,
             "upload_enabled": False,
         }
 
@@ -289,7 +298,7 @@ class BagUploadWorkflow(BaseWorkflow):
 
             tasks = []
             next_number = None
-            suffix = BAG_TYPES.get(bag_type, BAG_TYPES["岩茶"])["suffix"]
+            suffix = bag_suffix(bag_type, state.get("dimensions_mm"))
             price = state.get("price", self._bag_price(bag_type))
             is_listed = state.get("is_listed")
             if "price" in state or "is_listed" in state:
@@ -310,6 +319,7 @@ class BagUploadWorkflow(BaseWorkflow):
                     "filename": item.get("filename") or raw_title,
                     "title": title,
                     "image_path": str(item["path"]),
+                    "dimensions_mm": state.get("dimensions_mm"),
                     "code": code,
                     "has_existing_code": bool(existing_code),
                     "suffix": suffix,
@@ -383,6 +393,8 @@ class BagUploadWorkflow(BaseWorkflow):
                     category_source = stored_title
                 core_title = self._remove_variety_marker(stored_title) or self._format_core_title(code, title, task["suffix"])
                 title = self._display_title_from_filename(core_title)
+                if task["bag_type"] == "岩茶":
+                    core_title = self._format_core_title(code, title, task["suffix"])
             else:
                 core_title = self._format_core_title(code, title, task["suffix"])
 
@@ -393,6 +405,7 @@ class BagUploadWorkflow(BaseWorkflow):
                 code=code,
                 title=title,
                 bag_type=task["bag_type"],
+                dimensions_mm=task.get("dimensions_mm"),
             )
             main_oss = self._upload_to_oss(Path(assets["main_path"]))
             detail_oss = self._upload_to_oss(Path(assets["detail_path"]))
@@ -405,6 +418,7 @@ class BagUploadWorkflow(BaseWorkflow):
                     detail_url=detail_oss["url"],
                     price=task["price"],
                     product_detail=product_detail,
+                    core_title=core_title,
                     is_listed=task.get("is_listed"),
                 )
                 action = "更新"
@@ -538,7 +552,7 @@ class BagUploadWorkflow(BaseWorkflow):
         cleaned = re.sub(r"(?i)^【?\s*SJ[\s_-]*\d{3,6}\s*】?", "", cleaned).strip()
         cleaned = re.sub(r"(?i)[-_\s]*【?\s*SJ[\s_-]*\d{3,6}\s*】?$", "", cleaned).strip()
         cleaned = re.sub(r"^[\s._-]+", "", cleaned)
-        cleaned = re.sub(r"[-_\s]*(长泡袋|短泡袋|宽版泡袋|泡袋)$", "", cleaned).strip()
+        cleaned = BAG_SUFFIXES.sub("", cleaned).strip()
         return cleaned[:120] or "泡袋新品"
 
     def _remove_variety_marker(self, title: str) -> str:
@@ -592,7 +606,7 @@ class BagUploadWorkflow(BaseWorkflow):
         cleaned = self._remove_variety_marker(name).strip()
         cleaned = re.sub(r"(?i)^【?\s*SJ[\s_-]*\d{3,6}\s*】?", "", cleaned).strip()
         cleaned = re.sub(r"(?i)[-_\s]*【?\s*SJ[\s_-]*\d{3,6}\s*】?$", "", cleaned).strip()
-        cleaned = re.sub(r"[-_\s]*(长泡袋|短泡袋|宽版泡袋|泡袋)$", "", cleaned).strip()
+        cleaned = BAG_SUFFIXES.sub("", cleaned).strip()
         return f"【{code}】{cleaned or '泡袋新品'}-{suffix}"
 
     def _safe_filename(self, filename: str) -> str:
@@ -669,6 +683,7 @@ class BagUploadWorkflow(BaseWorkflow):
         product_detail: dict | None = None,
         is_listed: bool | None = None,
         _payload_only: bool = False,
+        core_title: str | None = None,
     ) -> dict:
         product_id = int(existing_product.get("id") or existing_product.get("product_id") or 0)
         if not product_id:
@@ -676,7 +691,7 @@ class BagUploadWorkflow(BaseWorkflow):
 
         detail = product_detail if product_detail is not None else self._load_product_for_edit(product_id)
         title = detail.get("title") or detail.get("name") or existing_product.get("title") or existing_product.get("name")
-        title = self._remove_variety_marker(title)
+        title = core_title or self._remove_variety_marker(title)
         category_ids = self._product_category_ids(detail) or self._product_category_ids(existing_product) or [category_id]
         if category_id:
             category_ids = [category_id]
@@ -727,8 +742,11 @@ class BagUploadWorkflow(BaseWorkflow):
 
     def _bag_type_from_title(self, title: str) -> str:
         text = str(title or "")
-        if "长泡袋" in text:
-            return "长泡袋"
+        match = CM_SUFFIX.search(text)
+        if match:
+            return match.group().lower()
+        if "长泡袋" in text or "长款泡袋" in text:
+            return "15cm泡袋"
         if "短泡袋" in text:
             return "短泡袋"
         if "红茶袋" in text:
@@ -737,7 +755,7 @@ class BagUploadWorkflow(BaseWorkflow):
             return "宽版"
         if "空白" in text:
             return "空白"
-        return "长泡袋" if "泡袋" in text else ""
+        return "15cm泡袋" if "泡袋" in text else ""
 
     def _unwrap_api_data(self, result) -> dict:
         data = result.get("data") if isinstance(result, dict) else result

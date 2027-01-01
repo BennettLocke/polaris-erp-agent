@@ -56,7 +56,7 @@ class P0InventoryAndBagUploadTest(unittest.TestCase):
 
         with patch("src.skills.bag_upload.workflow.get_product_service", return_value=service):
             workflow._save_product_to_core(
-                title="测试肉桂长泡袋",
+                title="测试肉桂15cm泡袋",
                 code="SJ9999",
                 category_id=7,
                 main_url="https://example.com/main.png",

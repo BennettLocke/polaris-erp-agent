@@ -43,7 +43,7 @@ class Store:
             CREATE TABLE product_sku(id INTEGER PRIMARY KEY,sku_no,spu_id,primary_category_id,color,bag_type,tea_type,
                                      main_image_url,is_listed,status,deleted_at);
             INSERT INTO product_category VALUES(4,'肉桂泡袋'),(5,'公版泡袋');
-            INSERT INTO product_spu VALUES (1,'山场长泡袋','bubble_bag',NULL,4,NULL,'active',NULL),
+            INSERT INTO product_spu VALUES (1,'山场15cm泡袋','bubble_bag',NULL,4,NULL,'active',NULL),
                 (2,'【喜悦】三小盒','gift_box',NULL,NULL,'三小盒','active',NULL),
                 (3,'公版短泡袋','bag','水仙',5,NULL,'active',NULL),
                 (4,'大红袍泡袋','bag',NULL,5,NULL,'active',NULL);
@@ -276,7 +276,7 @@ def test_queue_and_snapshot(store, monkeypatch):
         first["id"],
     ]
     store.conn.execute("UPDATE product_spu SET status='inactive',title='改名'")
-    assert tea.get_order(store, first["id"])["bag"]["sku"]["name"] == "山场长泡袋"
+    assert tea.get_order(store, first["id"])["bag"]["sku"]["name"] == "山场15cm泡袋"
     with pytest.raises(ValueError, match="停用"):
         tea.save(store, draft(), actor, {})
 

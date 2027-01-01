@@ -100,10 +100,10 @@ class BagUploadCategoryTest(unittest.TestCase):
             self.assertEqual(item["title"], payload["title"])
             self.assertNotIn("品种", item["title"])
             self.assertTrue(item["title"].startswith(f"【SJ900{index}】"))
-            self.assertTrue(item["title"].endswith("-长泡袋"))
+            self.assertTrue(item["title"].endswith("-15cm泡袋"))
             self.assertEqual(payload["base"]["new_0"]["unit"]["new_0"]["price"], 18)
         receipt = self.workflow._batch_done_text(result)
-        self.assertIn("【SJ9002】奇兰-长泡袋", receipt)
+        self.assertIn("【SJ9002】奇兰-15cm泡袋", receipt)
         self.assertNotIn("奇兰品种", receipt)
 
     def test_existing_code_preserves_product_identity_and_cleans_only_marker(self):
@@ -116,15 +116,27 @@ class BagUploadCategoryTest(unittest.TestCase):
         payload = service.save.call_args.args[0]
         self.assertEqual(payload["id"], 88)
         self.assertEqual(payload["status"], 1)
-        self.assertEqual(payload["title"], "【SJ1737】原版奇兰-长泡袋")
+        self.assertEqual(payload["title"], "【SJ1737】原版奇兰-15cm泡袋")
         self.assertEqual(payload["product_category_id"], [19])
         self.assertEqual(render.call_args.kwargs["title"], "原版奇兰")
         self.assertEqual(result["success"][0]["title"], payload["title"])
         self.assertEqual(result["success"][0]["source_title"], "原版奇兰")
         self.assertEqual(result["success"][0]["action"], "更新")
 
+    def test_height_replaces_existing_suffix_in_receipt_and_save(self):
+        existing = {"id": 88, "title": "【SJ1737】奇兰-15CM泡袋", "status": 0}
+        dims = {"width": 55, "height": 160}
+        with tempfile.TemporaryDirectory() as temporary:
+            result, service, render, _ = self._run_batch(Path(temporary), ["SJ1737.png"], existing,
+                                                          settings={"dimensions_mm": dims})
+        payload = service.save.call_args.args[0]
+        self.assertEqual(payload["title"], "【SJ1737】奇兰-16cm泡袋")
+        self.assertEqual(payload["bag_type"], "16cm泡袋")
+        self.assertEqual(render.call_args.kwargs["dimensions_mm"], dims)
+        self.assertEqual(result["success"][0]["title"], payload["title"])
+
     def test_existing_title_without_marker_is_not_renamed(self):
-        existing = {"id": 88, "title": "【SJ1737】原版  奇兰-长泡袋", "status": 0}
+        existing = {"id": 88, "title": "【SJ1737】原版  奇兰-15cm泡袋", "status": 0}
         with tempfile.TemporaryDirectory() as temporary:
             result, service, render, _ = self._run_batch(Path(temporary), ["SJ1737-奇兰品种.png"], existing)
         self.assertEqual(result["failures"], [])
@@ -145,7 +157,7 @@ class BagUploadCategoryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             result, service, render, _ = self._run_batch(Path(temporary), ["SJ1737-奇兰品种.png"], existing, details)
         self.assertEqual(result["failures"], [])
-        self.assertEqual(service.save.call_args.args[0]["title"], "【SJ1737】现名-长泡袋")
+        self.assertEqual(service.save.call_args.args[0]["title"], "【SJ1737】现名-15cm泡袋")
         self.assertEqual(result["success"][0]["title"], service.save.call_args.args[0]["title"])
         self.assertEqual(render.call_args.kwargs["title"], "现名")
 

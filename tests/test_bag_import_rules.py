@@ -6,6 +6,18 @@ from PIL import Image
 
 
 class BagImportRulesTest(unittest.TestCase):
+    def test_physical_suffix(self):
+        from src.skills.bag_upload.workflow import bag_suffix, BagUploadWorkflow
+        workflow = BagUploadWorkflow()
+        self.assertEqual(bag_suffix("岩茶"), "15cm泡袋")
+        for height, cm in [(150, "15"), (160, "16"), (170, "17"), (155, "15.5"), (153.67, "15.367")]:
+            suffix = bag_suffix("岩茶", {"width": 55, "height": height})
+            title = workflow._format_core_title("SJ1234", "奇兰-15CM泡袋", suffix)
+            self.assertEqual(title, f"【SJ1234】奇兰-{cm}cm泡袋")
+            self.assertEqual(workflow._bag_type_from_title(title), suffix)
+        self.assertEqual(bag_suffix("红茶"), "短泡袋")
+        self.assertEqual(bag_suffix("宽版"), "宽版泡袋")
+
     def rules(self):
         from src.services.business import bag_import_rules
         return bag_import_rules

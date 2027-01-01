@@ -34,7 +34,7 @@ class BagUploadDialogApiTest(unittest.TestCase):
         self.processor = self.stack.enter_context(patch.object(BagUploadWorkflow, "_process_batch_upload", return_value={
             "source": "/private/upload.zip", "bag_type": "岩茶", "price": 19.80, "is_listed": True,
             "total": 2,
-            "success": [{"index": 1, "title": "【SJ9999】奇兰-长泡袋", "code": "SJ9999", "action": "新增",
+            "success": [{"index": 1, "title": "【SJ9999】奇兰-15cm泡袋", "code": "SJ9999", "action": "新增",
                          "category_name": "品种茶泡袋", "price": 19.80, "is_listed": True,
                          "core_result": {"code": 0, "data": {"id": 88, "spu_id": 50}}}],
             "failures": [{"index": 2, "title": "failed", "error": "保存失败"}],

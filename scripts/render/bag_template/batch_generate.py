@@ -25,7 +25,7 @@ RATIO_H_OVER_W = 1500 / 550
 
 TEMPLATE_CONFIGS = {
     "rock-tea": {
-        "aliases": {"rock-tea", "yancha", "岩茶", "长泡袋"},
+        "aliases": {"rock-tea", "yancha", "岩茶", "长泡袋", "长款泡袋", "15cm泡袋", "16cm泡袋"},
         "color_name": "九龙窠肉桂",
         "subtitle": "雅致非凡，尽显格调",
         "category": "武夷岩茶",
@@ -141,7 +141,7 @@ CONFIG = TEMPLATE_CONFIGS["rock-tea"].copy()
 def apply_template(template_name, dimensions=None, *, label_dimensions=None):
     global CONFIG, RATIO_H_OVER_W
     key = normalize_template_name(template_name)
-    resolved = resolve_bag_dimensions(key, dimensions)
+    resolved = resolve_bag_dimensions(template_name or key, dimensions)
     config = TEMPLATE_CONFIGS[key].copy()
     ratio = config["target_height"] / config["target_width"]
     if resolved != resolve_bag_dimensions(key):
@@ -218,6 +218,7 @@ def font(size, bold=False):
         "/usr/share/fonts/opentype/source-han-sans/SourceHanSansSC-Bold.otf" if bold else "/usr/share/fonts/opentype/source-han-sans/SourceHanSansSC-Regular.otf",
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        "/System/Library/Fonts/STHeiti Medium.ttc" if bold else "/System/Library/Fonts/STHeiti Light.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     ]
@@ -237,7 +238,7 @@ def sanitize_name(value):
 
 
 def normalize_template_name(value):
-    value = (value or "rock-tea").strip()
+    value = (value or "rock-tea").strip().lower()
     value = {"rock": "rock-tea", "red": "black-tea"}.get(value, value)
     for key, config in TEMPLATE_CONFIGS.items():
         if value == key or value in config["aliases"]:

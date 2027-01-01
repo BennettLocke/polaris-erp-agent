@@ -47,12 +47,16 @@ def rotated_points(box):
 class BagDimensionsTest(unittest.TestCase):
     def test_defaults_and_aliases_are_fresh(self):
         api = dimension_api()
-        for name in ("rock", "rock-tea", "yancha", "岩茶", "长泡袋"):
+        for name in ("rock", "rock-tea", "yancha", "岩茶", "长泡袋", "长款泡袋", "15cm泡袋"):
             with self.subTest(name=name):
                 result = api.resolve_bag_dimensions(name)
                 self.assertEqual(result, {"width": 55, "height": 150})
                 result["width"] = 99
                 self.assertEqual(api.resolve_bag_dimensions(name)["width"], 55)
+        self.assertEqual(api.resolve_bag_dimensions("16CM泡袋"), {"width": 55, "height": 160})
+        self.assertEqual(renderer.apply_template("16cm泡袋"), "rock-tea")
+        self.assertEqual(renderer.CONFIG["target_height"], 1600)
+        renderer.apply_template("15cm泡袋")
         for name in ("red", "black-tea", "hongcha", "红茶", "短泡袋"):
             self.assertEqual(api.resolve_bag_dimensions(name), {"width": 52, "height": 110})
         for name in ("wide", "wide-bag", "宽版", "宽版泡袋"):
