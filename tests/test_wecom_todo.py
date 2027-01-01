@@ -25,9 +25,9 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(gw.httpx, "post", Mock(side_effect=AssertionError))
 
 
-def run(name, **args):
+def run(name, question="叫小叶和赵六明天跟进", **args):
     with wt.verified_actor("web_admin", "s", "admin"):
-        return wt.dispatch("web_admin", "s", "叫小叶和赵六明天跟进", "wecom_" + name, args).text
+        return wt.dispatch("web_admin", "s", question, "wecom_" + name, args).text
 
 
 def response(data):
@@ -262,6 +262,8 @@ def test_shanghai_prompt_each_turn(monkeypatch):
             Agent().run_channel(question, session_id="s", channel_policy="internal_readonly")
     assert "当前上海时间：2027-01-01 00:05（星期五）" in prompts[0]
     assert "当前上海时间：2027-01-02 09:15（星期六）" in prompts[1]
+    guide = wt.FIELDS["deadline"]["description"]
+    assert guide in prompts[0] and "不要自行换算年份" in guide and "绝不反问" in guide
     assert "优先直接传原文" in prompts[0] and "无需先调 wecom_contact_search" in prompts[0]
 
 
@@ -276,7 +278,7 @@ def test_relative_deadline(value, expected):
 @pytest.mark.parametrize("value", ["2026-06-17", "今天上午9点", "本周三", "周五 09:59:59", "下班前"])
 def test_past_deadline_blocks_write(monkeypatch, value):
     monkeypatch.setattr(wt, "_shanghai_now", lambda now: datetime(2027, 1, 1, 19, tzinfo=wt.SHANGHAI))
-    text = run("todo_create", title="跟进", deadline=value)
+    text = run("todo_create", question=f"{value}跟进", title="跟进", deadline=value)
     assert "截止时间不能早于当前时间" in text and "当前上海时间 2027-01-01 19:00" in text
     gw.httpx.post.assert_not_called()
 
@@ -323,3 +325,52 @@ def test_failed_item_without_numeric_code(caplog, code):
     assert "企微接口拒绝请求" in text and "错误码" not in text
     assert "errcode=unknown errmsg=[redacted]" in caplog.text
     assert "secret" not in text + caplog.text and "private@" not in text + caplog.text
+
+
+@pytest.mark.parametrize("action", ["todo_create", "todo_update"])
+@pytest.mark.parametrize("question, value, expected", [
+    ("让小叶记得明天要早点来", "2026-06-17", "2027-01-02"),
+    ("明天早点来", "2026-06-17 09:00", "2027-01-02"),
+    ("下周一下午3点半送货", "2028-01-01", "2027-01-04 15:30:00"),
+    ("明天下午两点二十五分跟进", "2026-06-17", "2027-01-02 14:25:00"),
+    ("星期六早上9点15分跟进", "2026-06-17", "2027-01-02 09:15:00"),
+    ("礼拜天下班前提交", "2026-06-17", "2027-01-03 18:00:00"),
+    ("大后天提醒我", "2026-06-17", "2027-01-04"),
+    ("明天早点来", "明天早点来", "2027-01-02"),
+    ("明天早点", "明天早点", "2027-01-02"),
+    ("明天上午", "明天上午", "2027-01-02"),
+    ("明天早上", "明天早上", "2027-01-02"),
+    ("明天晚上", "明天晚上", "2027-01-02"),
+    ("后天下午", "后天下午", "2027-01-03"),
+    ("大后天", "大后天", "2027-01-04"),
+])
+def test_relative_write(monkeypatch, action, question, value, expected):
+    monkeypatch.setattr(wt, "_shanghai_now", lambda now: datetime(2027, 1, 1, 20, tzinfo=wt.SHANGHAI))
+    args = {"title": "跟进"} if action == "todo_create" else {"todo_id": "td1"}
+    if "小叶" in question:
+        args["names"] = ["小叶"]
+    gw.httpx.post.side_effect = [response({"token": "tok"})] + (
+        [nested({"users": [YE]})] if "names" in args else []
+    ) + [nested(OK)]
+    text = run(action, question=question, deadline=value, **args)
+    assert ("创建待办" if action == "todo_create" else "已修改") in text
+    item = json.loads(gw.httpx.post.call_args.kwargs["json"]["payload"])["items"][0]
+    timed = " " in expected
+    assert item["deadline"] == {"type": "datetime" if timed else "date", "value": expected}
+    assert item.get("remind_at_deadline", False) is timed
+
+
+@pytest.mark.parametrize("action", ["todo_create", "todo_update"])
+@pytest.mark.parametrize("question, value", [
+    ("把2026-06-17的事项补上", "2026-06-17"),
+    ("把明天的待办改到2026年6月17日", "2026-06-17"),
+    ("今天上午9点跟进", "2028-01-01"),
+    ("今天上午九点跟进", "2028-01-01"),
+    ("今天上午9点跟进", "今天上午9点"),
+    ("下班前跟进", "2028-01-01"),
+])
+def test_explicit_past_blocks_write(monkeypatch, action, question, value):
+    monkeypatch.setattr(wt, "_shanghai_now", lambda now: datetime(2027, 1, 1, 20, tzinfo=wt.SHANGHAI))
+    args = {"title": "跟进"} if action == "todo_create" else {"todo_id": "td1"}
+    assert "截止时间不能早于当前时间" in run(action, question=question, deadline=value, **args)
+    gw.httpx.post.assert_not_called()

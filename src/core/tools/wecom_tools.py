@@ -24,12 +24,18 @@ def _shanghai_now(now):
     return now.astimezone(SHANGHAI) if now.tzinfo else now.replace(tzinfo=SHANGHAI)
 
 
+DEADLINE_GUIDE = (
+    "deadline 优先直接传原文，原样抄写用户提到的时间词（如明天、后天、明天下午3点、今天下班前、下周一），"
+    "不要自行换算年份。若只说某天或未提具体几点（如明天早点来），只传日期词（如明天），"
+    "绝不反问要具体几点。未提时间则省略此字段。"
+)
+
+
 def build_prompt(now=None):
     now = _shanghai_now(now)
     return f"""
 当前上海时间：{now:%Y-%m-%d %H:%M}（星期{WEEKDAYS[now.weekday()]}）
-明天、后天、下班前、周三下午3点等相对时间优先直接传原文（如明天、明天下午3点、今天下班前），
-如需换算必须严格按上述上海时间，严禁编造年份。
+{DEADLINE_GUIDE}
 创建或指派待办直接调用 wecom_todo_create，内部自动解析人员，无需先调 wecom_contact_search。
 管理员专用例外：企微原生待办可直接写入，ERP 权限不变。叫某人跟进、提醒某人做事用 wecom_todo_create。
 给自己创建个人待办时省略 names，指派给他人时必须提供 names，匹配失败不得改建个人待办。
@@ -43,7 +49,7 @@ FIELDS = {
     "names": {"type": "array", "items": TEXT, "minItems": 1, "maxItems": 10,
               "description": "本轮原文中的员工称呼，禁止用ID或推测全名"},
     "title": TEXT, "todo_id": TEXT, "keyword": TEXT,
-    "deadline": {"type": "string", "description": "上海时间 YYYY-MM-DD [HH:MM:SS] 或明天下午3点、今天下班前"},
+    "deadline": {"type": "string", "description": DEADLINE_GUIDE},
     "finished_all": {"type": "boolean", "description": "仅用户明确要求全部完成时为真"},
 }
 # command, description, required fields, optional fields
@@ -88,40 +94,69 @@ def schemas():
         }}} for name, (_, desc, required, optional) in TOOLS.items()]
 
 
-def deadline(value, now=None):
+RELATIVE_DAYS = ("今天", "明天", "后天", "大后天")
+RELATIVE_DATE = "|".join(RELATIVE_DAYS) + r"|(?:本|下)?(?:周|星期|礼拜)[一二三四五六日天]"
+PERIOD = r"上午|早上|下午|晚上"
+NUMBER = r"(?:\d{1,2}|[一二三四五]?十[一二三四五六七八九]?|零?[一二两三四五六七八九]|零)"
+CLOCK = rf"({PERIOD})?\s*({NUMBER})[点时](半|{NUMBER}分?)?"
+RELATIVE_PHRASE = re.compile(
+    rf"(?:{RELATIVE_DATE})\s*(?:下班前|{CLOCK}|\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?|下班前"
+)
+
+
+def _clock_number(word):
+    digits = word.translate(str.maketrans("零一二两三四五六七八九", "01223456789"))
+    tens, ten, ones = digits.partition("十")
+    return int(tens or 1) * 10 + int(ones or 0) if ten else int(digits)
+
+
+def _original_deadline(value, question):
+    absolute = re.match(r"(\d{4})-(\d{1,2})-(\d{1,2})", value)
+    if not absolute or not question:
+        return value
+    year, month, day = map(int, absolute.groups())
+    if re.search(rf"(?<!\d){year}[-/.年]0?{month}[-/.月]0?{day}(?!\d)", question):
+        return value
+    # Avoid guessing which task a date belongs to when several are mentioned.
+    phrases = list(RELATIVE_PHRASE.finditer(question.replace("：", ":")))
+    return phrases[0].group().strip() if len(phrases) == 1 else value
+
+
+def deadline(value, now=None, *, question=""):
     now = _shanghai_now(now)
     today = now.date()
-    value = value.strip().replace("：", ":")
+    value = _original_deadline(value.strip().replace("：", ":"), question)
     if value == "下班前":
         value = "今天下班前"
-    week = re.match(r"(本|下)?(?:周|星期)([一二三四五六日天])", value)
-    if week:
-        prefix, day = week.groups()
-        offset = WEEKDAYS.index(day.replace("天", "日")) - today.weekday()
-        if prefix == "下" or (not prefix and offset < 0):
-            offset += 7
-        value = f"{today + timedelta(days=offset)} {value[week.end():].strip()}"
-    else:
-        for offset, day in enumerate(("今天", "明天", "后天")):
-            if value.startswith(day):
-                value = f"{today + timedelta(days=offset)} {value[len(day):].strip()}"
-                break
-    value = value.strip().replace("下班前", "18:00")
+    relative = re.match(RELATIVE_DATE, value)
+    if relative:
+        word = relative.group()
+        if word in RELATIVE_DAYS:
+            offset = RELATIVE_DAYS.index(word)
+        else:
+            offset = WEEKDAYS.index(word[-1].replace("天", "日")) - today.weekday()
+            if word.startswith("下") or (not word.startswith("本") and offset < 0):
+                offset += 7
+        suffix = value[relative.end():].strip()
+        if re.fullmatch(rf"{PERIOD}|(?:要)?早点(?:来)?", suffix):
+            suffix = ""
+        value = f"{today + timedelta(days=offset)} {suffix}".strip()
+    value = value.replace("下班前", "18:00")
     past = f"截止时间不能早于当前时间（当前上海时间 {now:%Y-%m-%d %H:%M:%S}），请核对日期时间后重试。"
     if len(value) == 10:
         day = datetime.strptime(value, "%Y-%m-%d").date()
         if day < today:
             raise Unavailable(past)
         return {"type": "date", "value": day.isoformat()}
-    match = re.fullmatch(r"(\d{4}-\d\d-\d\d)\s*(上午|下午|晚上)?\s*(\d{1,2})[点时](半|\d{1,2}分?)?", value)
+    match = re.fullmatch(r"(\d{4}-\d\d-\d\d)\s*" + CLOCK, value)
     if match:
         date, period, hour, minute = match.groups()
-        h = int(hour)
+        h = _clock_number(hour)
         if period and not 1 <= h <= 12:
             raise ValueError
         if period:
-            h = h % 12 + (12 if period != "上午" else 0)
-        m = 30 if minute == "半" else int((minute or "0").rstrip("分"))
+            h = h % 12 + (12 if period in ("下午", "晚上") else 0)
+        m = 30 if minute == "半" else _clock_number((minute or "0").rstrip("分"))
         value = f"{date} {h:02}:{m:02}"
     dt = datetime.strptime(value, "%Y-%m-%d %H:%M:%S" if value.count(":") == 2 else "%Y-%m-%d %H:%M")
     if dt.replace(tzinfo=SHANGHAI) < now:
@@ -160,7 +195,7 @@ def resolve(gateway, names):
     return resolved
 
 
-def _request(path, args, people):
+def _request(path, args, people, question):
     if path == "todo/list":
         data = {"status_filter": ["proceed", "finished"]}
         if args.get("keyword"):
@@ -173,7 +208,7 @@ def _request(path, args, people):
         else:
             item["followers"] = [{"userid": uid} for uid in people]
     if "deadline" in args:
-        item["deadline"] = deadline(args["deadline"])
+        item["deadline"] = deadline(args["deadline"], question=question)
         if item["deadline"]["type"] == "datetime":
             item["remind_at_deadline"] = True
     if path == "todo/update" and len(item) == 1:
@@ -232,7 +267,7 @@ def _execute(name, args=None, **unexpected):
         if name == "wecom_contact_search":
             success = True
             return Result("已匹配：" + targets, terminal=False)
-        data = _request(path, args, people)
+        data = _request(path, args, people, question)
         summary = dict((data.get("items") or [{}])[0])
         items = gateway.call(path, data)["items"]
         if name == "wecom_todo_list":
