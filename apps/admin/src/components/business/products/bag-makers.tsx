@@ -166,7 +166,8 @@ export function BagMakers({ back }: { back: () => void }) {
         )
       )
         return;
-      if (/^[1-6]$/.test(e.key)) choose(data.makers[Number(e.key) - 1].id);
+      const maker = /^[1-8]$/.test(e.key) && data.makers[Number(e.key) - 1];
+      if (maker) choose(maker.id);
       else if (e.key === " ") choose(null);
       else if (e.key.toLowerCase() === "z" || e.key === "Backspace") choose(null, true);
       else return;

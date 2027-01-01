@@ -52,7 +52,7 @@ def test_cards_undo_and_validation(store):
         assert [c["listed"] for c in data["items"]] == [True, True, False]
         assert not data["items"][1]["images"]
         assert len(data["categories"]) == 2
-        for invalid in (8, 292, True):
+        for invalid in (999, 292, 288, True):
             with pytest.raises(ValueError):
                 bags.edit(cur, 1, dict(id=3, supplier_id=invalid))
         first = bags.edit(cur, 1, dict(id=3, supplier_id=None))
@@ -62,6 +62,30 @@ def test_cards_undo_and_validation(store):
             bags.edit(cur, 1, dict(id=3, **first), True)
         assert bags.edit(cur, 1, dict(id=3, **second), True) == first
         assert bags.edit(cur, 1, dict(id=3, **first), True)["status"] is None
+
+
+def test_maker_order_and_summary(store):
+    with store.transaction() as cur:
+        expected = [
+            (292, "天龙"), (6, "岩色"), (293, "士豪"), (7, "鑫创艺"),
+            (285, "神画"), (286, "金山"), (288, "顶点"), (8, "武洋"),
+        ]
+        assert bags.cards(cur)["makers"] == [
+            dict(id=sid, label=label) for sid, label in expected
+        ]
+        cur.execute("INSERT INTO party VALUES(288,'顶点','active','supplier',NULL)")
+        for spu, supplier in [(3, 288), (4, 8), (5, None)]:
+            bags.edit(cur, 1, dict(id=spu, supplier_id=supplier))
+        assert [c["supplier_label"] for c in bags.cards(cur)["items"]] == [
+            "顶点", "武洋", "待定"
+        ]
+        preview = bags.batch(cur, 1)
+        assert preview["count"] == 2
+        assert not preview["conflicts"]
+        cur.execute("UPDATE party SET status='disabled' WHERE id IN (288,8)")
+        preview = bags.batch(cur, 1)
+        assert preview["count"] == 0
+        assert {c["id"] for c in preview["conflicts"]} == {3, 4}
 
 
 def test_conflict_preview_and_apply(store):

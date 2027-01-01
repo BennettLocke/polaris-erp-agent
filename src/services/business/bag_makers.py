@@ -11,7 +11,16 @@ from src.engine.native_db import (
 from . import supplier_accounts as accounts
 from .supplier_accounts import _rows
 
-MAKERS = {292: "天龙", 6: "岩色", 293: "士豪", 7: "鑫创艺", 285: "神画", 286: "金山"}
+MAKERS = {
+    292: "天龙",
+    6: "岩色",
+    293: "士豪",
+    7: "鑫创艺",
+    285: "神画",
+    286: "金山",
+    288: "顶点",
+    8: "武洋",
+}
 _SCOPE = """
  FROM product_spu p JOIN product_sku s ON s.spu_id=p.id AND s.deleted_at IS NULL
  JOIN product_category c ON c.id=COALESCE(s.primary_category_id,p.default_category_id)
