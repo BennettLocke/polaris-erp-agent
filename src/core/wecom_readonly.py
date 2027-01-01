@@ -174,7 +174,13 @@ def query_sales_orders(keyword: str = "", *, limit: int = 10) -> str:
         match = re.search(r"[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*", kw)
         token = match.group() if match else kw
         like = f"%{token.lower()}%"
-        if token.isdecimal():
+        from src.core.wecom_voice import current
+        voice = current.get()
+        if voice and not match and voice.customer_keyword(kw):
+            # Exact bound predicate only. The projection remains the same.
+            where.append("customer_name_snapshot=%s")
+            params.append(kw)
+        elif token.isdecimal():
             where.append("(sales_no=%s OR LOWER(COALESCE(sales_no, '')) LIKE %s OR id=%s)")
             params.extend([token, like, int(token)])
         else:

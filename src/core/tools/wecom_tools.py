@@ -9,6 +9,7 @@ import os
 import re
 from zoneinfo import ZoneInfo
 
+from src.core import wecom_voice
 from .registry import ToolRegistry
 from .wecom_gateway import Gateway, Unavailable
 
@@ -210,6 +211,7 @@ def resolve(gateway, names):
         result = gateway.call("contact/users/search", {"keywords": list(dict.fromkeys([name, keyword])),
                                                         "search_mode": "list"})
         users = result.get("users", [])
+        wecom_voice.remember_contacts(users)
         matches = dict(local)
         for user in users:
             full = user["name"]
@@ -284,6 +286,17 @@ def _execute(name, args=None, **unexpected):
     try:
         if set(args) - set(required + optional) or set(required) - set(args):
             raise ValueError
+        voice = wecom_voice.current.get()
+        if voice and name in WRITES:
+            due = args.get("deadline")
+            phrases = RELATIVE_PHRASE.findall(question)
+            deadline_clear = (not due and not phrases) or (
+                isinstance(due, str) and bool(due.strip()) and len(phrases) <= 1
+                and _original_deadline(due, question) in question
+            )
+            clarification = voice.clarify(args, deadline_clear=deadline_clear)
+            if clarification:
+                raise Unavailable(clarification)
         if access == CREATE_ONLY and not args.get("names"):
             raise Unavailable("请在本条消息中明确写出至少一名指派人的姓名或备注名。")
         if name == "wecom_todo_create" and args.get("names") == []:

@@ -441,6 +441,13 @@ def dispatch_tool(policy: str | None, tool_name: str, **kwargs: Any) -> str:
         return DENIED
 
     text = str(result or "").strip()
+    if canonical == INTERNAL and text.startswith(("未找到匹配的商品", "未在商品库查到", "没有找到匹配的")):
+        from src.core.wecom_voice import current
+        voice = current.get()
+        if voice and tool_name in ("query_product_price", "query_inventory", "query_workflow_orders"):
+            text += voice.after_miss(str(kwargs.get("query") or kwargs.get("keyword") or ""), {"商品", "行话"})
+        elif voice and tool_name == "query_sales_orders":
+            text += voice.after_miss(str(kwargs.get("keyword") or ""), {"客户"})
     sensitive = mcp_readonly.sensitive if canonical == MCP else contains_sensitive_leak
     if sensitive(text):
         logger.warning(f"channel_policy scrubbed sensitive output tool={tool_name!r} policy={canonical!r}")

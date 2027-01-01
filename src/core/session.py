@@ -312,6 +312,7 @@ class SessionManager:
         assistant_reply: str,
         *,
         tool_steps: list[list[dict]] | None = None,
+        input_type: str = "",
         max_stored_turns: int | None = None,
     ) -> None:
         """原子保存一轮受限通道的完整对话（用户提问 + 工具调用与脱敏返回摘要 + 助手回复）。"""
@@ -329,6 +330,7 @@ class SessionManager:
         turns.append({
             "user": str(user_input or ""),
             "tool_steps": tool_steps or [],
+            **({"input_type": input_type} if input_type else {}),
             "assistant": str(assistant_reply or ""),
         })
         keep = max(1, int(max_stored_turns or get_config().max_history_turns))

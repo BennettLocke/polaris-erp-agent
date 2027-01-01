@@ -21,6 +21,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from src.core import llm as llm_module
+from src.core import wecom_voice
 from src.core.tools import wecom_tools
 from src.core.channel_policy import (
     DENIED,
@@ -271,6 +272,9 @@ class ChannelAgent:
                         for event in step if isinstance(event, dict)
                     )
                 ]
+            voice = wecom_voice.current.get()
+            if voice:
+                system_prompt += voice.prompt(staff=bool(todo_access))
             context = llm_module.ModelContext(
                 _build_channel_messages(system_prompt, history_turns, clean_input, allowed)
             )
@@ -440,6 +444,7 @@ class ChannelAgent:
                 clean_input,
                 final_text,
                 tool_steps=tool_steps,
+                input_type=("quote.voice" if voice.quoted else "voice") if voice else "",
             )
             if is_web_admin:
                 session.save_turn(clean_input, final_text, wecom_admin=bool(wecom_tools.TOOLS.keys() & set(tools_called)))
