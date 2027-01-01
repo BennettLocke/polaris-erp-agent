@@ -222,3 +222,22 @@ def test_no_replay_or_raw_errors(monkeypatch):
     assert call.call_count == 2
     with agent_console._connect_audit() as db:
         assert db.execute("SELECT status FROM agent_audit_log").fetchone()["status"] == "error"
+
+
+def test_plain_userid_alias_does_not_duplicate_directory_match(monkeypatch):
+    agent_console.set_thread_alias("wecom_dm:yexiao", "小叶")
+    call = Mock(side_effect=[{"users": [YE]}, OK])
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    assert "已给【叶晓】创建待办" in run("todo_create", title="跟进", names=["小叶"])
+    assert call.call_args.args == ("todo/create", {"items": [{"title": "跟进", "follower_ids": ["wo1"]}]})
+
+
+@pytest.mark.parametrize("extra", [{}, {"names": []}])
+def test_personal_todo_skips_directory_and_followers(monkeypatch, extra):
+    call = Mock(return_value=OK)
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    with wt.verified_actor("internal_readonly", "s", "boss"):
+        result = wt.dispatch("internal_readonly", "s", "帮我建个待办，跟进", "wecom_todo_create",
+                             {"title": "跟进", **extra})
+    assert result.text.startswith("已为你创建待办：跟进")
+    call.assert_called_once_with("todo/create", {"items": [{"title": "跟进"}]})
