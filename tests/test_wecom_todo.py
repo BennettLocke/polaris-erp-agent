@@ -241,3 +241,85 @@ def test_personal_todo_skips_directory_and_followers(monkeypatch, extra):
                              {"title": "跟进", **extra})
     assert result.text.startswith("已为你创建待办：跟进")
     call.assert_called_once_with("todo/create", {"items": [{"title": "跟进"}]})
+
+
+def test_shanghai_prompt_each_turn(monkeypatch):
+    from datetime import timezone
+
+    clock = Mock(side_effect=[datetime(2026, 12, 31, 16, 5, tzinfo=timezone.utc),
+                              datetime(2027, 1, 2, 9, 15)])
+    original = wt.build_prompt
+    monkeypatch.setattr(wt, "build_prompt", lambda: original(clock()))
+    prompts = []
+
+    def model(messages, tools):
+        prompts.append(messages[0].content)
+        return AIMessage(content="好的")
+
+    monkeypatch.setattr(llm, "llm_chat_with_tools", model)
+    with wt.verified_actor("internal_readonly", "s", "boss"):
+        for question in ("明天", "后天"):
+            Agent().run_channel(question, session_id="s", channel_policy="internal_readonly")
+    assert "当前上海时间：2027-01-01 00:05（星期五）" in prompts[0]
+    assert "当前上海时间：2027-01-02 09:15（星期六）" in prompts[1]
+    assert "优先直接传原文" in prompts[0] and "无需先调 wecom_contact_search" in prompts[0]
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("本周五", "2027-01-01"), ("下周一", "2027-01-04"), ("周三下午3点", "2027-01-06 15:00:00"),
+    ("周天", "2027-01-03"), ("下周六", "2027-01-09"), ("下班前", "2027-01-01 18:00:00"),
+])
+def test_relative_deadline(value, expected):
+    assert wt.deadline(value, datetime(2027, 1, 1, 10))["value"] == expected
+
+
+@pytest.mark.parametrize("value", ["2026-06-17", "今天上午9点", "本周三", "周五 09:59:59", "下班前"])
+def test_past_deadline_blocks_write(monkeypatch, value):
+    monkeypatch.setattr(wt, "_shanghai_now", lambda now: datetime(2027, 1, 1, 19, tzinfo=wt.SHANGHAI))
+    text = run("todo_create", title="跟进", deadline=value)
+    assert "截止时间不能早于当前时间" in text and "当前上海时间 2027-01-01 19:00" in text
+    gw.httpx.post.assert_not_called()
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("明天", {"deadline": {"type": "date", "value": "2027-01-02"}}),
+    ("明天下午3点", {"deadline": {"type": "datetime", "value": "2027-01-02 15:00:00"},
+                     "remind_at_deadline": True}),
+])
+def test_create_discovery_payload(monkeypatch, value, expected):
+    monkeypatch.setattr(wt, "_shanghai_now", lambda now: datetime(2027, 1, 1, tzinfo=wt.SHANGHAI))
+    gw.httpx.post.side_effect = [response({"token": "tok"}), nested(OK)]
+    assert "创建待办" in run("todo_create", title="跟进", deadline=value)
+    assert json.loads(gw.httpx.post.call_args.kwargs["json"]["payload"]) == {
+        "items": [{"title": "跟进", **expected}]}
+
+
+@pytest.mark.parametrize("layer", ["body", "inner", "result", "items"])
+@pytest.mark.parametrize("code", ["40001", 850003, 853004])
+def test_gateway_error_layers(caplog, layer, code):
+    message = "invalid deadline: 叶晓 private@example.com token=fixture-token secret=fixture-secret"
+    error = {"errcode": code, "errmsg": message}
+    failure = {
+        "body": response(error),
+        "inner": response({"results_json": json.dumps({"error": {"code": code, "message": message}})}),
+        "result": nested(error),
+        "items": nested({"items": [error]}),
+    }[layer]
+    gw.httpx.post.side_effect = [response({"token": "fixture-token"}), failure]
+    text = run("todo_create", title="跟进")
+    assert f"path=/cli/todo/create errcode={code} errmsg=invalid deadline" in caplog.text
+    assert all(x not in caplog.text + text for x in ("叶晓", "private@", "fixture-token", "fixture-secret"))
+    if code == "40001":
+        assert "错误码 40001" in text
+    else:
+        assert text == gw.EXPIRED and gw.authorization_status()["state"] == "expired"
+
+
+@pytest.mark.parametrize("code", [None, "40001-secret"])
+def test_failed_item_without_numeric_code(caplog, code):
+    item = {"success": False, "errmsg": "private@example.com", "errcode": code}
+    gw.httpx.post.side_effect = [response({"token": "tok"}), nested({"items": [item]})]
+    text = run("todo_create", title="跟进")
+    assert "企微接口拒绝请求" in text and "错误码" not in text
+    assert "errcode=unknown errmsg=[redacted]" in caplog.text
+    assert "secret" not in text + caplog.text and "private@" not in text + caplog.text
