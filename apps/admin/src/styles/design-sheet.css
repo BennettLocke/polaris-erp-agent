@@ -46,7 +46,11 @@ nav.sheet-actions button { max-width: 100%; overflow: hidden; text-overflow: ell
 .sheet-product + .sheet-product { padding-top: var(--gap); border-top: 1px solid var(--sj-border) }
 .design-sheet h2 { color: var(--sj-foreground); font-weight: 500; font-size: clamp(15px, 1.3vw, 18px); line-height: 1.5 }
 .sheet-spread, .sheet-pouches, .sheet-inner, .sheet-extras { display: grid; grid-template-columns: var(--pair); gap: var(--gap); align-items: start }
-.sheet-spread { grid-template-columns: repeat(var(--columns), minmax(0, 1fr)) }
+.sheet-spread[data-stacked=true] { grid-auto-flow: dense }
+.sheet-spread[data-stacked=true] [data-role=bag] { grid-column: 1 }
+.sheet-spread [data-role=inner] { grid-column: 2; place-self: center; text-align: center }
+.sheet-spread[data-stacked=true] [data-role=inner] { grid-row: span 2 }
+.sheet-inner .sheet-face:only-child { grid-column: 1/-1; width: min(60%, 240px); justify-self: center }
 .sheet-spread [data-role=front] { grid-column: 1/-1 }
 .sheet-product[data-kind=pouch] { --cap: 380px }
 .sheet-product[data-kind=pouch] :is(.sheet-pouches, .sheet-extras) { width: 70%; max-width: 440px; justify-self: center }
@@ -87,14 +91,7 @@ nav.sheet-actions button { max-width: 100%; overflow: hidden; text-overflow: ell
 .sheet-pan > div { flex: none; width: min(100%, calc((100dvh - 76px) * var(--ratio))); margin: auto }
 .sheet-pan[data-large=true] { cursor: zoom-out }
 .sheet-pan[data-large=true] > div { width: max(150%, 1100px) }
-@media (min-width: 420px) {
-  .sheet-inner[data-many=true] { grid-template-columns: repeat(3,minmax(0,1fr)) }
-}
 @media (max-width: 959px) {
   .sheet-control { min-height: 44px }
   .design-sheet { font-size: 13px }
-}
-@media (min-width: 960px) {
-  .sheet-inner { grid-template-columns: repeat(3,minmax(0,1fr)) }
-  .sheet-inner[data-many=true] { grid-template-columns: repeat(5,minmax(0,1fr)) }
 }

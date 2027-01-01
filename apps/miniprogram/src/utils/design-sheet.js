@@ -26,10 +26,9 @@ function panel(images, name, role) {
   return { images, name, role, ratio, fractions: images.map(f => (f.ratio || 1) / ratio) };
 }
 
-function arrange(entry, filter) {
+function arrange(entry) {
   const main = [], pouches = [], extras = [], inner = [];
   for (const f of entry.tiles || []) {
-    if (filter !== 'all' && filter !== f.type) continue;
     const key = (f.key || '').replace(/[-_]/g, '').toLowerCase();
     const number = /^(?:inner|innerbox|smallbox|small)(\d+)$/.exec(key);
     if (number || key === 'smallbox' || key === 'innerbox') {
@@ -49,12 +48,24 @@ function arrange(entry, filter) {
       pouches.push(panel(c.images, c.name === '正面' ? '泡袋正面' : '泡袋背面', 'pouch'));
     } else extras.push(panel(c.images, '泡袋' + c.name, 'extra'));
   }
-  if (main.length && inner.length) main.push(inner.shift());
-  const columns = Math.max(1, main.filter(f => f.role !== 'front').length);
+  const sides = main.filter(f => f.role !== 'front');
+  const portrait = inner.length === 1 && inner[0].ratio < 1 && sides.length > 0;
+  let layout = sides.length > 1 ? 'repeat(2,minmax(0,1fr))' : 'minmax(0,1fr)';
+  if (portrait) {
+    const small = inner.shift();
+    // Match the height of a lone companion. For two, reserve 59% for the stack.
+    const left = sides.length > 1 ? 59 : Math.min(75, 100 * sides[0].ratio / (sides[0].ratio + small.ratio));
+    layout = `minmax(0,${left}fr) minmax(0,${100 - left}fr)`;
+    // Cap very thin artwork at the combined height of its neighbours plus the intervening caption.
+    const scale = sides.reduce((sum, f) => sum + 1 / f.ratio, 0) * left / (100 - left);
+    small.maxWidth = `calc(${100 * scale * small.ratio}% + ${sides.length > 1 ? 32 * small.ratio : 0}px)`;
+    main.push(small);
+  }
   const sharedInner = inner.length === 1 && inner[0].images[0].count > 1;
   return {
     id: entry.id, displayTitle: entry.displayTitle || entry.title, kind: entry.kind,
-    main, columns, pouches, extras, inner,
+    innerLayout: inner.length >= 3 && inner.length !== 4 ? 'repeat(3,minmax(0,1fr))' : 'repeat(2,minmax(0,1fr))',
+    main, layout, stacked: portrait && sides.length === 2, pouches, extras, inner,
     innerTitle: sharedInner ? '内小盒共用设计' : '内小盒独立设计',
   };
 }
@@ -68,7 +79,7 @@ export function sheetCards(style, filter = 'all', includeEffects = true) {
   const byVersion = new Map();
   for (const entry of source) {
     if (entry.kind === 'pouch' ? !['all','pouch'].includes(filter) : filter === 'pouch') continue;
-    const card = arrange(entry, filter);
+    const card = arrange(entry);
     if (!(card.main.length || card.inner.length || card.pouches.length || card.extras.length)) continue;
     result.push(card);
     if (!byVersion.has(entry.versionId)) byVersion.set(entry.versionId, card);
@@ -77,7 +88,7 @@ export function sheetCards(style, filter = 'all', includeEffects = true) {
     for (const effect of style.effects || []) {
       let card = byVersion.get(effect.version);
       if (!card) {
-        card = arrange({ id: effect.version, displayTitle: style.displayTitle }, filter);
+        card = arrange({ id: effect.version, displayTitle: style.displayTitle });
         result.push(card);
       }
       card.extras.push(panel([effect], effect.name, 'effect'));

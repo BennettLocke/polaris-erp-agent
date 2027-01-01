@@ -13,7 +13,7 @@ function style(changes = {}) {
 
 test('one bag and a joined back, with no model by default', () => {
   const s = style();
-  assert.deepEqual(s.tabs.map(t => t.name), ['全部','礼盒','提袋','泡袋']);
+  assert.deepEqual(s.tabs.map(t => t.name), ['全部','礼盒','泡袋']);
   assert.equal(s.tiles.length, 2);
   assert.equal(s.tiles[1].name, '提袋');
   assert.deepEqual(s.pouches[0].columns.map(c => c.images.length), [1,2,1]);
@@ -203,7 +203,7 @@ test('3D-to-flat tab switch keeps page stack bounded across 15 round trips and f
       glb_url: '/m.glb',
     }],
   });
-  assert.deepEqual(tabs.map(t => t.id), ['all', 'box', 'bag', 'model']);
+  assert.deepEqual(tabs.map(t => t.id), ['all', 'box', 'model']);
 });
 
 test('V3 pouches use physical ratios and original UV slots in the approval spread',()=>{

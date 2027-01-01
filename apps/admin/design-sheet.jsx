@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Images, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { suiteStyle } from '../miniprogram/src/utils/design-suite.js';
+import { Package, LayoutGrid, ShoppingBag, Box, Images, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { sheetTabs, suiteStyle } from '../miniprogram/src/utils/design-suite.js';
 import { designThumbnail } from '../miniprogram/src/utils/design-public.js';
 import { designTerms } from '../miniprogram/src/utils/design-terms.js';
 import { legacyItem, sheetCards, sheetDetails, sheetHeading } from '../miniprogram/src/utils/design-sheet.js';
@@ -58,22 +58,24 @@ function Enlarged({ face, close }) {
 
 function Product({ card, enlarge, showTitle }) {
   const faces = panels => panels.map((face, i) =>
-    <button key={i} className="sheet-face" data-role={face.role} style={{ '--ratio': face.ratio }} onClick={() => enlarge(face)}>
+    <button key={i} className="sheet-face" data-role={face.role} style={{ '--ratio': face.ratio, maxWidth: face.maxWidth }} onClick={() => enlarge(face)}>
       <Artwork face={face} /><span>{face.name}</span>
     </button>);
   return <article className="sheet-product" data-kind={card.kind}>
     {showTitle && <h2>{card.displayTitle}</h2>}
-    {!!card.main.length && <div className="sheet-spread" style={{ '--columns': card.columns }}>
+    {!!card.main.length && <div className="sheet-spread" data-stacked={card.stacked} style={{ gridTemplateColumns: card.layout }}>
       {faces(card.main)}
     </div>}
     {!!card.pouches.length && <div className="sheet-pouches">{faces(card.pouches)}</div>}
     {!!card.inner.length && <>
       <h2>{card.innerTitle}</h2>
-      <div className="sheet-inner" data-many={card.inner.length > 3}>{faces(card.inner)}</div>
+      <div className="sheet-inner" style={{ gridTemplateColumns: card.innerLayout }}>{faces(card.inner)}</div>
     </>}
     {!!card.extras.length && <div className="sheet-extras">{faces(card.extras)}</div>}
   </article>;
 }
+
+const tabIcons = { all: LayoutGrid, box: Package, pouch: ShoppingBag };
 
 export function DesignSheet({ data, actions }) {
   const [index, select] = useState(0);
@@ -82,13 +84,26 @@ export function DesignSheet({ data, actions }) {
   const { manifest, styles = [] } = data;
   const style = styles[index];
   const active = suiteStyle(style || { items: [legacyItem(manifest)] });
-  const cards = sheetCards(active);
+  const [filter, setFilter] = useState('all');
+  useEffect(() => {
+    if (actions) return;
+    const wide = window.matchMedia('(min-width: 960px)');
+    const reset = () => { if (wide.matches) setFilter('all'); };
+    wide.addEventListener('change', reset);
+    return () => wide.removeEventListener('change', reset);
+  }, [actions]);
+  const cards = sheetCards(active, filter);
+  function choose(next) {
+    showModel(next === 'model');
+    if (next !== 'model') setFilter(next);
+    window.scrollTo(0, 0);
+  }
   const hasModel = style ? active.models.length > 0
     : manifest.schemaVersion === 1 && [manifest.model?.glb, manifest.render?.profile, manifest.render?.environment]
       .every(id => manifest.resources[id]?.url);
   const details = sheetDetails(active, data.customerName, data.note);
   const heading = sheetHeading(data.customerName, active.styleName, style?.name || manifest.title);
-  const modelButton = hasModel && <button className={compact + ' sheet-model-entry'} onClick={() => showModel(!model)}>
+  const modelButton = hasModel && <button className={compact + ' sheet-model-entry'} onClick={() => actions ? showModel(!model) : choose(model ? filter : 'model')}>
     {model ? <><Images />平面稿</> : <><Box />{actions ? '3D 预览' : <>3D 立体实物预览<span> · 点击旋转开盒体验 →</span></>}</>}
   </button>;
   return <section className="design-sheet">
@@ -102,7 +117,7 @@ export function DesignSheet({ data, actions }) {
     {!actions && modelButton}
     {styles.length > 1 && <nav className="sheet-actions" aria-label="选择款式">{styles.map((s, i) =>
       <button key={i} aria-pressed={index === i} title={s.name} className={compact}
-        onClick={() => { select(i); showModel(false); }}>{s.name || ('款式 ' + (i + 1))}</button>)}</nav>}
+        onClick={() => { select(i); setFilter('all'); showModel(false); }}>{s.name || ('款式 ' + (i + 1))}</button>)}</nav>}
     {model && hasModel ? style
       ? <iframe key={index} className="sheet-model" title="3D 立体预览" src="/api/mini/design-share/3d#embed"
           onLoad={e => e.currentTarget.contentWindow.postMessage({
@@ -120,6 +135,16 @@ export function DesignSheet({ data, actions }) {
           {section.lines.map((line,i) => <p key={i}><span>{'①②③'[i]}</span>{line}</p>)}
         </section>)}</footer>
     </div>}
+    {!actions && <nav className="sheet-dock" aria-label="预览筛选">
+      {sheetTabs(active).map(({ id, name, disabled }) => {
+        const Icon = tabIcons[id];
+        return <button key={id} className={compact} disabled={disabled} aria-pressed={!model && filter === id}
+          onClick={() => choose(id)}><Icon />{name}</button>;
+      })}
+      {hasModel && <button className={compact + ' sheet-model-entry'} onClick={() => choose('model')}>
+        <Box />3D
+      </button>}
+    </nav>}
     {zoom && <Enlarged face={zoom} close={() => enlarge(null)} />}
   </section>;
 }

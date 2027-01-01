@@ -32,7 +32,7 @@ export function suiteMaterial(original, name, parser, item, guides) {
   return film;
 }
 
-const TAB_LABELS = { all: '全部', box: '礼盒', bag: '提袋', pouch: '泡袋', model: '3D立体' };
+const TAB_LABELS = { all: '全部', box: '礼盒', pouch: '泡袋', model: '3D立体' };
 const cleanKey = key => String(key || '').replace(/[-_]/g, '').toLowerCase();
 
 export function suiteTabs(style) {
@@ -44,7 +44,7 @@ export function suiteTabs(style) {
       const physical = new Set(item.designAreas.map(a => a.regionKey));
       for (const key of faces) {
         if (physical.has(key)) types.add(kind === 'pouch' ? 'pouch' : 'box');
-        else if (key === 'bagFront' || key === 'bagBack') types.add('bag');
+        else if (key === 'bagFront' || key === 'bagBack') types.add('box');
       }
       if (item.has_3d_model && item.glb_url) types.add('model');
       continue;
@@ -54,7 +54,7 @@ export function suiteTabs(style) {
       || faces.some(k => /^(backleft|backright|gusset)/.test(cleanKey(k)));
     for (const key of faces) {
       const k = cleanKey(key);
-      if (/^(bag|carrybag|handbag)/.test(k) || kind === 'bag') types.add('bag');
+      if (/^(bag|carrybag|handbag)/.test(k) || kind === 'bag') types.add('box');
       else if (isPouch || k.startsWith('pouch')) types.add('pouch');
       else types.add('box');
     }

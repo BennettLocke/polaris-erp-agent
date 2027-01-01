@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { suiteStyle } from '../src/utils/design-suite.js';
+import { normalizeSuiteTab, sheetTabs, suiteStyle } from '../src/utils/design-suite.js';
 import { sheetCards, sheetDetails, legacyItem } from '../src/utils/design-sheet.js';
 
 function item(versionId, keys, more = {}) {
@@ -33,8 +33,7 @@ test('missing parts, pure pouch and filters leave no empty panes', () => {
   assert.equal(map(pouch)[0].main.length, 0);
   assert.equal(map(pouch)[0].pouches.length, 2);
   const style = suiteStyle({items:[box, pouch]});
-  assert.deepEqual(keys(sheetCards(style, 'bag')[0]), ['bagFront']);
-  assert.deepEqual(keys(sheetCards(style, 'box')[0]), ['front','back']);
+  assert.deepEqual(keys(sheetCards(style, 'box')[0]), ['front','back','bagFront']);
   assert.equal(sheetCards(style, 'pouch')[0].displayTitle, '中封');
 });
 
@@ -101,12 +100,12 @@ test('cards and details stably rank boxes, standalone bags and pouches', () => {
   assert.equal(sheetCards(style).at(-1).pouches.length, 1);
 });
 
-test('main row includes first inner, other panels never duplicate or disappear', () => {
+test('main row only includes a lone portrait inner with companions, other panels never duplicate or disappear', () => {
   for (const [extra, second, rest] of [
     [[], ['back'], []],
     [['bagFront'], ['back','bagFront'], []],
     [['smallBox'], ['back','smallBox'], []],
-    [['bagFront','inner3','inner1','inner2'], ['back','bagFront','inner1'], ['inner2','inner3']],
+    [['bagFront','inner3','inner1','inner2'], ['back','bagFront'], ['inner1','inner2','inner3']],
   ]) {
     const [card] = map(item('盒', ['back','front', ...extra]));
     assert.deepEqual(card.main.map(f => f.images[0].key), ['front', ...second]);
@@ -126,8 +125,36 @@ test('shared inner is beside the bag, while a single pouch face stands alone', (
   const keys = ['inner1','inner2','inner3'];
   const shared = item('盒', ['front','back','bagFront',...keys], {face_shas:Object.fromEntries(keys.map(k => [k, 'same']))});
   const [gift, single] = map(item('袋', ['pouchFront']), shared);
-  assert.equal(gift.columns, 3);
+  assert.equal(gift.stacked, true);
+  assert.match(gift.layout, /59fr.*41fr/);
   assert.equal(gift.main.at(-1).name, '小盒（×3 共用）');
   assert.equal(gift.inner.length, 0);
   assert.deepEqual(single.pouches.map(f => f.name), ['泡袋正面']);
+});
+
+test('landscape and square inners stay separate, missing companions never reserve an empty cell', () => {
+  for (const width of [120, 200]) {
+    const gift = item('礼盒', ['front','back','bagFront','inner1']);
+    gift.resources.inner1.width = width;
+    const [card] = map(gift);
+    assert.equal(card.stacked, false);
+    assert.equal(card.inner.length, 1);
+    assert.match(card.layout, /repeat\(2/);
+  }
+  for (const side of ['back', 'bagFront']) {
+    const [single] = map(item('礼盒', ['front', side]));
+    assert.equal(single.layout, 'minmax(0,1fr)');
+    const [pair] = map(item('礼盒', ['front', side, 'inner1']));
+    assert.equal(pair.stacked, false);
+    assert.ok(pair.main.at(-1).maxWidth);
+  }
+  assert.deepEqual(keys(map(item('礼盒', ['front']))[0]), ['front']);
+});
+
+test('dock merges standalone bags into gift boxes and disables missing categories', () => {
+  assert.equal(normalizeSuiteTab('bag'), 'box');
+  const style = suiteStyle({items:[item('手提袋', ['bagFront'])]});
+  assert.deepEqual(sheetTabs(style).map(t => [t.id, t.disabled]), [['all',false],['box',false],['pouch',true]]);
+  assert.deepEqual(keys(sheetCards(style,'box')[0]), ['bagFront']);
+  assert.deepEqual(suiteStyle({items:[pouch]}).models, []);
 });
