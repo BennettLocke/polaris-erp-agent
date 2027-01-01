@@ -172,6 +172,8 @@ python scripts/ops/package_admin_dist.py
 
 ### 4. 安装泡袋模板依赖
 
+拍照搜款使用独立进程和虚拟环境，见[泡袋识图与 114 切换手册](docs/pouch-vision.md)。
+
 ```bash
 cd /opt/sjagent/scripts/render/bag_template
 npm ci --omit=dev

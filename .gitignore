@@ -52,3 +52,10 @@ apps/admin/vite.config.d.ts
 
 /src/channels/http_api/admin_dist
 /artifacts/
+
+# Pouch vision runtime assets
+*.onnx
+*.npz
+**/img_cache/
+src/services/pouch_vision/data/
+src/services/pouch_vision/models/

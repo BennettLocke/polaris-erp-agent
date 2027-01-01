@@ -25,6 +25,7 @@ from typing import Any, Iterable, Optional
 import pymysql
 from pymysql.cursors import DictCursor
 
+from src.core import pouch_vision_client
 from src.engine.bag_names import CM_SUFFIX, sync_bag_aliases
 from src.engine.exceptions import DBError
 from src.engine.orderflow import literal_like
@@ -2859,6 +2860,8 @@ class NativeDBClient:
                 "UPDATE product_media SET is_active=0, updated_at=%s WHERE id=%s",
                 (_now(), int(media_id)),
             )
+        if affected and row.get("spu_id"):
+            pouch_vision_client.notify_pouch_index_changed(reason="delete_product_media")
         return {"code": 0, "data": {"id": int(media_id), "affected": affected}}
 
     def delete_pending_product_media(self, media_ids: Iterable[Any]) -> dict:
@@ -3674,6 +3677,9 @@ class NativeDBClient:
                                          cursor=cursor, spu_id=int(spu_id))
                 except model_render.Conflict as exc:
                     raise ValueError(str(exc)) from exc
+        # Edits can move a former pouch out of the catalog. External cursors notify after their own commit.
+        if transaction_cursor is None and (product_id or product_type in ("bag", "bubble_bag")):
+            pouch_vision_client.notify_pouch_index_changed(reason="save_product")
         data = {"id": saved_ids[0] if saved_ids else product_id, "sku_ids": saved_ids, "spu_id": spu_id}
         if model_requested:
             data["model_cleanup"] = {"status": "pending" if model_cleanup_ids else "not_required",
@@ -3731,6 +3737,7 @@ class NativeDBClient:
             f"UPDATE product_sku SET status='deleted', deleted_at=%s, updated_at=%s WHERE id IN ({placeholders})",
             [_now(), _now()] + sku_ids,
         )
+        pouch_vision_client.notify_pouch_index_changed(reason="delete_sku")
         return {"code": 0, "data": {"ids": sku_ids}}
 
     def _update_product_shelves_sku_legacy(self, product_id: int, state: int) -> dict:
@@ -3738,6 +3745,7 @@ class NativeDBClient:
         if not sku_id:
             return {"code": 404, "msg": "商品不存在"}
         self.execute("UPDATE product_sku SET is_listed=%s, updated_at=%s WHERE id=%s", (1 if state else 0, _now(), sku_id))
+        pouch_vision_client.notify_pouch_index_changed(reason="sku_shelves")
         return {"code": 0, "data": {"id": sku_id, "is_listed": 1 if state else 0}}
 
     def _product_spu_ids_from_inputs(self, ids: str | list[int] | list[str], cursor) -> tuple[list[int], list[int]]:
@@ -3818,6 +3826,7 @@ class NativeDBClient:
             )
             spu_affected = int(cursor.rowcount or 0)
             cursor.execute(f"DELETE FROM product_model_binding WHERE spu_id IN ({placeholders})", spu_ids)
+        pouch_vision_client.notify_pouch_index_changed(reason="delete_product")
         if not all_sku_ids:
             all_sku_ids = seed_sku_ids
         return {
@@ -3903,6 +3912,7 @@ class NativeDBClient:
             verify_row = cursor.fetchone() or {}
             total_sku_count = int(verify_row.get("total") or 0)
             matching_sku_count = int(verify_row.get("matching") or 0)
+        pouch_vision_client.notify_pouch_index_changed(reason="update_product_shelves")
         return {
             "code": 0,
             "data": {
@@ -4866,6 +4876,7 @@ class NativeDBClient:
                     (category_id, parent_id or None, code, name, product_type, inventory_policy, sort_order, is_enabled, now, now),
                 )
             synced = self._sync_category_inventory_policy(cursor, [category_id], inventory_policy)
+        pouch_vision_client.notify_pouch_index_changed(reason="save_product_category")
         return {
             "code": 0,
             "data": {
