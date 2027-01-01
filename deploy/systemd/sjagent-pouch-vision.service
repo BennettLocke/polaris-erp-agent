@@ -1,0 +1,26 @@
+[Unit]
+Description=Polaris pouch visual search (DINOv2 + SigLIP + RapidOCR)
+After=network-online.target mysqld.service
+Wants=network-online.target
+Conflicts=pouch-vision.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/sjagent
+EnvironmentFile=-/opt/sjagent/.env
+EnvironmentFile=/opt/pouch-vision/.env
+Environment=PYTHONPATH=/opt/sjagent
+Environment=POUCH_EXEC_MODE=parallel
+Environment=POUCH_INTRA_THREADS=2
+Environment=POUCH_OCR_THREADS=4
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/pouch-vision/.venv/bin/python -m src.services.pouch_vision
+Restart=on-failure
+RestartSec=3
+MemoryMax=2000M
+CPUQuota=300%
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

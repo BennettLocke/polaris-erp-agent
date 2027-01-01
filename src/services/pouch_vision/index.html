@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="robots" content="noindex,nofollow">
+<title>北极星 · 泡袋拍照搜款 V2</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --border: #e5e7eb;
+    --text: #111827;
+    --muted: #6b7280;
+    --accent: #111827;
+    --green: #059669;
+    --amber: #d97706;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 16px 16px 40px; }
+  header { margin-bottom: 14px; }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+  .sub { margin: 0; font-size: 13px; color: var(--muted); }
+  .guide-frame {
+    margin-top: 12px; padding: 12px; border: 1px solid var(--border);
+    border-radius: 12px; background: var(--surface);
+    display: flex; align-items: center; gap: 12px; font-size: 12px; color: #475569;
+  }
+  .viewfinder-mini {
+    position: relative; width: 42px; height: 74px; flex-shrink: 0;
+    border: 2px dashed #111827; border-radius: 7px; background: #fff;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 10px; color: #111827; font-weight: 700; line-height: 1.25;
+  }
+  .viewfinder-mini::before, .viewfinder-mini::after {
+    content: ""; position: absolute; width: 10px; height: 10px; border-color: #059669; border-style: solid;
+  }
+  .viewfinder-mini::before { top: -2px; left: -2px; border-width: 2.5px 0 0 2.5px; border-radius: 4px 0 0 0; }
+  .viewfinder-mini::after { bottom: -2px; right: -2px; border-width: 0 2.5px 2.5px 0; border-radius: 0 0 4px 0; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .btn {
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 14px 12px; border-radius: 12px; font-size: 15px; font-weight: 600;
+    border: 1px solid var(--border); cursor: pointer; user-select: none;
+    transition: transform .08s ease;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-secondary { background: #fff; color: var(--text); }
+  .btn-sm { padding: 7px 10px; font-size: 12px; border-radius: 8px; }
+  input[type=file] { display: none; }
+  .opts {
+    margin-top: 10px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; color: var(--muted);
+  }
+  .opts label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .dropzone {
+    margin-top: 10px; padding: 11px; border: 1.5px dashed var(--border);
+    border-radius: 10px; background: var(--surface); text-align: center;
+    font-size: 12px; color: var(--muted);
+  }
+  .dropzone.drag { border-color: var(--accent); background: #f1f5f9; }
+  .preview-box {
+    margin-top: 14px; display: none; flex-direction: column; gap: 10px;
+    padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: #fff;
+  }
+  .preview-row { display: flex; align-items: center; gap: 12px; }
+  .preview-row img {
+    width: 68px; height: 68px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .status { flex: 1; font-size: 13px; color: var(--muted); min-width: 0; }
+  .status strong { color: var(--text); }
+  .ocr-pill {
+    display: none; font-size: 12px; color: #0f172a; background: #f1f5f9;
+    border-radius: 8px; padding: 6px 10px;
+  }
+  .crop-panel {
+    display: none; flex-direction: column; gap: 8px; padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  .crop-stage {
+    position: relative; width: 100%; max-height: 360px; overflow: hidden;
+    border-radius: 8px; background: #0f172a; touch-action: none; user-select: none;
+  }
+  .crop-stage img { display: block; width: 100%; max-height: 360px; object-fit: contain; pointer-events: none; }
+  .crop-rect {
+    position: absolute; border: 2px solid #ffffff;
+    box-shadow: 0 0 0 9999px rgba(0,0,0,0.48);
+    cursor: move; touch-action: none;
+  }
+  .crop-handle {
+    position: absolute; right: -8px; bottom: -8px; width: 22px; height: 22px;
+    border-radius: 50%; background: #ffffff; border: 2px solid #111827;
+    cursor: nwse-resize; touch-action: none;
+  }
+  .crop-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .err { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: #fef2f2; color: #b91c1c; font-size: 13px; display: none; }
+  .list { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    display: flex; gap: 12px; padding: 10px; border: 1px solid var(--border);
+    border-radius: 12px; background: #fff; align-items: center;
+  }
+  .card.top1 { border-color: #111827; box-shadow: 0 2px 10px rgba(17,24,39,.06); }
+  .thumb {
+    width: 82px; height: 82px; flex-shrink: 0; border-radius: 8px;
+    object-fit: contain; background: #fff; border: 1px solid #f1f5f9;
+  }
+  .info { flex: 1; min-width: 0; }
+  .row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .rank {
+    display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px;
+    border-radius: 999px; background: #f3f4f6; color: #374151;
+  }
+  .card.top1 .rank { background: #111827; color: #fff; }
+  .score { font-size: 16px; font-weight: 700; color: var(--green); }
+  .score.mid { color: var(--amber); }
+  .title {
+    margin: 4px 0 3px; font-size: 14px; font-weight: 600; color: var(--text);
+    overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .meta { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; }
+  .tag.off { background: #fef3c7; border-color: #fde68a; color: #92400e; }
+  .subscore { margin-top: 4px; font-size: 11px; color: var(--muted); }
+  .empty { margin-top: 24px; text-align: center; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>北极星 · 泡袋拍照搜款 V2</h1>
+    <p class="sub" id="metaLine">DINOv2-base + SigLIP-base 双核视觉 + 离线中文 OCR</p>
+    <div class="guide-frame">
+      <div class="viewfinder-mini"><span>竖向</span><span>泡袋</span></div>
+      <div>拍照时将泡袋置于竖向画面中央、袋面茶名清晰；系统会自动抠出泡袋主体并识别文字，也可点「微调取景框」单指拖动/缩放重搜。</div>
+    </div>
+    <div class="actions">
+      <label class="btn btn-primary" for="camInput">📷 拍照识别泡袋</label>
+      <label class="btn btn-secondary" for="fileInput">🖼️ 相册 / 选图</label>
+    </div>
+    <input id="camInput" type="file" accept="image/*" capture="environment">
+    <input id="fileInput" type="file" accept="image/*">
+    <div class="opts">
+      <label><input id="unlistedChk" type="checkbox"> 包含已下架商品</label>
+      <button type="button" class="btn btn-secondary btn-sm" id="toggleCropBtn" style="display:none;">✂️ 手动框选重搜</button>
+    </div>
+    <div class="dropzone" id="dropzone">电脑端可直接拖拽泡袋照片到这里</div>
+  </header>
+
+  <div class="preview-box" id="previewBox">
+    <div class="preview-row">
+      <img id="previewImg" alt="预览">
+      <div class="status" id="statusText">准备识别...</div>
+    </div>
+    <div class="ocr-pill" id="ocrPill"></div>
+    <div class="crop-panel" id="cropPanel">
+      <div class="crop-stage" id="cropStage">
+        <img id="cropImg" alt="裁切图">
+        <div class="crop-rect" id="cropRect"><div class="crop-handle" id="cropHandle"></div></div>
+      </div>
+      <div class="crop-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="cancelCropBtn">取消</button>
+        <button type="button" class="btn btn-primary btn-sm" id="applyCropBtn">用此框重新识别</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="err" id="errBox"></div>
+  <div class="list" id="resultList"></div>
+</div>
+
+<script>
+(function() {
+  const params = new URLSearchParams(location.search);
+  const token = params.get("k") || "";
+  const basePath = location.pathname.endsWith("/") ? location.pathname : (location.pathname + "/");
+
+  const camInput = document.getElementById("camInput");
+  const fileInput = document.getElementById("fileInput");
+  const dropzone = document.getElementById("dropzone");
+  const unlistedChk = document.getElementById("unlistedChk");
+  const previewBox = document.getElementById("previewBox");
+  const previewImg = document.getElementById("previewImg");
+  const statusText = document.getElementById("statusText");
+  const ocrPill = document.getElementById("ocrPill");
+  const errBox = document.getElementById("errBox");
+  const resultList = document.getElementById("resultList");
+  const metaLine = document.getElementById("metaLine");
+
+  const toggleCropBtn = document.getElementById("toggleCropBtn");
+  const cropPanel = document.getElementById("cropPanel");
+  const cropStage = document.getElementById("cropStage");
+  const cropImg = document.getElementById("cropImg");
+  const cropRect = document.getElementById("cropRect");
+  const cropHandle = document.getElementById("cropHandle");
+  const cancelCropBtn = document.getElementById("cancelCropBtn");
+  const applyCropBtn = document.getElementById("applyCropBtn");
+
+  let lastFile = null;
+  let lastImgUrl = "";
+  let box = { x: 0.28, y: 0.10, w: 0.44, h: 0.80 }; // centered vertical pouch frame
+
+  fetch(basePath + "health").then(r => r.json()).then(d => {
+    if (d && d.ok) {
+      metaLine.textContent = `在售 ${d.listed_count} 款（库内共 ${d.indexed_count} 款）· 双核视觉 + 离线 OCR`;
+    }
+  }).catch(() => {});
+
+  function showErr(msg) { errBox.textContent = msg; errBox.style.display = "block"; }
+  function clearErr() { errBox.style.display = "none"; }
+  function escapeHtml(s) {
+    return String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
+
+  function compressImage(file) {
+    return new Promise((resolve) => {
+      if (file.size < 600 * 1024) return resolve(file);
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1280;
+        let w = img.naturalWidth, h = img.naturalHeight;
+        if (Math.max(w, h) > maxSide) {
+          const scale = maxSide / Math.max(w, h);
+          w = Math.round(w * scale); h = Math.round(h * scale);
+        }
+        const c = document.createElement("canvas");
+        c.width = w; c.height = h;
+        c.getContext("2d").drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        c.toBlob(b => resolve(b || file), "image/jpeg", 0.90);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    });
+  }
+
+  async function runSearch(blobOrFile, isOriginal) {
+    if (!blobOrFile) return;
+    if (isOriginal) {
+      lastFile = blobOrFile;
+      if (lastImgUrl) URL.revokeObjectURL(lastImgUrl);
+      lastImgUrl = URL.createObjectURL(blobOrFile);
+      previewImg.src = lastImgUrl;
+      cropImg.src = lastImgUrl;
+      toggleCropBtn.style.display = "inline-flex";
+      cropPanel.style.display = "none";
+    }
+    clearErr();
+    previewBox.style.display = "flex";
+    ocrPill.style.display = "none";
+    statusText.innerHTML = "<strong>正在识别中...</strong><br>离线 OCR + 双核视觉三路融合推理";
+    resultList.innerHTML = "";
+
+    try {
+      const blob = isOriginal ? await compressImage(blobOrFile) : blobOrFile;
+      const fd = new FormData();
+      fd.append("file", blob, "photo.jpg");
+      const inc = unlistedChk.checked ? "true" : "false";
+      const url = basePath + `api/search?top_k=5&include_unlisted=${inc}` + (token ? "&k=" + encodeURIComponent(token) : "");
+      const t0 = performance.now();
+      const resp = await fetch(url, { method: "POST", body: fd });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.detail || ("HTTP " + resp.status));
+      const totalMs = Math.round(performance.now() - t0);
+      statusText.innerHTML = `<strong>识别完成</strong> · 模型推理 <strong>${data.elapsed_ms} ms</strong>（端到端 ${totalMs} ms）<br>检索池 ${data.total_indexed} 款泡袋`;
+      if (data.ocr_keywords && data.ocr_keywords.length) {
+        ocrPill.textContent = "识别文字：" + data.ocr_keywords.join(" · ");
+        ocrPill.style.display = "block";
+      } else {
+        ocrPill.textContent = "识别文字：未检测到清晰中文（已自动切换纯图案+颜色模式）";
+        ocrPill.style.display = "block";
+      }
+      renderResults(data.results || []);
+    } catch (e) {
+      statusText.textContent = "识别失败";
+      showErr(e.message || String(e));
+    }
+  }
+
+  function renderResults(items) {
+    if (!items.length) {
+      resultList.innerHTML = '<div class="empty">暂未匹配到泡袋记录</div>';
+      return;
+    }
+    resultList.innerHTML = items.map(it => {
+      const topCls = it.rank === 1 ? " top1" : "";
+      const scoreCls = it.score_pct >= 70 ? "" : " mid";
+      const skuTag = it.sku_no ? `<span class="tag">${escapeHtml(it.sku_no)}</span>` : "";
+      const colorTag = it.color ? `<span class="tag">${escapeHtml(it.color)}</span>` : "";
+      const catTag = it.category_name ? `<span class="tag">${escapeHtml(it.category_name)}</span>` : "";
+      const offTag = it.is_listed ? "" : `<span class="tag off">已下架</span>`;
+      return `
+        <div class="card${topCls}">
+          <img class="thumb" src="${escapeHtml(it.image_url)}" loading="lazy" alt="">
+          <div class="info">
+            <div class="row-top">
+              <span class="rank">Top ${it.rank}</span>
+              <span class="score${scoreCls}">${it.score_pct}%</span>
+            </div>
+            <div class="title">${escapeHtml(it.title)}</div>
+            <div class="meta">${skuTag}${colorTag}${catTag}${offTag}</div>
+            <div class="subscore">文字 ${it.text_pct}% · 图案 ${it.pattern_pct}% · 颜色 ${it.color_pct}% · SPU #${it.spu_id}</div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  // Simple drag-to-move crop box
+  function syncRect() {
+    const r = cropImg.getBoundingClientRect();
+    const s = cropStage.getBoundingClientRect();
+    const ox = r.left - s.left, oy = r.top - s.top;
+    cropRect.style.left = (ox + box.x * r.width) + "px";
+    cropRect.style.top = (oy + box.y * r.height) + "px";
+    cropRect.style.width = (box.w * r.width) + "px";
+    cropRect.style.height = (box.h * r.height) + "px";
+  }
+
+  let dragStart = null;
+  let resizeStart = null;
+  cropHandle.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    cropHandle.setPointerCapture(e.pointerId);
+    resizeStart = { px: e.clientX, py: e.clientY, bw: box.w, bh: box.h };
+  });
+  cropHandle.addEventListener("pointermove", e => {
+    if (!resizeStart) return;
+    const r = cropImg.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    box.w = Math.max(0.16, Math.min(1 - box.x, resizeStart.bw + (e.clientX - resizeStart.px) / r.width));
+    box.h = Math.max(0.20, Math.min(1 - box.y, resizeStart.bh + (e.clientY - resizeStart.py) / r.height));
+    syncRect();
+  });
+  cropHandle.addEventListener("pointerup", () => { resizeStart = null; });
+
+  cropRect.addEventListener("pointerdown", e => {
+    if (e.target === cropHandle) return;
+    e.preventDefault();
+    cropRect.setPointerCapture(e.pointerId);
+    dragStart = { px: e.clientX, py: e.clientY, bx: box.x, by: box.y };
+  });
+  cropRect.addEventListener("pointermove", e => {
+    if (!dragStart) return;
+    const r = cropImg.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    box.x = Math.max(0, Math.min(1 - box.w, dragStart.bx + (e.clientX - dragStart.px) / r.width));
+    box.y = Math.max(0, Math.min(1 - box.h, dragStart.by + (e.clientY - dragStart.py) / r.height));
+    syncRect();
+  });
+  cropRect.addEventListener("pointerup", () => { dragStart = null; });
+
+  toggleCropBtn.addEventListener("click", () => {
+    const show = cropPanel.style.display !== "flex";
+    cropPanel.style.display = show ? "flex" : "none";
+    if (show) setTimeout(syncRect, 30);
+  });
+  cancelCropBtn.addEventListener("click", () => { cropPanel.style.display = "none"; });
+  applyCropBtn.addEventListener("click", () => {
+    const img = new Image();
+    img.onload = () => {
+      const sx = Math.round(box.x * img.naturalWidth);
+      const sy = Math.round(box.y * img.naturalHeight);
+      const sw = Math.max(32, Math.round(box.w * img.naturalWidth));
+      const sh = Math.max(32, Math.round(box.h * img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = sw; c.height = sh;
+      c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      c.toBlob(b => {
+        if (b) {
+          previewImg.src = URL.createObjectURL(b);
+          cropPanel.style.display = "none";
+          runSearch(b, false);
+        }
+      }, "image/jpeg", 0.92);
+    };
+    img.src = lastImgUrl;
+  });
+
+  unlistedChk.addEventListener("change", () => { if (lastFile) runSearch(lastFile, true); });
+  camInput.addEventListener("change", e => { runSearch(e.target.files[0], true); e.target.value = ""; });
+  fileInput.addEventListener("change", e => { runSearch(e.target.files[0], true); e.target.value = ""; });
+  dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("drag"); });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
+  dropzone.addEventListener("drop", e => {
+    e.preventDefault(); dropzone.classList.remove("drag");
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) runSearch(e.dataTransfer.files[0], true);
+  });
+})();
+</script>
+</body>
+</html>

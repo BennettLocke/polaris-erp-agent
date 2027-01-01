@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily pouch catalog refresh at 03:30 local time
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+Unit=sjagent-pouch-vision-reindex.service
+
+[Install]
+WantedBy=timers.target

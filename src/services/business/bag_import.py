@@ -11,6 +11,7 @@ from pathlib import Path
 from PIL import Image
 from scripts.render.bag_template.bag_dimensions import bag_target_size, resolve_bag_dimensions
 
+from src.core import pouch_vision_client
 from src.utils import get_logger
 from src.skills.bag_upload.workflow import bag_suffix
 from .bag_import_rules import create_editor_preview, make_auto_geometry, outdated_wide_preview, prepared_fingerprint, safe_file, transform_source, validate_source, MAX_WORKING_PIXELS, WIDE_TEMPLATE_VERSION
@@ -260,6 +261,8 @@ class BagImportService(BagImportStore):
             data.update(product_id=saved["id"], spu_id=saved["spu_id"])
             self._persist(cursor, latest, data, status="committed", generated_revision=row["revision"])
             cursor.execute("UPDATE bag_import_item SET reserved_code=NULL WHERE id=%s", (row["id"],))
+
+        pouch_vision_client.notify_pouch_index_changed(reason="bag_import")
 
     def cleanup_expired(self):
         with self.db.transaction() as cursor:

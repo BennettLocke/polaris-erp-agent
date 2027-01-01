@@ -1,0 +1,5 @@
+# CI additions only. Do not install the independent model runtime in the ERP.
+fastapi==0.168.5
+python-multipart==0.0.37
+ruff==0.17.8
+httpx2==2.18.4
