@@ -21,6 +21,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from src.core import llm as llm_module
+from src.core.tools import wecom_tools
 from src.core.channel_policy import (
     DENIED,
     MCP,
@@ -251,6 +252,23 @@ class ChannelAgent:
                     from src.core import mcp_readonly
                     system_prompt += mcp_readonly.PROMPT
                 allowed = allowed_tools(canonical_policy)
+            todo_enabled = not had_pending_before_turn and wecom_tools.permitted(canonical_policy, session_id)
+            if todo_enabled:
+                tool_schemas = [*tool_schemas, *wecom_tools.schemas()]
+                allowed = allowed.union(wecom_tools.TOOLS)
+                system_prompt = system_prompt.replace("受限只读查询通道", "管理员私聊通道").replace(
+                    "当前通道仅允许只读查询，物理禁止一切写操作", "ERP仅允许只读查询，物理禁止一切ERP写操作"
+                )
+                system_prompt += wecom_tools.PROMPT
+            else:
+                # Do not replay privileged replies after an operator loses access.
+                history_turns = [
+                    turn for turn in history_turns if isinstance(turn, dict) and not any(
+                        event.get("tool") in wecom_tools.TOOLS
+                        for step in turn.get("tool_steps") or [] if isinstance(step, list)
+                        for event in step if isinstance(event, dict)
+                    )
+                ]
             context = llm_module.ModelContext(
                 _build_channel_messages(system_prompt, history_turns, clean_input, allowed)
             )
@@ -293,7 +311,23 @@ class ChannelAgent:
                 for tc in normalized_calls:
                     t_name = tc["name"]
                     t_args = _coerce_tool_args(t_name, tc["args"])
-                    if is_web_admin:
+                    if t_name in wecom_tools.TOOLS:
+                        if not todo_enabled or t_name not in allowed:
+                            blocked_tools.append(t_name)
+                            final_text = DENIED
+                            break
+                        outcome = wecom_tools.dispatch(canonical_policy, session_id, clean_input, t_name, t_args)
+                        tool_output = outcome.text
+                        stored = f"todo_id={outcome.todo_id} {tool_output}" if outcome.todo_id else tool_output
+                        tools_called.append(t_name)
+                        last_tool_output = tool_output
+                        step_events.append({"tool": t_name, "args": t_args,
+                                            "result": stored[:MAX_STORED_TOOL_RESULT_CHARS]})
+                        # Never replay an uncertain write, even in sibling calls.
+                        if outcome.terminal:
+                            final_text = tool_output
+                            break
+                    elif is_web_admin:
                         if had_pending_before_turn and t_name in WEB_ADMIN_CONTROLLED_TOOLS:
                             blocked_tools.append(t_name)
                             final_text = "已有待确认操作，本轮只允许查询，原操作已保留。"
@@ -406,7 +440,7 @@ class ChannelAgent:
                 tool_steps=tool_steps,
             )
             if is_web_admin:
-                session.save_turn(clean_input, final_text)
+                session.save_turn(clean_input, final_text, wecom_admin=bool(wecom_tools.TOOLS.keys() & set(tools_called)))
             return ChannelRunResult(
                 reply=final_text,
                 denied=denied,

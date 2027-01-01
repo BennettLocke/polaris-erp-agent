@@ -210,17 +210,22 @@ class SessionManager:
             meta.get("channel_history", {}).pop(scope, None)
         self.data["activity"].pop(scope)
 
-    def get_history(self, max_turns: int | None = None) -> list[dict]:
+    def get_history(self, max_turns: int | None = None, *, include_wecom_admin: bool = False) -> list[dict]:
         """获取历史对话"""
         self._reset_history("default")
         limit = max(1, int(max_turns or get_config().max_history_turns))
-        return self.data["history"][-(limit * 2):]
+        return [
+            {"role": entry["role"], "content": entry["content"]} if entry.get("wecom_admin") else entry
+            for entry in self.data["history"][-(limit * 2):]
+            if include_wecom_admin or not entry.get("wecom_admin")
+        ]
 
-    def save_turn(self, user_input: str, assistant_reply: str):
+    def save_turn(self, user_input: str, assistant_reply: str, *, wecom_admin: bool = False):
         """保存一轮对话"""
         self._reset_history("default")
-        self.data["history"].append({"role": "user", "content": user_input})
-        self.data["history"].append({"role": "assistant", "content": assistant_reply})
+        flags = {"wecom_admin": True} if wecom_admin else {}
+        self.data["history"].append({"role": "user", "content": user_input, **flags})
+        self.data["history"].append({"role": "assistant", "content": assistant_reply, **flags})
         self.data["history"] = self.data["history"][-(get_config().max_history_turns * 2):]
         self.data.setdefault("activity", {})["default"] = time()
         self.data.pop("pending_expired", None)

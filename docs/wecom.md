@@ -64,3 +64,27 @@ HTTP 和机器人使用相同白名单环境及同一业务库。修改环境后
 - 在群中 @机器人发送「查岩味库存」「查销售单60」「查工单」「你好」。查询最多 10 条，查单仅返回编号、状态和数量。知识库仅将审核可群发的 Markdown 放入知识库 raw/wecom/，更新后重启机器人刷新缓存。常规问答使用现有模型。
 - 在企微搜索机器人名称，授权成员直接发「喜悦半斤库存」「黄色呢」「多少钱」「验收流程是什么」，验证上下文及只读工具。图片、文件、语音、表情等非文本回调及空白或超长文本仅提示发送文字。未授权成员不回复。发送同一问题到群，验证历史不串用。
 - 验证群内未绑定成员仍可查询，删单、管理查询和成本查询均拒绝，未授权群不回复，撤销群授权后不能推送。会话审计采用群和人的哈希标识，消息去重窗口 10 分钟，最多 4096 条，重启后清空。
+
+## 管理员原生待办（总管事项 #240）
+
+### 接入依据
+
+沿用 `sjagent-wecom.service` 的长连接接收消息。通过既有 Python 依赖 httpx 单独请求企微 CLI 网关，无需 Node、CLI 常驻进程、额外密钥或扫码。依据官方 [签名交换](https://github.com/WecomTeam/wecom-cli/blob/e65c6a09421a5c24d6d539f104c5ea08c229d44f/crates/wecom-cli/src/auth/bootstrap.rs)、[网关封装](https://github.com/WecomTeam/wecom-cli/blob/e65c6a09421a5c24d6d539f104c5ea08c229d44f/crates/wecom-cli/src/transport/catalog.rs) 和 [待办定义](https://github.com/WecomTeam/wecom-cli/tree/e65c6a09421a5c24d6d539f104c5ea08c229d44f/skills/wecomcli-todo)，用现有 BotID 与 Secret 签名调用 `/cgi-bin/aibot/cli/get_cli_config`（bind_source=1），Bearer 仅在单次工具执行内存中使用。通过官方 @wecom/cli 1.3.6 在线发现确认 POST 路径为 `/cli/contact/users/search` 和 `/cli/todo/{create,list,get,update,finish}`。协议与公开发现接口已核验，目标机器人的实际业务权限、人员可见范围和端侧提醒需上线验收。
+
+[Issue #114](https://github.com/WecomTeam/wecom-cli/issues/114) 中维护者说明业务权限到期应在原机器人管理页续期。不要执行扫码初始化、重建或更换机器人。业务授权可能约 7 天到期。遇 850003 或 853004 时工具提示检查原授权，后者也可能是 CLI 令牌失效。下次操作重新换令牌，不自动重放写入。进程内 `src.core.tools.wecom_gateway.authorization_status()` 返回最近观测状态、错误码与时间戳，启动时为 unknown，未接定时告警。
+
+### 114 发布与验收
+
+1. 按 [发布更新流程](../README.zh-CN.md#发布更新流程) 核实远端、main、工作区、备份及已批准 SHA，只快进拉取已验证合入版本。无需新增依赖或迁移。
+2. 企微工作台 → 智能机器人 → 现有「智能体中心」→ 权限，确认创建者为老板、待办与通讯录搜索授权有效，目标成员在可见范围。核对两个服务均能读取同一组 `WECOM_BOT_ID`、`WECOM_BOT_SECRET`，能通过 HTTPS 访问 qyapi.weixin.qq.com。仅在企微服务环境设置单个 `WECOM_TODO_ADMIN_USERID` 为经核验的老板私聊 userid，空值关闭私聊待办。原单聊白名单或内部可见范围仍须允许老板。网站普通与流式对话均以已认证的管理员角色授权，所有网站管理员均可使用。未确认的 ERP 操作期间禁用待办工具。
+3. 按实际服务名与端口执行健康检查，随后在总控台查看企微心跳及工具审计。
+
+```bash
+sudo systemctl restart sjagent.service sjagent-wecom.service
+sudo systemctl is-active sjagent.service sjagent-wecom.service
+curl -fsS http://127.0.0.1:8080/health
+sudo journalctl -u sjagent-wecom.service --since '5 minutes ago' --no-pager
+```
+
+4. 老板私聊「叫小叶明天下午 3 点跟进测试打样」。唯一命中后核对回执姓名、标题和上海时间 15:00，再由小叶在手机和电脑查看同一条原生待办，核对到期提醒并打勾。老板追问「查刚才的测试打样待办详情」，核对状态。另建测试条目验证网站管理员改期、勾选本人部分。只有明确要求全部完成时才传 finished_all。用普通员工和内部群复测拒绝，再查一次库存。
+5. 总控台备注来自 `agent_thread_alias` 的 `wecom_dm:<userid>`，只使用企微待办所需的 wo 前缀成员 ID。结果不完整、无匹配或多人时不写入，请用明确全名或唯一备注重新指定。编辑指派人会全量替换，单次支持 1 至 10 个称呼。默认「下班前」为上海时间 18:00，具体时刻开启到期提醒，仅日期按企微默认规则，未提供时间则无截止时间。超时后先查询核对再决定是否重试。

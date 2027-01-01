@@ -1,0 +1,243 @@
+import hashlib
+import json
+from datetime import datetime
+from unittest.mock import Mock
+
+import pytest
+from langchain_core.messages import AIMessage, ToolMessage
+
+from src.channels.wecom import bot
+from src.core import agent_console, channel_policy, llm, session
+from src.core.agent import Agent
+from src.core.tools import wecom_gateway as gw, wecom_tools as wt
+from src.core.tools.registry import ToolRegistry
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch, tmp_path):
+    monkeypatch.setattr(agent_console, "CONSOLE_DATA_DIR", tmp_path / "audit")
+    monkeypatch.setattr(session, "HISTORY_DIR", tmp_path / "sessions")
+    monkeypatch.setenv("WECOM_TODO_ADMIN_USERID", "boss")
+    monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", "boss,staff")
+    monkeypatch.setenv("WECOM_BOT_ID", "robot")
+    monkeypatch.setenv("WECOM_BOT_SECRET", "fixture-secret")
+    monkeypatch.setattr(gw, "_status", {"state": "unknown"})
+    monkeypatch.setattr(gw.httpx, "post", Mock(side_effect=AssertionError))
+
+
+def run(name, **args):
+    with wt.verified_actor("web_admin", "s", "admin"):
+        return wt.dispatch("web_admin", "s", "叫小叶和赵六明天跟进", "wecom_" + name, args).text
+
+
+def response(data):
+    return Mock(json=Mock(return_value=data))
+
+
+def nested(data):
+    return response({"errcode": 0, "results_json": json.dumps({"result": json.dumps(data)})})
+
+
+YE = {"name": "叶晓", "userid": "wo1", "email": "private@example.com"}
+ZHAO = {"name": "赵六", "userid": "wo2"}
+OK = {"items": [{"success": True, "todo_id": "td1", "title": "跟进"}]}
+
+
+def test_signed_http_and_audit():
+    gw.httpx.post.side_effect = [response({"token": "fixture-token"}), nested({"users": [YE]}),
+                                nested({"users": [ZHAO]}), nested(OK)]
+    text = run("todo_create", names=["小叶", "赵六"], title="跟进", deadline="明天下午3点")
+    assert "已给【叶晓、赵六】" in text and "15:00:00" in text
+    auth, search, _, write = gw.httpx.post.call_args_list
+    data = auth.kwargs["json"]
+    assert auth.args[0].endswith("/cgi-bin/aibot/cli/get_cli_config")
+    assert data["bind_source"] == 1 and "secret" not in data
+    assert data["signature"] == hashlib.sha256(
+        f"fixture-secretrobot{data['time']}{data['nonce']}".encode()).hexdigest()
+    assert search.args[0].endswith("/cli/contact/users/search")
+    assert write.args[0].endswith("/cli/todo/create")
+    assert write.kwargs["headers"]["Authorization"] == "Bearer fixture-token"
+    item = json.loads(write.kwargs["json"]["payload"])["items"][0]
+    assert item["follower_ids"] == ["wo1", "wo2"] and item["remind_at_deadline"]
+    with agent_console._connect_audit() as db:
+        row = db.execute("SELECT * FROM agent_audit_log").fetchone()
+        assert row["sender_id"] == "admin" and "跟进" in row["question"]
+        assert all(key in row["reply"] for key in ("td1", "叶晓", "15:00:00"))
+
+
+@pytest.mark.parametrize("users,hint,expected", [
+    ([], "", "未找到"), ([YE, {"name": "叶青", "userid": "wo3"}], "", "叶晓、叶青"),
+    ([YE], "limited", "不完整"), ([{"name": "赵叶", "userid": "wo4"}], "", "无法唯一确认"),
+])
+def test_no_guess(monkeypatch, users, hint, expected):
+    call = Mock(return_value={"users": users, "hint": hint})
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    assert expected in run("todo_create", title="跟进", names=["小叶"])
+    assert call.call_count == 1
+
+
+def test_console_mapping_and_conflict(monkeypatch):
+    agent_console.set_thread_alias("wecom_dm:wo1", "小叶")
+    agent_console.set_thread_alias("wecom_group:wo2", "小叶")
+    call = Mock(side_effect=[{"users": []}, OK, {"users": [YE]}])
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    assert "已给【小叶】" in run("todo_create", title="跟进", names=["小叶"])
+    assert call.call_args.args[1] == {"items": [{"title": "跟进", "follower_ids": ["wo1"]}]}
+    agent_console.set_thread_alias("wecom_dm:wo3", "小叶")
+    assert "无法唯一" in run("todo_create", title="跟进", names=["小叶"])
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("明天下午3点", "2027-01-01 15:00:00"), ("今天下班前", "2026-12-31 18:00:00"),
+    ("明天", "2027-01-01"), ("2027-01-02 09:31", "2027-01-02 09:31:00"),
+])
+def test_deadline(value, expected):
+    assert wt.deadline(value, datetime(2026, 12, 31))["value"] == expected
+
+
+@pytest.mark.parametrize("code", [853004, 850003])
+def test_expiry(code):
+    gw.httpx.post.side_effect = [response({"token": "tok"}), response(
+        {"results_json": json.dumps({"error": {"code": code}})})]
+    assert run("todo_list") == gw.EXPIRED
+    assert gw.authorization_status()["code"] == str(code)
+    assert gw.httpx.post.call_count == 2
+
+
+def test_lifecycle(monkeypatch):
+    call = Mock(side_effect=[OK, OK, {"users": [YE]}, OK, OK])
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    assert "td1" in run("todo_list", keyword="跟进")
+    assert "td1" in run("todo_get", todo_id="td1")
+    assert "已修改" in run("todo_update", todo_id="td1", names=["小叶"], title="跟进")
+    assert call.call_args.args[1]["items"][0]["followers"] == [{"userid": "wo1"}]
+    assert "已标记完成" in run("todo_finish", todo_id="td1")
+    assert call.call_args.args == ("todo/finish", {"items": [{"todo_id": "td1"}]})
+
+
+@pytest.mark.parametrize("user,group,external,allowed", [
+    ("boss", False, False, True), ("staff", False, False, False),
+    ("boss", True, False, False), ("staff", True, False, False), ("boss", False, True, False),
+])
+def test_adapter_double_gate(monkeypatch, user, group, external, allowed):
+    monkeypatch.setattr(bot, "groups", lambda *a: {"authorized": True})
+    adapter = bot.Bot(Mock(bot_id="robot"), Agent())
+    body = {"chattype": "group" if group else "single", "aibotid": "robot",
+            "from": {"userid": user, "is_external": external}, "msgtype": "text",
+            "text": {"content": "叫小叶跟进"}, "chatid": "group" if group else None}
+    message = adapter.extract_message({"body": body})
+    if external:
+        assert message is None
+        return
+    seen = []
+    def model(messages, tools):
+        seen.extend(t["function"]["name"] for t in tools)
+        return AIMessage(content="", tool_calls=[
+            {"name": "wecom_todo_create", "id": str(i), "args": {"names": ["小叶"], "title": "跟进"}}
+            for i in range(2)])
+    monkeypatch.setattr(llm, "llm_chat_with_tools", model)
+    call = Mock(side_effect=[{"users": [YE]}, OK])
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    text = adapter.handle_message(message)
+    assert ("已给" in text) == allowed
+    assert (set(seen) & wt.TOOLS.keys()) == (set(wt.TOOLS) if allowed else set())
+    assert call.call_count == (2 if allowed else 0)
+    assert not wt.permitted(channel_policy.INTERNAL, message.session_id)
+
+
+def test_execution_denies_forged_context():
+    for name in wt.TOOLS:
+        assert "无权" in ToolRegistry.get(name)({"actor": "boss"})
+        for policy in ["internal_readonly", "web_admin", "external_admin", "external_customer"]:
+            assert wt.dispatch(policy, "s", "", name, {}).text == channel_policy.DENIED
+    with wt.verified_actor("internal_readonly", "s", "staff"):
+        assert wt.dispatch("internal_readonly", "s", "", "wecom_todo_list", {}).text == channel_policy.DENIED
+    gw.httpx.post.assert_not_called()
+
+
+def test_failure_isolated(monkeypatch):
+    gw.httpx.post.side_effect = TimeoutError
+    assert "暂不可用" in run("todo_create", names=["小叶"], title="跟进")
+    monkeypatch.delenv("WECOM_BOT_SECRET")
+    assert "未配置" in run("todo_list")
+    monkeypatch.setattr(llm, "llm_chat_with_tools", lambda *a, **kw: AIMessage(content="普通查询正常"))
+    assert Agent().run_channel("你好", session_id="s", channel_policy="internal_readonly").reply == "普通查询正常"
+
+
+@pytest.mark.parametrize("endpoint", ["/api/agent/chat", "/api/agent/chat/stream"])
+def test_web_identity_and_followup(endpoint, monkeypatch):
+    from src.channels import http_api as api
+
+    user = {"id": 7, "native_user_id": 7, "role": "admin", "is_admin": 1}
+    monkeypatch.setattr(api, "_current_web_user", lambda: user)
+    monkeypatch.setattr(api, "_agent", Agent())
+    call = Mock(side_effect=[{"users": [YE]}, OK, OK])
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    observed = []
+
+    def model(messages, tools):
+        observed.append(([t["function"]["name"] for t in tools],
+                         [m.content for m in messages if isinstance(m, ToolMessage)]))
+        name, args = ("wecom_todo_create", {"title": "跟进", "names": ["小叶"]}) if len(observed) == 1 else (
+            "wecom_todo_finish", {"todo_id": "td1"})
+        return AIMessage(content="", tool_calls=[{"name": name, "id": "x", "args": args}])
+
+    monkeypatch.setattr(llm, "llm_chat_with_tools", model)
+    with api.app.test_client() as client:
+        for message in ["叫小叶跟进", "完成刚才那条"]:
+            result = client.post(endpoint, json={"message": message, "session_id": "web_test"})
+            assert result.status_code == 200 and result.data
+        assert "wecom_todo_create" in observed[0][0]
+        assert "td1" in str(observed[1][1])
+        user.update(id=8, role="staff", is_admin=0, native_user_id=8)
+        result = client.post(endpoint, json={"message": "标完成", "user_id": "7", "session_id": "web_test"})
+        assert result.data
+        if result.status_code == 200:
+            assert len(observed) == 3 and not set(observed[-1][0]).intersection(wt.TOOLS)
+            assert not observed[-1][1]
+        assert call.call_count == 3
+
+
+def test_private_web_history(monkeypatch):
+    manager = session.SessionManager("hidden")
+    manager.save_turn("普通查询", "结果")
+    manager.save_turn("企微待办", "员工姓名", wecom_admin=True)
+    assert len(manager.get_history()) == 2
+    assert len(manager.get_history(include_wecom_admin=True)) == 4
+
+
+def test_alias_and_atomic_multi_target(monkeypatch):
+    call = Mock(side_effect=[{"users": [{"userid": "wo9", "name": "王一", "alias": "小叶"}]}, {"users": []}])
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    assert "赵六" in run("todo_create", title="跟进", names=["小叶", "赵六"])
+    assert call.call_count == 2
+    assert all(c.args[0] == "contact/users/search" for c in call.call_args_list)
+
+
+def test_no_replay_or_raw_errors(monkeypatch):
+    call = Mock(side_effect=[{"users": [YE]}, TimeoutError("fixture-secret")])
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    result = run("todo_create", title="跟进", names=["小叶"])
+    assert "未确认" in result and "fixture-secret" not in result
+    assert call.call_count == 2
+    with agent_console._connect_audit() as db:
+        assert db.execute("SELECT status FROM agent_audit_log").fetchone()["status"] == "error"
+
+
+def test_plain_userid_alias_does_not_duplicate_directory_match(monkeypatch):
+    agent_console.set_thread_alias("wecom_dm:yexiao", "小叶")
+    call = Mock(side_effect=[{"users": [YE]}, OK])
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    assert "已给【叶晓】创建待办" in run("todo_create", title="跟进", names=["小叶"])
+    assert call.call_args.args == ("todo/create", {"items": [{"title": "跟进", "follower_ids": ["wo1"]}]})
+
+
+@pytest.mark.parametrize("extra", [{}, {"names": []}])
+def test_personal_todo_skips_directory_and_followers(monkeypatch, extra):
+    call = Mock(return_value=OK)
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    with wt.verified_actor("internal_readonly", "s", "boss"):
+        result = wt.dispatch("internal_readonly", "s", "帮我建个待办，跟进", "wecom_todo_create",
+                             {"title": "跟进", **extra})
+    assert result.text.startswith("已为你创建待办：跟进")
+    call.assert_called_once_with("todo/create", {"items": [{"title": "跟进"}]})
