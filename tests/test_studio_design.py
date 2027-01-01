@@ -28,6 +28,7 @@ def store(monkeypatch):
         ALTER TABLE product_sku ADD COLUMN sku_no DEFAULT 'SJ';
         ALTER TABLE product_sku ADD COLUMN status DEFAULT 'active';
         ALTER TABLE product_sku ADD COLUMN is_listed DEFAULT 1;
+        ALTER TABLE product_sku ADD COLUMN is_sellable DEFAULT 1;
     """)
 
     def query(sql, args):

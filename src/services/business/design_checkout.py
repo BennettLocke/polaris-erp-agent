@@ -110,14 +110,14 @@ def prepare(db, cur, item, m, projects):
                 if small and quote["sku_id"]:
                     cur.execute(SKU + " AND s.id=%s", (quote["sku_id"],))
                     sku = cur.fetchone()
-                    if not sku or not db._sku_tracks_inventory(sku):
-                        missing["blank_sku"] = "请选择在售且扣库存的空白袋 SKU"
+                    if not sku:
+                        missing["blank_sku"] = making.BLANK_SKU_UNAVAILABLE
                 if not missing:
                     line = dict(
                         product_id=quote["sku_id"] or 0,
                         unit_id=sku["unit_id"] if sku else 1,
                         unit_name=sku["unit_name"] if sku else "个",
-                        is_stock_item=int(small),
+                        is_stock_item=int(making.blank_tracks_inventory(db, sku)) if sku else 0,
                         title=quote["title"],
                         spec=order.color_name,
                         buy_number=qty,
@@ -126,7 +126,7 @@ def prepare(db, cur, item, m, projects):
                         making_total=quote["total_price"],
                     )
             except making.BlankSkuUnavailable:
-                missing["blank_sku"] = "请选择在售且扣库存的空白袋 SKU"
+                missing["blank_sku"] = making.BLANK_SKU_UNAVAILABLE
             except ValueError:
                 missing["making"] = "请核对加工服务、袋型、颜色和数量"
     item.update(
@@ -286,7 +286,7 @@ class Checkout:
                 )
         needs = defaultdict(int)
         skus = {}
-        for index, line in enumerate(products, 1):
+        for line in products:
             pid = line["product_id"]
             if not pid and line.get("making"):
                 continue
@@ -299,9 +299,9 @@ class Checkout:
             wh = line.get("warehouse_id") or warehouse
             cur.execute("SELECT id FROM warehouse WHERE id=%s AND is_enabled=1 FOR UPDATE", (wh,))
             require(cur.fetchone(), "仓库已停用或不存在")
-            if index in self.sources and self.sources[index]["kind"] == "pouch":
-                require(self.db._sku_tracks_inventory(sku), "空白袋须启用扣库存")
-            if self.db._sku_tracks_inventory(sku):
+            small = line.get("making", {}).get("project_code") == making.SMALL
+            tracks = making.blank_tracks_inventory(self.db, sku) if small else self.db._sku_tracks_inventory(sku)
+            if tracks:
                 skus[pid] = sku
                 needs[pid, wh] += line["buy_number"]
         for (pid, wh), qty in sorted(needs.items()):

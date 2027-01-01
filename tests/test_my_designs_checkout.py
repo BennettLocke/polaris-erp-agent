@@ -155,6 +155,7 @@ class Database(NativeDBClient):
     def _ensure_operator_columns(self):
         pass
 
+    _ensure_sales_delete_columns = _ensure_operator_columns
     _ensure_sales_price_columns = _ensure_party_columns = _ensure_system_settings_tables = _ensure_operator_columns
 
 
@@ -339,26 +340,68 @@ def test_cross_customer_checkout_rejected_before_writes(env, mixed):
     assert db.query("SELECT quantity FROM inventory_balance ORDER BY id") == [{"quantity": 100}, {"quantity": 1000}]
 
 
-@pytest.mark.parametrize("legacy", [True, False])
-def test_checkout(env, legacy):
-    client, db, store = env
-    ref = design(store)
+def martin_green(db, store, legacy=True, stock=1, policy="strict"):
     db.execute("INSERT INTO product_sku(id,spu_id,sku_no,color,unit_id,retail_price,is_listed) VALUES(841,10,'PD-841','马丁绿',1,1,1)")
-    db.execute("INSERT INTO inventory_balance(id,sku_id,warehouse_id,unit_id,quantity,available_qty) VALUES(3,841,2,1,1000,1000)")
+    db.execute("UPDATE product_sku SET is_stock_item=%s,inventory_policy=%s WHERE id=841", (stock, policy))
+    if stock:
+        db.execute("INSERT INTO inventory_balance(id,sku_id,warehouse_id,unit_id,quantity,available_qty) VALUES(3,841,2,1,1000,1000)")
     colors = [{"name": "朱红", "hex": "#BD3031", "sku_id": 7}, {"name": "马丁绿", "hex": "#005530", "sku_id": 841}]
     db.execute("UPDATE system_setting SET setting_value=%s WHERE setting_key=%s",
                (json.dumps({"bag_styles": ["center_seal"], "config": {"enabled": True, "colors": colors}}), mp.PREFIX + mp.SMALL))
     db.conn.commit()
     selection = {} if legacy else {"color_name": "朱红", "sku_id": 7}
-    pouch = design(
-        store,
-        templateId="pouch:center_seal",
-        title="满庭芳_15CM 中封泡袋_马丁绿", pouch_color={"name": "马丁绿"}, sku={"id": 841},
-        faces=("front",),
-        process=dict(
-            making=dict(project_code=mp.SMALL, qty=60, bag_style="center_seal", sides=1, **selection)
-        ),
-    )
+    previous = None
+    for _ in range(3):
+        previous = design(
+            store, previous=previous, templateId="pouch:center_seal",
+            title="满庭芳_15CM 中封泡袋_马丁绿", pouch_color={"name": "马丁绿"}, sku={"id": 841},
+            faces=("front",),
+            process=dict(
+                making=dict(project_code=mp.SMALL, qty=60, bag_style="center_seal", sides=1, **selection)
+            ),
+        )
+    return previous
+
+
+@pytest.mark.parametrize("stock,policy", [(0, "none"), (0, "strict"), (1, "strict")])
+def test_blank_pouch_checkout_and_cancel(env, stock, policy):
+    client, db, store = env
+    pouch = martin_green(db, store, stock=stock, policy=policy)
+    confirm(store, pouch)
+    (bag,) = client.post(BASE + "/prefill", json=dict(items=[pouch])).json["data"]["items"]
+    assert bag["missing"] == {}
+    line = bag["line"]
+    assert line["product_id"] == 841 and line["is_stock_item"] == stock
+    assert line["making"]["color_name"] == "马丁绿"
+    body = sale(pouch)
+    body["products"][0].update(line)
+    response = client.post(BASE + "/checkout", json=body)
+    assert response.status_code == 200, response.json
+    (order,) = db.query("SELECT * FROM sales_order")
+    assert order["total_quantity"] == 60
+    assert order["receivable_amount"] == order["goods_amount"] == line["making_total"]
+    assert db.query("SELECT sku_id,quantity,project_code FROM sales_order_item") == [
+        dict(sku_id=841, quantity=60, project_code=mp.SMALL)
+    ]
+    preview = db._sales_print_order_payload(order["id"])["data"]
+    (printed,) = preview["detail"]
+    assert printed["product_id"] == 841 and printed["quantity"] == "60"
+    assert float(printed["total_price"]) == line["making_total"]
+    assert db.update_sales_order_prices(order["id"], items=[], note="已核对")["code"] == 0
+    balance = "SELECT quantity FROM inventory_balance WHERE sku_id=841"
+    ledger = "SELECT change_qty FROM inventory_ledger WHERE sku_id=841 ORDER BY id"
+    assert db.query(balance) == ([dict(quantity=940)] if stock else [])
+    assert db.query(ledger) == ([dict(change_qty=-60)] if stock else [])
+    assert db.cancel_sales_order(order["id"])["code"] == 0
+    assert db.query(balance) == ([dict(quantity=1000)] if stock else [])
+    assert db.query(ledger) == ([dict(change_qty=-60), dict(change_qty=60)] if stock else [])
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_checkout(env, legacy):
+    client, db, store = env
+    ref = design(store)
+    pouch = martin_green(db, store, legacy)
     sid = confirm(store, ref, pouch)
     url = BASE + "/checkout"
     body = sale(ref, pouch)
@@ -910,6 +953,7 @@ def test_pouch_fallback_requires_active_unique_binding(env):
     config["colors"][0]["sku_id"] = None
     assert prepare(pouch_color={"name": "朱红"}) == {"blank_sku": "请为业务色关联空白袋 SKU"}
     db.execute("UPDATE product_sku SET is_sellable=0 WHERE id=7")
-    assert prepare(sku={"id": 7}) == {"blank_sku": "请选择在售且扣库存的空白袋 SKU"}
-    project["skus"] = []
-    assert prepare(sku={"id": 7}) == {"blank_sku": "请选择在售且扣库存的空白袋 SKU"}
+    assert prepare(sku={"id": 7}) == {"blank_sku": "请选择在售的空白袋 SKU"}
+    db.execute("UPDATE product_sku SET is_sellable=1, is_listed=0 WHERE id=7")
+    projects = mp.projects(db)
+    assert prepare(sku={"id": 7}) == {"blank_sku": "请选择在售的空白袋 SKU"}

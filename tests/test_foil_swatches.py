@@ -93,6 +93,7 @@ def catalog_schema(db):
         ALTER TABLE system_setting ADD COLUMN updated_at;
         ALTER TABLE product_sku ADD COLUMN inventory_policy;
         ALTER TABLE product_sku ADD COLUMN is_stock_item;
+        ALTER TABLE product_sku ADD COLUMN is_sellable DEFAULT 1;
         INSERT INTO product_model_asset(id,url,sha256,materials_json) VALUES (3,'https://example.org/box.glb','abc','[]');
         INSERT INTO product_model_binding VALUES(9,3,NULL);
     """)

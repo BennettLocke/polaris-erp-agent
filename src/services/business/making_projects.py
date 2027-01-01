@@ -13,6 +13,7 @@ from . import flat_design, making_pouches, pouch, pouch_config as pc
 
 PREFIX = "making_project_v1_"
 SMALL = "pouch_hotstamp_small"
+BLANK_SKU_UNAVAILABLE = "请选择在售的空白袋 SKU"
 FACTORY = "pouch_hotstamp_factory"
 UV = "pouch_uv"
 BATCH = "pouch_hotstamp_small_batch"
@@ -282,8 +283,13 @@ def validate(code, raw, skus, models=()):
     if code == SMALL and cfg.enabled and not names:
         raise ValueError("请添加可用颜色")
     if code == SMALL and any(c.sku_id and c.sku_id not in skus for c in cfg.colors):
-        raise ValueError("请关联有效的空白袋 SKU")
+        raise ValueError(BLANK_SKU_UNAVAILABLE)
     return dict(bag_styles=data.bag_styles, config=cfg.model_dump())
+
+
+def blank_tracks_inventory(db, sku):
+    # A blank can retain the default strict policy after stock tracking is disabled.
+    return int(sku["is_stock_item"]) == 1 and db._sku_tracks_inventory(sku)
 
 
 def pouch_catalog(cur, pouch_rows):
@@ -302,7 +308,7 @@ def pouch_catalog(cur, pouch_rows):
     sku_query = """SELECT s.id,s.spu_id,s.sku_no,s.color,s.inventory_policy,s.is_stock_item,sp.product_type,sp.title
                    FROM product_sku s JOIN product_spu sp ON sp.id=s.spu_id
                    WHERE sp.deleted_at IS NULL AND s.deleted_at IS NULL
-                   AND sp.status='active' AND s.status='active' AND s.is_listed=1 """
+                   AND sp.status='active' AND s.status='active' AND s.is_listed=1 AND s.is_sellable=1 """
     if rows:
         ids = tuple(r["spu_id"] for r in rows)
         cur.execute(sku_query + "AND s.spu_id IN (" + ",".join(["%s"]*len(ids)) + ") ORDER BY s.id", ids)
@@ -316,7 +322,7 @@ def pouch_catalog(cur, pouch_rows):
         if not color or color == "默认颜色":
             color = re.sub(r"^\s*(?:【[^】]+】|\[[^\]]+\])", "", sku["title"] or "").strip()
         skus[sku["id"]] = dict(id=sku["id"], spu_id=sku["spu_id"], sku_no=sku["sku_no"], color=color, bag_style=bag_style,
-                               is_stock_item=int(NativeDBClient._sku_tracks_inventory(sku)))
+                               is_stock_item=int(blank_tracks_inventory(NativeDBClient, sku)))
 
     reserved = set()
     for row in rows:
@@ -537,7 +543,7 @@ def calculate(items, order, draft=None):
     sku = color.sku_id if small and color else None
     blank = next((s for s in project["skus"] if s["id"] == sku), None)
     if sku and not blank:
-        raise BlankSkuUnavailable("该空白袋 SKU 已失效，请重新配置")
+        raise BlankSkuUnavailable(BLANK_SKU_UNAVAILABLE)
     if blank and blank["bag_style"] and blank["bag_style"] != order.bag_style:
         raise ValueError("当前颜色关联了其他袋型的库存，请添加相应袋型的颜色")
     parts = [project["name"]]
