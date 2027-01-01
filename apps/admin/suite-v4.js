@@ -8,6 +8,7 @@ export async function loadV4Maps(item, load) {
   const requests = new Map(), maps = Object.create(null);
   await Promise.all(item.modelLayout.surfaces.map(async surface => {
     const key = surface.regionKey;
+    if (item.compositePreviews?.includes(key)) return;
     if (!isPrintedFace(item, surface) || !Object.hasOwn(item.face_urls ?? {}, key) || !item.face_urls[key]) return;
     const sheet = item.faceSheets?.[key] ?? key;
     if (!requests.has(sheet)) requests.set(sheet, load(item.face_urls[key]));
@@ -54,8 +55,10 @@ export function applyV4(root, parser, item, maps, layers) {
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map(paint) : paint(mesh.material);
   });
   for (const [key, {area,meshes}] of result) {
-    const map = maps[key];
+    // A full preview must never be stretched onto the moving lid if a layer failed.
+    const map = maps[key] ?? layers[key]?.art;
     if (!map || !isPrintedFace(item, area)) continue;
+    maps[key] = map;
     map.channel = 0;
     map.flipY = false;
     const physical = item.designAreas.find(a => a.regionKey === key);

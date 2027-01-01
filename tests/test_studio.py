@@ -464,3 +464,53 @@ def test_suite_matches_live_sku_archive_and_explicit_empty_selection(client, pub
     assert suite_model(None, {}, {})["material_indices"] is None
     db.conn.execute("UPDATE product_model_binding SET model_config=?", (json.dumps(dict(config, material_indices=[])),))
     assert product_preview(db, raw)["material_indices"] == []
+
+
+@pytest.mark.parametrize("tool", ["ocr", "upscale"])
+def test_studio_media(client, monkeypatch, tool, caplog):
+    from io import BytesIO
+    from src.channels.http_api import design_ocr as route
+    db, post = client
+    http = erp.app.test_client()
+    url = "/api/studio/design/" + tool
+    headers = {"X-Studio-Device": "a"*32, "X-SJ-"+tool: "confirm", "X-SJ-Multiple": "2.5"}
+    calls = []
+    data = dict(width=512, height=256, lines=[dict(text="茶", raw="茶", box=[1, 2, 30, 40])])
+
+    def process(store, png, user, *multiple):
+        calls.append((store, png, user, multiple))
+        if len(calls) == 2:
+            raise route.design_ocr.RecognitionError("未自动重试")
+        if len(calls) == 3:
+            raise RuntimeError("private")
+        return data if tool == "ocr" else BytesIO(b"result")
+
+    monkeypatch.setattr(route, "get_native_db_client", lambda: db)
+    monkeypatch.setattr(route.design_ocr, "recognize", process)
+    monkeypatch.setattr(route.design_upscale, "enlarge", process)
+
+    def send(png=b"selection", **changes):
+        return http.post(url, data=png, content_type="image/png", headers={**headers, **changes})
+
+    assert http.post(url).status_code == send().status_code == 401
+    headers["Authorization"] = "Bearer " + login(post).json["data"]["access"]
+    assert send().status_code == 403
+    db.execute("UPDATE auth_user SET role='designer'")
+    assert send(**{"X-Studio-Device": "b"*32}).status_code == 401
+    assert send(**{"X-SJ-"+tool: ""}).status_code == 400
+    assert send(b"").status_code == 413
+    assert not calls
+    caplog.set_level("INFO")
+    response = send()
+    assert response.status_code == 200
+    if tool == "ocr":
+        assert response.json == dict(code=0, msg="", data=data)
+    else:
+        assert response.mimetype == "image/png" and response.data == b"result"
+    assert calls == [(db, b"selection", 42, () if tool == "ocr" else (2.5,))]
+    db.execute("UPDATE auth_user SET role='admin'")
+    assert send().status_code == 502 and len(calls) == 2
+    assert send().status_code == 500 and len(calls) == 3
+    assert "private" not in caplog.text and headers["Authorization"] not in caplog.text
+    db.execute("UPDATE studio_session SET last_seen=0")
+    assert send().status_code == 401

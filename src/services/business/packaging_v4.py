@@ -7,7 +7,7 @@ from shapely.geometry import Polygon, box
 from . import packaging_v3 as v3
 from .packaging_v3 import number, vector
 
-FIELDS = (*v3.FIELDS, "contractRevision", "animations")
+FIELDS = (*v3.FIELDS, "contractRevision", "animations", "compositeCanvases")
 GROUPS = ("exterior", "interior", "insert", "pouch")
 PLATE = re.compile(r"[-_](art|artwork|white|grain|uv|gold|mask|multiply|foil|roughness|normal)$", re.I)
 EDITABLE = ("label", "group", "order", "defaultEnabled", "required", "pose", "sharedDesignGroup",
@@ -267,6 +267,10 @@ def parse(doc):
         fin = optional.get("fin", {})
         if "back_layout_mm" in fin:
             check(fin["back_layout_mm"] == [bl["widthMm"], fin["width_mm"], br["widthMm"]], "fin.back_layout_mm")
+    if "compositeCanvases" in raw:
+        from .composite_canvas import canvases
+        check(not pouch and isinstance(raw["compositeCanvases"], list), "compositeCanvases")
+        optional["compositeCanvases"] = canvases(regions.values(), raw["size_mm"], raw["compositeCanvases"])
     return expand(dict(schemaVersion=4, packageType=kind, seriesKey=series.strip(), sealStyle=style,
                        frontAxis="-Z", size_mm=raw["size_mm"], paperFinish=paper, **optional,
                        liningBase=lining, contractRevision=revision,

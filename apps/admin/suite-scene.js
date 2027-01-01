@@ -68,7 +68,8 @@ export async function loadProofLayers(item, load) {
     if (art && (sheet.mode === 'rgba' || white)) return { mode: sheet.mode, art, white, grain, uv, foilLayers };
   }
   const layers = item.schemaVersion === 4 ? Object.create(null) : {};
-  await Promise.all(Object.keys(item.faces || {}).map(async face => {
+  const faces = item.compositePreviews?.length ? item.printedFaces : Object.keys(item.faces || {});
+  await Promise.all(faces.map(async face => {
     if (item.schemaVersion === 4) {
       const surface = item.modelLayout?.surfaces.find(s => s.regionKey === face);
       if (surface && !isPrintedFace(item, surface)) return;

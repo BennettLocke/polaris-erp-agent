@@ -16,6 +16,27 @@ def v4_faces(product, manifest, faces, proof):
     """Freeze actual print choices. A default-off panel can be selected for this order."""
     layout = product["modelLayout"]
     areas = {a["id"]: a for a in layout["surfaces"]}
+    # A composite has one customer PNG but independent, non-baked guide textures.
+    sheets = proof.get("faces") if isinstance(proof, dict) else None
+    previews = []
+    for canvas in layout.get("compositeCanvases", []):
+        flat = canvas["flatPreviewKey"]
+        keys = [m["regionKey"] for m in canvas["members"]]
+        if flat not in faces or not isinstance(sheets, dict) or not any(k in sheets and k not in faces for k in keys):
+            continue
+        require(all(isinstance(sheets.get(k), dict) and sheets[k].get("mode") in ("rgba", "dual")
+                    for k in keys), "整板须提供独立子面贴图")
+        supplied = proof.get("faceSheets", {})
+        require(isinstance(supplied, dict) and all(supplied.get(k, k) == k for k in keys),
+                "整板子面须按原编号独立贴图")
+        require(not (set(keys) - {flat}).intersection(faces), "整板只需一张平面图")
+        product["names"] = {**product.get("names", {}), flat: canvas["label"]}
+        faces = dict(faces)
+        del faces[flat]
+        faces.update({k: sheets[k].get("artUploadId") for k in keys})
+        previews.append(flat)
+    if previews:
+        product["compositePreviews"] = previews
     allowed = set(areas)
     if product.get("bag"):
         allowed.update(("bagFront", "bagBack"))
@@ -73,6 +94,12 @@ def custom_preview(body):
                 names={k: names[k] for k in faces}, faces={k: "face_"+k for k in faces})
 
 
+def proof_faces(product, faces):
+    if product and product.get("compositePreviews"):
+        return dict.fromkeys(product["printedFaces"])
+    return faces
+
+
 def viewer_manifest(manifest):
     """Return only logical Studio faces and their downloads, without changing the archive."""
     if manifest.get("schema") != "studio-v1":
@@ -83,7 +110,8 @@ def viewer_manifest(manifest):
     if manifest.get("render3d") == "render3d":
         allowed.add("render3d")
     if "proof3d" in manifest:
-        proof = proof_layers(manifest["proof3d"], faces, manifest["resources"])
+        proof = proof_layers(manifest["proof3d"], proof_faces(manifest.get("productPreview"), faces),
+                             manifest["resources"])
         allowed.update(layer_ids(proof))
         manifest = dict(manifest, proof3d=proof)
     result = dict(manifest, faces=faces, resources={
@@ -258,7 +286,7 @@ class StudioArchive(Archive):
             for face, uid in faces.items():
                 resources["face_"+face] = self.resolve(c, actor, uid, "image/png")
             if "proof3d" in body:
-                manifest["proof3d"] = proof_layers(body["proof3d"], faces, resources,
+                manifest["proof3d"] = proof_layers(body["proof3d"], proof_faces(product_preview, faces), resources,
                     lambda uid, foil=False: self.resolve(c, actor, uid, "image/png", proof_request=key,
                                                         session_id=session_id, foil=foil))
             unique = {spec["sha256"]: spec for spec in resources.values()}
