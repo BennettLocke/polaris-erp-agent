@@ -197,7 +197,7 @@ class Bot(ChannelAdapter):
             body = (message.raw or {}).get("body") or {}
             event = dict(
                 channel="wecom", sub_channel=sub_channel, policy=INTERNAL,
-                actor_id=message.session_id, question=message.content,
+                actor_id=message.session_id if message.is_group else message.user_id, question=message.content,
                 target_id=message.chat_id if message.is_group else message.user_id,
                 sender_id=message.user_id,
                 sender_name=(body.get("from") or {}).get("name", ""),

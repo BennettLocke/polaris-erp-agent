@@ -18,6 +18,7 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(agent_console, "CONSOLE_DATA_DIR", tmp_path / "audit")
     monkeypatch.setattr(session, "HISTORY_DIR", tmp_path / "sessions")
     monkeypatch.setenv("WECOM_TODO_ADMIN_USERID", "boss")
+    monkeypatch.delenv("WECOM_TODO_CREATE_USERIDS", raising=False)
     monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", "boss,staff")
     monkeypatch.setenv("WECOM_BOT_ID", "robot")
     monkeypatch.setenv("WECOM_BOT_SECRET", "fixture-secret")
@@ -25,9 +26,9 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(gw.httpx, "post", Mock(side_effect=AssertionError))
 
 
-def run(name, **args):
+def run(name, question="叫小叶和赵六明天跟进", **args):
     with wt.verified_actor("web_admin", "s", "admin"):
-        return wt.dispatch("web_admin", "s", "叫小叶和赵六明天跟进", "wecom_" + name, args).text
+        return wt.dispatch("web_admin", "s", question, "wecom_" + name, args).text
 
 
 def response(data):
@@ -118,8 +119,11 @@ def test_lifecycle(monkeypatch):
 @pytest.mark.parametrize("user,group,external,allowed", [
     ("boss", False, False, True), ("staff", False, False, False),
     ("boss", True, False, False), ("staff", True, False, False), ("boss", False, True, False),
+    ("staff", False, True, False),
 ])
 def test_adapter_double_gate(monkeypatch, user, group, external, allowed):
+    if group or external:
+        monkeypatch.setenv("WECOM_TODO_CREATE_USERIDS", "staff,boss")
     monkeypatch.setattr(bot, "groups", lambda *a: {"authorized": True})
     adapter = bot.Bot(Mock(bot_id="robot"), Agent())
     body = {"chattype": "group" if group else "single", "aibotid": "robot",
@@ -249,7 +253,7 @@ def test_shanghai_prompt_each_turn(monkeypatch):
     clock = Mock(side_effect=[datetime(2026, 12, 31, 16, 5, tzinfo=timezone.utc),
                               datetime(2027, 1, 2, 9, 15)])
     original = wt.build_prompt
-    monkeypatch.setattr(wt, "build_prompt", lambda: original(clock()))
+    monkeypatch.setattr(wt, "build_prompt", lambda **kwargs: original(clock(), **kwargs))
     prompts = []
 
     def model(messages, tools):
@@ -262,6 +266,8 @@ def test_shanghai_prompt_each_turn(monkeypatch):
             Agent().run_channel(question, session_id="s", channel_policy="internal_readonly")
     assert "当前上海时间：2027-01-01 00:05（星期五）" in prompts[0]
     assert "当前上海时间：2027-01-02 09:15（星期六）" in prompts[1]
+    guide = wt.FIELDS["deadline"]["description"]
+    assert guide in prompts[0] and "不要自行换算年份" in guide and "绝不反问" in guide
     assert "优先直接传原文" in prompts[0] and "无需先调 wecom_contact_search" in prompts[0]
 
 
@@ -276,7 +282,7 @@ def test_relative_deadline(value, expected):
 @pytest.mark.parametrize("value", ["2026-06-17", "今天上午9点", "本周三", "周五 09:59:59", "下班前"])
 def test_past_deadline_blocks_write(monkeypatch, value):
     monkeypatch.setattr(wt, "_shanghai_now", lambda now: datetime(2027, 1, 1, 19, tzinfo=wt.SHANGHAI))
-    text = run("todo_create", title="跟进", deadline=value)
+    text = run("todo_create", question=f"{value}跟进", title="跟进", deadline=value)
     assert "截止时间不能早于当前时间" in text and "当前上海时间 2027-01-01 19:00" in text
     gw.httpx.post.assert_not_called()
 
@@ -323,3 +329,179 @@ def test_failed_item_without_numeric_code(caplog, code):
     assert "企微接口拒绝请求" in text and "错误码" not in text
     assert "errcode=unknown errmsg=[redacted]" in caplog.text
     assert "secret" not in text + caplog.text and "private@" not in text + caplog.text
+
+
+@pytest.mark.parametrize("action", ["todo_create", "todo_update"])
+@pytest.mark.parametrize("question, value, expected", [
+    ("让小叶记得明天要早点来", "2026-06-17", "2027-01-02"),
+    ("明天早点来", "2026-06-17 09:00", "2027-01-02"),
+    ("下周一下午3点半送货", "2028-01-01", "2027-01-04 15:30:00"),
+    ("明天下午两点二十五分跟进", "2026-06-17", "2027-01-02 14:25:00"),
+    ("星期六早上9点15分跟进", "2026-06-17", "2027-01-02 09:15:00"),
+    ("礼拜天下班前提交", "2026-06-17", "2027-01-03 18:00:00"),
+    ("大后天提醒我", "2026-06-17", "2027-01-04"),
+    ("明天早点来", "明天早点来", "2027-01-02"),
+    ("明天早点", "明天早点", "2027-01-02"),
+    ("明天上午", "明天上午", "2027-01-02"),
+    ("明天早上", "明天早上", "2027-01-02"),
+    ("明天晚上", "明天晚上", "2027-01-02"),
+    ("后天下午", "后天下午", "2027-01-03"),
+    ("大后天", "大后天", "2027-01-04"),
+])
+def test_relative_write(monkeypatch, action, question, value, expected):
+    monkeypatch.setattr(wt, "_shanghai_now", lambda now: datetime(2027, 1, 1, 20, tzinfo=wt.SHANGHAI))
+    args = {"title": "跟进"} if action == "todo_create" else {"todo_id": "td1"}
+    if "小叶" in question:
+        args["names"] = ["小叶"]
+    gw.httpx.post.side_effect = [response({"token": "tok"})] + (
+        [nested({"users": [YE]})] if "names" in args else []
+    ) + [nested(OK)]
+    text = run(action, question=question, deadline=value, **args)
+    assert ("创建待办" if action == "todo_create" else "已修改") in text
+    item = json.loads(gw.httpx.post.call_args.kwargs["json"]["payload"])["items"][0]
+    timed = " " in expected
+    assert item["deadline"] == {"type": "datetime" if timed else "date", "value": expected}
+    assert item.get("remind_at_deadline", False) is timed
+
+
+@pytest.mark.parametrize("action", ["todo_create", "todo_update"])
+@pytest.mark.parametrize("question, value", [
+    ("把2026-06-17的事项补上", "2026-06-17"),
+    ("把明天的待办改到2026年6月17日", "2026-06-17"),
+    ("今天上午9点跟进", "2028-01-01"),
+    ("今天上午九点跟进", "2028-01-01"),
+    ("今天上午9点跟进", "今天上午9点"),
+    ("下班前跟进", "2028-01-01"),
+])
+def test_explicit_past_blocks_write(monkeypatch, action, question, value):
+    monkeypatch.setattr(wt, "_shanghai_now", lambda now: datetime(2027, 1, 1, 20, tzinfo=wt.SHANGHAI))
+    args = {"title": "跟进"} if action == "todo_create" else {"todo_id": "td1"}
+    assert "截止时间不能早于当前时间" in run(action, question=question, deadline=value, **args)
+    gw.httpx.post.assert_not_called()
+
+
+BOSS = {"name": "吴裕彬", "alias": "肆计包装·设计师:小彬", "userid": "woBoss"}
+
+
+def test_create_only_dm_schema_assignment_and_audit(monkeypatch):
+    monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", "88888,boss")
+    monkeypatch.setenv("WECOM_TODO_CREATE_USERIDS", "staff, 88888")
+    adapter = bot.Bot(Mock(bot_id="robot"), Agent())
+    body = {"chattype": "single", "aibotid": "robot", "from": {"userid": "88888"},
+            "msgtype": "text", "text": {"content": "叫小彬跟进打样"}}
+
+    def model(messages, tools):
+        visible = {t["function"]["name"]: t["function"]["parameters"] for t in tools}
+        assert visible.keys() & wt.TOOLS.keys() == {"wecom_todo_create"}
+        schema = visible["wecom_todo_create"]
+        assert "names" in schema["required"] and schema["properties"]["names"]["minItems"] == 1
+        assert "管理员私聊" not in messages[0].content
+        return AIMessage(content="", tool_calls=[{"name": "wecom_todo_create", "id": "1",
+                         "args": {"names": ["小彬"], "title": "跟进打样"}}])
+
+    monkeypatch.setattr(llm, "llm_chat_with_tools", model)
+    call = Mock(side_effect=[{"users": [BOSS]}, OK])
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    assert "已给【吴裕彬】" in adapter.handle_message(adapter.extract_message({"body": body}))
+    assert call.call_args_list[0].args == ("contact/users/search", {"keywords": ["小彬", "彬"], "search_mode": "list"})
+    assert call.call_args.args == ("todo/create", {"items": [{"title": "跟进打样", "follower_ids": ["woBoss"]}]})
+    with agent_console._connect_audit() as db:
+        rows = db.execute("SELECT * FROM agent_audit_log").fetchall()
+    assert rows and all(row["sender_id"] == "88888" and row["actor_masked"] ==
+                        agent_console.mask_actor("wecom_dm", "88888") for row in rows)
+
+
+def test_create_only_direct_dispatch_and_registry(monkeypatch):
+    monkeypatch.setenv("WECOM_TODO_CREATE_USERIDS", "88888")
+    policy = channel_policy.INTERNAL
+    with wt.verified_actor(policy, "s", "88888"):
+        for name in wt.TOOLS.keys() - {"wecom_todo_create"}:
+            assert wt.dispatch(policy, "s", "小彬", name, {}).text == channel_policy.DENIED
+            token = wt._execution.set((policy, "s", "小彬"))
+            try:
+                assert "无权" in ToolRegistry.get(name)({})
+            finally:
+                wt._execution.reset(token)
+        for extra in ({}, {"names": []}, {"names": ["小彬"]}):
+            result = wt.dispatch(policy, "s", "跟进", "wecom_todo_create", {"title": "跟进", **extra})
+            assert "指派人" in result.text
+    gw.httpx.post.assert_not_called()
+
+
+@pytest.mark.parametrize("config, actor", [
+    ("", "88888"), ("*", "88888"), ("*", "*"), ("88888,*", "88888"), ("88888,", "88888"),
+    ("wm123", "wm123"), ("wo123", "wo123"), ("Wo123", "Wo123"), ("wr123", "wr123"),
+    ("group1", "group1"),
+])
+def test_create_only_invalid_members(monkeypatch, config, actor):
+    monkeypatch.setenv("WECOM_ALLOWED_CHAT_IDS", "group1")
+    monkeypatch.setenv("WECOM_TODO_CREATE_USERIDS", config)
+    with wt.verified_actor(channel_policy.INTERNAL, "s", actor):
+        assert not wt.permitted(channel_policy.INTERNAL, "s")
+        assert wt.dispatch(channel_policy.INTERNAL, "s", "小彬", "wecom_todo_create",
+                           {"title": "跟进", "names": ["小彬"]}).text == channel_policy.DENIED
+    gw.httpx.post.assert_not_called()
+
+
+@pytest.mark.parametrize("name, user", [
+    ("小彬", {**BOSS, "name": "吴裕彬(肆计包装·设计师:小彬)", "alias": None}),
+    ("小叶", {**YE, "name": "叶梓颖（肆计包装·设计师：小叶）"}),
+    ("小叶", {**YE, "name": "张三", "alias": "肆计包装·设计师：小叶"}),
+])
+def test_exact_alias_segments(name, user):
+    gateway = Mock()
+    gateway.call.return_value = {"users": [user]}
+    assert wt.resolve(gateway, [name]) == {user["userid"]: user["name"]}
+
+
+@pytest.mark.parametrize("result, expected", [
+    ({"users": [BOSS, {"name": "王彬", "alias": "设计师：小彬", "userid": "wo2"}]}, "吴裕彬、王彬"),
+    ({"users": [BOSS], "users_count": 2}, "不完整"),
+    ({"users": [{**BOSS, "alias": "设计师:小彬彬"}]}, "无法唯一"),
+])
+def test_alias_requires_unique_complete_result(monkeypatch, result, expected):
+    call = Mock(return_value=result)
+    monkeypatch.setattr(gw.Gateway, "call", call)
+    assert expected in run("todo_create", question="叫小彬跟进", title="跟进", names=["小彬"])
+    assert call.call_count == 1
+
+
+def test_create_only_cannot_replay_or_invoke_admin_tools(monkeypatch):
+    monkeypatch.setenv("WECOM_TODO_CREATE_USERIDS", "88888")
+    policy = channel_policy.INTERNAL
+    session.SessionManager("s").save_channel_turn(
+        policy, "查列表", "私密待办", tool_steps=[[{"tool": "wecom_todo_list", "args": {}, "result": "私密待办"}]]
+    )
+    prompts = []
+
+    def model(messages, tools):
+        prompts.extend(m.content for m in messages)
+        return AIMessage(content="", tool_calls=[{"name": "wecom_todo_list", "id": "1", "args": {}}])
+
+    monkeypatch.setattr(llm, "llm_chat_with_tools", model)
+    with wt.verified_actor(policy, "s", "88888"):
+        result = Agent().run_channel("查我的待办", session_id="s", channel_policy=policy)
+    assert prompts and "私密待办" not in str(prompts)
+    assert "wecom_todo_list" in result.blocked_tools
+    gw.httpx.post.assert_not_called()
+
+
+def test_create_only_requires_verified_single_chat(monkeypatch):
+    monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", "88888")
+    monkeypatch.setenv("WECOM_TODO_CREATE_USERIDS", "88888")
+    adapter = bot.Bot(Mock(bot_id="robot"), Agent())
+    body = {"chattype": "single", "aibotid": "robot", "from": {"userid": "88888"},
+            "msgtype": "text", "text": {"content": "叫小彬跟进打样"}}
+    for override in ({"chatid": "88888"}, {"chattype": "unknown"}, {"external_userid": "wm1"}):
+        assert adapter.extract_message({"body": {**body, **override}}) is None
+    with wt.verified_actor("external_customer", "s", "88888"):
+        assert not wt.permitted("external_customer", "s")
+    gw.httpx.post.assert_not_called()
+
+
+def test_admin_permissions_take_precedence(monkeypatch):
+    monkeypatch.setenv("WECOM_TODO_CREATE_USERIDS", "boss,88888")
+    for policy, actor in ((channel_policy.INTERNAL, "boss"), ("web_admin", "web")):
+        with wt.verified_actor(policy, "s", actor):
+            schemas = wt.schemas(wt.permitted(policy, "s"))
+            assert {t["function"]["name"] for t in schemas} == set(wt.TOOLS)

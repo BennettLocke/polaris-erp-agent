@@ -252,15 +252,17 @@ class ChannelAgent:
                     from src.core import mcp_readonly
                     system_prompt += mcp_readonly.PROMPT
                 allowed = allowed_tools(canonical_policy)
-            todo_enabled = not had_pending_before_turn and wecom_tools.permitted(canonical_policy, session_id)
-            if todo_enabled:
-                tool_schemas = [*tool_schemas, *wecom_tools.schemas()]
-                allowed = allowed.union(wecom_tools.TOOLS)
-                system_prompt = system_prompt.replace("受限只读查询通道", "管理员私聊通道").replace(
+            todo_access = frozenset() if had_pending_before_turn else wecom_tools.permitted(canonical_policy, session_id)
+            if todo_access:
+                tool_schemas = [*tool_schemas, *wecom_tools.schemas(todo_access)]
+                allowed = allowed.union(todo_access)
+                create_only = todo_access == wecom_tools.CREATE_ONLY
+                label = "员工私聊通道" if create_only else "管理员私聊通道"
+                system_prompt = system_prompt.replace("受限只读查询通道", label).replace(
                     "当前通道仅允许只读查询，物理禁止一切写操作", "ERP仅允许只读查询，物理禁止一切ERP写操作"
                 )
-                system_prompt += wecom_tools.build_prompt()
-            else:
+                system_prompt += wecom_tools.build_prompt(create_only=create_only)
+            if todo_access != wecom_tools.FULL_ACCESS:
                 # Do not replay privileged replies after an operator loses access.
                 history_turns = [
                     turn for turn in history_turns if isinstance(turn, dict) and not any(
@@ -312,7 +314,7 @@ class ChannelAgent:
                     t_name = tc["name"]
                     t_args = _coerce_tool_args(t_name, tc["args"])
                     if t_name in wecom_tools.TOOLS:
-                        if not todo_enabled or t_name not in allowed:
+                        if t_name not in todo_access:
                             blocked_tools.append(t_name)
                             final_text = DENIED
                             break
