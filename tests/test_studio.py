@@ -477,7 +477,7 @@ def test_studio_media(client, monkeypatch, tool, caplog):
     calls = []
     data = dict(width=512, height=256, lines=[dict(text="茶", raw="茶", box=[1, 2, 30, 40])])
 
-    def process(store, png, user, *multiple):
+    def process(store, png, user, *multiple, timing):
         calls.append((store, png, user, multiple))
         if len(calls) == 2:
             raise route.design_ocr.RecognitionError("未自动重试")
@@ -514,3 +514,58 @@ def test_studio_media(client, monkeypatch, tool, caplog):
     assert "private" not in caplog.text and headers["Authorization"] not in caplog.text
     db.execute("UPDATE studio_session SET last_seen=0")
     assert send().status_code == 401
+
+
+@pytest.mark.parametrize("tool", ["ocr", "upscale"])
+def test_cached_studio_media_auth_and_timing(client, monkeypatch, caplog, tool):
+    from contextlib import nullcontext
+    from io import BytesIO
+    from unittest.mock import Mock
+
+    from PIL import Image
+
+    from src.channels.http_api import design_ocr as route
+
+    db, post = client
+    http = erp.app.test_client()
+    headers = {"X-Studio-Device": "a" * 32, "X-SJ-" + tool: "confirm", "X-SJ-Multiple": "2",
+               "Authorization": "Bearer " + login(post).json["data"]["access"]}
+    db.execute("UPDATE auth_user SET role='designer'")
+    svc = route.design_ocr
+    module = svc if tool == "ocr" else route.design_upscale
+    monkeypatch.setattr(module, "_cache", svc.ResultCache(2, 10000))
+    monkeypatch.setattr(route, "get_native_db_client", lambda: db)
+    buf = BytesIO()
+    Image.new("L", (1440, 80)).save(buf, "PNG")
+    data = buf.getvalue()
+    upload = Mock(return_value="mediakit://private")
+    infer = Mock(return_value={"ocr_result": []})
+    monkeypatch.setattr(svc, "media_key", lambda *_: nullcontext("secret"))
+    monkeypatch.setattr(svc, "_upload", upload)
+    monkeypatch.setattr(svc, "_post", infer)
+    monkeypatch.setattr(route.design_upscale, "_download", lambda *_: BytesIO(b"result"))
+    validate = Mock(wraps=svc.validate_png)
+    monkeypatch.setattr(svc, "validate_png", validate)
+
+    def send(**changes):
+        return http.post("/api/studio/design/" + tool, data=data, content_type="image/png",
+                         headers={**headers, **changes})
+
+    caplog.set_level("INFO")
+    for hit in (0, 1):
+        response = send()
+        assert response.status_code == 200
+        timing = response.headers["X-SJ-Timing"]
+        assert re.fullmatch(r"auth=\d+,decode=\d+,upload=\d+,infer=\d+,download=\d+,cache_hit=" + str(hit), timing)
+        assert timing in caplog.text
+    assert "user=" not in caplog.text and "private" not in caplog.text
+    assert headers["Authorization"] not in caplog.text and "secret" not in caplog.text
+    assert send(Authorization="").status_code == 401
+    assert send(**{"X-Studio-Device": "b" * 32}).status_code == 401
+    assert send(**{"X-SJ-" + tool: ""}).status_code == 400
+    assert validate.call_count == 2
+    validate.side_effect = ValueError("invalid")
+    assert send().status_code == 400
+    db.execute("UPDATE auth_user SET role='staff'")
+    assert send().status_code == 403
+    assert upload.call_count == infer.call_count == 1

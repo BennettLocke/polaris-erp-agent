@@ -131,6 +131,7 @@ def issue(auth, user, device, computer, remember, old=None):
 def desktop(**params):
     route = request.path.removeprefix("/api/studio/")
     media = route in ("design/upscale", "design/ocr")
+    auth_start = time.monotonic() if media else None
     extended = route.startswith(("customers", "designs/"))
     body = {}
     if not media and not extended and request.method == "POST":
@@ -181,7 +182,7 @@ def desktop(**params):
         if not auth.is_admin(user) and user.get("role") != "designer":
             return reply(403, "仅限管理员或设计师使用")
         from .design_ocr import studio_tool
-        return studio_tool(route == "design/upscale", user)
+        return studio_tool(route == "design/upscale", user, auth_start)
     if extended:
         if route == "customers" and request.method == "POST" and not auth.has_permission("开单", user):
             return reply(403, "没有开单权限")

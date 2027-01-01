@@ -310,7 +310,7 @@ def test_prefill(env):
     pouch = design(
         store,
         templateId="pouch:center_seal",
-        process=dict(making=dict(project_code=mp.SMALL, qty=60, bag_style="center_seal", color_name="")),
+        process=dict(making=dict(project_code=mp.SMALL, qty=60, bag_style="center_seal", sides=1, color_name="")),
     )
     confirm(store, custom, unknown, pouch)
     response = client.post(BASE + "/prefill", json=dict(items=[custom, unknown, pouch]))
@@ -318,7 +318,7 @@ def test_prefill(env):
     a, b, c = response.json["data"]["items"]
     assert a["requires_manual_sku"] and "planned_quantity" in a["missing"]
     assert not b["product"] and not b["artwork_urls"] and "sig=" not in response.text
-    assert "blank_sku" in c["missing"] and "color_name" in c["missing"]
+    assert c["missing"] == {"color_name": "请选烫金业务色"}
     assert client.post(BASE + "/checkout", json=sale(unknown)).status_code == 409
 
 
@@ -339,16 +339,24 @@ def test_cross_customer_checkout_rejected_before_writes(env, mixed):
     assert db.query("SELECT quantity FROM inventory_balance ORDER BY id") == [{"quantity": 100}, {"quantity": 1000}]
 
 
-def test_checkout(env):
+@pytest.mark.parametrize("legacy", [True, False])
+def test_checkout(env, legacy):
     client, db, store = env
     ref = design(store)
+    db.execute("INSERT INTO product_sku(id,spu_id,sku_no,color,unit_id,retail_price,is_listed) VALUES(841,10,'PD-841','马丁绿',1,1,1)")
+    db.execute("INSERT INTO inventory_balance(id,sku_id,warehouse_id,unit_id,quantity,available_qty) VALUES(3,841,2,1,1000,1000)")
+    colors = [{"name": "朱红", "hex": "#BD3031", "sku_id": 7}, {"name": "马丁绿", "hex": "#005530", "sku_id": 841}]
+    db.execute("UPDATE system_setting SET setting_value=%s WHERE setting_key=%s",
+               (json.dumps({"bag_styles": ["center_seal"], "config": {"enabled": True, "colors": colors}}), mp.PREFIX + mp.SMALL))
+    db.conn.commit()
+    selection = {} if legacy else {"color_name": "朱红", "sku_id": 7}
     pouch = design(
         store,
         templateId="pouch:center_seal",
-        title="小泡袋",
+        title="满庭芳_15CM 中封泡袋_马丁绿", pouch_color={"name": "马丁绿"}, sku={"id": 841},
         faces=("front",),
         process=dict(
-            making=dict(project_code=mp.SMALL, qty=60, bag_style="center_seal", color_name="朱红", sides=1)
+            making=dict(project_code=mp.SMALL, qty=60, bag_style="center_seal", sides=1, **selection)
         ),
     )
     sid = confirm(store, ref, pouch)
@@ -357,6 +365,8 @@ def test_checkout(env):
     result = client.post(BASE + "/prefill", json=dict(items=[ref, pouch]))
     assert result.status_code == 200, result.json
     gift, bag = result.json["data"]["items"]
+    assert bag["line"]["product_id"] == (841 if legacy else 7)
+    assert bag["line"]["making"]["color_name"] == ("马丁绿" if legacy else "朱红")
     body["products"][1].update(bag["line"])
     response = client.post(url, json=body)
     assert response.status_code == 200, response.json
@@ -371,7 +381,7 @@ def test_checkout(env):
     assert silk["artwork_url"] == gift["artwork_urls"]["bagFront"] != gift["artwork_urls"]["front"]
     assert [s["confirmation_ref_id"] for s in db.query("SELECT * FROM order_design_snapshot")] == [sid, sid]
     assert db.query("SELECT project_code FROM sales_order_item ORDER BY line_no")[1]["project_code"] == mp.SMALL
-    assert db.query("SELECT quantity FROM inventory_balance ORDER BY id") == [{"quantity": 40}, {"quantity": 940}]
+    assert db.query("SELECT quantity FROM inventory_balance ORDER BY id") == [{"quantity": 40}, {"quantity": 1000 if legacy else 940}, {"quantity": 940 if legacy else 1000}]
     new = design(store, previous=ref)
     confirm(store, new)
     newer = sale(new, request_id="new")
@@ -820,3 +830,86 @@ def test_pouch_flat_lightbox(env, gallery_page):
     button.click()
     assert sheet.locator("dialog img").count() == 1
     assert sheet.locator("dialog img").get_attribute("src") == original
+
+
+@pytest.mark.parametrize("code", [mp.UV, mp.BATCH, mp.FACTORY, mp.SMALL])
+def test_studio_pouch_project_isolation(env, monkeypatch, code):
+    from src.channels.http_api import studio_publish
+    from src.services.business import design_checkout, making_pouches
+
+    _, db, store = env
+    projects = mp.projects(db)
+    project = next(p for p in projects if p["code"] == code)
+    project["config"]["enabled"] = True
+    for tier in project["config"]["tiers"]:
+        for key in tier:
+            if key.endswith("price"):
+                tier[key] = 1
+    row = {"spu_id": 10, "title": "泡袋", "template": {"dimensions_mm": {}}, "url": "model",
+           "designRegions": [], "model_config": {"material_indices": [], "sku_colors": {"10": "#ABCDEF"}}}
+    monkeypatch.setattr(making_pouches, "load", lambda cur: {"center_seal": row})
+    monkeypatch.setattr(mp, "projects", lambda *args, **kwargs: projects)
+    raw = {"project_code": code, "bag_style": "center_seal", "qty": 1000, "sides": 1}
+    body = {"templateId": "pouch:center_seal", "sku": {"id": 7}, "process": {"making": raw}}
+    item = {"kind": "pouch", "planned_quantity": 1000, "artwork_urls": {"front": "url"},
+            "previews": {"front": "url"}, "bag_style": "center_seal"}
+    (store.files / sha(b"front")).write_bytes(b"front")
+    uid = store.receipt("a", {"sha256": sha(b"front"), "bytes": 5, "mime": "image/png"})["uploadId"]
+    body.update(productCode="P", designRevision="v3", faces={"front": uid}, pouch_color={"name": "朱红"})
+
+    def publish():
+        preview = studio_publish.product_preview(db, body)
+        assert preview["bag_style"] == "center_seal"
+        body["requestId"] = uuid4().hex
+        receipt = store.publish_studio("a", "D", body, {"customerId": 1, "name": "C"}, product_preview=preview)
+        with store.connection() as conn:
+            saved = json.loads(conn.execute("SELECT manifest FROM design_version WHERE id=?",
+                                            (receipt["versionId"],)).fetchone()[0])
+        for field in ("process", "sku", "pouch_color"):
+            assert saved[field] == body[field]
+        return saved
+
+    saved = publish()
+    assert "color_name" not in raw
+    design_checkout.prepare(db, db, item, saved, projects)
+    assert not item["missing"]
+    assert item["line"]["making"]["project_code"] == code
+    assert item["line"]["product_id"] == (7 if code == mp.SMALL else 0)
+    if code == mp.SMALL:
+        raw.update(color_name="朱红", sku_id=7)
+        publish()
+        raw.update(sku_id=841)
+        with pytest.raises(ValueError, match="SKU"):
+            studio_publish.product_preview(db, body)
+
+
+def test_pouch_fallback_requires_active_unique_binding(env):
+    from src.services.business import design_checkout
+
+    _, db, _ = env
+    projects = mp.projects(db)
+    project = next(p for p in projects if p["code"] == mp.SMALL)
+    config = project["config"]
+    raw = {"project_code": mp.SMALL, "qty": 60, "sides": 1, "bag_style": "center_seal", "color_name": " "}
+    item = {"kind": "pouch", "planned_quantity": 60, "artwork_urls": {"front": "url"},
+            "previews": {"front": "url"}, "bag_style": "center_seal"}
+
+    def prepare(**metadata):
+        design_checkout.prepare(db, db, item, {"process": {"making": raw}, **metadata}, projects)
+        assert bool(item["missing"]) == (item["line"] is None)
+        return item["missing"]
+
+    assert not prepare(sku={"label": " 朱红 "})
+    assert not prepare(sku={"id": "7"})
+    assert prepare(pouch_color={"name": "不存在"}) == {"color_name": "请选烫金业务色"}
+    config["enabled"] = False
+    assert "making" in prepare(sku={"id": 7})
+    config["enabled"] = True
+    config["colors"].append({"name": "红", "hex": "#FF0000", "sku_id": 7})
+    assert prepare(sku={"id": 7}) == {"color_name": "请选烫金业务色"}
+    config["colors"][0]["sku_id"] = None
+    assert prepare(pouch_color={"name": "朱红"}) == {"blank_sku": "请为业务色关联空白袋 SKU"}
+    db.execute("UPDATE product_sku SET is_sellable=0 WHERE id=7")
+    assert prepare(sku={"id": 7}) == {"blank_sku": "请选择在售且扣库存的空白袋 SKU"}
+    project["skus"] = []
+    assert prepare(sku={"id": 7}) == {"blank_sku": "请选择在售且扣库存的空白袋 SKU"}

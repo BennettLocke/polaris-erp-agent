@@ -210,6 +210,46 @@ FACTORY_COLORS = {
 }
 
 
+class BlankSkuUnavailable(ValueError):
+    """The configured blank is no longer in the active pouch catalog."""
+
+
+def _archived_color(colors, manifest, hint):
+    pouch = manifest.get("pouch_color")
+    sku = manifest.get("sku")
+    sku = sku if isinstance(sku, dict) else {}
+    if hint is None:
+        names = (pouch.get("name") if isinstance(pouch, dict) else None, sku.get("label"))
+        for value in names:
+            if isinstance(value, str):
+                matches = [c for c in colors if c["name"] == value.strip()]
+                if matches:
+                    return matches[0]["name"] if len(matches) == 1 else ""
+    key = hint if hint is not None else sku.get("id")
+    matches = [c for c in colors if c.get("sku_id") and str(c["sku_id"]) == str(key)]
+    return matches[0]["name"] if len(matches) == 1 else ""
+
+
+def studio_selection(raw, projects, manifest=None):
+    """Resolve Studio hints without changing the archive or the sales schema."""
+    if raw.get("project_code") != SMALL:
+        return selection(raw)
+    config = next((p["config"] for p in projects if p["code"] == SMALL), {})
+    colors = config.get("colors", []) if config.get("enabled") else []
+    payload = raw.copy()
+    hint = payload.pop("sku_id", None)
+    name = payload.get("color_name")
+    if name is None or (isinstance(name, str) and not name.strip()):
+        # Legacy publication has no manifest yet and does not require a stock binding.
+        payload["color_name"] = _archived_color(colors, manifest or {}, hint)
+    order = selection(payload)
+    if hint is not None and not any(
+        c["name"] == order.color_name and c.get("sku_id") and str(c["sku_id"]) == str(hint) for c in colors
+    ):
+        raise ValueError("业务色关联的空白袋 SKU 已变化")
+    return order
+
+
 def selection(raw):
     code = raw.get("project_code") if isinstance(raw, dict) else None
     if code in (WRAP, BAG_UV):
@@ -497,7 +537,7 @@ def calculate(items, order, draft=None):
     sku = color.sku_id if small and color else None
     blank = next((s for s in project["skus"] if s["id"] == sku), None)
     if sku and not blank:
-        raise ValueError("该空白袋 SKU 已失效，请重新配置")
+        raise BlankSkuUnavailable("该空白袋 SKU 已失效，请重新配置")
     if blank and blank["bag_style"] and blank["bag_style"] != order.bag_style:
         raise ValueError("当前颜色关联了其他袋型的库存，请添加相应袋型的颜色")
     parts = [project["name"]]

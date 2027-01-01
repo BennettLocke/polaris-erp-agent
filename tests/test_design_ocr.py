@@ -58,7 +58,9 @@ def bridge(monkeypatch):
     monkeypatch.setattr(http_api, "_has_permission", lambda p, u: p == "图片上传")
     monkeypatch.setattr(svc.ai_models, "_open", lambda row: KEY)
     post, put = Mock(), Mock(return_value=Mock(status_code=201))
-    monkeypatch.setattr(svc.requests, "post", post)
+    monkeypatch.setattr(svc._session(), "post", post)
+    monkeypatch.setattr(svc, "_cache", svc.ResultCache(128, 8 * 1024 * 1024))
+    monkeypatch.setattr(scale, "_cache", svc.ResultCache(16, 64 * 1024 * 1024))
     monkeypatch.setattr(svc.requests, "put", put)
     svc._recent.clear()
     yield app.test_client(), post, put
@@ -328,3 +330,96 @@ def test_upscale_bad_result(bridge, monkeypatch, url, data):
     assert get.call_count == int(data is not None)
     assert post.call_count == 2
     assert not svc._active
+
+
+def test_session_is_thread_local():
+    from concurrent.futures import ThreadPoolExecutor
+
+    client = svc._session()
+    assert client is svc._session()
+    assert "Authorization" not in client.headers
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert pool.submit(svc._session).result() is not client
+
+
+def test_cache_limits_and_expiry(monkeypatch):
+    from src.services.business import design_media
+
+    now = 10
+    monkeypatch.setattr(design_media, "monotonic", lambda: now)
+    cache = design_media.ResultCache(2, 5, ttl=30)
+    with cache.lookup("a") as first:
+        assert first is None
+        with pytest.raises(svc.ai_models.Conflict), cache.lookup("a"):
+            pytest.fail("duplicate provider request")
+        cache.store("a", b"a")
+    cache.store("b", b"b")
+    cache.store("c", b"c")
+    with cache.lookup("a") as value:
+        assert value is None
+    cache.store("d", b"12345")
+    cache.store("oversize", b"123456")
+    for key in ("b", "c", "oversize"):
+        with cache.lookup(key) as value:
+            assert value is None
+    with cache.lookup("d") as value:
+        assert value == b"12345"
+    now += 30
+    with cache.lookup("d") as value:
+        assert value is None
+
+
+def test_ocr_cache_and_gray_fast_input(bridge, monkeypatch):
+    c, post, put = bridge
+    image = io.BytesIO()
+    Image.new("L", (1440, 80)).save(image, "PNG")
+    data = image.getvalue()
+    post.side_effect = [
+        reply(SLOT),
+        reply({}),
+        reply(SLOT),
+        reply({"ocr_result": [block("茶", x=1379)]}),
+    ]
+    assert submit(c, data).status_code == 502
+    opened = Mock(wraps=Image.open)
+    monkeypatch.setattr(Image, "open", opened)
+    expected = submit(c, data).json
+    assert expected["data"]["width"] == 1440
+    assert expected["data"]["lines"][0]["box"] == [1379, 13, 1439, 23]
+    assert submit(c, data).json == expected
+    assert opened.call_count == 2
+    assert post.call_count == 4 and put.call_count == 2
+    assert put.call_args.kwargs["data"] == data
+
+
+def test_png_crc_and_animation(bridge):
+    c, post, _ = bridge
+    data = bytearray(png())
+    data[-13] ^= 1  # IDAT CRC, pixels still decodable
+    assert submit(c, bytes(data)).status_code == 400
+    buf = io.BytesIO()
+    Image.new("L", (40, 40)).save(
+        buf, "PNG", save_all=True, append_images=[Image.new("L", (40, 40), 255)]
+    )
+    assert submit(c, buf.getvalue()).status_code == 400
+    post.assert_not_called()
+
+
+def test_upscale_cache_only_verified_results(bridge, monkeypatch):
+    c, post, put = bridge
+    post.side_effect = [reply(SLOT), reply({"image_url": CDN})] * 3
+    fake_result(monkeypatch, b"broken")
+    assert upscale(c).status_code == 502
+    result = png(720, 600)
+    get = fake_result(monkeypatch, result)
+    assert upscale(c).data == upscale(c, "2.00").data == result
+    assert get.call_count == 1 and post.call_count == 4 and put.call_count == 2
+    assert all(
+        call.kwargs["headers"] == {"Authorization": "Bearer " + KEY}
+        for call in post.call_args_list
+    )
+    assert put.call_args.kwargs["headers"] == {"Content-Type": "image/png"}
+    assert "headers" not in get.call_args.kwargs
+    assert KEY not in str(get.call_args) + str(put.call_args)
+    fake_result(monkeypatch, png(1080, 900))
+    assert upscale(c, "3").status_code == 200 and post.call_count == 6
