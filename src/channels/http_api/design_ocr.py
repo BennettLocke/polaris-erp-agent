@@ -1,13 +1,12 @@
 """Design image tools, shared by web and device-authenticated Studio clients."""
 
-from time import monotonic
-
 from flask import current_app, jsonify, make_response, request, send_file
 from pymysql.err import MySQLError
 
 from src.engine.exceptions import DBError
 from src.engine.native_db import get_native_db_client
 from src.services.business import ai_models, design_ocr, design_upscale
+from src.services.business.design_media import Timing
 
 
 def register_design_ocr(app):
@@ -34,16 +33,20 @@ def register_design_ocr(app):
         return image_tool(upscale, user)
 
 
-def studio_tool(upscale, user):
-    start = monotonic()
+def studio_tool(upscale, user, auth_start):
+    timing = Timing(auth_start)
     try:
-        response = make_response(image_tool(upscale, user))
+        response = make_response(image_tool(upscale, user, timing))
     except Exception:
         # Never log provider exceptions, request payloads or credentials.
         response = make_response(reply(500, "设计服务异常，未自动重试"))
-    current_app.logger.info("Studio %s user=%s bytes=%s status=%s elapsed_ms=%d",
-                            request.path, user["id"], request.content_length, response.status_code,
-                            (monotonic() - start) * 1000)
+    response.headers["X-SJ-Timing"] = timing.header()
+    current_app.logger.info(
+        "Studio %s status=%d %s",
+        "upscale" if upscale else "ocr",
+        response.status_code,
+        timing.header(),
+    )
     return response
 
 
@@ -53,7 +56,7 @@ def reply(code, message="", data=None):
     return response, code or 200
 
 
-def image_tool(upscale, user):
+def image_tool(upscale, user, timing=None):
     if (
         request.headers.get("X-SJ-Upscale" if upscale else "X-SJ-OCR") != "confirm"
         or request.mimetype != "image/png"
@@ -66,14 +69,13 @@ def image_tool(upscale, user):
     user_id = int(user.get("native_user_id") or user["id"])
     try:
         if upscale:
-            factor = design_upscale.parse_multiple(
-                request.headers.get("X-SJ-Multiple")
-            )
+            factor = design_upscale.parse_multiple(request.headers.get("X-SJ-Multiple"))
             image = design_upscale.enlarge(
                 get_native_db_client(),
                 request.get_data(cache=False),
                 user_id,
                 factor,
+                timing=timing,
             )
             response = send_file(
                 image, mimetype="image/png", conditional=False, etag=False
@@ -85,6 +87,7 @@ def image_tool(upscale, user):
             get_native_db_client(),
             request.get_data(cache=False),
             user_id,
+            timing=timing,
         )
         return reply(0, data=data)
     except ai_models.Conflict as exc:

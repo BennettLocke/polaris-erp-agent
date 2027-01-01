@@ -1,5 +1,7 @@
 """Confirmed MediaKit enlargement of a selected image."""
 
+import hashlib
+import io
 import re
 from contextlib import ExitStack
 from tempfile import SpooledTemporaryFile
@@ -11,11 +13,13 @@ import requests
 from PIL import Image
 
 from . import ai_models, design_ocr
+from .design_media import ResultCache, Timing
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PIXELS = 8192 * 8192
 MAX_RESULT = 272 * 1024 * 1024
 _slots = BoundedSemaphore(1)
+_cache = ResultCache(16, 64 * 1024 * 1024)
 _CDNS = (".volcvideo.com", ".volcvod.com", ".volces.com")
 
 
@@ -95,15 +99,36 @@ def _download(result, original_size, multiple):
             ) from None
 
 
-def enlarge(db, data, user_id, multiple):
-    width, height = design_ocr.validate_png(data, MAX_BYTES)
-    params = options(width, height, multiple)
-    if not _slots.acquire(blocking=False):
-        raise ai_models.Conflict("正在处理另一张高清图片，请稍后再试")
-    try:
-        with design_ocr.media_key(db, user_id) as key:
-            params["image_url"] = design_ocr._upload(key, data)
-            result = design_ocr._post(ai_models.MEDIA_URLS["upscale"], key, params)
-            return _download(result, (width, height), params["multiple"])
-    finally:
-        _slots.release()
+def enlarge(db, data, user_id, multiple, timing=None):
+    timing = timing or Timing()
+    with timing.measure("decode"):
+        width, height = design_ocr.validate_png(data, MAX_BYTES)
+        params = options(width, height, multiple)
+        cache_key = (
+            hashlib.sha256(data).digest(),
+            params["multiple"],
+            params["tool_version"],
+        )
+    with _cache.lookup(cache_key) as cached:
+        if cached is not None:
+            timing.values["cache_hit"] = 1
+            return io.BytesIO(cached)
+        if not _slots.acquire(blocking=False):
+            raise ai_models.Conflict("正在处理另一张高清图片，请稍后再试")
+        try:
+            with design_ocr.media_key(db, user_id) as key:
+                with timing.measure("upload"):
+                    params["image_url"] = design_ocr._upload(key, data)
+                with timing.measure("infer"):
+                    result = design_ocr._post(
+                        ai_models.MEDIA_URLS["upscale"], key, params
+                    )
+                with timing.measure("download"):
+                    image = _download(result, (width, height), params["multiple"])
+                    if image.seek(0, io.SEEK_END) <= _cache.max_bytes:
+                        image.seek(0)
+                        _cache.store(cache_key, image.read())
+                    image.seek(0)
+                    return image
+        finally:
+            _slots.release()

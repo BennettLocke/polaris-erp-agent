@@ -95,14 +95,14 @@ def prepare(db, cur, item, m, projects):
             missing["making"] = "请补充泡袋加工服务"
         else:
             small = raw.get("project_code") == making.SMALL
-            if small and not raw.get("color_name"):
-                missing.update(color_name="请选烫金业务色", blank_sku="请关联空白袋 SKU")
             try:
-                order = making.selection(raw)
+                order = making.studio_selection(raw, projects, m)
                 if order.project_code not in making.POUCH_FINISH or order.bag_style != item["bag_style"]:
                     raise ValueError()
                 quote = making.calculate(projects, order)
-                if small and not quote["sku_id"]:
+                if small and not order.color_name:
+                    missing["color_name"] = "请选烫金业务色"
+                elif small and quote["total_price"] is not None and not quote["sku_id"]:
                     missing["blank_sku"] = "请为业务色关联空白袋 SKU"
                 if quote["total_price"] is None or qty != order.qty:
                     raise ValueError()
@@ -125,6 +125,8 @@ def prepare(db, cur, item, m, projects):
                         making=order.model_dump(),
                         making_total=quote["total_price"],
                     )
+            except making.BlankSkuUnavailable:
+                missing["blank_sku"] = "请选择在售且扣库存的空白袋 SKU"
             except ValueError:
                 missing["making"] = "请核对加工服务、袋型、颜色和数量"
     item.update(

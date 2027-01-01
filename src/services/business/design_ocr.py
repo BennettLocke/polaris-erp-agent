@@ -1,8 +1,11 @@
 """One in-memory, selection-only OCR request. No product/OSS writes."""
 
+import hashlib
 import io
+import json
 import re
 import threading
+import zlib
 from collections import deque
 from contextlib import contextmanager
 from time import monotonic
@@ -12,6 +15,7 @@ import requests
 from PIL import Image
 
 from . import ai_models
+from .design_media import ResultCache, Timing
 
 UPLOAD = (
     "https://mediakit.cn-beijing.volces.com/api/v1/tools-sync/request-media-upload-url"
@@ -20,6 +24,30 @@ MAX_BYTES = 8 * 1024 * 1024
 _lock = threading.Lock()
 _active = set()
 _recent = deque()
+_sessions = threading.local()
+_cache = ResultCache(128, 8 * 1024 * 1024)
+
+
+def _session():
+    if not hasattr(_sessions, "client"):
+        _sessions.client = requests.Session()
+    return _sessions.client
+
+
+def _check_chunks(data):
+    # Pillow load() skips IDAT checksums. Check CRCs without reopening the image.
+    view = memoryview(data)
+    offset = 8
+    while offset + 12 <= len(data):
+        end = offset + 8 + int.from_bytes(view[offset : offset + 4], "big")
+        if end + 4 > len(data) or zlib.crc32(view[offset + 4 : end]) != int.from_bytes(
+            view[end : end + 4], "big"
+        ):
+            break
+        if view[offset + 4 : offset + 8] == b"IEND":
+            return
+        offset = end + 4
+    raise ValueError("无法读取 PNG 选区，请重新获取")
 
 
 class RecognitionError(RuntimeError):
@@ -34,8 +62,7 @@ def validate_png(data, max_bytes=MAX_BYTES):
             if max(im.size) > 2160 or min(im.size) < 4 or im.is_animated:
                 raise ValueError("请重新选取素材，预览图每边须在 4 至 2160 像素之间")
             size = im.size
-            im.verify()
-        with Image.open(io.BytesIO(data)) as im:
+            _check_chunks(data)
             im.load()
     except (OSError, SyntaxError, Image.DecompressionBombError) as error:
         raise ValueError("无法读取 PNG 选区，请重新获取") from error
@@ -43,7 +70,7 @@ def validate_png(data, max_bytes=MAX_BYTES):
 
 
 def _post(url, key, body):
-    response = requests.post(
+    response = _session().post(
         url,
         json=body,
         headers={"Authorization": "Bearer " + key},
@@ -171,21 +198,28 @@ def media_key(db, user_id):
             _active.discard(user_id)
 
 
-def recognize(db, data, user_id):
-    width, height = validate_png(data)
-    with media_key(db, user_id) as key:
-        ref = _upload(key, data)
-        result = _post(
-            ai_models.MEDIA_URLS["ocr"],
-            key,
-            {
-                "image_url": ref,
-                "tool_version": "max",
-                "task_type": "spotting",
-            },
-        )
-        return {
-            "width": width,
-            "height": height,
-            "lines": normalize(result.get("ocr_result"), width, height),
-        }
+def recognize(db, data, user_id, timing=None):
+    timing = timing or Timing()
+    with timing.measure("decode"):
+        width, height = validate_png(data)
+        cache_key = (hashlib.sha256(data).digest(), "max", "spotting")
+    with _cache.lookup(cache_key) as cached:
+        if cached is not None:
+            timing.values["cache_hit"] = 1
+            return json.loads(cached)
+        with media_key(db, user_id) as key:
+            with timing.measure("upload"):
+                ref = _upload(key, data)
+            with timing.measure("infer"):
+                result = _post(
+                    ai_models.MEDIA_URLS["ocr"],
+                    key,
+                    {"image_url": ref, "tool_version": "max", "task_type": "spotting"},
+                )
+                output = {
+                    "width": width,
+                    "height": height,
+                    "lines": normalize(result.get("ocr_result"), width, height),
+                }
+            _cache.store(cache_key, json.dumps(output).encode())
+            return output

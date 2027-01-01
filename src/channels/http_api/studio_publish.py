@@ -193,7 +193,7 @@ def product_preview(db, body):
                 require(isinstance(payload, dict) and payload.get("bag_style") == style
                         and isinstance(payload.get("project_code"), str), "报价与泡袋模板不匹配")
                 projects = making_projects.projects(cur, service_rows=rows)
-                order = making_projects.selection(payload)
+                order = making_projects.studio_selection(payload, projects)
                 require(order.project_code in making_projects.POUCH_FINISH, "请选择泡袋加工服务")
                 quote = making_projects.calculate(projects, order)
                 total = quote["total_price"]
