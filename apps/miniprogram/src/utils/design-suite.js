@@ -121,6 +121,11 @@ export function suiteStyle(style) {
         displayTitle: pouchTitle,
         columns,
       };
+      const flat = item.pouchFlat === 'pouch_flat' && item.resources?.pouch_flat;
+      if (flat?.url && flat.width > 0 && flat.height > 0) {
+        pouchCard.flat = { id: 'pouch_flat', key: 'pouchFlat', version: item.versionId,
+          url: flat.url, thumbnail: flat.thumbnailUrl, ratio: flat.width / flat.height, src: '' };
+      }
       pouches.push(pouchCard);
       cards.push(pouchCard);
     }

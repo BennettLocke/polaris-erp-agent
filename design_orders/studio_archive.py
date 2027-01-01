@@ -6,7 +6,7 @@ import time
 
 from . import storage
 from .studio_layers import layer_ids, proof_layers
-from .archive import Rejected, Archive, conflict, encode, opaque, png, require, resource, sha, text
+from .archive import Rejected, Archive, conflict, encode, opaque, png, product_rank, require, resource, sha, text
 
 
 PLATE = re.compile(r"[-_](?:art|artwork|grain|uv|gold|mask|multiply|foil|roughness|normal)$", re.I)
@@ -68,7 +68,7 @@ def v4_faces(product, manifest, faces, proof):
 
 
 CUSTOM_BOX = "custom:gift-box"
-CUSTOM_FIELDS = set("""customerId requestId productCode templateId designRevision title dimensions faces
+CUSTOM_FIELDS = set("""customerId requestId productCode templateId designRevision title dimensions faces pouchFlat
     product_kind productKind custom2d orderId baseVersionId source note planned_quantity planned_unit
     publish_group_id publishGroupId style_group_name styleGroupName bag_diff_sides bagDiffSides process""".split())
 
@@ -107,6 +107,9 @@ def viewer_manifest(manifest):
     faces = {k: v for k, v in manifest["faces"].items() if not PLATE.search(k)}
     resource(all(v == "face_"+k for k, v in faces.items()))
     allowed = set(faces.values())
+    flat = manifest["resources"].get("pouch_flat")
+    if manifest.get("pouchFlat") == "pouch_flat" and flat and flat.get("mime") == storage.PNG:
+        allowed.add("pouch_flat")
     if manifest.get("render3d") == "render3d":
         allowed.add("render3d")
     if "proof3d" in manifest:
@@ -116,6 +119,8 @@ def viewer_manifest(manifest):
         manifest = dict(manifest, proof3d=proof)
     result = dict(manifest, faces=faces, resources={
         k: v for k, v in manifest["resources"].items() if k in allowed})
+    if "pouch_flat" not in allowed:
+        result.pop("pouchFlat", None)
     product = manifest.get("productPreview")
     if product and "names" in product:
         result["productPreview"] = dict(product, names={
@@ -280,6 +285,15 @@ class StudioArchive(Archive):
                 manifest["productPreview"] = product_preview
                 if product_preview.get("bag_style"):
                     manifest.update(spuId=product_preview["spuId"], bag_style=product_preview["bag_style"])
+            flat = body.get("pouchFlat")
+            if flat not in (None, ""):
+                require(product_rank(manifest) == 2, "pouchFlat 仅适用于泡袋")
+                require(isinstance(flat, str) and re.fullmatch("[0-9a-f]{32}", flat), "pouchFlat 上传 ID 无效")
+                try:
+                    resources["pouch_flat"] = self.resolve(c, actor, flat, storage.PNG)
+                except Rejected as exc:
+                    raise Rejected(f"pouchFlat 需要有效的 PNG 上传凭据：{exc}", exc.code, exc.status) from exc
+                manifest["pouchFlat"] = "pouch_flat"
             if body.get("render3d"):
                 manifest["render3d"] = "render3d"
                 resources["render3d"] = self.resolve(c, actor, body["render3d"], "image/png")

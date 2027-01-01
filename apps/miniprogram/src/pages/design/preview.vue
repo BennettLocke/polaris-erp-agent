@@ -24,7 +24,7 @@
     <DesignSuite v-else-if="flat && styles.length" :styles="styles" :customer-name="customerName" :title="proof.title || '设计稿预览'" :confirmed="confirmed" :note="note"
       :busy="confirming" :error="paperError" :loaded="suiteReady" :internal="mode !== 'share'"
       :versions="mode === 'admin' && history.length > 1 ? versionLabels : []" :version-index="versionIndex"
-      :active-tab="suiteTab" :active-style="suiteStyleIndex" @select="loadStyle" @model="openModel"
+      :active-tab="suiteTab" :active-style="suiteStyleIndex" @select="loadStyle" @flat-error="fallbackPouch" @model="openModel"
       @render="openRender" @confirm="confirmVersion" @retry="resolveRemote" @pick-version="pickVersion"
       @tab-change="suiteTab = $event">
       <template v-if="mode === 'admin' && proof">
@@ -439,18 +439,36 @@ export default {
       }
       uni.showToast({ title: '当前测试模式暂不支持 3D 立体预览', icon: 'none' });
     },
+    fallbackPouch(index, version) {
+      const pouch = this.styles[index]?.pouches.find(p => p.versionId === version);
+      if (!pouch?.flat) return;
+      pouch.flat = null;
+      this.loadStyle(index);
+    },
     async loadStyle(index) {
       const id = this.generation;
       const style = this.styles[index];
       if (this.members) this.proof = this.suiteFiles.get(style.versionId).proof;
-      const faces = [...style.tiles, ...style.pouches.flatMap(p => p.columns.flatMap(c => c.images))];
       try {
-        await Promise.all(faces.map(async f => {
+        const load = async f => {
           const snapshot = this.suiteFiles.get(f.version);
           f.original = await snapshot.flat(snapshot.proof.boards.findIndex(b => b.id === f.key));
           f.src = designThumbnail(f.original);
           if (snapshot.proof.model && f.key === 'front') snapshot.proof.boards[0].src = f.src;
-        }));
+        };
+        await Promise.all([...style.tiles.map(load), ...style.pouches.map(async p => {
+          const flat = p.flat;
+          if (flat) {
+            try {
+              flat.original = await this.suiteFiles.get(flat.version).pouchFlat();
+              flat.src = designThumbnail(flat.original);
+              return;
+            } catch {
+              p.flat = null;
+            }
+          }
+          await Promise.all(p.columns.flatMap(c => c.images).map(load));
+        })]);
         if (this.generation !== id) return;
         this.reviewed.add(index);
         this.suiteReady = this.reviewed.size === this.styles.length;

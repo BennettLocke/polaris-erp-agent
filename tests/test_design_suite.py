@@ -327,6 +327,8 @@ def test_cover_prefers_any_box_front_over_back_or_bags(monkeypatch):
                     resources={rid: dict(bytes=123, sha256=kind + key)})
 
     pouch, bag = snapshot("pouch", "front"), snapshot("bag", "front")
+    pouch["pouchFlat"] = "pouch_flat"
+    pouch["resources"]["pouch_flat"] = dict(bytes=123, sha256="merged")
     back, front = snapshot("gift_box", "back"), snapshot("gift_box", "front")
     for group, expected in [([pouch], "pouchfront"), ([pouch, bag], "bagfront"),
                             ([pouch, bag, back, front], "gift_boxfront"), ([pouch, back], "gift_boxback")]:
@@ -356,3 +358,44 @@ def test_legacy_cover_skips_blank_front(monkeypatch):
                   boards=dict(a=dict(flat="f", blank=True), b=dict(flat="b")),
                   resources=dict(f=dict(bytes=123, sha256="blank"), b=dict(bytes=123, sha256="printed")))
     assert sharing.cover_url(None, [legacy]).startswith("printed?")
+
+
+def test_pouch_flat_is_independent_signed_and_optional(env):
+    from design_orders.archive import Rejected
+    from design_orders.sharing import preview
+
+    def upload(actor):
+        return env.store.stage(actor, env.png, "image/png")["uploadId"]
+
+    image = upload("a")
+    faces = dict.fromkeys(["front", "backLeft", "backRight"], image)
+
+    def publish(key, **fields):
+        body = dict(requestId=key, productCode="tea", templateId="pouch", designRevision="r",
+                    productKind="pouch", faces=faces, **fields)
+        return env.store.publish_studio("a", "designer", body, dict(customerId=10, name="C"))
+
+    for bad in (False, {}, "invalid", "0"*32, upload("other"),
+                env.store.stage("a", b"source", "application/octet-stream")["uploadId"]):
+        with pytest.raises(Rejected, match="pouchFlat"):
+            publish("bad", pouchFlat=bad)
+    for i, fields in enumerate(({}, {"pouchFlat": ""}, {"pouchFlat": None})):
+        old = preview(env.store.snapshot(publish(f"old{i}", **fields)["versionId"])["manifest"])
+        assert "pouchFlat" not in old and "pouch_flat" not in old["resources"]
+
+    receipt = publish("merged", pouchFlat=upload("a"))
+    raw = env.store.snapshot(receipt["versionId"])["manifest"]
+    assert raw["pouchFlat"] == "pouch_flat" and raw["faces"] == old["faces"]
+    assert "url" not in raw["resources"]["pouch_flat"]
+    assert "pouchFlat" not in preview(dict(raw, pouchFlat="face_front"))
+    path = BASE+"/"+receipt["orderId"]
+    detail = env.client.get(path, headers=ADMIN).json["data"]
+    link = env.client.post(path+"/shares", headers=ADMIN, json={}).json["data"]
+    shared = env.client.post(RESOLVE, json={"token": link["token"]}).json["data"]
+    for data, headers in ((detail, ADMIN), (shared, {})):
+        item = data["styles"][0]["items"][0]
+        flat = item["resources"]["pouch_flat"]
+        assert flat["url"] == item["pouch_flat_url"] == flat["thumbnailUrl"] == item["pouch_flat_thumb_url"]
+        assert "sig=" in flat["url"] and env.client.get(flat["url"], headers=headers).data == env.png
+        assert data["manifest"]["resources"]["pouch_flat"]["url"] == flat["url"]
+        assert item["faces"] == old["faces"] and set(item["face_urls"]) == set(faces)

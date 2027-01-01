@@ -19,7 +19,7 @@
         <view v-if="styles.length > 1" class="segments">
           <button v-for="(s,i) in styles" :key="i" :class="{ on: i === index }" @tap="select(i)">{{ s.name || ('款式 ' + (i+1)) }}</button>
         </view>
-        <view v-for="card in visibleCards" :key="card.id" class="product" :class="{ pouch: card.pouch }">
+        <view v-for="card in visibleCards" :key="card.id" class="product" :class="{ pouch: card.pouch, merged: card.merged }">
           <view v-if="card.showTitle" class="head">{{ card.displayTitle }}</view>
           <view v-for="group in card.groups" :key="group.kind">
             <view v-if="group.title" class="head">{{ group.title }}</view>
@@ -28,7 +28,7 @@
                 <view class="picture" :style="{ aspectRatio: face.ratio, maxWidth: card.pouch ? 'calc(var(--cap) * ' + face.ratio + ')' : group.kind === 'extras' ? (420 * face.ratio) + 'px' : '100%' }">
                   <image v-for="(f,k) in face.images" :key="k" class="part" :style="{ flex: face.fractions[k] }"
                     :src="f.src" :mode="face.images.length > 1 ? 'scaleToFill' : 'aspectFit'"
-                    @tap.stop="zoom(face.images,k)" />
+                    @error="imageError(f)" @tap.stop="zoom(face.images,k)" />
                 </view>
                 <view>{{ face.name }}</view>
               </view>
@@ -86,7 +86,7 @@ export default {
     activeTab: { type: String, default: 'all' },
     activeStyle: { type: Number, default: 0 },
   },
-  emits: ['model', 'confirm', 'retry', 'select', 'render', 'pick-version', 'tab-change'],
+  emits: ['flat-error', 'model', 'confirm', 'retry', 'select', 'render', 'pick-version', 'tab-change'],
   data() {
     return {
       index: this.validStyleIndex(this.activeStyle),
@@ -119,7 +119,7 @@ export default {
       const cards = sheetCards(this.active, this.filter, false);
       return cards.map(card => ({
         id: card.id, displayTitle: card.displayTitle,
-        pouch: card.kind === 'pouch',
+        pouch: card.kind === 'pouch', merged: card.pouches[0]?.role === 'pouch-flat',
         showTitle: cards.length > 1 || !this.bannerTitle.includes(card.displayTitle),
         groups: [
           { kind: 'main', faces: card.main, stacked: card.stacked, layout: 'grid-template-columns:' + card.layout },
@@ -150,8 +150,16 @@ export default {
         this.$emit('tab-change', id);
       }
     },
+    imageError(image) {
+      if (image.src && image.id === 'pouch_flat') this.$emit('flat-error', this.index, image.version);
+    },
     zoom(images, i = 0) {
-      if (images[i]?.src) uni.previewImage({ current: images[i].original || images[i].src, urls: images.map(f => f.original || f.src).filter(Boolean) });
+      const image = images[i];
+      if (image?.src) uni.previewImage({
+        current: image.original || image.src,
+        urls: images.map(f => f.original || f.src).filter(Boolean),
+        fail: () => this.imageError(image),
+      });
     }
   }
 };
@@ -198,6 +206,8 @@ $gold: mix($sj-warning-soft, $sj-warning, 78%);
 .pouch .picture{max-height:var(--cap)}
 @media (min-width:768px){.pouch{--cap:380px}}
 .pouch .sheet-face:only-child{grid-column:1/-1;width:50%}
+.pouch.merged{--cap:560px}
+.pouch.merged .grid.pouches,.pouch.merged .sheet-face:only-child{width:100%;max-width:none}
 .picture{position:relative;display:flex;width:100%;margin-bottom:4px}
 .picture::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 1px $sj-border-strong;pointer-events:none}
 .part{min-width:0;width:0;height:100%}

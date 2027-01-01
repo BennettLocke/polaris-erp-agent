@@ -112,7 +112,7 @@ def test_studio_order_publish_disable_and_replay(mounted, store, admin, upload, 
     image = io.BytesIO()
     Image.new("RGB", (8, 8)).save(image, format="PNG")
     png = publishing("designs/upload?filename=a.png", data=image.getvalue(), content_type="image/png").json["data"]
-    body = dict(customerId=1, templateId=item["templateId"], spuId=item["spuId"], requestId="quad",
+    body = dict(customerId=1, templateId=item["templateId"], spuId=item["spuId"], requestId="quad", pouchFlat=png["uploadId"],
                 designRevision=item["designRevision"], productCode=item["codes"][0], sku=item["skus"][0],
                 process=dict(making=order, making_total=1150), faces={a["id"]:png["uploadId"] for a in item["designRegions"]})
     assert publishing("designs/publish", json=dict(body, spuId=2000000001)).status_code == 400
@@ -130,6 +130,9 @@ def test_studio_order_publish_disable_and_replay(mounted, store, admin, upload, 
     snapshot = store.conn.execute("SELECT color_snapshot,amount FROM sales_order_item").fetchall()
     assert [tuple(r) for r in snapshot] == [(row["label"], 1150)]
     shared = env.client.post(RESOLVE, json={"token":link["token"]}).json["data"]["styles"][0]["items"][0]
+    assert shared["pouchFlat"] == "pouch_flat" and set(shared["face_urls"]) == set(body["faces"])
+    assert shared["pouch_flat_url"] == png["url"]
+    assert shared["pouch_flat_thumb_url"] == png["url"] + "?x-oss-process=image/resize,w_800/format,webp"
     assert shared["glb_url"] == item["url"] and len(shared["face_urls"]) == 5
     assert shared["designRegions"] == item["designRegions"] and shared["material_indices"] == [0, 1, 2, 3, 4, 5, 7]
     manifest = publishing("designs/versions/"+receipt["versionId"]).json["data"]["manifest"]

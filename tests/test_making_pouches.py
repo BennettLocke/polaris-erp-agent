@@ -135,11 +135,14 @@ def test_service_rejects_mixed_up_metadata(mounted, store):
             mounted.validate("side_seal_11cm", dict(asset, **invalid))
 
 
-def test_service_sharing_preserves_unfolded_dimensions(mounted, store, env):
+@pytest.mark.parametrize("merged", [False, True])
+def test_service_sharing_preserves_unfolded_dimensions(mounted, store, env, merged):
     image = env.store.stage("a", env.png, "image/png")["uploadId"]
     for item in model_proof.catalog(store, workspace=True)["items"][1:]:
         body = dict(requestId=item["styleCode"], productCode=item["codes"][0], templateId=item["templateId"],
                     designRevision=item["designRevision"], faces={r["id"]:image for r in item["designRegions"]})
+        if merged:
+            body["pouchFlat"] = image
         receipt = env.store.publish_studio("a", "designer", body, dict(customerId=10,name="test"),
                                            product_preview=product_preview(store, body))
         link = env.client.post(f"{BASE}/{receipt['orderId']}/shares", headers=ADMIN, json={}).json["data"]
@@ -149,6 +152,8 @@ def test_service_sharing_preserves_unfolded_dimensions(mounted, store, env):
         assert model["flat_mm"] == item["flat_mm"] and model["gusset_mm"] == item["gusset_mm"]
         assert model["fin"]["back_layout_mm"] == item["fin"]["back_layout_mm"]
         assert len(model["face_urls"]) == 5 and "sku_colors" not in model
+        assert set(model["face_urls"]) == set(body["faces"])
+        assert ("pouch_flat_url" in model) == merged
 
 
 def test_studio_quote_uses_same_rules_and_style(mounted, store):

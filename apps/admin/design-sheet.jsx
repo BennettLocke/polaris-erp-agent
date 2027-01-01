@@ -24,21 +24,22 @@ function LegacyModel({ manifest }) {
   return <div className="sheet-model"><div ref={stage} className="stage" />{message && <output>{message}</output>}</div>;
 }
 
-function Artwork({ face, full = false }) {
+function Artwork({ face, full = false, fallback }) {
   const [failed, setFailed] = useState(false);
   if (failed) return <span role="status">图片加载失败，请重新打开预览</span>;
   const seam = face.images.length > 1;
   return <span className={seam ? 'sheet-art sheet-seam' : 'sheet-art'}
     style={seam ? { aspectRatio: String(face.ratio) } : undefined}>
     {face.images.map((image, i) =>
-      <img key={i} alt={full ? face.name : ''} src={full ? image.url : designThumbnail(image.url)}
-        style={seam ? { flex: face.fractions[i] } : undefined} onError={() => setFailed(true)} />)}
+      <img key={i} alt={full ? face.name : ''} src={full ? image.url : image.thumbnail || designThumbnail(image.url)}
+        style={seam ? { flex: face.fractions[i] } : undefined} onError={() =>
+          face.role === 'pouch-flat' ? fallback(image.url) : setFailed(true)} />)}
   </span>;
 }
 
 const compact = 'sheet-control whitespace-nowrap shrink-0';
 
-function Enlarged({ face, close }) {
+function Enlarged({ face, close, fallback }) {
   const [large, setLarge] = useState(false);
   const dialog = useRef(null);
   useEffect(() => { dialog.current.showModal(); }, []);
@@ -51,22 +52,22 @@ function Enlarged({ face, close }) {
       <button aria-label="关闭大图" className={compact} onClick={close}><X /></button>
     </div>
     <div className="sheet-pan" data-large={large} onClick={() => setLarge(!large)}>
-      <div style={{ '--ratio': face.ratio }}><Artwork face={face} full /></div>
+      <div style={{ '--ratio': face.ratio }}><Artwork face={face} full fallback={fallback} /></div>
     </div>
   </dialog>;
 }
 
-function Product({ card, enlarge, showTitle }) {
+function Product({ card, enlarge, showTitle, fallback }) {
   const faces = panels => panels.map((face, i) =>
-    <button key={i} className="sheet-face" data-role={face.role} style={{ '--ratio': face.ratio, maxWidth: face.maxWidth }} onClick={() => enlarge(face)}>
-      <Artwork face={face} /><span>{face.name}</span>
+    <button key={face.role + i} className="sheet-face" data-role={face.role} style={{ '--ratio': face.ratio, maxWidth: face.maxWidth }} onClick={() => enlarge(face)}>
+      <Artwork face={face} fallback={fallback} /><span>{face.name}</span>
     </button>);
   return <article className="sheet-product" data-kind={card.kind}>
     {showTitle && <h2>{card.displayTitle}</h2>}
     {!!card.main.length && <div className="sheet-spread" data-stacked={card.stacked} style={{ gridTemplateColumns: card.layout }}>
       {faces(card.main)}
     </div>}
-    {!!card.pouches.length && <div className="sheet-pouches">{faces(card.pouches)}</div>}
+    {!!card.pouches.length && <div className="sheet-pouches" data-merged={card.pouches[0].role === 'pouch-flat'}>{faces(card.pouches)}</div>}
     {!!card.inner.length && <>
       <h2>{card.innerTitle}</h2>
       <div className="sheet-inner" style={{ gridTemplateColumns: card.innerLayout }}>{faces(card.inner)}</div>
@@ -92,7 +93,12 @@ export function DesignSheet({ data, actions }) {
     wide.addEventListener('change', reset);
     return () => wide.removeEventListener('change', reset);
   }, [actions]);
-  const cards = sheetCards(active, filter);
+  const [failed, setFailed] = useState([]);
+  function fallback(url) {
+    enlarge(null);
+    setFailed(previous => [...previous, url]);
+  }
+  const cards = sheetCards(active, filter, true, failed);
   function choose(next) {
     showModel(next === 'model');
     if (next !== 'model') setFilter(next);
@@ -126,7 +132,7 @@ export function DesignSheet({ data, actions }) {
       : <LegacyModel manifest={manifest} />
     : <div key={index}>
       {!cards.length && <p>该历史版本缺少完整平面预览图，请联系分享人重新发布。</p>}
-      {cards.map((card, i) => <Product key={card.id || i} card={card} enlarge={enlarge}
+      {cards.map((card, i) => <Product key={card.id || i} card={card} enlarge={enlarge} fallback={fallback}
         showTitle={cards.length > 1 || !heading.includes(card.displayTitle)} />)}
       <dl className="sheet-details">{details.map(([name, value], i) =>
         <div key={i}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
@@ -145,6 +151,6 @@ export function DesignSheet({ data, actions }) {
         <Box />3D
       </button>}
     </nav>}
-    {zoom && <Enlarged face={zoom} close={() => enlarge(null)} />}
+    {zoom && <Enlarged face={zoom} fallback={fallback} close={() => enlarge(null)} />}
   </section>;
 }
