@@ -796,3 +796,27 @@ def test_switch_design_customer(env, gallery_page):
     assert db.query("SELECT customer_id FROM sales_order ORDER BY id") == [{"customer_id": 2}] * 2 + [{"customer_id": 1}]
     for table in ("order_design_snapshot", "design_order_claim", "workflow_order", "bag_print_workorders"):
         assert len(db.query(f"SELECT * FROM {table}")) == 1
+
+
+def test_pouch_flat_lightbox(env, gallery_page):
+    _, _, store = env
+    page, url, images = gallery_page
+    flat = images["bagFront"]
+    original = storage.DOMAIN + "/design_archive/" + "a" * 32 + "/" + sha(flat) + ".png"
+    spec = dict(sha256=sha(flat), bytes=len(flat), mime="image/png", width=60, height=40)
+    with store.connection(True) as c:
+        (store.files / sha(flat)).write_bytes(flat)
+        storage.register(c, spec, original)
+    images.update(backLeft=images["front"], backRight=images["front"])
+    design(store, title="山间云", product_kind="pouch", faces=("front", "backLeft", "backRight"),
+           images=images, pouchFlat="pouch_flat", resources={"pouch_flat": spec})
+    page.goto(url + "/admin/my-designs")
+    page.get_by_role("button", name="预览 山间云").click()
+    sheet = page.locator(".design-lightbox")
+    button = sheet.get_by_role("button", name="泡袋正背设计图")
+    button.wait_for()
+    assert sheet.locator(".sheet-pouches img").count() == 1
+    assert button.locator("img").get_attribute("src") == original + "?x-oss-process=image/resize,w_800/format,webp"
+    button.click()
+    assert sheet.locator("dialog img").count() == 1
+    assert sheet.locator("dialog img").get_attribute("src") == original

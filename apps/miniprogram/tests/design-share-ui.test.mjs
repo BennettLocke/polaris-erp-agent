@@ -538,3 +538,21 @@ test('batch preview places same-style products together without changing the sha
   assert.equal(batch.manifest.versionId, 'v1');
   assert.deepEqual(batch.styles.map(s => s.items.map(i => i.versionId)), [['v1','v2']]);
 });
+
+test('signed pouch flat downloads one original without becoming a model face', async () => {
+  const fs = mockFs(), calls = [];
+  const png = makePng(12, 8);
+  const resource = { mime:'image/png', width:12, height:8 };
+  const snap = designSnapshot({ active:true, download:async (_, key) => {
+    calls.push(key);
+    return png;
+  } }, { schema:'studio-v1', versionId:'v1', versionNo:1, title:'泡袋',
+    pouchFlat:'pouch_flat', faces:{ front:'face_front' },
+    resources:{ face_front:resource, pouch_flat:resource } }, fs.api);
+  assert.deepEqual(snap.proof.boards.map(b => b.id), ['front']);
+  assert.equal(fs.files.get(await snap.pouchFlat()), png);
+  assert.deepEqual(calls, ['pouch_flat']);
+  await snap.flat(0);
+  assert.deepEqual(calls, ['pouch_flat', 'face_front']);
+  snap.dispose();
+});

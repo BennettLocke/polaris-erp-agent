@@ -10,7 +10,7 @@ from flask import Blueprint, current_app, jsonify, request, send_file, url_for
 
 from src.services.business import get_auth_service, get_settings_service
 from src.services.business.auth import is_internal_user, token_hash
-from design_orders import sharing
+from design_orders import sharing, storage
 from design_orders.studio_archive import CUSTOM_BOX, viewer_manifest
 from design_orders.archive import Rejected, require, resource
 from .studio_publish import archive, number, pagination
@@ -77,6 +77,15 @@ def preview_file_signature(vid, rid, until):
     return hmac.digest(_secret_bytes(), message, "sha256").hex()
 
 
+def pouch_thumbnail(manifest):
+    if manifest.get("pouchFlat") == "pouch_flat":
+        flat = manifest["resources"]["pouch_flat"]
+        url = flat["url"]
+        # Private endpoints serve the signed original. Only OSS supports resizing.
+        flat["thumbnailUrl"] = (url + "?x-oss-process=image/resize,w_800/format,webp"
+                                if url.startswith(storage.DOMAIN + "/design_archive/") else url)
+
+
 def sign_preview(manifest, until):
     vid = manifest["versionId"]
     archive_store = store()
@@ -87,6 +96,7 @@ def sign_preview(manifest, until):
         sig = preview_file_signature(vid, rid, until)
         spec.update(expiresAt=until, url=url_for("design_preview.preview_file",
                                                  vid=vid, rid=rid, until=until, sig=sig))
+    pouch_thumbnail(manifest)
 
 
 @designs.after_request
@@ -299,6 +309,7 @@ def sign_customer(manifest: dict, cid: int, oid: str, until: int, session_id=Non
                 sig=sig,
             ),
         )
+    pouch_thumbnail(manifest)
 
 
 @customer_designs.get("")
@@ -634,6 +645,7 @@ def sign(manifest, principal, until, public=False):
         target = "design_preview.file" if public else "mini_designs.admin_file"
         spec.update(expiresAt=until, url=url_for(target, sid=principal if public else None,
                                                 vid=vid, rid=rid, until=until, sig=sig))
+    pouch_thumbnail(manifest)
 
 
 @designs.get("/file/<vid>/<rid>")

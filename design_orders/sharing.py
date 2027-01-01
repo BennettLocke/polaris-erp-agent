@@ -770,6 +770,9 @@ def preview(m):
             for k, v in m["faces"].items()))
         out["faces"] = {key: m["faces"][key] for key in sorted(m["faces"], key=_face_order)}
         allowed = dict.fromkeys(out["faces"].values(), "image/png")
+        if m.get("pouchFlat") == "pouch_flat":
+            out["pouchFlat"] = "pouch_flat"
+            allowed["pouch_flat"] = "image/png"
         if m.get("render3d"):
             allowed["render3d"] = "image/png"
         if "proof3d" in m:
@@ -987,6 +990,9 @@ def build_styles(snapshots, sign_item, db=None, *, confirmed=False):
         if not item["faces"]:
             continue
         sign_item(item)
+        if item.get("pouchFlat"):
+            flat = item["resources"]["pouch_flat"]
+            item.update(pouch_flat_url=flat["url"], pouch_flat_thumb_url=flat.get("thumbnailUrl", flat["url"]))
         product = raw.get("productPreview") or {}
         model = suite_model(db, raw, product, confirmed=confirmed)
         lighting = frozen_lighting(raw.get("proof")) or frozen_lighting(product.get("proof"))

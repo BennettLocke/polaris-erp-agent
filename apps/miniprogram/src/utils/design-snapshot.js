@@ -124,15 +124,17 @@ function studioSnapshot(client, manifest, api) {
     checkPng(data, resources[id], STUDIO_PIXELS);
     return data;
   });
+  const original = async id => {
+    if (!client.active) throw failure('LOGIN_REQUIRED');
+    const r = resources[id];
+    if (!image(r, STUDIO_PIXELS)) throw failure();
+    return isDesignPng(r.url) && r.url.endsWith('/' + r.sha256 + '.png') ? r.url : save(id);
+  };
   return {
     proof,
     dispose: files.dispose,
-    flat: async i => {
-      if (!client.active) throw failure('LOGIN_REQUIRED');
-      const id = boards[i].resource;
-      const r = resources[id];
-      return isDesignPng(r.url) && r.url.endsWith('/' + r.sha256 + '.png') ? r.url : save(id);
-    },
+    flat: i => original(boards[i].resource),
+    pouchFlat: () => original(manifest.pouchFlat),
     render: () => save('render3d'),
     scene: () => Promise.reject(failure()),
   };

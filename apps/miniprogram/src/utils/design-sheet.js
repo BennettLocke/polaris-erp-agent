@@ -26,7 +26,7 @@ function panel(images, name, role) {
   return { images, name, role, ratio, fractions: images.map(f => (f.ratio || 1) / ratio) };
 }
 
-function arrange(entry) {
+function arrange(entry, failed = []) {
   const main = [], pouches = [], extras = [], inner = [];
   for (const f of entry.tiles || []) {
     const key = (f.key || '').replace(/[-_]/g, '').toLowerCase();
@@ -43,10 +43,15 @@ function arrange(entry) {
   }
   const index = f => Number(f.images[0].key.match(/\d+$/)?.[0]);
   inner.sort((a, b) => index(a) - index(b));
-  for (const c of entry.columns || []) {
-    if (c.name === '正面' || c.name === '完整背面') {
-      pouches.push(panel(c.images, c.name === '正面' ? '泡袋正面' : '泡袋背面', 'pouch'));
-    } else extras.push(panel(c.images, '泡袋' + c.name, 'extra'));
+  const flat = entry.flat;
+  if (flat && !failed.includes(flat.url)) {
+    pouches.push(panel([flat], '泡袋正背设计图', 'pouch-flat'));
+  } else {
+    for (const c of entry.columns || []) {
+      if (c.name === '正面' || c.name === '完整背面') {
+        pouches.push(panel(c.images, c.name === '正面' ? '泡袋正面' : '泡袋背面', 'pouch'));
+      } else extras.push(panel(c.images, '泡袋' + c.name, 'extra'));
+    }
   }
   const sides = main.filter(f => f.role !== 'front');
   const portrait = inner.length === 1 && inner[0].ratio < 1 && sides.length > 0;
@@ -70,7 +75,7 @@ function arrange(entry) {
   };
 }
 
-export function sheetCards(style, filter = 'all', includeEffects = true) {
+export function sheetCards(style, filter = 'all', includeEffects = true, failed = []) {
   const source = style.cards?.length ? style.cards : [
     ...(style.tiles?.length ? [{ id:'box', kind:'box', displayTitle:style.displayTitle, tiles:style.tiles }] : []),
     ...(style.pouches || []).map(p => ({ ...p, kind:'pouch' })),
@@ -79,7 +84,7 @@ export function sheetCards(style, filter = 'all', includeEffects = true) {
   const byVersion = new Map();
   for (const entry of source) {
     if (entry.kind === 'pouch' ? !['all','pouch'].includes(filter) : filter === 'pouch') continue;
-    const card = arrange(entry);
+    const card = arrange(entry, failed);
     if (!(card.main.length || card.inner.length || card.pouches.length || card.extras.length)) continue;
     result.push(card);
     if (!byVersion.has(entry.versionId)) byVersion.set(entry.versionId, card);

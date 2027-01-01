@@ -158,3 +158,21 @@ test('dock merges standalone bags into gift boxes and disables missing categorie
   assert.deepEqual(keys(sheetCards(style,'box')[0]), ['bagFront']);
   assert.deepEqual(suiteStyle({items:[pouch]}).models, []);
 });
+
+test('pouchFlat replaces only the 2D pouch panels and falls back by original URL', () => {
+  const flat = { url:'/whole.png', thumbnailUrl:'/thumb.webp', width:1900, height:1000 };
+  const merged = { ...pouch, pouchFlat:'pouch_flat', resources:{ ...pouch.resources, pouch_flat:flat },
+    face_urls:{ front:'/front', backLeft:'/backLeft', backRight:'/backRight' }, glb_url:'/model', has_3d_model:true };
+  const before = structuredClone(merged);
+  const style = suiteStyle({ items:[merged, box] });
+  const [gift, card] = sheetCards(style);
+  assert.deepEqual(keys(gift), keys(map(box)[0]));
+  assert.deepEqual(keys(card), ['pouchFlat']);
+  assert.equal(card.pouches[0].name, '泡袋正背设计图');
+  assert.equal(card.pouches[0].ratio, 1.9);
+  assert.deepEqual(card.pouches[0].images.map(f => f.url), ['/whole.png']);
+  assert.deepEqual(style.models, [pouch.versionId]);
+  assert.deepEqual(merged, before);
+  assert.deepEqual(keys(sheetCards(style, 'pouch', false, [flat.url])[0]), keys(map(pouch)[0]));
+  assert.deepEqual(keys(map({ ...merged, pouchFlat:'face_front' })[0]), keys(map(pouch)[0]));
+});
