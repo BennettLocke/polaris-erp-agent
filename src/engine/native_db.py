@@ -1292,7 +1292,12 @@ class NativeDBClient:
                     "sp.default_supplier_id IN (SELECT id FROM party "
                     "WHERE deleted_at IS NULL AND kind IN ('supplier','both') AND name LIKE %s ESCAPE '=')"
                 )
-                params.append(literal_like(term))
+                # A title such as 云雾15cm泡袋 may only mention 岩茶 in its category.
+                term_parts.append(
+                    "s.primary_category_id IN (SELECT id FROM product_category "
+                    "WHERE is_enabled = 1 AND name LIKE %s ESCAPE '=')"
+                )
+                params.extend([literal_like(term)] * 2)
             where.append("(" + " OR ".join(term_parts) + ")")
         return " AND ".join(where), params
 

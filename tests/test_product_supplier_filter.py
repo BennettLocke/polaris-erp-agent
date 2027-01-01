@@ -46,7 +46,7 @@ class Catalog(NativeDBClient):
                 (1,'岩茶泡袋','bag'),(2,'礼盒','gift_box'),(3,'纯色泡袋','bag');
             INSERT INTO party(id,name,status) VALUES (7,'星河包装厂','disabled'),(8,'山海_100%厂','active');
             INSERT INTO product_spu(id,title,product_type,default_supplier_id) VALUES
-                (1,'岩茶云雾15cm泡袋','bag',7),(2,'岩茶春晓泡袋','bag',NULL),
+                (1,'云雾15cm泡袋','bag',7),(2,'岩茶春晓泡袋','bag',NULL),
                 (3,'春晓礼盒','gift_box',7),(4,'纯色泡袋','bag',8),(5,'岩茶晚霞泡袋','bag',7);
             INSERT INTO product_sku(id,spu_id,primary_category_id,is_listed) VALUES
                 (1,1,1,1),(2,1,1,0),(3,2,1,1),(4,3,2,1),(5,4,3,1),(6,5,1,0);
