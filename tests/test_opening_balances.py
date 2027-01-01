@@ -188,7 +188,7 @@ def test_fresh_authorization_and_projection(db, client):
     post(client, CUSTOMER, amount=70, version=0)
     token = uuid4().hex
     db.execute(
-        "INSERT INTO auth_session(user_id,token_hash,expires_at) VALUES(43,%s,'2099-01-01')",
+        "INSERT INTO auth_session(user_id,token_hash,expires_at,created_at) VALUES(43,%s,'2099-01-01',NOW())",
         (auth.token_hash(token),),
     )
     assert auth.AuthService(db).verify_token(token)["is_admin"]

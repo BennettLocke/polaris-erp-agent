@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
-import { buildApiUrl } from './request.js';
+import { buildApiUrl, handleUnauthorized } from './request.js';
 import { isDesignPng, SHARE_MESSAGES } from '../utils/design-public.js';
 
 export { designThumbnail, isDesignPng, SHARE_MESSAGES } from '../utils/design-public.js';
@@ -73,6 +73,9 @@ export function call(api, { path, method = 'GET', data, header = {}, binary = fa
       responseType: binary ? 'arraybuffer' : 'text', dataType: binary ? 'other' : 'json',
       header: direct ? {} : { 'X-SJ-Client': 'miniapp', ...(binary ? {} : { 'content-type': 'application/json' }), ...header },
       success({ statusCode, data: body }) {
+        if (statusCode === 401 && !direct && header.Authorization?.startsWith('Bearer ')) {
+          handleUnauthorized(header.Authorization.slice(7), body);
+        }
         if (statusCode === 200 && (binary ? isBuffer(body) : body?.code === 0)) {
           resolve(binary ? body : body.data);
         } else reject(failureFrom(statusCode, body));

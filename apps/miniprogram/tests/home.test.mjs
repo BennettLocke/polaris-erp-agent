@@ -323,32 +323,13 @@ describe('home page layout', () => {
     assert.match(readFileSync(new URL('../src/api/home.js', import.meta.url), 'utf8'), /sj_mall_tabbar_items/);
   });
 
-  it('requests the miniapp sales analytics endpoint for homepage hot products', () => {
-    assert.match(productsApiSource, /function getHotProducts/);
-    assert.match(productsApiSource, /\/api\/mini\/analytics\/hot-products/);
-    assert.match(productsApiSource, /function enrichHotProductPage/);
+  it('uses only public category products for homepage recommendations', () => {
+    assert.doesNotMatch(productsApiSource + homeApiSource, /analytics|[gG]etHotProducts/);
     assert.match(productsApiSource, /\/api\/mini\/search\/datalist/);
-    assert.match(productsApiSource, /sold_qty/);
-    assert.match(productsApiSource, /image_url/);
-    assert.match(homeApiSource, /FEATURED_HOT_CATEGORY_NAMES/);
-    assert.match(homeApiSource, /'半斤礼盒'/);
-    assert.match(homeApiSource, /'三两礼盒'/);
-    assert.match(homeApiSource, /'二两礼盒'/);
-    assert.match(homeApiSource, /'一两礼盒'/);
-    assert.match(productsApiSource, /category_names:\s*params\.category_names/);
-    assert.match(homeApiSource, /getHotProducts\(\{\s*period:\s*'30d',\s*limit:\s*6,\s*dimension:\s*'product',\s*category_names:\s*FEATURED_HOT_CATEGORY_NAMES\s*\}\)/);
-    assert.match(homeApiSource, /getHotProducts\(\{\s*period:\s*'week',\s*limit:\s*6,\s*dimension:\s*'product',\s*category_names:\s*FEATURED_HOT_CATEGORY_NAMES\s*\}\)/);
-    assert.match(homeApiSource, /GIFT_RECOMMEND_CATEGORY_NAMES/);
-    assert.match(homeApiSource, /POUCH_RECOMMEND_CATEGORY_NAMES/);
-    assert.match(homeApiSource, /PVC_RECOMMEND_CATEGORY_NAMES/);
-    assert.match(homeApiSource, /getHotProducts\(\{\s*period:\s*'7d',\s*limit:\s*6,\s*dimension:\s*'product',\s*category_names:\s*GIFT_RECOMMEND_CATEGORY_NAMES\s*\}\)/);
-    assert.match(homeApiSource, /function getLatestProductsByCategoryNames/);
-    assert.match(homeApiSource, /getLatestProductsByCategoryNames\(categories,\s*POUCH_RECOMMEND_CATEGORY_NAMES,\s*6\)/);
-    assert.doesNotMatch(homeApiSource, /getHotProducts\(\{\s*period:\s*'7d',\s*limit:\s*6,\s*dimension:\s*'product',\s*category_names:\s*POUCH_RECOMMEND_CATEGORY_NAMES\s*\}\)/);
-    assert.match(homeApiSource, /getHotProducts\(\{\s*period:\s*'7d',\s*limit:\s*6,\s*dimension:\s*'product',\s*category_names:\s*PVC_RECOMMEND_CATEGORY_NAMES\s*\}\)/);
-    assert.match(homeApiSource, /hotProductsResult/);
-    assert.match(homeApiSource, /featuredHotProductsResult/);
-    assert.match(homeApiSource, /hotProductPage/);
+    for (const category of ['FEATURED_HOT', 'GIFT_RECOMMEND', 'POUCH_RECOMMEND']) {
+      assert.ok(homeApiSource.includes('getLatestProductsByCategoryNames(categories, ' + category + '_CATEGORY_NAMES, 6)'));
+    }
+    assert.match(homeApiSource, /getLatestPvcProducts\(categories\)/);
   });
 
   it('selects the featured series from the best-selling valid series', () => {
@@ -356,7 +337,7 @@ describe('home page layout', () => {
     assert.match(homeApiSource, /DEFAULT_FEATURED_SERIES_KEYWORD/);
     assert.match(homeApiSource, /SKU_SERIES_PATTERN/);
     assert.match(homeApiSource, /extractSeriesKeyword/);
-    assert.match(homeApiSource, /featuredHotProductPage/);
+    assert.match(homeApiSource, /selectFeaturedSeriesKeyword\(hotProductPage\)/);
     assert.match(homeApiSource, /getProducts\(\{\s*page:\s*1,\s*page_size:\s*4,\s*keyword:\s*featuredKeyword\s*\}\)/);
     assert.doesNotMatch(homeApiSource, /getProducts\(\{\s*page:\s*1,\s*page_size:\s*4,\s*keyword:\s*'见喜'\s*\}\)/);
   });

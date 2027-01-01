@@ -66,6 +66,8 @@ _AUTH_READY = False
 _AUTH_LOCK = threading.Lock()
 _TOKEN_CACHE: dict[str, tuple[float, dict]] = {}
 _TOKEN_CACHE_TTL = 60
+_CACHE_LOCK = threading.Lock()
+_CACHE_GENERATION = 0
 _WECHAT_ACCESS_TOKEN_CACHE: dict[str, tuple[float, str]] = {}
 UNTRUSTED_PROFILE_PHONE_KEYS = {
     "phone",
@@ -136,13 +138,19 @@ def invalidate_user_tokens(user_id: int) -> None:
         return
     if target_id <= 0:
         return
-    stale = [
-        tok
-        for tok, (_exp, cached_user) in list(_TOKEN_CACHE.items())
-        if int((cached_user or {}).get("id") or (cached_user or {}).get("user_id") or 0) == target_id
-    ]
-    for tok in stale:
-        _TOKEN_CACHE.pop(tok, None)
+    global _CACHE_GENERATION
+    with _CACHE_LOCK:
+        _CACHE_GENERATION += 1
+        for tok, (_, user) in list(_TOKEN_CACHE.items()):
+            if int(user.get("id") or user.get("user_id") or 0) == target_id:
+                _TOKEN_CACHE.pop(tok, None)
+
+
+def revoke_user_sessions(cursor, user_id: int) -> None:
+    cursor.execute(
+        "UPDATE auth_session SET revoked_at=NOW() WHERE user_id=%s AND revoked_at IS NULL",
+        (int(user_id),),
+    )
 
 
 def workorder_scopes(user):
@@ -225,7 +233,8 @@ class AuthService(BusinessService):
             "is_admin": is_admin,
             "miniapp_allowed": role == "customer" or bool(WORKORDER_SCOPES.get(role)),
             "source": "native",
-            "raw": row,
+            "raw": {key: value for key, value in row.items()
+                    if key != "password_hash" and not key.startswith("session_")},
         }
 
     def _profile_without_untrusted_phone(self, profile: dict | None) -> dict:
@@ -439,7 +448,7 @@ class AuthService(BusinessService):
             return {"code": 400, "msg": "请输入账号和密码", "_http_status": 400}
         user = self.user_by_account(username)
         if not user or not check_password_hash(user.get("password_hash") or "", password):
-            return {"code": 401, "msg": "账号或密码不正确", "_http_status": 401}
+            return {"code": 401, "msg": "账号或密码不正确", "error": "INVALID_PASSWORD", "_http_status": 401}
         if str(user.get("approval_status") or "") != "approved" or int(user.get("is_active") or 0) != 1:
             return {"code": 403, "msg": "账号还在审批中，请联系管理员通过后再登录", "_http_status": 403}
         if design_only and not self.has_permission("设计发布", user):
@@ -492,14 +501,17 @@ class AuthService(BusinessService):
     def reject_user(self, user_id: int, *, admin_user_id: int | None = None) -> dict:
         if admin_user_id and int(admin_user_id) == int(user_id):
             return {"code": 400, "msg": "不能拒绝自己的账号", "_http_status": 400}
-        affected = self.db.execute(
-            """
-            UPDATE auth_user
-            SET approval_status='rejected', is_active=0, updated_at=NOW()
-            WHERE id=%s
-            """,
-            (int(user_id),),
-        )
+        with self.db.transaction() as cursor:
+            affected = cursor.execute(
+                """
+                UPDATE auth_user
+                SET approval_status='rejected', is_active=0, updated_at=NOW()
+                WHERE id=%s
+                """,
+                (int(user_id),),
+            )
+            revoke_user_sessions(cursor, user_id)
+        invalidate_user_tokens(user_id)
         return {"code": 0, "data": {"affected": affected}}
 
     def issue_session(self, user_id: int, *, client_type: str = "miniapp", ip: str = "", user_agent: str = "") -> str:
@@ -526,17 +538,29 @@ class AuthService(BusinessService):
         self.db.execute("DELETE FROM auth_session WHERE expires_at < NOW() OR revoked_at IS NOT NULL")
         return token
 
+    def revoke_session(self, token: str) -> None:
+        global _CACHE_GENERATION
+        self.db.execute(
+            "UPDATE auth_session SET revoked_at=NOW() WHERE token_hash=%s AND revoked_at IS NULL",
+            (token_hash(token),),
+        )
+        with _CACHE_LOCK:
+            _CACHE_GENERATION += 1
+            _TOKEN_CACHE.pop(token, None)
+
     def verify_token(self, token: str, *, force: bool = False) -> dict | None:
         if not token:
             return None
         now = time.time()
+        generation = _CACHE_GENERATION
         cached = _TOKEN_CACHE.get(token)
         if cached and not force and cached[0] > now:
             return cached[1]
         self.ensure_session_table()
         rows = self.db.query(
             """
-            SELECT u.*, p.name AS linked_party_name
+            SELECT u.*, p.name AS linked_party_name, s.created_at AS session_created,
+                   s.expires_at AS session_expires, NOW() AS session_now
             FROM auth_session s
             JOIN auth_user u ON u.id = s.user_id
             LEFT JOIN party p ON p.id = u.linked_party_id
@@ -554,8 +578,29 @@ class AuthService(BusinessService):
         if int(row.get("is_active") or 0) != 1 or str(row.get("approval_status") or "") != "approved":
             _TOKEN_CACHE.pop(token, None)
             return None
+        db_now = datetime.fromisoformat(str(row["session_now"]))
+        cap = datetime.fromisoformat(str(row["session_created"])) + timedelta(days=90)
+        expires = datetime.fromisoformat(str(row["session_expires"]))
+        if cap <= db_now:
+            _TOKEN_CACHE.pop(token, None)
+            return None
+        # A full window encodes the last renewal time. Compare-and-swap prevents
+        # concurrent requests from extending twice or reviving a revoked session.
+        if expires < cap and expires <= db_now + timedelta(days=29):
+            renewed = min(db_now + timedelta(days=30), cap)
+            if self.db.execute(
+                """UPDATE auth_session SET expires_at=%s
+                   WHERE token_hash=%s AND expires_at=%s AND expires_at>NOW() AND revoked_at IS NULL""",
+                (str(renewed), token_hash(token), row["session_expires"]),
+            ):
+                expires = renewed
+            else:
+                return self.verify_token(token, force=True)
         user = self.user_public(row, token=token)
-        _TOKEN_CACHE[token] = (now + _TOKEN_CACHE_TTL, user)
+        ttl = min(_TOKEN_CACHE_TTL, (min(expires, cap) - db_now).total_seconds())
+        with _CACHE_LOCK:
+            if generation == _CACHE_GENERATION:
+                _TOKEN_CACHE[token] = (now + ttl, user)
         return user
 
     def native_login(
@@ -576,7 +621,7 @@ class AuthService(BusinessService):
         user_row = self.user_by_account(account)
         password_hash = (user_row or {}).get("password_hash") or ""
         if not user_row or not password_hash or not check_password_hash(password_hash, password):
-            return {"code": 401, "msg": "账号或密码不正确", "_http_status": 401}
+            return {"code": 401, "msg": "账号或密码不正确", "error": "INVALID_PASSWORD", "_http_status": 401}
         if int(user_row.get("is_active") or 0) != 1 or str(user_row.get("approval_status") or "") != "approved":
             return {"code": 403, "msg": "账号未启用或还未审批通过", "_http_status": 403}
         token = self.issue_session(int(user_row["id"]), client_type=client_type, ip=ip, user_agent=user_agent)
@@ -585,7 +630,6 @@ class AuthService(BusinessService):
             (int(user_row["id"]),),
         )
         user = self.user_public(user_row, token=token)
-        _TOKEN_CACHE[token] = (time.time() + _TOKEN_CACHE_TTL, user)
         return {"code": 0, "data": {"token": token, "user": user}}
 
     def native_register(
@@ -646,7 +690,6 @@ class AuthService(BusinessService):
         token = self.issue_session(user_id, client_type=client_type, ip=ip, user_agent=user_agent)
         user_row = self.user_by_id(user_id) or user_row
         user = self.user_public(user_row, token=token)
-        _TOKEN_CACHE[token] = (time.time() + _TOKEN_CACHE_TTL, user)
         return {"code": 0, "data": {"token": token, "user": user}}
 
     def change_native_password(self, *, user_id: int, old_password: str = "", new_password: str = "") -> dict:
@@ -659,15 +702,20 @@ class AuthService(BusinessService):
             return {"code": 400, "msg": "新密码至少 6 位", "_http_status": 400}
         user_row = self.user_by_id(user_id)
         if not user_row:
-            return {"code": 401, "msg": "登录已失效，请重新登录", "_http_status": 401}
+            return {"code": 401, "msg": "登录已失效，请重新登录", "error": "SESSION_INVALID", "_http_status": 401}
         password_hash = user_row.get("password_hash") or ""
         if password_hash and not check_password_hash(password_hash, old_password):
-            return {"code": 401, "msg": "当前密码不正确", "_http_status": 401}
-        affected = self.db.execute(
-            "UPDATE auth_user SET password_hash=%s, updated_at=NOW() WHERE id=%s",
-            (generate_password_hash(new_password), user_id),
-        )
-        _TOKEN_CACHE.clear()
+            return {"code": 401, "msg": "当前密码不正确", "error": "INVALID_PASSWORD", "_http_status": 401}
+        new_hash = generate_password_hash(new_password)
+        with self.db.transaction() as cursor:
+            affected = cursor.execute(
+                "UPDATE auth_user SET password_hash=%s, updated_at=NOW() WHERE id=%s AND COALESCE(password_hash,'')=%s",
+                (new_hash, user_id, password_hash),
+            )
+            if not affected:
+                return {"code": 401, "msg": "当前密码不正确", "error": "INVALID_PASSWORD", "_http_status": 401}
+            revoke_user_sessions(cursor, user_id)
+        invalidate_user_tokens(user_id)
         return {"code": 0, "data": {"affected": affected}}
 
     def update_native_profile(self, *, user_id: int, display_name: str = "", token: str = "") -> dict:
@@ -683,7 +731,7 @@ class AuthService(BusinessService):
         current = self.user_by_id(user_id)
         if not current:
             _TOKEN_CACHE.pop(token, None)
-            return {"code": 401, "msg": "Login expired, please login again", "_http_status": 401}
+            return {"code": 401, "msg": "Login expired, please login again", "error": "SESSION_INVALID", "_http_status": 401}
         if current.get("linked_party_id"):
             user = self.user_public(current, token=token)
             return {
@@ -700,12 +748,9 @@ class AuthService(BusinessService):
         row = self.user_by_id(user_id)
         if not row:
             _TOKEN_CACHE.pop(token, None)
-            return {"code": 401, "msg": "Login expired, please login again", "_http_status": 401}
+            return {"code": 401, "msg": "Login expired, please login again", "error": "SESSION_INVALID", "_http_status": 401}
         user = self.user_public(row, token=token)
-        if token:
-            _TOKEN_CACHE[token] = (time.time() + _TOKEN_CACHE_TTL, user)
-        else:
-            _TOKEN_CACHE.clear()
+        invalidate_user_tokens(user_id)
         return {"code": 0, "data": {"user": user, "affected": (result.get("data") or {}).get("affected", 0)}}
 
     def bind_native_phone(self, *, user_id: int, phone_code: str = "", appid: str = "", token: str = "") -> dict:
@@ -731,13 +776,10 @@ class AuthService(BusinessService):
         row = self.user_by_id(user_id)
         if not row:
             _TOKEN_CACHE.pop(token, None)
-            return {"code": 401, "msg": "Login expired, please login again", "_http_status": 401}
+            return {"code": 401, "msg": "Login expired, please login again", "error": "SESSION_INVALID", "_http_status": 401}
         row["phone"] = phone
         user = self.user_public(row, token=token)
-        if token:
-            _TOKEN_CACHE[token] = (time.time() + _TOKEN_CACHE_TTL, user)
-        else:
-            _TOKEN_CACHE.clear()
+        invalidate_user_tokens(user_id)
         return {"code": 0, "data": {"phone": phone, "bind": link_result.get("data") or {}, "user": user}}
 
     def wechat_session_from_code(self, authcode: str, appid: str) -> dict:
@@ -915,7 +957,6 @@ class AuthService(BusinessService):
             return {"code": 403, "msg": "当前微信账号未开通业务操作权限", "data": {"user": user}, "_http_status": 403}
         token = self.issue_session(int(user["id"]), client_type="miniapp", ip=ip, user_agent=user_agent)
         user = self.user_public(user_row, token=token)
-        _TOKEN_CACHE[token] = (time.time() + _TOKEN_CACHE_TTL, user)
         return {"code": 0, "data": {"token": token, "user": user}}
 
     def authorize_design_share_wechat(
@@ -951,7 +992,6 @@ class AuthService(BusinessService):
             return {"code": 403, "error": "INTERNAL_ACCOUNT_FORBIDDEN", "msg": "内部员工账号不能绑定为客户", "_http_status": 403}
         token = self.issue_session(int(user_row["id"]), client_type="miniapp", ip=ip, user_agent=user_agent)
         user = self.user_public(user_row, token=token)
-        _TOKEN_CACHE[token] = (time.time() + _TOKEN_CACHE_TTL, user)
         return {
             "code": 0,
             "data": {

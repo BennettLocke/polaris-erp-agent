@@ -588,7 +588,12 @@ def _miniapp_auth_guard():
     if request.method != "OPTIONS" and _business_report(request.path):
         token = _auth_token_from_request()
         if token or request.headers.get("X-SJ-Client") == "miniapp":
-            user = _verify_native_token(token, force=True) if token else None
+            try:
+                user = _verify_native_token(token, force=True) if token else None
+            except Exception:
+                return _session_unavailable()
+            if token and not user:
+                return _invalid_session()
         else:
             user = _current_web_user()
         if not user:
@@ -609,9 +614,10 @@ def _miniapp_auth_guard():
             user = _verify_native_token(token, force=True)
         else:
             user = _verify_native_token(token)
-    except Exception as e:
-        logger.warning(f"自有用户 token 校验异常: {e}")
-        user = None
+    except Exception:
+        return _session_unavailable()
+    if token and not user:
+        return _invalid_session()
     if not user:
         return jsonify({"code": 401, "msg": "请先登录北极星账号"}), 401
     if not _native_user_can_access_miniapp(user):
@@ -7114,6 +7120,26 @@ def auth_wechat_quick_login():
         return jsonify({"code": 500, "msg": f"微信快捷登录异常: {e}"}), 500
 
 
+def _invalid_session():
+    return jsonify(code=401, error="SESSION_INVALID", msg="登录已失效，请重新登录"), 401
+
+
+def _session_unavailable():
+    logger.warning("会话服务暂不可用")
+    return jsonify(code=503, msg="会话服务暂不可用，请稍后再试"), 503
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    token = _auth_token_from_request()
+    if token:
+        try:
+            get_auth_service().revoke_session(token)
+        except Exception:
+            return _session_unavailable()
+    return jsonify(code=0, data={})
+
+
 @app.route("/api/auth/change-password", methods=["POST"])
 def auth_change_password():
     """Change or set the password for the current native mini-program account."""
@@ -7125,8 +7151,11 @@ def auth_change_password():
     new_password = body.get("new_password") or body.get("password") or body.get("newPassword") or ""
     try:
         user = get_auth_service().verify_token(token, force=True)
-        if not user:
-            return jsonify({"code": 401, "msg": "登录已失效，请重新登录"}), 401
+    except Exception:
+        return _session_unavailable()
+    if not user:
+        return _invalid_session()
+    try:
         result = get_auth_service().change_native_password(
             user_id=int(user.get("id") or user.get("user_id") or 0),
             old_password=old_password,
@@ -7148,8 +7177,11 @@ def auth_bind_phone():
     phone_code = (body.get("phone_code") or body.get("phoneCode") or body.get("code") or "").strip()
     try:
         user = get_auth_service().verify_token(token, force=True)
-        if not user:
-            return jsonify({"code": 401, "msg": "登录已失效，请重新登录"}), 401
+    except Exception:
+        return _session_unavailable()
+    if not user:
+        return _invalid_session()
+    try:
         miniapp_appid = body.get("appid") or os.environ.get("WECHAT_MINIAPP_APPID") or os.environ.get("WX_MINIAPP_APPID") or ""
         result = get_auth_service().bind_native_phone(
             user_id=int(user.get("id") or user.get("user_id") or 0),
@@ -7185,8 +7217,11 @@ def auth_me():
         return jsonify({"code": 401, "msg": "缺少登录 token"}), 401
     try:
         user = get_auth_service().verify_token(token, force=True)
-        if not user:
-            return jsonify({"code": 401, "msg": "登录已失效，请重新登录"}), 401
+    except Exception:
+        return _session_unavailable()
+    if not user:
+        return _invalid_session()
+    try:
         if request.method == "POST":
             body = request.get_json(silent=True) or request.form.to_dict() or {}
             display_name = (

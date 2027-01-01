@@ -141,7 +141,7 @@ import { createDesignAdmin, formatTime } from '../../api/design-admin.js';
 import { createCustomerDesigns } from '../../api/design-customer.js';
 import { createShareViewer, liveShare, setDesignMenu, shareCard } from '../../api/design-share.js';
 import { designMessage, isShareGone, designThumbnail } from '../../api/design-api.js';
-import { refreshCurrentUser, setAuthSession } from '../../stores/auth.js';
+import { getAuthState, refreshCurrentUser, setAuthSession } from '../../stores/auth.js';
 import { designSnapshot } from '../../utils/design-snapshot.js';
 import { acquireModelScene } from '../../utils/model-resource.js';
 import { buildModelRenderConfig, buildModelRenderRetry } from '../../utils/model-render.js';
@@ -292,6 +292,11 @@ export default {
     async authorizeFirstExternal() {
       if (this.mode !== 'share' || !this.showAuthButton || this.claimAuthStatus === 'authorized' || this.authorizingClaim) return;
       if (!this.client || typeof this.client.authorize !== 'function') return;
+      const { token, user } = getAuthState();
+      if (token && (user?.is_admin || !['customer', 'guest'].includes(user?.role))) {
+        uni.showToast({ title: '请先退出当前账号再授权绑定', icon: 'none' });
+        return;
+      }
       this.authorizingClaim = true;
       try {
         const code = await this.wechatLoginCode();
@@ -299,9 +304,11 @@ export default {
           uni.showToast({ title: '获取微信登录凭证失败，请重试', icon: 'none' });
           return;
         }
+        if (getAuthState().token !== token) return;
         const res = await this.client.authorize(code);
         if (!this.client.active) return;
-        if (res?.token || res?.user) {
+        if (getAuthState().token !== token) return;
+        if (res?.token) {
           setAuthSession({ token: res.token, user: res.user });
           refreshCurrentUser().catch(() => {});
         }

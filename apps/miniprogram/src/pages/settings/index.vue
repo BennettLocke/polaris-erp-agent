@@ -27,14 +27,6 @@ import { buildShareOptions, buildTimelineShareOptions, enablePageShare } from '.
 
 const LOGIN_PANEL_FLAG = 'sj_show_login_panel';
 
-function authSnapshot() {
-  const state = getAuthState();
-  return {
-    token: state.token || '',
-    user: state.user || null,
-  };
-}
-
 function toast(title) {
   if (typeof uni !== 'undefined' && typeof uni.showToast === 'function') {
     uni.showToast({ title, icon: 'none' });
@@ -49,7 +41,7 @@ export default {
   components: { SjSettingsPage },
   data() {
     return {
-      authState: authSnapshot(),
+      authState: getAuthState(),
       busy: false,
     };
   },
@@ -79,7 +71,7 @@ export default {
   },
   methods: {
     syncAuthState() {
-      this.authState = authSnapshot();
+      this.authState = getAuthState();
     },
     goBack() {
       if (typeof getCurrentPages === 'function' && typeof uni !== 'undefined') {
@@ -137,12 +129,6 @@ export default {
       if (typeof uni.clearStorageSync === 'function') {
         uni.clearStorageSync();
         if (token) saveAuthToken(token);
-      } else if (typeof uni.clearStorage === 'function') {
-        uni.clearStorage({
-          success: () => {
-            if (token) saveAuthToken(token);
-          },
-        });
       }
       toast('缓存已清除');
     },
@@ -160,7 +146,7 @@ export default {
           new_password: payload.new_password || payload.password || '',
         });
         this.finishPasswordPanel(true);
-        toast('密码已保存');
+        toast('密码已保存，请重新登录');
       } catch (error) {
         this.finishPasswordPanel(false, error.msg || '密码保存失败');
       } finally {
@@ -234,6 +220,8 @@ export default {
         this.syncAuthState();
         toast('已退出登录');
         navigateToPage(PAGE_ROUTES.my);
+      } catch {
+        toast('已退出本机，服务器撤销失败');
       } finally {
         this.busy = false;
       }

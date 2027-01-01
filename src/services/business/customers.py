@@ -150,10 +150,6 @@ class CustomerService(BusinessService):
             user_id,
             operator_user_id=operator_user_id,
         )
-        if int((result or {}).get("code") or 0) == 0:
-            from .auth import invalidate_user_tokens
-
-            invalidate_user_tokens(user_id)
         return result
 
 

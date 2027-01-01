@@ -1,3 +1,4 @@
+import { reactive } from 'vue';
 import {
   clearAuthToken,
   bindPhone as apiBindPhone,
@@ -11,14 +12,26 @@ import {
   updateProfile,
   wechatQuickLogin,
 } from '../api/auth';
-import { getAuthToken } from '../api/request';
+import { getAuthToken, onTokenChange } from '../api/request';
 
-const state = {
+const state = reactive({
   token: getAuthToken(),
   user: null,
   loading: false,
   ready: false,
-};
+});
+
+export function syncAuthState() {
+  const token = getAuthToken();
+  if (state.token !== token) {
+    state.token = token;
+    state.user = null;
+    state.ready = !token;
+  }
+  return state;
+}
+
+onTokenChange(syncAuthState);
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -40,11 +53,11 @@ function looksLikeAuthUser(value) {
 }
 
 export function getAuthState() {
-  return state;
+  return syncAuthState();
 }
 
 export function isLoggedIn() {
-  return Boolean(state.token);
+  return Boolean(syncAuthState().token);
 }
 
 export function setAuthSession(data = {}) {
@@ -99,15 +112,14 @@ export async function loginWithWechat(payload = {}) {
 export async function refreshCurrentUser(params = {}) {
   state.loading = true;
   try {
+    const token = getAuthToken();
     const result = await getCurrentUser(params);
+    if (!token || token !== syncAuthState().token) return state;
     const user = extractAuthUser(result) || result.user || result;
     state.user = user || null;
     state.token = getAuthToken();
     state.ready = true;
     return state;
-  } catch (error) {
-    if (error.statusCode === 401 || error.code === 401) clearAuthSession();
-    throw error;
   } finally {
     state.loading = false;
   }
@@ -116,7 +128,9 @@ export async function refreshCurrentUser(params = {}) {
 export async function updateCurrentUserProfile(payload = {}) {
   state.loading = true;
   try {
+    const token = getAuthToken();
     const result = await updateProfile(payload);
+    if (!token || token !== syncAuthState().token) return state;
     const user = extractAuthUser(result) || (looksLikeAuthUser(result) ? result : null);
     state.user = {
       ...(state.user || {}),
@@ -134,7 +148,9 @@ export async function updateCurrentUserProfile(payload = {}) {
 export async function bindCurrentUserPhone(payload = {}) {
   state.loading = true;
   try {
+    const token = getAuthToken();
     const result = await apiBindPhone(payload);
+    if (!token || token !== syncAuthState().token) return state;
     const user = extractAuthUser(result) || (looksLikeAuthUser(result) ? result : null);
     state.user = {
       ...(state.user || {}),
@@ -150,5 +166,4 @@ export async function bindCurrentUserPhone(payload = {}) {
 
 export async function logout() {
   await apiLogout();
-  clearAuthSession();
 }

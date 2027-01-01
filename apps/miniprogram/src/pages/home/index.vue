@@ -143,7 +143,7 @@
           <view class="home-section-eyebrow">主推系列</view>
           <view class="home-section-title">系列橱窗</view>
         </view>
-        <text class="home-section-note">本周热销</text>
+        <text class="home-section-note">本期精选</text>
       </view>
       <view class="home-feature-card" @tap="openProduct(featuredMainProduct)">
         <image
@@ -211,8 +211,8 @@
     <view v-if="hotProducts.length" class="home-hot-section">
       <view class="home-section-header">
         <view>
-          <view class="home-section-eyebrow">热销榜</view>
-          <view class="home-section-title">近期热门</view>
+          <view class="home-section-eyebrow">精选商品</view>
+          <view class="home-section-title">近期上新</view>
         </view>
         <text class="home-section-note">精选产品</text>
       </view>
@@ -223,7 +223,7 @@
             :key="item.id || item.productCode || item.product_code || index"
             class="home-hot-card"
           >
-            <view class="home-hot-rank" :class="{ 'is-top': index === 0 }">TOP {{ index + 1 }}</view>
+            <view class="home-hot-rank" :class="{ 'is-top': index === 0 }">NEW</view>
             <sj-category-product-card
               :product="item"
               code-position="top"
@@ -237,10 +237,10 @@
     <view v-if="!loading || giftRecommendedProducts.length" class="home-product-section">
       <view class="home-section-header">
         <view>
-          <view class="home-section-eyebrow">热销推荐</view>
+          <view class="home-section-eyebrow">新品推荐</view>
           <view class="home-section-title">礼盒推荐</view>
         </view>
-        <text class="home-section-note">礼盒热销</text>
+        <text class="home-section-note">礼盒上新</text>
       </view>
       <view v-if="giftRecommendedProducts.length" class="home-product-grid">
         <sj-category-product-card
@@ -275,10 +275,10 @@
     <view v-if="!loading || pvcRecommendedProducts.length" class="home-product-section">
       <view class="home-section-header">
         <view>
-          <view class="home-section-eyebrow">热销推荐</view>
+          <view class="home-section-eyebrow">新品推荐</view>
           <view class="home-section-title">PVC推荐</view>
         </view>
-        <text class="home-section-note">PVC热销</text>
+        <text class="home-section-note">PVC上新</text>
       </view>
       <view v-if="pvcRecommendedProducts.length" class="home-product-grid">
         <sj-category-product-card

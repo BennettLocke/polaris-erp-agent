@@ -1,7 +1,13 @@
 <script>
+import { refreshCurrentUser, syncAuthState } from './stores/auth';
+
 export default {
   onLaunch() {
-    // Keep startup light. Data is loaded page by page from sjagent.
+    syncAuthState();
+  },
+  onShow() {
+    const state = syncAuthState();
+    if (state.token && !state.loading) refreshCurrentUser().catch(() => {});
   },
 };
 </script>

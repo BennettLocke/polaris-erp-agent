@@ -214,7 +214,7 @@ def test_demoted_native_admin_cannot_use_cached_authorization(db, monkeypatch):
     monkeypatch.setattr(auth, "_AUTH_READY", True)
     token = token_hex()
     db.execute(
-        "INSERT INTO auth_session(user_id,token_hash,expires_at) VALUES(43,%s,'2099-01-01')",
+        "INSERT INTO auth_session(user_id,token_hash,expires_at,created_at) VALUES(43,%s,'2099-01-01',NOW())",
         (auth.token_hash(token),),
     )
     service = auth.AuthService(db)
