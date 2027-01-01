@@ -1,0 +1,368 @@
+import asyncio
+import base64
+import json
+import re
+import sqlite3
+from contextlib import contextmanager
+from itertools import count
+from unittest.mock import AsyncMock, MagicMock, Mock
+
+import pytest
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+from src.channels.wecom import bot, media, pouch_store
+from src.core import agent_console
+from src.core import pouch_vision_client as vision
+from src.core.tools.wecom_tools import verified_actor
+
+KEY = bytes(range(32))
+IMAGE = {
+    "url": "https://work.weixin.qq.com/file?signature=secret-media",
+    "aeskey": base64.b64encode(KEY).decode(),
+}
+HIT = {
+    "spu_id": 51,
+    "title": "岩茶",
+    "sku_no": "P1",
+    "score_pct": 92,
+    "image_url": "https://img/51",
+    "is_listed": 1,
+    "matched_colors": [{"color": "金"}],
+}
+
+
+@pytest.mark.parametrize(
+    ("payload", "block", "valid"),
+    [
+        (b"\xff\xd8\xffjpeg", 32, True),
+        (b"\x89PNG\r\n\x1a\npng", 16, True),
+        (b"RIFF1234WEBPabcd", 32, True),
+        (b"html", 16, False),
+        (b"\xff\xd8\xffbad", 0, False),
+    ],
+)
+def test_sdk_decrypt(monkeypatch, payload, block, valid):
+    n = block - len(payload) % block if block else 10
+    padded = payload + (bytes([n]) * n if block else b"A" * 9 + b"\x0a")
+    cipher = Cipher(algorithms.AES(KEY), modes.CBC(KEY[:16])).encryptor()
+    encrypted = cipher.update(padded) + cipher.finalize()
+    monkeypatch.setattr(media, "_download", lambda url: encrypted)
+    assert media.read_photo(IMAGE) == (payload if valid else None)
+    assert not media.read_photo({**IMAGE, "aeskey": "bad"})
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://work.weixin.qq.com",
+        "https://127.0.0.1/",
+        "https://work.weixin.qq.com.evil.invalid",
+        "https://user@work.weixin.qq.com",
+    ],
+)
+def test_reject_url(monkeypatch, url):
+    conn = Mock()
+    monkeypatch.setattr(media, "_PinnedHTTPS", conn)
+    assert media.read_photo({**IMAGE, "url": url}) is None
+    conn.assert_not_called()
+
+
+@pytest.mark.parametrize("ip", ["10.0.0.1", "169.254.169.254", "::1", "127.0.0.1"])
+def test_private_dns(monkeypatch, ip):
+    monkeypatch.setattr(
+        media.socket, "getaddrinfo", lambda *a, **kw: [(0, 0, 0, 0, (ip, 443))]
+    )
+    connect = Mock()
+    monkeypatch.setattr(media.socket, "create_connection", connect)
+    assert media.read_photo(IMAGE) is None
+    connect.assert_not_called()
+
+
+def test_redirect_and_size(monkeypatch):
+    conn = MagicMock()
+    monkeypatch.setattr(media, "_PinnedHTTPS", conn)
+    resp = conn.return_value.getresponse.return_value.__enter__.return_value
+    resp.status = 302
+    resp.headers = {"Location": "https://192.168.1.2/"}
+    with pytest.raises(ValueError):
+        media._download(IMAGE["url"])
+    assert conn.call_count == 1
+    resp.status = 200
+    resp.headers = {"Content-Length": str(media.LIMIT + 1)}
+    with pytest.raises(ValueError):
+        media._download(IMAGE["url"])
+    resp.read.assert_not_called()
+    resp.headers = {}
+    resp.read.return_value = b"x" * (media.LIMIT + 1)
+    with pytest.raises(ValueError):
+        media._download(IMAGE["url"])
+    resp.read.assert_called_once_with(media.LIMIT + 1)
+
+
+class Cursor(sqlite3.Cursor):
+    def execute(self, sql, params=()):
+        return super().execute(
+            sql.replace("%s", "?").replace(" FOR UPDATE", ""), params
+        )
+
+
+@pytest.fixture
+def db(monkeypatch):
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    conn.create_function("JSON_UNQUOTE", 1, lambda x: x)
+    conn.create_function("NOW", 0, lambda: "now")
+    conn.row_factory = lambda c, r: dict(zip((d[0] for d in c.description), r))
+    conn.executescript("""
+        CREATE TABLE product_spu(id,title,product_type,status,deleted_at);
+        INSERT INTO product_spu VALUES (51,'岩茶','bag','active',NULL);
+        CREATE TABLE product_sku(id,sku_no,color,status,is_listed,spu_id DEFAULT 51,
+          deleted_at,is_sellable DEFAULT 1,updated_at);
+        INSERT INTO product_sku(id,sku_no,color,status,is_listed) VALUES
+          (1,'P1','金','active',1),(2,'P2','红','active',1),
+          (3,'P3','紫','disabled',0),(4,'P4','绿','active',0);
+        CREATE TABLE product_model_binding(spu_id,model_asset_id);
+        CREATE TABLE product_model_asset(id,materials_json,deleted_at);
+        CREATE TABLE wecom_pouch_snapshot(id INTEGER PRIMARY KEY,spu_id,actor_id,sku_states,restored_at,restored_by);
+        CREATE TABLE inventory_balance(sku_id,warehouse_id,unit_id,available_qty);
+        CREATE TABLE product_unit(id,name);
+        CREATE TABLE warehouse(id,name);
+        INSERT INTO inventory_balance VALUES(1,1,1,123);
+        INSERT INTO warehouse VALUES(1,'总仓');
+        INSERT INTO product_unit VALUES(1,'个');
+    """)
+
+    @contextmanager
+    def transaction():
+        with conn:
+            yield conn.cursor(Cursor)
+
+    client = Mock(transaction=transaction)
+    client.query.side_effect = lambda sql, args: (
+        conn.cursor(Cursor).execute(sql, args).fetchall()
+    )
+    monkeypatch.setattr(pouch_store, "get_native_db_client", lambda: client)
+    yield conn
+    conn.close()
+
+
+@pytest.fixture
+def send(monkeypatch, tmp_path, db):
+    monkeypatch.setenv("WECOM_ALLOWED_USER_IDS", "boss,staff,wm123")
+    monkeypatch.setenv("WECOM_PRODUCT_ADMIN_USERIDS", "boss")
+    monkeypatch.setattr(agent_console, "audit_db_path", lambda: tmp_path / "audit.db")
+    monkeypatch.setattr(bot, "FAST_QUERY_SECONDS", 0)
+    monkeypatch.setattr(media, "read_photo", Mock(return_value=b"photo"))
+    monkeypatch.setattr(
+        vision, "search_pouch_by_image", Mock(return_value={"spu_results": [HIT]})
+    )
+    monkeypatch.setattr(vision, "notify_pouch_index_changed", Mock())
+    adapter = bot.Bot(Mock(bot_id="robot", command=AsyncMock()), Mock())
+    adapter.agent.run_channel.return_value = Mock(
+        reply="普通问答", tools_called=(), blocked_tools=(), denied=False, reason=""
+    )
+    ids = count()
+
+    def dispatch(text="", kind="text", user="boss", **extra):
+        mid = str(next(ids))
+        data = {kind: {"content": text}}
+        if kind == "image":
+            data = {"image": IMAGE}
+        if kind == "mixed":
+            data = {
+                "mixed": {
+                    "msg_item": [
+                        {"msgtype": "image", "image": IMAGE},
+                        {"msgtype": "text", "text": {"content": text}},
+                    ]
+                }
+            }
+        body = {
+            "msgid": mid,
+            "msgtype": kind,
+            "chattype": "single",
+            "from": {"userid": user},
+            "aibotid": "robot",
+            **data,
+            **extra,
+        }
+        frame = {"cmd": "aibot_msg_callback", "headers": {"req_id": mid}, "body": body}
+        adapter.client.command.reset_mock()
+        asyncio.run(adapter.on_frame(frame))
+        if adapter.client.command.await_count:
+            return adapter.client.command.await_args.args[1]["stream"]["content"]
+
+    dispatch.adapter = adapter
+    return dispatch
+
+
+def token(reply):
+    return re.search(r"确认下架 51 [0-9]{6}", reply)[0]
+
+
+def test_roundtrip(send, db):
+    result = send(kind="image")
+    assert "SPU 51 SKU P1" in result and "92%" in result and "[主图]" in result
+    vision.search_pouch_by_image.assert_called_once_with(
+        b"photo", top_k=5, include_unlisted=False
+    )
+    assert "123个" in send("查一下这款泡袋还有多少库存", "voice")
+    prompt = send("把这个泡袋下架了", "voice")
+    assert "2 个在架 SKU" in prompt and "金、红" in prompt
+    confirm = token(prompt)
+    assert "单独发送文字" in send(confirm, "voice")
+
+    def states():
+        return db.execute(
+            "SELECT status,is_listed FROM product_sku ORDER BY id"
+        ).fetchall()
+
+    original = states()
+    assert "已下架" in send(confirm)
+    assert not any(x["is_listed"] for x in states())
+    vision.notify_pouch_index_changed.assert_called_once_with(reason="wecom_offshelf")
+    row = db.execute("SELECT * FROM wecom_pouch_snapshot").fetchone()
+    assert row["actor_id"] == "boss" and len(json.loads(row["sku_states"])) == 4
+    assert "无效" in send(confirm)
+    assert "已恢复上架" in send("恢复上架 51")
+    assert states() == original
+    assert "没有可恢复" in send("恢复上架 51")
+    audit = str(agent_console.thread_messages("wecom_dm:boss"))
+    assert "已下架" in audit and "wecom_pouch" in audit
+    assert all(
+        secret not in audit for secret in ("secret-media", IMAGE["aeskey"], confirm)
+    )
+
+
+@pytest.mark.parametrize("kind", ["text", "voice", "mixed"])
+def test_context_and_expiry(send, kind):
+    extra = {} if kind == "mixed" else {"quote": {"msgtype": "image", "image": IMAGE}}
+    first = token(send("把这个下架", kind, **extra))
+    send(kind="image")
+    assert "无效" in send(first)
+    second = token(send("把第 1 个下架"))
+    send.adapter.photos.cache["boss"].expires = 0
+    assert "过期" in send(second)
+    assert send("查库存", "voice").endswith("普通问答")
+    vision.notify_pouch_index_changed.assert_not_called()
+
+
+def test_permissions(send, monkeypatch):
+    for fields in (
+        {"user": "guest"},
+        {"is_external": True},
+        {"user": "wm123"},
+        {"chattype": "group", "chatid": "g"},
+    ):
+        assert send(kind="image", **fields) is None
+    media.read_photo.assert_not_called()
+    assert "下架」" not in send(kind="image", user="staff")
+    assert "管理员" in send("把这个下架", user="staff")
+    assert "管理员" in send("恢复上架 51", user="staff")
+    confirm = token(send("下架", "mixed"))
+    monkeypatch.delenv("WECOM_PRODUCT_ADMIN_USERIDS")
+    assert "管理员" in send(confirm)
+    monkeypatch.setenv("WECOM_PRODUCT_ADMIN_USERIDS", "boss")
+    msg = send.adapter.extract_message(
+        {
+            "body": {
+                "from": {"userid": "boss"},
+                "chattype": "single",
+                "aibotid": "robot",
+                "msgtype": "text",
+                "text": {"content": "恢复上架 51"},
+            }
+        }
+    )
+    for policy in ("web_admin", "mcp", None):
+        with (
+            verified_actor(policy, msg.session_id, "boss"),
+            pytest.raises(pouch_store.Refused),
+        ):
+            pouch_store.change(send.adapter, msg, 51)
+
+
+@pytest.mark.parametrize(
+    ("sql", "reason"),
+    [
+        ("UPDATE product_spu SET product_type='gift_box'", "礼盒"),
+        ("UPDATE product_spu SET title='纯色泡袋'", "空白"),
+        ("UPDATE product_spu SET deleted_at=1", "删除"),
+        ("UPDATE product_spu SET status='disabled'", "停用"),
+        ("UPDATE product_sku SET is_listed=0", "没有在架"),
+        ("UPDATE product_sku SET is_listed=1 WHERE id=4", "已变化"),
+        (
+            """INSERT INTO product_model_binding VALUES (51,1);
+        INSERT INTO product_model_asset VALUES(1,'{"model_family":"pouch"}',NULL);""",
+            "空白",
+        ),
+    ],
+)
+def test_recheck(send, db, sql, reason):
+    confirm = token(send("下架", "mixed"))
+    db.executescript(sql)
+    assert reason in send(confirm)
+    assert db.execute("SELECT * FROM wecom_pouch_snapshot").fetchone() is None
+    vision.notify_pouch_index_changed.assert_not_called()
+
+
+def test_ambiguous(send):
+    for scores in [(63, 40), (92, 90)]:
+        vision.search_pouch_by_image.return_value["spu_results"] = [
+            dict(HIT, score_pct=score, spu_id=51 + i) for i, score in enumerate(scores)
+        ]
+        reply = send("把这个下架", "mixed")
+        assert "明确指定" in reply and "确认下架" not in reply
+        assert token(send("第一款"))
+
+
+def test_restore_conflict(send, db):
+    assert "已下架" in send(token(send("下架", "mixed")))
+    db.execute("UPDATE product_sku SET status='disabled' WHERE id=1")
+    db.commit()
+    assert "人工核对" in send("恢复上架 51")
+    assert not db.execute("SELECT * FROM product_sku WHERE is_listed=1").fetchall()
+
+
+def test_failure_rollback(send, db):
+    db.executescript("""CREATE TRIGGER fail BEFORE UPDATE ON product_sku
+                        BEGIN SELECT RAISE(ABORT,'conflict'); END;""")
+    confirm = token(send("下架", "mixed"))
+    assert "暂时不可用" in send(confirm)
+    assert not db.execute("SELECT * FROM wecom_pouch_snapshot").fetchall()
+    assert "无效" in send(confirm)
+    vision.notify_pouch_index_changed.assert_not_called()
+
+
+def test_media_failure_hidden(monkeypatch, caplog):
+    monkeypatch.setattr(media, "_download", Mock(side_effect=OSError(str(IMAGE))))
+    assert media.read_photo(IMAGE) is None
+    assert "secret-media" not in caplog.text and IMAGE["aeskey"] not in caplog.text
+
+
+def test_failed_replacement(send):
+    confirm = token(send("下架", "mixed"))
+    media.read_photo.return_value = None
+    assert "图片无效" in send(kind="image")
+    assert "无效" in send(confirm)
+    assert "普通问答" in send("查库存")
+
+
+def test_other_admin_wrong_target_and_cancel(send, monkeypatch):
+    monkeypatch.setenv("WECOM_PRODUCT_ADMIN_USERIDS", "boss,staff")
+    confirm = token(send("下架", "mixed"))
+    assert "无效" in send(confirm, user="staff")
+    assert "未下架" in send("好", "voice")
+    assert "无效" in send(confirm.replace(" 51 ", " 52 "))
+    assert "无效" in send(confirm)
+    assert "列表内" in send("下架 SPU 99")
+    confirm = token(send("下架 SPU 51"))
+    assert "已取消" in send("取消")
+    assert "无效" in send(confirm)
+    vision.notify_pouch_index_changed.assert_not_called()
+
+
+def test_mixed_inventory_and_no_multi_photo(send):
+    assert "总仓 123个" in send("查库存", "mixed")
+    msg = {"msgtype": "image", "image": IMAGE}
+    assert "只发一张" in send(kind="mixed", mixed={"msg_item": [msg, msg]})
+    media.read_photo.assert_called_once()

@@ -5,6 +5,8 @@ from itertools import islice
 
 import pymysql
 
+from src.core.pouch_rules import is_blank_pouch
+
 
 class CatalogUnavailable(RuntimeError):
     """Never fall back to a stale listing flag."""
@@ -77,12 +79,7 @@ def _live_rows(cur, spu_ids, include_unlisted):
         query += " AND s.is_listed=1"
     cur.execute(query, tuple(spu_ids))
     for row in cur.fetchall():
-        title = row["title"]
-        row["is_blank_pouch"] = bool(
-            row["is_sellable"]
-            and (row["package_type"] == "pouch" or row["legacy_family"] == "pouch"
-                 or "纯色泡袋" in title or "空白泡袋" in title)
-        )
+        row["is_blank_pouch"] = is_blank_pouch(row)
         yield row
 
 

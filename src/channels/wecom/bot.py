@@ -10,13 +10,18 @@ from dataclasses import dataclass, field
 
 from src.channels.base import ChannelAdapter, ChannelMessage
 from src.core.agent_console import (
-    audit_channel_errors, is_channel_paused, record_audit_event, sanitize_audit_text, write_wecom_status,
+    audit_channel_errors,
+    is_channel_paused,
+    record_audit_event,
+    sanitize_audit_text,
+    write_wecom_status,
 )
 from src.core.channel_policy import INTERNAL, contains_sensitive_leak, is_denied_reply
 from src.core.session import session_operation_lock
 from src.core.tools.wecom_tools import verified_actor
 from src.core.wecom_voice import voice_turn
 
+from . import media, pouch_store, pouches
 from .groups import configured, groups, valid
 from .pusher import send_group
 
@@ -29,8 +34,10 @@ VOICE_HINT = "这段语音没听清，麻烦再说一次或直接发文字"
 
 @dataclass
 class WecomMessage(ChannelMessage):
+    raw: dict = field(repr=False)
     transcript: str | None = None
     quoted: bool = False
+    photos: list = field(default_factory=list, repr=False)
 
 
 def echo(transcript):
@@ -133,6 +140,7 @@ class Bot(ChannelAdapter):
         super().__init__()
         self.client = client
         self.agent = agent
+        self.photos = pouches.Photos()
         self.seen = OrderedDict()
         self.registration = asyncio.Lock()
         self.direct_locks = {}
@@ -180,11 +188,16 @@ class Bot(ChannelAdapter):
         elif not self._direct_allowed(body, user):
             return None
         kind = body.get("msgtype")
+        photos, caption = media.photo_parts(body)
+        if photos and (group or user.lower().startswith(("wm", "wo", "wr"))):
+            return None
         quote = body.get("quote")
         quoted = kind == "text" and isinstance(quote, dict) and quote.get("msgtype") == "voice"
         text = body.get("text") if kind == "text" else None
         value = text.get("content") if isinstance(text, dict) else None
         content = value.strip() if isinstance(value, str) else ""
+        if photos:
+            content = caption or content
         if group:
             mention = r"^@\S+(?:\s+|$)" if quoted else r"^@\S+\s+"
             content = re.sub(mention, "", content).strip()
@@ -202,7 +215,7 @@ class Bot(ChannelAdapter):
         if len(content) > 2000:
             content = ""
         return WecomMessage(
-            user, session_key(user, chat), content, [], "wecom", raw, chat, group, transcript, quoted
+            user, session_key(user, chat), content, [], "wecom", raw, chat, group, transcript, quoted, photos
         )
 
     def authorized(self, message):
@@ -221,7 +234,7 @@ class Bot(ChannelAdapter):
             group = groups("check", message.chat_id) if message.is_group else None
             if not (group["authorized"] if message.is_group else self.authorized(message)):
                 return "仅限已授权内部成员或群使用。"
-            if not message.content:
+            if not message.content and not getattr(message, "photos", None):
                 return TEXT_HINT
             body = (message.raw or {}).get("body") or {}
             question = message.content
@@ -229,15 +242,20 @@ class Bot(ChannelAdapter):
             quoted = getattr(message, "quoted", False)
             if transcript:
                 question = ("[quote.voice] " if quoted else "[voice] ") + question
-            event = dict(
-                channel="wecom", sub_channel=sub_channel, policy=INTERNAL,
-                actor_id=message.session_id if message.is_group else message.user_id,
-                question=question,
-                target_id=message.chat_id if message.is_group else message.user_id,
-                sender_id=message.user_id,
-                sender_name=(body.get("from") or {}).get("name", ""),
-                chat_title=_chat_title(body) or (group or {}).get("chat_title", ""),
-            )
+            if "确认下架" in question:
+                question = re.sub(r"(确认下架\s+[0-9]+)\s+[0-9]+", r"\1 [隐藏]", question)
+            if getattr(message, "photos", None):
+                question = "[image] " + question
+                self.photos.lookup(message.user_id, replace=True)
+            event = {
+                "channel": "wecom", "sub_channel": sub_channel, "policy": INTERNAL,
+                "actor_id": message.session_id if message.is_group else message.user_id,
+                "question": question,
+                "target_id": message.chat_id if message.is_group else message.user_id,
+                "sender_id": message.user_id,
+                "sender_name": (body.get("from") or {}).get("name", ""),
+                "chat_title": _chat_title(body) or (group or {}).get("chat_title", ""),
+            }
             if is_channel_paused("wecom"):
                 paused_reply = "企微通道已由管理员临时暂停，请稍后再试。"
                 record_audit_event(
@@ -254,6 +272,20 @@ class Bot(ChannelAdapter):
                 voice_turn(transcript, quoted, direct=not message.is_group),
                 verified_actor(INTERNAL, message.session_id, None if message.is_group else message.user_id),
             ):
+                if isinstance(message, WecomMessage):
+                    denied = False
+                    try:
+                        result = self.photos.route(self, message, pouch_store.admin(self, message))
+                    except pouch_store.Refused as exc:
+                        result = str(exc)
+                        denied = True
+                    if result is not None:
+                        record_audit_event(
+                            **event, reply=re.sub(r"确认下架 (\d+) \d+", r"确认下架 \1 [隐藏]", result),
+                            tools_called=("wecom_pouch",), denied=denied,
+                            elapsed_ms=int((time.monotonic() - started) * 1000),
+                        )
+                        return result
                 if hasattr(self.agent, "run_channel"):
                     run_result = self.agent.run_channel(
                         message.content,
@@ -304,12 +336,12 @@ class Bot(ChannelAdapter):
             g_data = groups("list")
             authorized_count = len(g_data.get("allowed") or [])
             registered_count = len(g_data.get("registered") or [])
-        except Exception:
+        except Exception:  # noqa: BLE001 - heartbeat must survive unavailable group configuration
             try:
                 env_ids = configured()
                 authorized_count = len(env_ids)
                 registered_count = len(env_ids)
-            except Exception:
+            except Exception:  # noqa: BLE001 - heartbeat must survive unavailable group configuration
                 authorized_count = 0
                 registered_count = 0
 
@@ -424,11 +456,11 @@ class Bot(ChannelAdapter):
                     req,
                 )
 
-            if not msg.content:
+            if not msg.content and not msg.photos:
                 await reply(VOICE_HINT if msg.transcript == "" else TEXT_HINT, True)
                 return
 
-            # Every supported message goes to the unified Agent.
+            # Photo commands are handled before the general Agent.
             # Send a placeholder frame only if Agent thinking + tool calling exceeds FAST_QUERY_SECONDS.
             query = asyncio.create_task(self._query(msg))
             try:
