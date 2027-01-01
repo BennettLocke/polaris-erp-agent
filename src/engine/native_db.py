@@ -9428,7 +9428,7 @@ class NativeDBClient:
                           quote.get("bag_style", quote.get("color_name")), wh, unit, qty, quote["unit_price"], amount,
                           quote.get("note"), now, quote["project_code"]))
                     if (quote["project_code"] == making_projects.SMALL
-                            and self._sku_tracks_inventory(sku)):
+                            and making_projects.blank_tracks_inventory(self, sku)):
                         self._change_inventory(cursor, sku, wh, unit, -qty, "sales_out", sales_id,
                                                cursor.lastrowid, f"制作 {sales_no}", allow_negative=False,
                                                operator_user_id=operator_user_id)

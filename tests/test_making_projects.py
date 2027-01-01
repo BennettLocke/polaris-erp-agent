@@ -426,6 +426,7 @@ def test_blank_candidates(client, store, blanks):
     "product_spu SET status='inactive'", "product_spu SET deleted_at=1",
     "product_spu SET product_type='gift_box'", "product_spu SET title='泡袋'",
     "product_sku SET status='inactive'", "product_sku SET deleted_at=1", "product_sku SET is_listed=0",
+    "product_sku SET is_sellable=0",
 ])
 def test_invalid_blank_excluded(client, store, blanks, change):
     store.conn.execute(f"UPDATE {change} WHERE id=401")
@@ -433,23 +434,24 @@ def test_invalid_blank_excluded(client, store, blanks, change):
 
 
 @pytest.mark.parametrize("style", ["center_seal", "side_seal"])
-@pytest.mark.parametrize("policy", ["strict", "none"])
-def test_blank_sale(client, store, blanks, sales_db, style, policy):
-    store.conn.execute("UPDATE product_sku SET inventory_policy=? WHERE id=401", (policy,))
+@pytest.mark.parametrize("stock,policy", [(1, "strict"), (1, "none"), (0, "strict")])
+def test_blank_sale(client, store, blanks, sales_db, style, stock, policy):
+    store.conn.execute("UPDATE product_sku SET is_stock_item=?,inventory_policy=? WHERE id=401", (stock, policy))
+    tracks = stock and policy == "strict"
     small = client.get(URL).json["data"][0]
     small["config"]["colors"] = [dict(name="水泥灰", hex="#888888", sku_id=401)]
     body = dict(config=small["config"], bag_styles=small["bag_styles"])
     assert client.put(URL+"/"+mp.SMALL, json=body).status_code == 200
     order = dict(SMALL, color_name="水泥灰", bag_style=style)
     quote = client.post(QUOTE, json=order).json["data"]
-    assert (quote["sku_id"], quote["is_stock_item"], quote["total_price"]) == (401, int(policy == "strict"), 125)
+    assert (quote["sku_id"], quote["is_stock_item"], quote["total_price"]) == (401, int(tracks), 125)
     sales_db._get_sku_for_update.side_effect = lambda cur, i, **kw: dict(
         store.conn.execute("SELECT * FROM product_sku WHERE id=?", (i,)).fetchone())
     sales_db._sku_tracks_inventory.side_effect = NativeDBClient._sku_tracks_inventory
     line = dict(making=order, buy_number=500, price=.25, product_id=401, making_total=125)
     assert sales_db.create_sales_order(customer_id=1, warehouse_id=2, products=[line])["code"] == 0
     assert tuple(store.conn.execute("SELECT sku_id,amount FROM sales_order_item").fetchone()) == (401, 125)
-    if policy == "strict":
+    if tracks:
         args = sales_db._change_inventory.call_args.args
         assert (args[1]["id"], args[4]) == (401, -500)
     else:
@@ -481,7 +483,7 @@ def sales_db(store):
     db._operator_user_id.return_value = 1
     db.resolve_sku_id.return_value = 99
     db._sku_tracks_inventory.side_effect = lambda sku: sku["sku_no"] != "BOX"
-    db._get_sku_for_update.side_effect = lambda cur, i, **kw: dict(unit_id=1, title="商品", sku_no={6:"SJ",99:"BOX"}[i])
+    db._get_sku_for_update.side_effect = lambda cur, i, **kw: dict(unit_id=1, is_stock_item=1, title="商品", sku_no={6:"SJ",99:"BOX"}[i])
     db.create_sales_order.side_effect = lambda **kw: NativeDBClient.create_sales_order(db, **kw)
     return db
 
