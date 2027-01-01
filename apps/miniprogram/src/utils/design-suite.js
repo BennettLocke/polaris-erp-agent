@@ -1,6 +1,6 @@
 import { specTags } from './design-terms.js';
 
-const tabs = { all: '全部', box: '礼盒', bag: '提袋', pouch: '泡袋', model: '3D立体' };
+const tabs = { all: '全部', box: '礼盒', pouch: '泡袋', model: '3D立体' };
 const clean = (key = "") => key.replace(/[-_]/g, '').toLowerCase();
 
 // Mirror archive.product_rank for historical snapshots and locally assembled batches.
@@ -127,7 +127,8 @@ export function suiteStyle(style) {
     if (!custom && item.has_3d_model && item.glb_url) models.push(item.versionId);
   }
   tiles.sort((a, b) => rank(a) - rank(b));
-  const types = new Set(['all', ...tiles.map(t => t.type)]);
+  const types = new Set(['all']);
+  if (tiles.length) types.add('box');
   if (pouches.length) types.add('pouch');
   if (models.length) types.add('model');
   const order = { box: 0, bag: 1, pouch: 2 };
@@ -146,10 +147,17 @@ export function suiteStyle(style) {
     tabs: Object.keys(tabs).filter(id => types.has(id)).map(id => ({ id, name: tabs[id] })) };
 }
 
+export function sheetTabs(style) {
+  return ['all', 'box', 'pouch'].map(id => ({
+    id, name: tabs[id], disabled: !style.tabs.some(tab => tab.id === id),
+  }));
+}
+
 const FLAT_TABS = new Set(['all', 'box', 'bag', 'pouch']);
 let pendingSuiteTab = null;
 
 export function normalizeSuiteTab(tab) {
+  if (tab === 'bag') return 'box';
   return FLAT_TABS.has(tab) ? tab : '';
 }
 

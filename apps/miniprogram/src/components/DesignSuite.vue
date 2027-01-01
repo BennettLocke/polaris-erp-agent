@@ -1,6 +1,6 @@
 <template>
   <view class="suite">
-    <scroll-view scroll-y class="body">
+    <scroll-view scroll-y class="body" :key="filter">
       <view class="body-inner" :class="{ 'is-internal': internal }">
         <view class="heading">
           <view class="title">{{ bannerTitle }}</view>
@@ -23,8 +23,8 @@
           <view v-if="card.showTitle" class="head">{{ card.displayTitle }}</view>
           <view v-for="group in card.groups" :key="group.kind">
             <view v-if="group.title" class="head">{{ group.title }}</view>
-            <view class="grid" :class="group.kind" :style="group.layout">
-              <view v-for="(face,j) in group.faces" :key="j" class="sheet-face" :class="face.role" @tap="zoom(face.images)">
+            <view class="grid" :class="[group.kind, { stacked: group.stacked }]" :style="group.layout">
+              <view v-for="(face,j) in group.faces" :key="j" class="sheet-face" :class="face.role" :style="{ maxWidth: face.maxWidth }" @tap="zoom(face.images)">
                 <view class="picture" :style="{ aspectRatio: face.ratio, maxWidth: card.pouch ? 'calc(var(--cap) * ' + face.ratio + ')' : group.kind === 'extras' ? (420 * face.ratio) + 'px' : '100%' }">
                   <image v-for="(f,k) in face.images" :key="k" class="part" :style="{ flex: face.fractions[k] }"
                     :src="f.src" :mode="face.images.length > 1 ? 'scaleToFill' : 'aspectFit'"
@@ -49,9 +49,13 @@
     </scroll-view>
     <view class="dock">
       <view class="row">
-        <button v-for="tab in flatTabs" :key="tab.id" class="tab" :class="{ on: filter === tab.id }" @tap="choose(tab.id)">
+        <button v-for="tab in flatTabs" :key="tab.id" class="tab whitespace-nowrap shrink-0" :disabled="tab.disabled" :class="{ on: filter === tab.id }" @tap="choose(tab.id)">
           <image class="icon" :src="'/static/icons/suite-' + tab.id + (filter === tab.id ? '-on' : '') + '.svg'" />
-          <text>{{ tab.name }}</text>
+          <text class="whitespace-nowrap shrink-0">{{ tab.name }}</text>
+        </button>
+        <button v-if="active.models.length" class="tab model-entry whitespace-nowrap shrink-0" @tap="choose('model')">
+          <image class="icon" src="/static/icons/suite-cube.svg" />
+          <text class="whitespace-nowrap shrink-0">3D</text>
         </button>
       </view>
       <view v-if="!internal" class="row">
@@ -61,6 +65,7 @@
   </view>
 </template>
 <script>
+import { sheetTabs } from '../utils/design-suite.js';
 import { sheetCards, sheetDetails, sheetHeading } from '../utils/design-sheet.js';
 import DesignTerms from './DesignTerms.vue';
 export default {
@@ -109,7 +114,7 @@ export default {
     active() { return this.styles[this.index] || this.styles[0]; },
     bannerTitle() { return sheetHeading(this.customerName, this.active.styleName, this.active.name || this.title); },
     details() { return sheetDetails(this.active, this.customerName, this.note); },
-    flatTabs() { return this.active.tabs.filter(t => t.id !== 'model'); },
+    flatTabs() { return sheetTabs(this.active); },
     visibleCards() {
       const cards = sheetCards(this.active, this.filter, false);
       return cards.map(card => ({
@@ -117,9 +122,9 @@ export default {
         pouch: card.kind === 'pouch',
         showTitle: cards.length > 1 || !this.bannerTitle.includes(card.displayTitle),
         groups: [
-          { kind: 'main', faces: card.main, layout: 'grid-template-columns:repeat(' + card.columns + ',minmax(0,1fr))' },
+          { kind: 'main', faces: card.main, stacked: card.stacked, layout: 'grid-template-columns:' + card.layout },
           { kind: 'pouches', faces: card.pouches },
-          { kind: 'inner', faces: card.inner, title: card.innerTitle },
+          { kind: 'inner', faces: card.inner, title: card.innerTitle, layout: 'grid-template-columns:' + card.innerLayout },
           { kind: 'extras', faces: card.extras },
         ].filter(g => g.faces.length),
       }));
@@ -182,6 +187,11 @@ $gold: mix($sj-warning-soft, $sj-warning, 78%);
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px}
 .sheet-face{min-width:0;font-size:12px;line-height:18px;color:$sj-text-secondary;word-break:break-all}
 .front{grid-column:1/-1}
+.stacked{grid-auto-flow:dense}
+.stacked .bag{grid-column:1}
+.main .inner{grid-column:2;width:100%;place-self:center;text-align:center}
+.stacked .inner{grid-row:span 2}
+.grid.inner .sheet-face:only-child{grid-column:1/-1;width:60%;max-width:240px;justify-self:center}
 .pouch{--cap:240px}
 .pouch .grid{width:70%;max-width:440px;margin-left:auto;margin-right:auto}
 .pouch .sheet-face,.pouch .picture{width:100%;justify-self:center;margin-left:auto;margin-right:auto;text-align:center}
@@ -194,11 +204,12 @@ $gold: mix($sj-warning-soft, $sj-warning, 78%);
 .details{border-bottom:1px solid $sj-border;padding-bottom:12px}
 .detail{display:grid;grid-template-columns:6em minmax(0,1fr);gap:12px;line-height:23px;font-size:13px;word-break:break-all;font-variant-numeric:tabular-nums}
 .label{color:$sj-text-secondary}
-@media (min-width:420px){.inner{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:20;box-sizing:border-box;background:$sj-surface;border-top:1px solid $sj-border;padding:9px 10px calc(9px + constant(safe-area-inset-bottom));padding:9px 10px calc(9px + env(safe-area-inset-bottom))}
 .row+.row{margin-top:9px}
-.suite .tab{height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;line-height:14px;font-size:11px;padding:0;white-space:nowrap}
-.suite .tab text{white-space:nowrap}
+.suite .tab{height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;flex:1 0 0;line-height:16px;font-size:12px;padding:0;white-space:nowrap}
+.suite .tab text{white-space:nowrap;flex-shrink:0}
+.suite .tab[disabled]{opacity:.45}
+.suite .tab.model-entry{background:$sj-foreground;color:$gold;font-weight:600}
 .icon{width:22px;height:22px}
 .suite .render{margin:12px auto 0}
 .retry{text-align:center;padding:10px;color:$sj-danger-foreground}

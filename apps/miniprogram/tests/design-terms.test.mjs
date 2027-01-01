@@ -86,7 +86,7 @@ test('temporary 2D gift box shows both bags, dimensions and gift terms without a
   assert.equal(style.hasCustomBox, true);
   assert.deepEqual(style.tiles.map(f=>f.key), Object.keys(item.faces));
   assert.deepEqual(style.specs, ['280 × 205.5 mm']);
-  assert.deepEqual(style.tabs.map(t=>t.id), ['all','box','bag']);
+  assert.deepEqual(style.tabs.map(t=>t.id), ['all','box']);
   assert.match(designTerms(false, style.hasCustomBox)[1].title, /礼盒/);
   assert.equal(designTerms(true, style.hasCustomBox).length, 3);
   const stale = suiteStyle({items:[{ ...item, has_3d_model:true, glb_url:'/stale.glb' }]});
