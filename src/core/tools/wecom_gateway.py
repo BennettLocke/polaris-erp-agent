@@ -1,7 +1,9 @@
 """WeCom CLI gateway. No QR bootstrap, token files, or bot WebSocket operations."""
 import hashlib
 import json
+import logging
 import os
+import re
 import secrets
 import time
 
@@ -21,12 +23,27 @@ class Unavailable(Exception):
     pass
 
 
-def _check(code):
-    if str(code) in {"850003", "853004"}:
-        _status.update(state="expired", code=str(code), checked_at=int(time.time()))
+# Upstream messages can echo credentials, contact details or the entire request.
+_SAFE_DIAGNOSTICS = re.compile(
+    r"invalid deadline|invalid parameter|invalid token|permission denied|access denied|"
+    r"token expired|deadline|datetime|截止时间|截止日期|参数错误|无权限|授权过期", re.I
+)
+
+
+def _check(code, errmsg, path, *, failed=False):
+    if not failed and code in (None, 0, "0"):
+        return
+    number = str(code) if re.fullmatch(r"[0-9]{1,10}", str(code)) and str(code) != "0" else None
+    diagnostic = _SAFE_DIAGNOSTICS.search(str(errmsg or ""))
+    logging.getLogger(__name__).warning(
+        "WeCom path=%s errcode=%s errmsg=%s", path.partition("?")[0], number or "unknown",
+        diagnostic.group().lower() if diagnostic else "[redacted]",
+    )
+    if number in {"850003", "853004"}:
+        _status.update(state="expired", code=number, checked_at=int(time.time()))
         raise Unavailable(EXPIRED)
-    if code not in (None, 0, "0"):
-        raise Unavailable("企微接口拒绝请求，请核对原机器人的待办和通讯录权限。")
+    detail = f"（错误码 {number}）" if number else ""
+    raise Unavailable(f"企微接口拒绝请求{detail}，请核对日期时间参数或原机器人的待办/通讯录权限。")
 
 
 class Gateway:
@@ -42,7 +59,7 @@ class Gateway:
         response = httpx.post(BASE + path, json=data, headers=headers,
                               timeout=min(remaining, 4), trust_env=False)
         body = response.json()
-        _check(body.get("errcode"))
+        _check(body.get("errcode"), body.get("errmsg"), path)
         response.raise_for_status()
         return body
 
@@ -61,13 +78,15 @@ class Gateway:
             self.token = auth["token"]
             if not self.token:
                 raise Unavailable("企微机器人鉴权失败，请核对原机器人配置。")
-        outer = self._post("/cli/" + path, {"payload": json.dumps(data, ensure_ascii=False)})
+        endpoint = "/cli/" + path
+        outer = self._post(endpoint, {"payload": json.dumps(data, ensure_ascii=False)})
         inner = json.loads(outer["results_json"])
-        _check((inner.get("error") or {}).get("code"))
+        error = inner.get("error") or {}
+        _check(error.get("code", error.get("errcode")), error.get("message") or error.get("errmsg"), endpoint)
         result = json.loads(inner["result"])
-        _check(result.get("errcode"))
+        _check(result.get("errcode"), result.get("errmsg"), endpoint)
         for item in result.get("items", []):
-            _check(item.get("errcode"))
+            _check(item.get("errcode"), item.get("errmsg"), endpoint, failed=item.get("success") is False)
         if path.startswith("todo/"):
             _status.update(state="authorized", code="0", checked_at=int(time.time()))
         return result

@@ -259,7 +259,7 @@ class ChannelAgent:
                 system_prompt = system_prompt.replace("受限只读查询通道", "管理员私聊通道").replace(
                     "当前通道仅允许只读查询，物理禁止一切写操作", "ERP仅允许只读查询，物理禁止一切ERP写操作"
                 )
-                system_prompt += wecom_tools.PROMPT
+                system_prompt += wecom_tools.build_prompt()
             else:
                 # Do not replay privileged replies after an operator loses access.
                 history_turns = [
