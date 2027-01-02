@@ -96,7 +96,7 @@ export type CustomerStatementQuery = {
   dateTo?: string;
 };
 
-export type UserUpdatePayload = Partial<Pick<UserListItem, "role" | "is_active" | "linked_party_id">> & {
+export type UserUpdatePayload = Partial<Pick<UserListItem, "role" | "is_active" | "linked_party_id" | "wecom_userid">> & {
   linked_party_id?: number | null;
 };
 

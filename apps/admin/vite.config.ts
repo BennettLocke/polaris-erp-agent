@@ -14,7 +14,7 @@ export default defineConfig({
   build: {
     outDir: "../../src/channels/http_api/admin_dist",
     rollupOptions: {
-      input: ["index.html", "suite.html", "design-share.html"],
+      input: ["index.html", "suite.html", "design-share.html", "wecom-sidebar.html"],
       output: {
         manualChunks(id) {
           if (id.includes("vite/preload-helper")) return "preload";

@@ -2593,7 +2593,7 @@ function UserPermissionsPanel({ onSaved, onError, currentUser }: UserPermissions
     void load("");
   }, []);
 
-  async function updateUser(user: UserListItem, patch: Partial<Pick<UserListItem, "role" | "is_active" | "linked_party_id">>) {
+  async function updateUser(user: UserListItem, patch: Partial<Pick<UserListItem, "role" | "is_active" | "linked_party_id" | "wecom_userid">>) {
     setBusyUserId(user.id);
     try {
       await api.updateUser(user.id, patch);
@@ -2696,6 +2696,7 @@ function UserPermissionsPanel({ onSaved, onError, currentUser }: UserPermissions
                 <TableRow>
                   <TableHead>用户</TableHead>
                   <TableHead>角色</TableHead>
+                  <TableHead>企微 UserId</TableHead>
                   <TableHead>绑定客户</TableHead>
                   <TableHead>启用</TableHead>
                 </TableRow>
@@ -2734,6 +2735,17 @@ function UserPermissionsPanel({ onSaved, onError, currentUser }: UserPermissions
                           </SelectGroup>
                         </SelectContent>
                       </Select>
+                    </TableCell>
+                    <TableCell>
+                      <form key={user.wecom_userid || ""} className="settings-user-binding-actions" onSubmit={(event) => {
+                        event.preventDefault();
+                        const value = String(new FormData(event.currentTarget).get("userid") || "").trim();
+                        void updateUser(user, { wecom_userid: value || null });
+                      }}>
+                        <Input name="userid" aria-label="企微 UserId" placeholder="未绑定" maxLength={64}
+                          defaultValue={user.wecom_userid || ""} disabled={busyUserId === user.id} />
+                        <Button type="submit" size="sm" variant="outline" disabled={busyUserId === user.id}>保存</Button>
+                      </form>
                     </TableCell>
                     <TableCell>
                       <div className="settings-user-binding">

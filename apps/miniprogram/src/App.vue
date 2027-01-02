@@ -2,10 +2,12 @@
 import { refreshCurrentUser, syncAuthState } from './stores/auth';
 
 export default {
-  onLaunch() {
+  onLaunch(options) {
+    if (options?.path === "pages/sales-share/index") return;
     syncAuthState();
   },
-  onShow() {
+  onShow(options) {
+    if (options?.path === "pages/sales-share/index") return;
     const state = syncAuthState();
     if (state.token && !state.loading) refreshCurrentUser().catch(() => {});
   },

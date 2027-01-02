@@ -57,7 +57,7 @@ def verify_admin_dist(root: str | Path | None = None) -> dict:
         result["missing"].append("no /admin/assets references found in index.html")
         return result
 
-    pages = (index_path, admin_dist / "suite.html", admin_dist / "design-share.html")
+    pages = (index_path, admin_dist / "suite.html", admin_dist / "design-share.html", admin_dist / "wecom-sidebar.html")
     for page in pages[1:]:
         if page.is_file():
             assets.extend(extract_admin_asset_paths(page.read_text(encoding="utf-8")))

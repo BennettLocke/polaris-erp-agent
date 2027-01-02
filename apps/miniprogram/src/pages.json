@@ -26,6 +26,10 @@
       }
     },
     {
+      "path": "pages/sales-share/index",
+      "style": { "navigationBarTitleText": "销售订单确认" }
+    },
+    {
       "path": "pages/design/index",
       "style": { "navigationBarTitleText": "设计单管理" }
     },

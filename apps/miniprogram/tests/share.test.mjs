@@ -32,6 +32,11 @@ describe('miniapp sharing', () => {
     assert.ok(pagePaths.length >= 10);
     for (const pagePath of pagePaths) {
       const page = read(`src/${pagePath}.vue`);
+      if (pagePath === 'pages/sales-share/index') {
+        assert.doesNotMatch(page, /enablePageShare|onShareTimeline|onShareAppMessage|open-type="share"|Authorization/);
+        assert.match(page, /hideShareMenu/);
+        continue;
+      }
       if (pagePath.startsWith('pages/design/')) {
         assert.doesNotMatch(page, /enablePageShare|onShareTimeline/);
         assert.match(page, /setDesignMenu\(false\)/);

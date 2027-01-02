@@ -5208,7 +5208,7 @@ class NativeDBClient:
         total = int(total_rows[0].get("total") or 0) if total_rows else 0
         rows = self.query(
             f"""
-            SELECT u.id, u.username, u.display_name, u.phone, u.role, u.linked_party_id,
+            SELECT u.id, u.username, u.display_name, u.phone, u.role, u.linked_party_id, u.wecom_userid,
                    u.approval_status, u.is_active, u.is_admin, u.last_login_at, u.created_at,
                    p.name AS party_name,
                    GROUP_CONCAT(CONCAT(ai.provider, ':', ai.external_user_id) ORDER BY ai.id SEPARATOR ',') AS identities
@@ -5239,6 +5239,7 @@ class NativeDBClient:
         is_active: int | None = None,
         display_name: str | None = None,
         linked_party_id=_UNSET,
+        wecom_userid=_UNSET,
     ) -> dict:
         updates = []
         params: list[Any] = []
@@ -5263,6 +5264,9 @@ class NativeDBClient:
                 return {"code": 400, "msg": "显示名称不能为空"}
             updates.append("display_name=%s")
             params.append(clean_name[:80])
+        if wecom_userid is not _UNSET:
+            updates.append("wecom_userid=%s")
+            params.append(wecom_userid)
         if linked_party_id is not _UNSET:
             if linked_party_id is None:
                 updates.append("linked_party_id=NULL")
