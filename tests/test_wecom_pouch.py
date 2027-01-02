@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import io
 import json
 import re
 import sqlite3
@@ -48,6 +49,9 @@ def test_sdk_decrypt(monkeypatch, payload, block, valid):
     encrypted = cipher.update(padded) + cipher.finalize()
     monkeypatch.setattr(media, "_download", lambda url: encrypted)
     assert media.read_photo(IMAGE) == (payload if valid else None)
+    assert media.read_photo({**IMAGE, "aeskey": IMAGE["aeskey"].rstrip("=")}) == (
+        payload if valid else None
+    )
     assert not media.read_photo({**IMAGE, "aeskey": "bad"})
 
 
@@ -366,3 +370,204 @@ def test_mixed_inventory_and_no_multi_photo(send):
     msg = {"msgtype": "image", "image": IMAGE}
     assert "只发一张" in send(kind="mixed", mixed={"msg_item": [msg, msg]})
     media.read_photo.assert_called_once()
+
+
+COS = "ww-aibot-img-1258476243.cos.ap-guangzhou.myqcloud.com"
+JPEG = b"\xff\xd8\xffphoto"
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        COS,
+        "QYAPI.Weixin.QQ.com.",
+        "weixin.qq.com",
+        "qpic.cn",
+        "mmbiz.qpic.cn",
+        "wwcdn.weixin.qq.com",
+    ],
+)
+@pytest.mark.parametrize(
+    "headers", [{}, {"Transfer-Encoding": "chunked"}, {"Content-Length": "unknown"}]
+)
+def test_plain_photo(monkeypatch, host, headers):
+    conn = MagicMock()
+    monkeypatch.setattr(media, "_PinnedHTTPS", conn)
+    resp = conn.return_value.getresponse.return_value.__enter__.return_value
+    resp.status, resp.headers = 200, headers
+    resp.read.return_value = JPEG
+    image = {"url": f"https://{host}:443/photo?token=secret"}
+    assert media.read_photo(image) == JPEG
+    conn.assert_called_once_with(host.lower().rstrip("."), timeout=5)
+    resp.read.assert_called_once_with(media.LIMIT + 1)
+    monkeypatch.setattr(media, "LIMIT", len(JPEG) - 1)
+    assert media.read_photo(image) is None
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "evil-myqcloud.com",
+        COS + ".evil.com",
+        "x.cos.ap-guangzhou.myqcloud.com",
+        "evilqpic.cn",
+        "qpic.cn:8443",
+        "qpic.cn:bad",
+        "qq.com",
+        "evil.weixin.qq.com.evil.org",
+        "127.0.0.1",
+    ],
+)
+def test_block_direct_and_redirect(monkeypatch, host):
+    conn = MagicMock()
+    monkeypatch.setattr(media, "_PinnedHTTPS", conn)
+    url = f"https://{host}/"
+    assert media.read_photo({"url": url}) is None
+    conn.assert_not_called()
+    resp = conn.return_value.getresponse.return_value.__enter__.return_value
+    resp.status, resp.headers = 302, {"Location": url}
+    assert media.read_photo(IMAGE) is None
+    assert conn.call_count == 1
+
+
+def test_extra_exact_host(monkeypatch):
+    monkeypatch.setenv("WECOM_MEDIA_EXTRA_HOSTS", "cdn.example.org, Media.Example.org.")
+    monkeypatch.setattr(media, "_download", lambda url: JPEG)
+    assert media.read_photo({"url": "https://media.example.org/a"}) == JPEG
+    assert media.read_photo({"url": "https://sub.media.example.org/a"}) is None
+    assert media.read_photo({"url": "http://media.example.org/a"}) is None
+
+
+def _dns(*ips):
+    return [(0, 0, 0, 0, (ip, 443)) for ip in ips]
+
+
+def test_socket_ownership_and_fallback(monkeypatch):
+    # Use a real socket pair and a pass-through TLS wrapper to detect premature close.
+    left, right = media.socket.socketpair()
+    conn = media._PinnedHTTPS("qpic.cn")
+    create = Mock(side_effect=[OSError(), left])
+    monkeypatch.setattr(
+        media.socket,
+        "getaddrinfo",
+        Mock(return_value=_dns("2606:4700:4700::1111", "1.1.1.1", "8.8.8.8")),
+    )
+    monkeypatch.setattr(media.socket, "create_connection", create)
+    conn._context = Mock()
+    conn._context.wrap_socket.return_value = left
+    with left, right:
+        conn.connect()
+        assert [c.args[0] for c in create.call_args_list] == [
+            ("1.1.1.1", 443),
+            ("8.8.8.8", 443),
+        ]
+        conn._context.wrap_socket.assert_called_once_with(
+            left, server_hostname="qpic.cn"
+        )
+        assert conn.sock.gettimeout() == 15
+        conn.sock.sendall(b"x")
+        assert right.recv(1) == b"x"
+        conn.close()
+        assert left.fileno() == -1
+
+
+def test_tls_failure_then_ipv6_failure(monkeypatch):
+    conn = media._PinnedHTTPS("qpic.cn")
+    raw = Mock()
+    monkeypatch.setattr(
+        media.socket,
+        "getaddrinfo",
+        Mock(return_value=_dns("2606:4700:4700::1111", "1.1.1.1")),
+    )
+    create = Mock(side_effect=[raw, OSError("last")])
+    monkeypatch.setattr(media.socket, "create_connection", create)
+    conn._context = Mock()
+    conn._context.wrap_socket.side_effect = OSError("TLS")
+    with pytest.raises(OSError, match="last"):
+        conn.connect()
+    raw.close.assert_called_once()
+    assert create.call_args.args[0] == ("2606:4700:4700::1111", 443)
+
+
+def test_redirect_mixed_dns(monkeypatch, caplog):
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.status = 302
+    response.headers = {"Location": f"https://{COS}/secret"}
+    monkeypatch.setattr(
+        media._PinnedHTTPS, "request", lambda self, *args: self.connect()
+    )
+    monkeypatch.setattr(media._PinnedHTTPS, "getresponse", lambda self: response)
+    monkeypatch.setattr(
+        media.socket,
+        "getaddrinfo",
+        Mock(side_effect=[_dns("1.1.1.1"), _dns("8.8.8.8", "10.0.0.1")]),
+    )
+    create = Mock()
+    monkeypatch.setattr(media.socket, "create_connection", create)
+    monkeypatch.setattr(media.http.client.ssl.SSLContext, "wrap_socket", Mock())
+    assert media.read_photo(IMAGE) is None
+    create.assert_called_once()
+    assert f"reason=non_global_ip host={COS}" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("fields", "payload", "reason"),
+    [
+        ({}, b"GIF89a", "bad_magic"),
+        ({"aeskey": ""}, JPEG, "bad_aeskey"),
+        ({"aeskey": IMAGE["aeskey"]}, JPEG, "decrypt_error"),
+        ({"aeskey": IMAGE["aeskey"]}, JPEG.ljust(32, b"x"), "bad_padding"),
+        ({}, OSError(str(IMAGE)), "connect_error"),
+    ],
+)
+def test_safe_rejection(monkeypatch, caplog, fields, payload, reason):
+    monkeypatch.setattr(media, "_download", Mock(side_effect=[payload]))
+    url = f"https://{COS}/private?q-sign-algorithm=sha1&token=secret"
+    assert media.read_photo({"url": url, **fields}) is None
+    status = "-" if reason in ("bad_aeskey", "connect_error") else 200
+    assert caplog.messages == [
+        f"WeCom photo rejected: reason={reason} host={COS} status={status}"
+    ]
+    for secret in (
+        "private",
+        "q-sign-algorithm",
+        "token=secret",
+        IMAGE["aeskey"],
+        "secret-media",
+    ):
+        assert secret not in caplog.text
+
+
+def test_cos_chunked_encrypted_photo(monkeypatch):
+    payload = JPEG.ljust(32, b"x")
+    encrypt = Cipher(algorithms.AES(KEY), modes.CBC(KEY[:16])).encryptor()
+    encrypted = encrypt.update(payload + bytes([32]) * 32) + encrypt.finalize()
+    sock = Mock()
+    sock.makefile.return_value = io.BytesIO(
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        b"20\r\n" + encrypted[:32] + b"\r\n20\r\n" + encrypted[32:] + b"\r\n0\r\n\r\n"
+    )
+    monkeypatch.setattr(
+        media._PinnedHTTPS, "connect", lambda self: setattr(self, "sock", sock)
+    )
+    url = f"https://{COS}/a%20b?q-sign-algorithm=sha1&token=secret#ignored"
+    assert media.read_photo({**IMAGE, "url": url}) == payload
+    assert sock.sendall.call_args.args[0].startswith(
+        b"GET /a%20b?q-sign-algorithm=sha1&token=secret HTTP/1.1\r\n"
+    )
+    sock.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"), [(403, "http_status"), (302, "too_many_redirects")]
+)
+def test_rejected_http_status(monkeypatch, caplog, status, reason):
+    conn = MagicMock()
+    monkeypatch.setattr(media, "_PinnedHTTPS", conn)
+    resp = conn.return_value.getresponse.return_value.__enter__.return_value
+    resp.status, resp.headers = status, {"Location": IMAGE["url"]}
+    assert media.read_photo(IMAGE) is None
+    assert caplog.messages == [
+        f"WeCom photo rejected: reason={reason} host=work.weixin.qq.com status={status}"
+    ]
