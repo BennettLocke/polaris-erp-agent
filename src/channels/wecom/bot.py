@@ -21,7 +21,7 @@ from src.core.session import session_operation_lock
 from src.core.tools.wecom_tools import verified_actor
 from src.core.wecom_voice import voice_turn
 
-from . import media, pouch_store, pouches
+from . import media, pouch_images, pouch_store, pouches
 from .groups import configured, groups, valid
 from .pusher import send_group
 
@@ -38,6 +38,7 @@ class WecomMessage(ChannelMessage):
     transcript: str | None = None
     quoted: bool = False
     photos: list = field(default_factory=list, repr=False)
+    preview: pouch_images.Preview | None = field(default=None, repr=False)
 
 
 def echo(transcript):
@@ -442,18 +443,14 @@ class Bot(ChannelAdapter):
             started = time.monotonic()
             placeholder_sent = False
 
-            async def reply(text, finish):
-                await self.client.command(
-                    "aibot_respond_msg",
-                    {
-                        "msgtype": "stream",
-                        "stream": {
-                            "id": stream,
-                            "finish": finish,
-                            "content": text[:MAX_STREAM_CHARS],
-                        },
-                    },
-                    req,
+            async def reply(text, finish, item=None):
+                payload = {"id": stream, "finish": finish, "content": text[:MAX_STREAM_CHARS]}
+                if finish and item:
+                    payload["msg_item"] = [item]
+                    if not text:
+                        del payload["content"]
+                return await self.client.command(
+                    "aibot_respond_msg", {"msgtype": "stream", "stream": payload}, req,
                 )
 
             if not msg.content and not msg.photos:
@@ -480,11 +477,14 @@ class Bot(ChannelAdapter):
                 query.cancel()
                 raise
 
+            preview = None
             try:
                 result = await asyncio.wait_for(query, AGENT_QUERY_TIMEOUT_SECONDS)
                 if not isinstance(result, str) or not result.strip():
                     self.logger.warning(f"WeCom stream={stream} empty_reply=True")
                     result = "未查到结果，请稍后再试。"
+                elif not group:
+                    preview = msg.preview
             except asyncio.CancelledError:
                 query.cancel()
                 raise
@@ -500,7 +500,7 @@ class Bot(ChannelAdapter):
                 else self.authorized(msg)
             )
             if allowed:
-                if msg.transcript:
+                if msg.transcript and not preview:
                     prefix = echo(msg.transcript)
                     result = prefix + "\n\n" + result.removeprefix(prefix).lstrip()
                 final_text = result[:MAX_STREAM_CHARS]
@@ -509,7 +509,18 @@ class Bot(ChannelAdapter):
                     f"WeCom stream={stream} finish=True placeholder={placeholder_sent} "
                     f"chars={len(final_text)} elapsed_ms={elapsed_ms}"
                 )
-                await reply(final_text, True)
+                if not preview:
+                    await reply(final_text, True)
+                    return
+                try:
+                    ack = await reply(preview.content, True, preview.item)
+                    if isinstance(ack, dict) and ack.get("errcode", 0) != 0:
+                        raise ConnectionError("image reply rejected")
+                except Exception as exc:  # noqa: BLE001 - retry without media
+                    self.logger.warning(
+                        f"WeCom stream={stream} image_fallback={type(exc).__name__}"
+                    )
+                    await reply(final_text, True)
             else:
                 self.logger.warning(
                     f"WeCom stream={stream} final_reply_blocked=unauthorized"

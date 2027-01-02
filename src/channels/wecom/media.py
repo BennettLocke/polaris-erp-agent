@@ -69,7 +69,14 @@ def _allowed(host):
     )
 
 
-def _target(url):
+def _product_host(host):
+    extra = os.getenv("SJAGENT_CROP_IMAGE_HOSTS", "")
+    return host == "img.513sjbz.com" or any(
+        host == item.strip().lower() for item in extra.split(",")
+    )
+
+
+def _target(url, *, product=False):
     try:
         parsed = urlsplit(url)
         host = (parsed.hostname or "").lower().removesuffix(".")
@@ -79,7 +86,7 @@ def _target(url):
         raise _Rejected("bad_host")
     if parsed.scheme != "https":
         raise _Rejected("bad_scheme", host)
-    if parsed.username is not None or not _allowed(host):
+    if parsed.username is not None or not (_allowed(host) or (product and _product_host(host))):
         raise _Rejected("bad_host", host)
     try:
         port = parsed.port
@@ -90,9 +97,9 @@ def _target(url):
     return host, (parsed.path or "/") + ("?" + parsed.query if parsed.query else "")
 
 
-def _allowed_ip(host, ip):
+def _allowed_ip(host, ip, *, product=False):
     # Same-region DNS may resolve WeCom COS to a link-local VIP.
-    if ip.version == 4 and ip in COS_VIP_NETWORK:
+    if not product and ip.version == 4 and ip in COS_VIP_NETWORK:
         return ip != METADATA_IP and _is_wecom_cos_host(host)
     return (
         ip.is_global
@@ -103,6 +110,8 @@ def _allowed_ip(host, ip):
 
 
 class _PinnedHTTPS(http.client.HTTPSConnection):
+    product = False
+
     def connect(self):
         # Resolve once and validate every address before any I/O.
         try:
@@ -114,7 +123,7 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
             raise _Rejected("dns_error", self.host) from None
         if not addresses:
             raise _Rejected("dns_error", self.host)
-        if not all(_allowed_ip(self.host, ip) for ip in addresses):
+        if not all(_allowed_ip(self.host, ip, product=self.product) for ip in addresses):
             raise _Rejected("non_global_ip", self.host)
         for ip in sorted(addresses, key=lambda ip: ip.version):
             try:
@@ -129,16 +138,18 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
             except OSError as exc:
                 last_error = exc
                 continue
-            self.sock.settimeout(15)
+            self.sock.settimeout(5 if self.product else 15)
             return
         raise last_error
 
 
-def _download(url):
+def _download(url, *, product=False):
     for _ in range(3):
-        host, target = _target(url)
+        host, target = _target(url, product=product)
         status = "-"
         conn = _PinnedHTTPS(host, timeout=5)
+        if product:
+            conn.product = True
         try:
             conn.request("GET", target)
             with conn.getresponse() as response:
