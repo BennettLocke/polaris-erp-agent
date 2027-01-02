@@ -158,7 +158,11 @@ def signatures(url, retry=False):
         raise ValueError
     url = url.split("#", 1)[0]
     parsed = urlsplit(url)
-    if parsed.scheme != "https" or parsed.netloc not in hosts() or parsed.path != "/wecom-sidebar":
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc not in hosts()
+        or parsed.path not in ("/wecom-sidebar", "/wecom-sidebar/")
+    ):
         raise ValueError
     corp, agent, _ = config()
     result = {"corpId": corp, "agentId": agent}

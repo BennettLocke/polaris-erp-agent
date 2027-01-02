@@ -9,7 +9,8 @@
     "check:dist": "python ../../scripts/ops/check_admin_dist.py",
     "check:tokens": "node ../../scripts/ops/sync_tokens.mjs --check",
     "check:ui-colors": "node ../../scripts/ops/check_ui_colors.mjs",
-    "preview": "vite preview --host 127.0.0.1 --port 5180"
+    "preview": "vite preview --host 127.0.0.1 --port 5180",
+    "test:sidebar": "vitest run tests/wecom-sidebar.test.jsx"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -29,6 +30,7 @@
     "@radix-ui/react-tooltip": "^1.2.8",
     "@tanstack/react-query": "^5.101.0",
     "@vitejs/plugin-react": "^5.1.1",
+    "@wecom/jssdk": "^2.4.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "culori": "^4.0.2",
@@ -49,6 +51,8 @@
     "@types/node": "^25.9.1",
     "@types/react": "^19.2.15",
     "@types/react-dom": "^19.2.3",
-    "@types/three": "^0.186.0"
+    "@types/three": "^0.186.0",
+    "jsdom": "^26.1.0",
+    "vitest": "^3.2.7"
   }
 }

@@ -119,7 +119,18 @@ def test_external_disabled_and_unbound(browser, monkeypatch):
     assert client.get(BASE + "sales").status_code == 403
 
 
-def test_signatures_refresh_and_query(tmp_path, monkeypatch):
+@pytest.mark.parametrize("suffix", ["", "/"])
+def test_sidebar_entry_and_sign_require_auth(browser, suffix):
+    client, _ = browser
+    assert client.get(ROOT + suffix).status_code == 302
+    body = {"url": "https://ai.513sjbz.com" + ROOT + suffix}
+    assert client.post(BASE + "sign", json=body).status_code == 401
+    login(client)
+    assert client.post(BASE + "sign", json=body).status_code == 403
+
+
+@pytest.mark.parametrize("suffix", ["", "/"])
+def test_signatures_refresh_and_query(tmp_path, monkeypatch, suffix):
     monkeypatch.setenv("WECOM_SIDEBAR_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("WECOM_SIDEBAR_SECRET", "private")
     monkeypatch.setenv("WECOM_CORP_ID", "corp")
@@ -137,7 +148,7 @@ def test_signatures_refresh_and_query(tmp_path, monkeypatch):
         return {"ticket": "secret-" + path, "expires_in": 7200}
 
     monkeypatch.setattr(auth, "_request", remote)
-    url = "https://ai.513sjbz.com/wecom-sidebar?q=%2F&b=2"
+    url = f"https://ai.513sjbz.com/wecom-sidebar{suffix}?q=%2F&b=2"
     data = auth.signatures(url + "#skip")
     auth.signatures(url)
     assert len(calls) == 5
@@ -146,6 +157,11 @@ def test_signatures_refresh_and_query(tmp_path, monkeypatch):
         sig = data[kind]
         raw = f"jsapi_ticket=secret-{path}&noncestr={sig['nonceStr']}&timestamp={sig['timestamp']}&url={url}"
         assert sig["signature"] == hashlib.sha1(raw.encode()).hexdigest()
+    auth.signatures(url, retry=True)
+    assert len(calls) == 7
+    for path in ("/wecom-sidebar//", "/wecom-sidebar/api/sign", "/wecom-sidebar-other"):
+        with pytest.raises(ValueError):
+            auth.signatures("https://ai.513sjbz.com" + path)
     for bad in ("http://ai.513sjbz.com", "https://ai.513sjbz.com.evil", "https://ai.513sjbz.com@evil"):
         with pytest.raises(ValueError):
             auth.signatures(bad + ROOT)
