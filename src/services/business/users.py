@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from .base import BusinessService
 from .identity import IdentityLinkService
 from .auth import ROLE_CODE_TO_LABEL, ROLE_LABEL_TO_CODE
@@ -118,10 +120,11 @@ class UserService(BusinessService):
         phone: str | None = None,
         display_name: str | None = None,
         linked_party_id=_UNSET,
+        wecom_userid=_UNSET,
         operator_user_id=None,
     ) -> dict:
         result = None
-        if role is not None or is_active is not None or display_name is not None or linked_party_id is not _UNSET:
+        if role is not None or is_active is not None or display_name is not None or linked_party_id is not _UNSET or wecom_userid is not _UNSET:
             blocked = self._permission_update_guard(
                 user_id,
                 role=role,
@@ -137,7 +140,19 @@ class UserService(BusinessService):
             }
             if linked_party_id is not _UNSET:
                 update_kwargs["linked_party_id"] = linked_party_id
-            result = self.db.update_user(user_id, **update_kwargs)
+            if wecom_userid is not _UNSET:
+                if wecom_userid is not None and not isinstance(wecom_userid, str):
+                    return {"code": 400, "msg": "企微 UserId 格式不正确"}
+                uid = (wecom_userid or "").strip()
+                if uid and not re.fullmatch(r"[A-Za-z0-9_@.\-]{1,64}", uid):
+                    return {"code": 400, "msg": "企微 UserId 格式不正确"}
+                update_kwargs["wecom_userid"] = uid or None
+            try:
+                result = self.db.update_user(user_id, **update_kwargs)
+            except Exception as exc:
+                if "uk_auth_wecom_userid" in str(exc):
+                    return {"code": 409, "msg": "此企微 UserId 已绑定其他账号"}
+                raise
             if isinstance(result, dict) and result.get("code") not in (None, 0):
                 return result
         if phone is not None:

@@ -1351,6 +1351,7 @@ export type UserListItem = {
   id: number;
   username: string;
   account_display?: string;
+  wecom_userid?: string | null;
   display_name?: string;
   phone?: string | null;
   role: string;

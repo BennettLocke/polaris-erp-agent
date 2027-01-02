@@ -51,6 +51,7 @@ from src.services.device_hotwords import build_device_asr_hotwords_response
 from src.utils import get_logger
 from .studio import studio as studio_api
 from .my_designs import design_checkout
+from .wecom_sidebar import sidebar, sales_preview
 from .mini_designs import customer_designs, designs, public_preview
 from .mcp import register_mcp
 from .agent_console import register_agent_console
@@ -577,6 +578,10 @@ def _private_business_data(response):
     return response
 
 
+def _anonymous_preview():
+    return request.blueprint == public_preview.name or request.endpoint == "sales_preview.resolve"
+
+
 @app.before_request
 def _miniapp_auth_guard():
     if request.path.startswith("/api/admin/bag-makers/"):
@@ -603,7 +608,7 @@ def _miniapp_auth_guard():
         request.native_user = user
         request.business_admin = True
         return None
-    if request.method == "OPTIONS" or request.blueprint == public_preview.name:
+    if request.method == "OPTIONS" or _anonymous_preview():
         return None
     path = request.path or ""
     if not _miniapp_path_requires_auth(path):
@@ -636,6 +641,8 @@ app.register_blueprint(design_checkout)
 app.register_blueprint(designs)
 app.register_blueprint(customer_designs)
 app.register_blueprint(public_preview)
+app.register_blueprint(sidebar)
+app.register_blueprint(sales_preview)
 register_mcp(app, lambda: _agent)
 register_agent_console(
     app,
@@ -703,7 +710,7 @@ def _api_permission_guard():
     if request.path == _INTERNAL_PUSH_PATH:
         return None
     # Public grants are scoped by their own token, independent of any ERP cookie.
-    if request.method == "OPTIONS" or request.blueprint == public_preview.name:
+    if request.method == "OPTIONS" or _anonymous_preview():
         return None
     path = request.path or ""
     if not path.startswith("/api/"):
@@ -782,7 +789,7 @@ def _api_permission_guard():
 @app.before_request
 def _native_operator_context():
     path = request.path or ""
-    if request.blueprint == public_preview.name or path.startswith("/api/miniapp-design/assets/"):
+    if _anonymous_preview() or path.startswith("/api/miniapp-design/assets/"):
         return None
     user_id = None
     if path.startswith("/api/"):
@@ -6887,6 +6894,8 @@ def native_user_update_api(user_id: int):
         }
         if "linked_party_id" in body:
             update_kwargs["linked_party_id"] = body.get("linked_party_id")
+        if "wecom_userid" in body:
+            update_kwargs["wecom_userid"] = body["wecom_userid"]
         result = get_user_service().update(user_id, **update_kwargs)
         if isinstance(result, dict) and result.get("code") not in (None, 0):
             return jsonify(result), 400
