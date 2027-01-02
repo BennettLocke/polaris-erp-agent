@@ -13,6 +13,12 @@ URL = "wss://openws.work.weixin.qq.com"
 ACK_TIMEOUT_SECONDS = 10
 
 
+class WeComRejected(ConnectionError):
+    def __init__(self, errcode):
+        super().__init__("WeCom command rejected")
+        self.errcode = errcode
+
+
 class Client:
     def __init__(self, bot_id, secret, *, on_status=None):
         self.bot_id = bot_id
@@ -59,8 +65,10 @@ class Client:
             ack = await asyncio.wait_for(future, ACK_TIMEOUT_SECONDS)
             if isinstance(ack, dict) and type(ack.get("errcode")) is int:
                 code = ack["errcode"]
-            if code != 0:
+            if code == "missing":
                 raise ConnectionError("WeCom command rejected")
+            if code != 0:
+                raise WeComRejected(code)
             if cmd == "aibot_respond_msg":
                 log.info(f"{summary} errcode={code}")
             return ack
@@ -119,7 +127,8 @@ class Client:
                         self.ready = False
                         await self._publish_status(ws_connected=False, status="reconnecting")
                         for future in list(self.pending.values()):
-                            future.cancel()
+                            if not future.done():
+                                future.set_exception(ConnectionError())
                         tasks = loops + list(self.tasks)
                         for task in tasks:
                             task.cancel()

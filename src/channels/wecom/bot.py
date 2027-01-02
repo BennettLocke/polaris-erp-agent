@@ -327,7 +327,7 @@ class Bot(ChannelAdapter):
             return result
 
     def send_message(self, user_id, content):
-        return send_group(user_id, content)
+        return bool(send_group(user_id, content, msgtype="markdown"))
 
     def report_status(self, *, ws_connected: bool, status: str = ""):
         """Atomically publish non-secret WeCom process heartbeat for the Agent Console."""
