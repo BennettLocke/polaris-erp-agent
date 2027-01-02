@@ -11,6 +11,8 @@ from urllib.parse import urljoin, urlsplit
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+COS_VIP_NETWORK = ipaddress.IPv4Network("169.254.0.0/24")
+METADATA_IP = ipaddress.IPv4Address("169.254.0.23")
 LIMIT = 15 * 1024 * 1024
 logger = logging.getLogger(__name__)
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -43,19 +45,23 @@ class _Rejected(ValueError):
         self.status = status
 
 
+def _is_wecom_cos_host(host):
+    # COS is multi-tenant. Only accept bot buckets on regional endpoints.
+    labels = host.split(".")
+    return (
+        len(labels) == 5
+        and labels[0].startswith("ww-aibot-")
+        and labels[1] == "cos"
+        and labels[3:] == ["myqcloud", "com"]
+    )
+
+
 def _allowed(host):
     if host in ("weixin.qq.com", "qpic.cn") or host.endswith(
         (".weixin.qq.com", ".qpic.cn")
     ):
         return True
-    # COS is multi-tenant. Only accept bot buckets on regional endpoints.
-    labels = host.split(".")
-    if (
-        len(labels) == 5
-        and labels[0].startswith("ww-aibot-")
-        and labels[1] == "cos"
-        and labels[3:] == ["myqcloud", "com"]
-    ):
+    if _is_wecom_cos_host(host):
         return True
     return any(
         host == item.strip().lower().removesuffix(".")
@@ -84,9 +90,21 @@ def _target(url):
     return host, (parsed.path or "/") + ("?" + parsed.query if parsed.query else "")
 
 
+def _allowed_ip(host, ip):
+    # Same-region DNS may resolve WeCom COS to a link-local VIP.
+    if ip.version == 4 and ip in COS_VIP_NETWORK:
+        return ip != METADATA_IP and _is_wecom_cos_host(host)
+    return (
+        ip.is_global
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not (ip.version == 6 and ip.is_site_local)
+    )
+
+
 class _PinnedHTTPS(http.client.HTTPSConnection):
     def connect(self):
-        # Resolve once and reject mixed public/private answers before any I/O.
+        # Resolve once and validate every address before any I/O.
         try:
             answers = socket.getaddrinfo(self.host, 443, type=socket.SOCK_STREAM)
             addresses = dict.fromkeys(
@@ -96,13 +114,7 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
             raise _Rejected("dns_error", self.host) from None
         if not addresses:
             raise _Rejected("dns_error", self.host)
-        if any(
-            not ip.is_global
-            or ip.is_multicast
-            or ip.is_reserved
-            or (ip.version == 6 and ip.is_site_local)
-            for ip in addresses
-        ):
+        if not all(_allowed_ip(self.host, ip) for ip in addresses):
             raise _Rejected("non_global_ip", self.host)
         for ip in sorted(addresses, key=lambda ip: ip.version):
             try:
