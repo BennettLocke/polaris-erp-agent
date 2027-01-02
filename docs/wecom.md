@@ -61,10 +61,24 @@ HTTP 和机器人使用相同白名单环境及同一业务库。修改环境后
 
 - 后台管理员登录会话 GET /api/wecom/groups，查看 registered 和 allowed。POST /api/wecom/groups 提交 JSON `{"action":"allow","chat_id":"群ID"}`，撤销使用 remove。
 - POST /api/wecom/test-push 提交 JSON `{"chat_id":"群ID"}`，收到企微成功回执才返回成功。确认群内收到了测试文案。
-- 同机业务进程调用 `src.channels.wecom.pusher.send_group(chat_id, content, msgtype="text")`，支持 text、markdown，最多 2048 字节。通过 /run/sjagent-wecom/push.sock 转发，调用方处理 False、连接异常或超时，回执未知时避免重复推送。本期不自动触发业务播报。
+- 同机业务进程调用 `src.channels.wecom.pusher.send_group(chat_id, content, msgtype="markdown")`。主动推群仅允许 Markdown，传 text 会抛出 ValueError，避免 aibot_send_msg 返回 40008。被动回复仍使用 aibot_respond_msg。超过 2048 字节时按 UTF-8 字符边界截断，提示后缀计入上限。返回 PushResult，仅读到成功 ACK 时为真，详见 ok、code、errcode、truncated。
 - 在群中 @机器人发送「查岩味库存」「查销售单60」「查工单」「你好」。查询最多 10 条，查单仅返回编号、状态和数量。知识库仅将审核可群发的 Markdown 放入知识库 raw/wecom/，更新后重启机器人刷新缓存。常规问答使用现有模型。
 - 在企微搜索机器人名称，授权成员直接发「喜悦半斤库存」「黄色呢」「多少钱」「验收流程是什么」，验证上下文及只读工具。文件、表情等不支持的回调及空白或超长文本仅提示发送文字。未授权成员不回复。发送同一问题到群，验证历史不串用。
 - 验证群内未绑定成员仍可查询，删单、管理查询和成本查询均拒绝，未授权群不回复，撤销群授权后不能推送。会话审计采用群和人的哈希标识，消息去重窗口 10 分钟，最多 4096 条，重启后清空。
+
+## 114 本机内部群告警
+
+在 HTTP 服务配置独立随机密钥 `WECOM_INTERNAL_PUSH_TOKEN`，与本机调用方安全共享。仅在 HTTP 服务设置固定目标 `WECOM_INTERNAL_ALERT_CHAT_ID`。任一为空即拒绝。核实目标是内部群，确认两进程的 `WECOM_ALLOWED_CHAT_IDS` 和业务库一致，或通过管理员授权。HTTP 和 WS 发送前各查一次名单。机器人将明确标为外部群的回调 ID 保存在 wecom_groups_v1 的 external 列表，排除优先于 allow。历史回调没有持久化此标记，启用前须人工核实群归属。两服务同步更新并重启，push.sock 回执已改为单行 JSON。
+
+调用方直连回环地址，POST `/api/internal/wecom/push-group`，使用 `Authorization: Bearer <独立密钥>` 和 `Content-Type: application/json`。来源及 X-Forwarded-For、X-Real-IP 的每个地址只接受 127.0.0.1 或 ::1。不要传会话、群 ID、异常详情或凭据。
+
+```json
+{"event_id":"purchase-123","title":"进货通知未发送成功","lines":["请核对通知状态"],"url":"https://example.org/orders/123"}
+```
+
+event_id 为 1 至 128 个可打印字符，仅用于关联日志，不提供幂等保证。title 和 lines 中每项均须非空，至少一项。url 可省略，仅接受 HTTP(S) 无凭据链接。成功返回 200 和 `{"ok":true,"event_id":"purchase-123","truncated":false}`。失败返回 ok=false 和 code。400 参数非法，403 来源、密钥或目标不合规，503 wecom_offline 表示套接字或长连接不可用，504 ack_timeout 表示结果未知，须先核实再决定是否重发，502 wecom_rejected 附企微 errcode。
+
+在 114 所有公网 HTTP/HTTPS server 引入 `deploy/nginx/internal.conf`。用 nginx -T 检查不存在更具体的反代或改写绕过限制，nginx -t 校验后再重载。确认公网 POST 在 Nginx 直接返回 403、无 upstream，同时禁止公网直连应用端口。仅从本机直连应用验收。
 
 ## 智能体中心语音验收（#252）
 

@@ -327,7 +327,7 @@ class Bot(ChannelAdapter):
             return result
 
     def send_message(self, user_id, content):
-        return send_group(user_id, content)
+        return bool(send_group(user_id, content, msgtype="markdown"))
 
     def report_status(self, *, ws_connected: bool, status: str = ""):
         """Atomically publish non-secret WeCom process heartbeat for the Agent Console."""
@@ -396,13 +396,13 @@ class Bot(ChannelAdapter):
         try:
             body = frame["body"]
             group = body.get("chattype") == "group"
-            if group and (
-                body.get("aibotid", self.client.bot_id) != self.client.bot_id
-                or body.get("is_external")
-                or body.get("chat_type") == "external"
-            ):
-                return
             chat = body.get("chatid")
+            if group and body.get("aibotid", self.client.bot_id) != self.client.bot_id:
+                return
+            if group and (body.get("is_external") or body.get("chat_type") == "external"):
+                if valid(chat):
+                    await asyncio.to_thread(groups, "external", chat)
+                return
             req = frame.get("headers", {}).get("req_id")
             if (
                 (group and not valid(chat))

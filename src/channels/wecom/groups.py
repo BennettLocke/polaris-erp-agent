@@ -33,7 +33,11 @@ def apply(state, action, chat, chat_title=""):
     removed = set(state.get("removed", []))
     if action != "list" and not valid(chat):
         raise ValueError("无效群 ID")
-    if action in {"event", "mention"}:
+    external = set(state.get("external", []))
+    if action == "external":
+        external.add(chat)
+        state["external"] = sorted(external)
+    elif action in {"event", "mention"}:
         registered.add(chat)
         if chat_title:
             state["titles"] = {**state.get("titles", {}), chat: chat_title}
@@ -53,7 +57,7 @@ def apply(state, action, chat, chat_title=""):
         removed.add(chat)
     elif action not in {"list", "check"}:
         raise ValueError("无效操作")
-    allowed = (env | added) - removed
+    allowed = (env | added) - removed - external
     if action not in {"list", "check"}:
         state.update(
             registered=sorted(registered), added=sorted(added), removed=sorted(removed)
@@ -62,6 +66,7 @@ def apply(state, action, chat, chat_title=""):
         "registered": sorted(registered),
         "allowed": sorted(allowed),
         "authorized": chat in allowed,
+        "is_external": chat in external,
         "chat_title": state.get("titles", {}).get(chat, ""),
     }
 

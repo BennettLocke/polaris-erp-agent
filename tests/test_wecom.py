@@ -272,16 +272,17 @@ def test_protocol(monkeypatch):
         assert [x["cmd"] for x in sent] == ["aibot_subscribe", "ping"]
         monkeypatch.setenv("WECOM_ALLOWED_CHAT_IDS", "A")
         monkeypatch.setattr(pusher, "groups", lambda a, c: groups.apply({}, a, c))
-        for kind in ("markdown", "text"):
-            await pusher.push(client, "A", "test", kind)
-            assert sent[-1]["cmd"] == "aibot_send_msg"
-            assert sent[-1]["body"] == {
-                "chatid": "A",
-                "msgtype": kind,
-                kind: {"content": "test"},
-            }
+        with pytest.raises(ValueError):
+            await pusher.push(client, "A", "test", "text")
+        await pusher.push(client, "A", "test", "markdown")
+        assert sent[-1]["cmd"] == "aibot_send_msg"
+        assert sent[-1]["body"] == {
+            "chatid": "A",
+            "msgtype": "markdown",
+            "markdown": {"content": "test"},
+        }
         with pytest.raises(PermissionError):
-            await pusher.push(client, "B", "test", "text")
+            await pusher.push(client, "B", "test", "markdown")
 
     asyncio.run(scenario())
 
@@ -318,7 +319,7 @@ def test_admin(monkeypatch):
     assert client.post("/api/wecom/groups", json=data).status_code == 200
     assert client.get("/api/wecom/groups").json["data"]["allowed"] == ["group1"]
     assert client.post("/api/wecom/test-push", json=data).status_code == 200
-    send.assert_called_once()
+    send.assert_called_once_with("group1", "北极星企业微信推送测试", msgtype="markdown")
 
 
 def test_ipc(monkeypatch, tmp_path):
