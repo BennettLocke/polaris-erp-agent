@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import re
@@ -11,8 +12,9 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from PIL import Image, ImageDraw
 
-from src.channels.wecom import bot, media, pouch_store
+from src.channels.wecom import bot, media, pouch_images, pouch_store, ws_client
 from src.core import agent_console
 from src.core import pouch_vision_client as vision
 from src.core.tools.wecom_tools import verified_actor
@@ -29,6 +31,7 @@ HIT = {
     "score_pct": 92,
     "image_url": "https://img/51",
     "is_listed": 1,
+    "retail_price": "18.00",
     "matched_colors": [{"color": "金"}],
 }
 
@@ -194,7 +197,9 @@ def send(monkeypatch, tmp_path, db):
         adapter.client.command.reset_mock()
         asyncio.run(adapter.on_frame(frame))
         if adapter.client.command.await_count:
-            return adapter.client.command.await_args.args[1]["stream"]["content"]
+            return adapter.client.command.await_args.args[1]["stream"].get(
+                "content", ""
+            )
 
     dispatch.adapter = adapter
     return dispatch
@@ -206,13 +211,15 @@ def token(reply):
 
 def test_roundtrip(send, db):
     result = send(kind="image")
-    assert "SPU 51 SKU P1" in result and "92%" in result and "[主图]" in result
+    assert result == ""
+    _card(send)
     vision.search_pouch_by_image.assert_called_once_with(
         b"photo", top_k=5, include_unlisted=False
     )
     assert "123个" in send("查一下这款泡袋还有多少库存", "voice")
     prompt = send("把这个泡袋下架了", "voice")
-    assert "2 个在架 SKU" in prompt and "金、红" in prompt
+    assert prompt == token(prompt)
+    _card(send)
     confirm = token(prompt)
     assert "单独发送文字" in send(confirm, "voice")
 
@@ -251,7 +258,7 @@ def test_context_and_expiry(send, kind):
     vision.notify_pouch_index_changed.assert_not_called()
 
 
-def test_permissions(send, monkeypatch):
+def test_permissions(send, monkeypatch, drawn):
     for fields in (
         {"user": "guest"},
         {"is_external": True},
@@ -260,7 +267,8 @@ def test_permissions(send, monkeypatch):
     ):
         assert send(kind="image", **fields) is None
     media.read_photo.assert_not_called()
-    assert "下架」" not in send(kind="image", user="staff")
+    assert send(kind="image", user="staff") == ""
+    assert "下架」" not in str(drawn) and "查第1个库存" in str(drawn)
     assert "管理员" in send("把这个下架", user="staff")
     assert "管理员" in send("恢复上架 51", user="staff")
     confirm = token(send("下架", "mixed"))
@@ -316,7 +324,8 @@ def test_ambiguous(send):
             dict(HIT, score_pct=score, spu_id=51 + i) for i, score in enumerate(scores)
         ]
         reply = send("把这个下架", "mixed")
-        assert "明确指定" in reply and "确认下架" not in reply
+        assert reply == ""
+        _card(send)
         assert token(send("第一款"))
 
 
@@ -611,3 +620,191 @@ def test_rejected_http_status(monkeypatch, caplog, status, reason):
     assert caplog.messages == [
         f"WeCom photo rejected: reason={reason} host=work.weixin.qq.com status={status}"
     ]
+
+
+def _streams(send):
+    return [
+        call.args[1]["stream"] for call in send.adapter.client.command.await_args_list
+    ]
+
+
+def _card(send):
+    frames = _streams(send)
+    assert frames[0]["finish"] is False and "msg_item" not in frames[0]
+    assert frames[-1]["finish"] is True and frames[-1]["id"] == frames[0]["id"]
+    (item,) = frames[-1]["msg_item"]
+    assert item["msgtype"] == "image"
+    jpeg = base64.b64decode(item["image"]["base64"], validate=True)
+    assert item["image"]["md5"] == hashlib.md5(jpeg, usedforsecurity=False).hexdigest()
+    assert len(jpeg) < 400_000
+    image = Image.open(io.BytesIO(jpeg))
+    image.load()
+    assert image.format == "JPEG" and image.mode == "RGB" and 900 <= image.width <= 1080
+    return image
+
+
+@pytest.fixture
+def drawn(monkeypatch):
+    texts = []
+    original = ImageDraw.ImageDraw.text
+
+    def record(self, xy, text, *args, **kwargs):
+        texts.append(text)
+        return original(self, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", record)
+    return texts
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_comparison_card(send, monkeypatch, drawn, count):
+    import threading
+
+    barrier = threading.Barrier(count)
+    colors = ["red", "green", "blue"]
+
+    def download(url, *, product):
+        assert product
+        barrier.wait(timeout=3)
+        buf = io.BytesIO()
+        Image.new("RGB", (900, 1000), colors[int(url[-1])]).save(buf, "PNG")
+        return buf.getvalue()
+
+    monkeypatch.setattr(media, "_download", download)
+    hits = [
+        dict(
+            HIT,
+            title=f"岩茶{i}大红袍高山春茶典藏系列泡袋",
+            spu_id=51 + i,
+            image_url=f"https://img.513sjbz.com/{i}",
+            cost_price="SECRET",
+            factory="HIDDEN",
+        )
+        for i in range(count)
+    ]
+    vision.search_pouch_by_image.return_value["spu_results"] = hits
+    assert send(kind="image") == ""
+    assert "content" not in _streams(send)[-1]
+    image = _card(send)
+    assert [line for line in drawn if line.isdigit()] == list("123"[:count])
+    assert drawn.count("¥18.00") == count
+    assert "SECRET" not in str(drawn) and "HIDDEN" not in str(drawn)
+    for i, hit in enumerate(hits):
+        assert hit["title"] in "".join(drawn)
+        assert f"SPU {51 + i}    SKU P1" in drawn
+        pixel = image.getpixel((268, 364 + i * 504))
+        assert pixel.index(max(pixel)) == i
+    assert "色号  金" in drawn and "匹配度 92%   ·   在架" in drawn
+
+
+def test_confirm_card_and_missing_photo(send, monkeypatch, drawn):
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 300), "red").save(buf, "PNG")
+    monkeypatch.setattr(
+        media,
+        "_download",
+        lambda url, **kw: buf.getvalue() if url.endswith("51") else b"bad",
+    )
+    vision.search_pouch_by_image.return_value["spu_results"] = [
+        dict(HIT, cost_price="PRIVATE", manufacturer="HIDDEN"),
+        dict(HIT, spu_id=52, image_url="https://img/52", retail_price=None),
+    ]
+    assert send(kind="image") == ""
+    _card(send)
+    assert drawn.count("暂无主图") == 1 and "未设售价" in drawn and "¥18.00" in drawn
+    drawn.clear()
+    prompt = send("把第1个下架", "voice")
+    assert prompt == token(prompt)
+    _card(send)
+    assert {"岩茶", "SPU 51", "¥18.00", "将下架 2 个在架 SKU", "色号  金、红"} <= set(
+        drawn
+    )
+    assert (
+        "1" not in drawn and "PRIVATE" not in str(drawn) and "HIDDEN" not in str(drawn)
+    )
+    assert "单独发送文字" in send(prompt, "voice")
+    assert all("msg_item" not in frame for frame in _streams(send))
+
+
+@pytest.mark.parametrize("failure", [{"errcode": 40001}, OSError("PRIVATE")])
+@pytest.mark.parametrize("confirm", [False, True])
+def test_card_retry_text(send, failure, confirm, caplog):
+    send.adapter.client.command.side_effect = [{"errcode": 0}, failure, {"errcode": 0}]
+    reply = send("下架", "mixed") if confirm else send(kind="image")
+    placeholder, card, retry = _streams(send)
+    assert not placeholder["finish"] and card["finish"] and retry["finish"]
+    assert card["id"] == retry["id"] and len(card["msg_item"]) == 1
+    assert "msg_item" not in retry and HIT["image_url"] in reply and "¥18.00" in reply
+    if confirm:
+        assert token(reply) == card["content"]
+    assert "PRIVATE" not in caplog.text and HIT["image_url"] not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://untrusted.invalid/a",
+        "http://img.513sjbz.com/a",
+        "https://img.513sjbz.com/a",
+        "https://127.0.0.1/a",
+        f"https://{COS}/a",
+    ],
+)
+def test_card_ssrf_placeholder(send, monkeypatch, drawn, url):
+    vision.search_pouch_by_image.return_value["spu_results"] = [
+        dict(HIT, image_url=url)
+    ]
+    dns = Mock(return_value=_dns("169.254.0.12" if COS in url else "10.0.0.1"))
+    connect = Mock()
+    monkeypatch.setattr(media.socket, "getaddrinfo", dns)
+    monkeypatch.setattr(media.socket, "create_connection", connect)
+    assert send(kind="image") == ""
+    _card(send)
+    assert "暂无主图" in drawn and "¥18.00" in drawn
+    assert dns.called == (url.startswith("https://img.513sjbz.com") or COS in url)
+    connect.assert_not_called()
+
+
+def test_card_font_failure_text(send, monkeypatch):
+    monkeypatch.setattr(pouch_images, "_font", Mock(side_effect=ValueError("no font")))
+    assert HIT["image_url"] in send(kind="image")
+    assert all("msg_item" not in frame for frame in _streams(send))
+
+
+def test_large_outbound_card_ack():
+    async def run():
+        client = ws_client.Client("bot", "fixture")
+        client.ready = True
+        payload = {
+            "stream": {
+                "finish": True,
+                "msg_item": [{"image": {"base64": "x" * 530000}}],
+            }
+        }
+
+        async def transmit(raw):
+            assert json.loads(raw)["body"] == payload
+            client.pending["req"].set_result({"errcode": 40001})
+
+        client.ws = Mock(send=transmit)
+        with pytest.raises(ConnectionError):
+            await client.command("aibot_respond_msg", payload, "req")
+        assert not client.pending
+
+    asyncio.run(run())
+
+
+def test_uncertain_inventory_stays_text(send):
+    vision.search_pouch_by_image.return_value["spu_results"] = [dict(HIT, score_pct=65)]
+    send(kind="image")
+    assert "明确指定" in send("查库存", "voice")
+    assert all("msg_item" not in frame for frame in _streams(send))
+
+
+def test_product_hosts_do_not_extend_inbound_media(monkeypatch):
+    monkeypatch.setenv("SJAGENT_CROP_IMAGE_HOSTS", "images.example.org")
+    for host in ("images.example.org", "img.513sjbz.com"):
+        url = f"https://{host}/a"
+        assert media._target(url, product=True) == (host, "/a")
+        with pytest.raises(ValueError):
+            media._target(url)

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from src.core import pouch_vision_client
 
-from . import media
+from . import media, pouch_images
 from . import pouch_store as store
 
 TTL = 300
@@ -27,23 +27,28 @@ class Photo:
 
 
 def link(hit):
-    url = hit["image_url"]
+    url = hit.get("image_url") or ""
     return f"[主图]({url})" if url.startswith(("https://", "http://")) else "主图不可用"
 
 
-def options(hits, admin):
+def options(msg, hits, admin, prefix="", *, with_card=True):
     lines = []
     for i, h in enumerate(hits, 1):
         colors = "、".join(c["color"] or c["sku_no"] for c in h["matched_colors"])
+        display_price = f" {pouch_images.price(h)}" if with_card else ""
         lines.append(
             f"{i}. {h['title']} SPU {h['spu_id']} SKU {h['sku_no'] or h['sku_id']} "
-            f"{colors} 相似度 {h['score_pct']}% {'在架' if h['is_listed'] else '已下架'} {link(h)}"
+            f"{colors}{display_price} 相似度 {h['score_pct']}% {'在架' if h['is_listed'] else '已下架'} {link(h)}"
         )
-    lines.append("可说「查第1个库存」" + ("或「把第1个下架」。" if admin else "。"))
-    return "\n".join(lines)
+    hint = "可说「查第1个库存」" + ("或「把第1个下架」。" if admin else "。")
+    lines.append(hint)
+    if with_card:
+        msg.preview = pouch_images.prepare(hits, prefix.strip() or hint)
+    return prefix + "\n".join(lines)
 
 
-def select(text, hits, admin):
+def select(msg, hits, admin, *, with_card=True):
+    text = msg.content
     explicit = re.search(r"SPU\s*([0-9]+)", text, re.IGNORECASE)
     if explicit:
         for h in hits:
@@ -60,7 +65,9 @@ def select(text, hits, admin):
     if hits[0]["score_pct"] < 80 or (
         len(hits) > 1 and hits[0]["score_pct"] - hits[1]["score_pct"] < 5
     ):
-        raise store.Refused("识别不确定，请明确指定第几款。\n" + options(hits, admin))
+        raise store.Refused(
+            options(msg, hits, admin, "识别不确定，请明确指定第几款。\n", with_card=with_card)
+        )
     return hits[0]
 
 
@@ -148,25 +155,34 @@ class Photos:
             if not allowed:
                 raise store.Refused("仅限企微单聊商品管理员下架。")
             photo.choosing = True
-            hit = select(text, photo.hits, allowed)
+            hit = select(msg, photo.hits, allowed)
             photo.choosing = False
             product = store.preview(bot, msg, hit["spu_id"])
             if product.title != hit["title"] or photo.expires <= time.monotonic():
                 raise store.Refused("商品已变动或照片已过期，请重新识图。")
             code = f"{secrets.randbelow(1000000):06d}"
+
+            command_text = f"确认下架 {product.spu} {code}"
             reply = (
-                f"{product.title} SPU {product.spu} 将下架 {len(product.colors)} 个在架 SKU："
+                f"{product.title} SPU {product.spu} {pouch_images.price(hit)} 将下架 {len(product.colors)} 个在架 SKU："
                 f"{'、'.join(product.colors)} {link(hit)}\n请在识图后5分钟内单独文字回复："
-                f"确认下架 {product.spu} {code}"
+                f"{command_text}"
             )
             if len(reply) > 1000:
                 raise store.Refused("确认明细过长，请在后台核对。")
+            msg.preview = pouch_images.prepare(
+                [hit], "请在识图后 5 分钟内单独发送确认指令",
+                colors=product.colors, content=command_text,
+            )
+            if photo.expires <= time.monotonic():
+                msg.preview = None
+                raise store.Refused("照片已过期，请重新识图。")
             photo.pending = product, code
             return reply
         if "库存" in text and (
             msg.photos or re.search("这|它|第|^查一下库存|^查库存|^库存", text)
         ):
-            return store.inventory(select(text, photo.hits, allowed))
+            return store.inventory(select(msg, photo.hits, allowed, with_card=False))
         if msg.photos:
-            return options(photo.hits, allowed)
+            return options(msg, photo.hits, allowed)
         return None
