@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import * as ww from '@wecom/jssdk';
 import { createRoot } from 'react-dom/client';
-import { Copy, Search, Send, X, UsersRound } from 'lucide-react';
+import { Copy, RotateCw, Search, Send, X, UsersRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -20,46 +21,63 @@ async function api(path, body) {
   return result.data;
 }
 
-const jsApiList = ['getCurExternalChat', 'getCurExternalContact', 'sendChatMessage'];
-async function connect(retry = false) {
-  const wx = window.wx;
-  if (!wx?.agentConfig) throw new Error('请从企业微信聊天工具栏打开');
-  const sign = await api('sign', { url: location.href.split('#')[0], retry });
+function errorText(error) {
+  const code = error?.errCode ?? error?.err_code ?? error?.errcode;
+  const message = error?.errMsg || error?.err_msg || error?.message || '企微调用失败';
+  // Never echo request parameters, URLs or credential values from bridge errors.
+  const detail = String(message)
+    .split(/https?:|[?&={]|(?:access_?)?token|ticket|secret|nonce|signature\s*[:=]|\b[A-Za-z0-9_-]{24,}/i)[0]
+    .trim().slice(0, 80);
+  return [/^-?\d{1,10}$/.test(code) ? code : '', detail || '企微调用失败'].join(' ').trim();
+}
+
+async function withTimeout(promise, ms, message) {
+  let timer;
   try {
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(reject, 10000);
-      let finished = false;
-      const finish = fn => () => { finished = true; clearTimeout(timer); fn(); };
-      wx.config({ ...sign.corp, appId: sign.corpId, jsApiList });
-      wx.error(finish(reject));
-      wx.ready(() => {
-        if (finished) return;
-        wx.agentConfig({ ...sign.agent, corpid: sign.corpId, agentid: sign.agentId,
-          jsApiList, success: finish(resolve), fail: finish(reject) });
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+// 2.4.4 register() starts a separate, unreturned promise for the same task.
+// Suppress only duplicate rejections already handled by the SDK failure callbacks.
+const handledFailures = new WeakSet();
+window.addEventListener('unhandledrejection', event => {
+  if (handledFailures.has(event.reason)) event.preventDefault();
+});
+
+async function connect(refresh = false) {
+  if (!ww.env.isWeCom) throw new Error('未检测到企业微信环境');
+  const url = location.href.split('#')[0];
+  for (const retry of [false, true]) {
+    try {
+      const sign = await withTimeout(api('sign', { url, retry: refresh || retry }), 10000, '签名请求超时');
+      function recordFailure(error) {
+        if (error && typeof error === 'object') handledFailures.add(error);
+      }
+      ww.register({
+        corpId: sign.corpId, agentId: sign.agentId,
+        jsApiList: ['getContext', 'getCurExternalChat', 'getCurExternalContact', 'sendChatMessage'],
+        getConfigSignature: () => sign.corp,
+        getAgentConfigSignature: () => sign.agent,
+        onConfigFail: recordFailure,
+        onAgentConfigFail: recordFailure,
       });
-    });
-  } catch {
-    if (!retry) return connect(true);
-    throw new Error('企微授权失败，请重新打开侧边栏');
+      // register returns void. In WeCom this waits for the agentConfig task.
+      await withTimeout(ww.ensureConfigReady(), 10000, '企微授权超时');
+      return;
+    } catch (error) {
+      if (retry) throw error;
+    }
   }
 }
 
-function invoke(name, params = {}) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('企微未响应，请先检查当前会话')), name === 'sendChatMessage' ? 30000 : 1600);
-    window.wx.invoke(name, params, result => {
-      clearTimeout(timer);
-      if (result.err_msg === name + ':ok') resolve(result);
-      else reject(new Error('发送未完成，请检查当前会话和应用权限'));
-    });
-  });
-}
-
 async function suggestion() {
-  const group = await invoke('getCurExternalChat').catch(() => null);
+  const group = await withTimeout(ww.getCurExternalChat(), 1600, '获取群聊超时').catch(() => null);
   if (group?.chatId) return api('suggestion', { chatId: group.chatId });
-  const contact = await invoke('getCurExternalContact');
-  return api('suggestion', { externalUserId: contact.userId || contact.externalUserId });
+  const contact = await withTimeout(ww.getCurExternalContact(), 1600, '获取联系人超时');
+  return api('suggestion', { externalUserId: contact.userId });
 }
 
 function Unbound({ userId }) {
@@ -94,6 +112,21 @@ function Sidebar() {
   const sales = tab === 'sales';
   const pending = sales && !config?.salesEnabled;
 
+  async function authorize(refresh) {
+    setReady(false);
+    setSdkError('');
+    setMessage('');
+    try {
+      await connect(refresh);
+      setReady(true);
+      const match = await suggestion().catch(() => null);
+      if (match?.keyword && !edited.current) {
+        setHint(match.keyword);
+        setQ(match.keyword);
+      }
+    } catch (error) { setSdkError(errorText(error)); }
+  }
+
   useEffect(() => {
     async function start() {
       const info = await api('bootstrap');
@@ -102,13 +135,7 @@ function Sidebar() {
       csrf = info.csrf;
       if (!info.designs) setTab('sales');
       if (!info.appId) throw new Error('请管理员配置小程序 AppID');
-      await connect();
-      setReady(true);
-      const match = await suggestion().catch(() => null);
-      if (match?.keyword && !edited.current) {
-        setHint(match.keyword);
-        setQ(match.keyword);
-      }
+      await authorize(false);
     }
     start().catch(e => setSdkError(e.message));
   }, []);
@@ -148,14 +175,14 @@ function Sidebar() {
     const path = sales ? 'sales-shares' : 'design-shares';
     try {
       const grant = await api(path, { ref: item.ref });
-      await invoke('sendChatMessage', { msgtype: 'miniprogram', miniprogram: {
+      await withTimeout(ww.sendChatMessage({ msgtype: 'miniprogram', miniprogram: {
         appid: config.appId, title: sales ? '销售订单确认' : '设计稿确认',
         imgUrl: grant.coverUrl,
         page: (sales ? 'pages/sales-share/index.html?s=' : 'pages/design/preview.html?s=') + grant.token,
-      } });
+      } }), 30000, '发送超时，请先核对当前会话');
       setSent({ path, id: grant.shareId });
       setMessage('卡片已发送');
-    } catch (e) { setMessage(e.message); }
+    } catch (e) { setMessage(errorText(e)); }
     finally { lock.current = false; setBusy(''); }
   }
 
@@ -178,8 +205,9 @@ function Sidebar() {
       {hint && <div className="match"><UsersRound size={14} /><span>当前会话 · {hint}</span>
         <Button variant="ghost" size="icon-xs" aria-label="清除联想" onClick={() => search('')}><X /></Button></div>}
       {pending && <p>待小程序新版发布后启用发卡</p>}
-      {sdkError && <p>{sdkError}</p>}
-      <div role="status">{message}</div>
+      <div role="status">{sdkError || message || (!ready && '正在授权…')}</div>
+      {sdkError && config.appId && <Button className="retry whitespace-nowrap shrink-0" size="sm"
+        variant="outline" onClick={() => authorize(true)}><RotateCw />重试授权</Button>}
     </header>
     <main key={tab + q}>
       {items.map(item => <article key={item.ref}>
@@ -188,7 +216,7 @@ function Sidebar() {
           <div className="details">
             <strong>{item.customer || '未命名客户'}</strong>
             <span>{item.title || '包装设计'} · {item.count}{sales ? ' 项' : ' 款'}</span>
-            <small>{typeof item.updated === 'number' ? new Date(item.updated * 1000).toLocaleDateString('zh-CN') : item.updated.slice(0, 16)}
+            <small>{typeof item.updated === 'number' ? new Date(item.updated * 1000).toLocaleDateString('zh-CN') : item.updated.slice(0, 16).replace('T', ' ')}
               {sales && <b>¥{Number(item.total).toFixed(2)}</b>}</small>
           </div>
         </div>

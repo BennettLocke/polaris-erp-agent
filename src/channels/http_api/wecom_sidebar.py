@@ -107,7 +107,7 @@ def authenticate():
         g.body = request.get_json()
 
 
-@sidebar.get("")
+@sidebar.get("", strict_slashes=False)
 def entry():
     from . import ADMIN_DIST_DIR
 
