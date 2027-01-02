@@ -3,6 +3,7 @@
 import io
 import logging
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -82,6 +83,9 @@ def _photos(hits):
     return [job.result() for job in jobs]
 
 
+_ATOM = re.compile(r"\d+(?:\.\d+)?(?:cm|mm)(?:泡袋)?|[a-z0-9]+|.", re.IGNORECASE | re.ASCII)
+
+
 def _lines(hit, colors):
     fields = [(hit["title"], 48, INK), (price(hit), 52, GREEN)]
     if colors:
@@ -109,11 +113,12 @@ def _lines(hit, colors):
     for text, size, color in fields:
         face = _font(size)
         line = ""
-        for char in text.replace("\n", " ").replace("\r", " "):
-            if line and face.getlength(line + char) > 510:
-                yield line, face, color, size + 14
-                line = ""
-            line += char
+        for atom in _ATOM.findall(text.replace("\n", " ").replace("\r", " ")):
+            for part in atom if face.getlength(atom) > 510 else (atom,):
+                if line and face.getlength(line + part) > 510:
+                    yield line, face, color, size + 14
+                    line = ""
+                line += part
         yield line, face, color, size + 24
 
 

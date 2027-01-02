@@ -937,3 +937,16 @@ def test_whitespace_before_answer_cannot_leave_placeholder_open(send):
     assert send("查报价") == "查到了"
     first, last = _streams(send)
     assert not first["finish"] and last["finish"] and first["id"] == last["id"]
+
+
+@pytest.mark.parametrize("atom", ["15cm泡袋", "15cm", "55mm", "5.5CM泡袋", "SJ00098"])
+def test_card_keeps_size_and_code_together(monkeypatch, atom):
+    face = Mock()
+    face.getlength.side_effect = lambda text: 50 * len(text)
+    monkeypatch.setattr(pouch_images, "_font", lambda size: face)
+    title = "甲" * 7 + atom
+    lines = list(pouch_images._lines({**HIT, "title": title}, None))
+    assert [line[0] for line in lines[:2]] == ["甲" * 7, atom]
+    long = "SJ" + "1" * 15
+    lines = list(pouch_images._lines({**HIT, "title": long}, None))
+    assert [line[0] for line in lines[:2]] == [long[:10], long[10:]]
