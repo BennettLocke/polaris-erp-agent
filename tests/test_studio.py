@@ -306,7 +306,7 @@ def test_customer_kh_code(publishing, client):
 def test_studio_publish(publishing, tmp_path, monkeypatch):
     from design_orders import storage
     from design_orders.archive import sha
-    monkeypatch.setattr(storage, "upload", lambda data: storage.DOMAIN+"/design_archive/"+"a"*32+"/"+sha(data)+".png")
+    monkeypatch.setattr(storage, "upload", lambda data, digest: storage.DOMAIN+"/design_archive/"+"a"*32+"/"+sha(data)+".png")
     from io import BytesIO
     from PIL import Image
     call = publishing
@@ -477,7 +477,8 @@ def test_studio_media(client, monkeypatch, tool, caplog):
     calls = []
     data = dict(width=512, height=256, lines=[dict(text="茶", raw="茶", box=[1, 2, 30, 40])])
 
-    def process(store, png, user, *multiple, timing):
+    def process(store, png, user, *multiple, timing, direct=False):
+        assert not direct
         calls.append((store, png, user, multiple))
         if len(calls) == 2:
             raise route.design_ocr.RecognitionError("未自动重试")
@@ -543,6 +544,7 @@ def test_cached_studio_media_auth_and_timing(client, monkeypatch, caplog, tool):
     monkeypatch.setattr(svc, "media_key", lambda *_: nullcontext("secret"))
     monkeypatch.setattr(svc, "_upload", upload)
     monkeypatch.setattr(svc, "_post", infer)
+    monkeypatch.setattr(route.design_upscale, "result_url", lambda _: "test")
     monkeypatch.setattr(route.design_upscale, "_download", lambda *_: BytesIO(b"result"))
     validate = Mock(wraps=svc.validate_png)
     monkeypatch.setattr(svc, "validate_png", validate)
@@ -556,7 +558,8 @@ def test_cached_studio_media_auth_and_timing(client, monkeypatch, caplog, tool):
         response = send()
         assert response.status_code == 200
         timing = response.headers["X-SJ-Timing"]
-        assert re.fullmatch(r"auth=\d+,decode=\d+,upload=\d+,infer=\d+,download=\d+,cache_hit=" + str(hit), timing)
+        assert re.fullmatch(r"auth=\d+,decode=\d+,upload=\d+,infer=\d+,download=\d+,cache_hit=" + str(hit)
+                            + r",read_body=\d+,validate=\d+,req_url=\d+,put=\d+,queue=\d+", timing)
         assert timing in caplog.text
     assert "user=" not in caplog.text and "private" not in caplog.text
     assert headers["Authorization"] not in caplog.text and "secret" not in caplog.text

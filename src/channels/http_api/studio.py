@@ -123,6 +123,7 @@ def issue(auth, user, device, computer, remember, old=None):
 @studio.post("/design/upscale")
 @studio.post("/design/ocr")
 @studio.post("/designs/upload")
+@studio.post("/designs/prepare")
 @studio.post("/designs/approve-order")
 @studio.post("/designs/publish")
 @studio.get("/designs/history")
@@ -131,7 +132,7 @@ def issue(auth, user, device, computer, remember, old=None):
 def desktop(**params):
     route = request.path.removeprefix("/api/studio/")
     media = route in ("design/upscale", "design/ocr")
-    auth_start = time.monotonic() if media else None
+    auth_start = time.monotonic()
     extended = route.startswith(("customers", "designs/"))
     body = {}
     if not media and not extended and request.method == "POST":
@@ -190,7 +191,7 @@ def desktop(**params):
         principal = operator(user)
         if route == "designs/approve-order" and auth.is_admin(user):
             principal["role"] = "admin"
-        return dispatch(auth.db, principal, route, params, reply, session["id"])
+        return dispatch(auth.db, principal, route, params, reply, session["id"], auth_start)
     if route == "auth/me":
         return reply(user=operator(user))
     if route == "products":

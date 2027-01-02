@@ -3,11 +3,16 @@ import hashlib
 import json
 import re
 import time
+from contextlib import contextmanager, nullcontext
+from threading import Lock
 
-from . import storage
+from . import storage, studio_prepare
 from .studio_layers import layer_ids, proof_layers
 from .archive import Rejected, Archive, conflict, encode, opaque, png, product_rank, require, resource, sha, text
 
+
+# Serialize simultaneous uploads of the same content without holding SQLite during OSS I/O.
+_upload_locks = [Lock() for _ in range(256)]
 
 PLATE = re.compile(r"[-_](?:art|artwork|grain|uv|gold|mask|multiply|foil|roughness|normal)$", re.I)
 
@@ -139,75 +144,111 @@ class StudioArchive(Archive):
             data.update(dimensions=json.loads(row["custom_dimensions"]), isCustom2d=True)
         return dict(data, customerId=row["customer_id"])
 
-    def discard_source(self, actor, stream):
+    @contextmanager
+    def write(self, measure):
+        with self.connection() as c:
+            with measure("lock_wait"):
+                c.execute("BEGIN IMMEDIATE")
+            with measure("lock_hold"), c:
+                yield c
+
+    def prepare(self, actor, body, session_id, measure=nullcontext):
+        with measure("validate"):
+            groups, output = studio_prepare.parse_items(body, session_id)
+        with self.write(measure) as c:
+            return studio_prepare.prepare(c, actor, groups, output)
+
+    def discard_source(self, actor, stream, measure=nullcontext):
         digest, size = hashlib.sha256(), 0
-        while chunk := stream.read(256 * 1024):
-            digest.update(chunk)
-            size += len(chunk)
+        with measure("read_body"):
+            while chunk := stream.read(256 * 1024):
+                digest.update(chunk)
+                size += len(chunk)
         require(size > 0)
         return self.receipt(actor, dict(bytes=size, sha256=digest.hexdigest(),
-                                        mime="application/octet-stream", discarded=True))
+                                        mime="application/octet-stream", discarded=True), measure=measure)
 
-    def stage(self, actor, data, mime, *, proof_request=None, checksum=None, session_id=None):
-        spec = dict(bytes=len(data), sha256=sha(data), mime=mime)
-        if proof_request is not None:
-            spec.update(proof_request=text(proof_request), proof_session=session_id)
-            resource(mime == storage.PNG and checksum == spec["sha256"] and data.startswith(b"\x89PNG\r\n\x1a\n"))
-        if mime == "image/png":
-            width = int.from_bytes(data[16:20], "big")
-            height = int.from_bytes(data[20:24], "big")
-            resource(0 < width <= 16384 and 0 < height <= 16384 and width * height <= 24_000_000)
-            spec.update(width=width, height=height)
-            mode = png(data, spec, allow_gray=proof_request is not None)
+    def stage(self, actor, data, mime, *, proof_request=None, checksum=None, session_id=None, measure=nullcontext):
+        with measure("validate"):
+            spec = dict(bytes=len(data), sha256=sha(data), mime=mime)
             if proof_request is not None:
-                spec["proof_mode"] = mode
+                spec.update(proof_request=text(proof_request), proof_session=session_id)
+                resource(mime == storage.PNG and checksum == spec["sha256"])
+            if mime != storage.PNG:
+                resource(mime == "application/octet-stream")
+                spec["discarded"] = True
+            else:
+                width = int.from_bytes(data[16:20], "big")
+                height = int.from_bytes(data[20:24], "big")
+                resource(0 < width <= 16384 and 0 < height <= 16384 and width * height <= 24_000_000)
+                spec.update(width=width, height=height)
+                mode = png(data, spec, allow_gray=proof_request is not None)
+                if proof_request is not None:
+                    spec["proof_mode"] = mode
+        if mime != storage.PNG:
+            return self.receipt(actor, spec, measure=measure)
+        with _upload_locks[int(spec["sha256"][:2], 16)]:
             try:
-                url = self.object_url(spec) or storage.upload(data)
+                url = self.object_url(spec)
+                if not url:
+                    with measure("oss"):
+                        url = storage.upload(data, spec["sha256"])
             except (OSError, ValueError, ImportError, KeyError) as exc:
                 raise Rejected("设计图上传失败", "UNAVAILABLE", 503) from exc
-        else:
-            resource(mime == "application/octet-stream")
-            spec["discarded"] = True
-        return self.receipt(actor, spec, url if mime == storage.PNG else None)
+            return self.receipt(actor, spec, url, verified_mode=mode, measure=measure)
 
-    def receipt(self, actor, spec, url=None):
-        uid, now = opaque(), int(time.time())
-        with self.connection(True) as c:
+    def receipt(self, actor, spec, url=None, *, verified_mode=None, measure=nullcontext):
+        uid = opaque()
+        with self.write(measure) as c:
+            now = int(time.time())
             if url:
-                if not storage.location(c, spec):
+                existing = storage.location(c, spec)
+                if not existing:
                     storage.register(c, spec, url)
-                url = storage.location(c, spec)
+                url = existing or url
+                if verified_mode:
+                    studio_prepare.record_verified(c, actor, spec, url, verified_mode)
             c.execute("DELETE FROM studio_upload WHERE expires<=?", (now,))
             c.execute("INSERT INTO studio_upload VALUES(?,?,?,?)", (uid, actor, now+3600, encode(spec)))
-        receipt = dict(uploadId=uid, expiresAt=now+3600, **spec)
-        if "proof_request" in spec:
-            receipt.pop("proof_session")
-            receipt.pop("proof_mode")
-            receipt.update(purpose="proof3d", requestId=receipt.pop("proof_request"))
-        elif url:
-            receipt["url"] = url
-        return receipt
+        return studio_prepare.receipt_data(uid, now+3600, spec, url)
 
-    def resolve(self, c, actor, uid, mime, *, proof_request=None, session_id=None, foil=False):
+    def resolve(self, c, actor, uid, mime, *, checks, foils, proof_request=None, session_id=None, foil=False):
         row = c.execute("SELECT spec,expires FROM studio_upload WHERE id=? AND actor=?",
                         (text(uid), actor)).fetchone()
         require(row, "上传凭据无效", "FORBIDDEN", 403)
         require(row["expires"] > time.time(), "上传已过期", "RESOURCE_EXPIRED", 410)
+        checks[uid.strip()] = row["spec"]
         spec = json.loads(row["spec"])
         resource(spec["mime"] == mime)
         require(spec.pop("proof_request", None) == proof_request, "分层资源用途或发布批次不符")
         require(spec.pop("proof_session", None) == session_id, "分层资源不属于当前会话", "FORBIDDEN", 403)
         mode = spec.pop("proof_mode", None)
         if foil:
-            resource(mode in ("1", "L", "LA", "I;16", "RGBA") and storage.location(c, spec))
+            resource(mode in ("1", "L", "LA", "I;16", "RGBA"))
+            foils.add(spec["sha256"])
         return spec
 
-    def publish_studio(self, actor, designer, body, customer, *, product_preview=None, session_id=None):
+    @staticmethod
+    def prior_receipt(c, actor, key, digest):
+        prior = c.execute("SELECT digest,receipt FROM design_batch WHERE actor=? AND request_id=?",
+                          (actor, key)).fetchone()
+        if prior:
+            conflict(prior["digest"] == digest and prior["receipt"])
+            return json.loads(prior["receipt"])
+
+    def publish_studio(self, actor, designer, body, customer, *, product_preview=None, session_id=None,
+                       measure=nullcontext):
         key = text(body.get("requestId"))
+        digest = sha(encode(body).encode())
+        with self.connection() as c:
+            if prior := self.prior_receipt(c, actor, key, digest):
+                return prior
+        with measure("erp"):
+            if callable(customer):
+                customer = customer()
         custom = text(body.get("templateId")) == CUSTOM_BOX
         if custom:
             product_preview = custom_preview(body)
-        digest = sha(encode(body).encode())
         product = text(body.get("productCode"))
         title = text(body.get("title", product))
         faces = body.get("faces")
@@ -256,30 +297,24 @@ class StudioArchive(Archive):
         if custom:
             manifest["bag_diff_sides"] = "bagBack" in faces
         require(re.fullmatch("#[a-fA-F0-9]{6}", manifest.get("base_color_hex", "#ffffff")))
-        with self.connection(True) as c:
-            prior = c.execute("SELECT * FROM design_batch WHERE actor=? AND request_id=?", (actor,key)).fetchone()
-            if prior:
-                conflict(prior["digest"] == digest and prior["receipt"])
-                return json.loads(prior["receipt"])
-            require(not any(PLATE.search(k) or re.search(r"[-_]white$", k, re.I) for k in faces),
-                    "不能将工艺分版作为设计面，请更新肆界并发布完整平面预览图")
-            if callable(product_preview):
+        require(not any(PLATE.search(k) or re.search(r"[-_]white$", k, re.I) for k in faces),
+                "不能将工艺分版作为设计面，请更新肆界并发布完整平面预览图")
+        if callable(product_preview):
+            with measure("erp"):
                 product_preview = product_preview()
-            if product_preview and not {"pouch_shared_side", "pouchSharedSide"}.intersection(body):
-                manifest["pouch_shared_side"] = product_preview.get("pouch_shared_side", True)
-            if product_preview and product_preview.get("schemaVersion") == 4:
-                conflict(product_preview.get("designRevision") == manifest["designRevision"])
-                product_preview = dict(product_preview)
-                v4_faces(product_preview, manifest, faces, body.get("proof3d"))
-            current = None
-            if "orderId" in body:
-                current = self.order(c, body["orderId"])
-                conflict(current["customer_id"] == customer["customerId"] and current["status"] == "published"
-                         and current["current_version"] == body.get("baseVersionId"))
-            else:
-                require("baseVersionId" not in body)
+        if product_preview and not {"pouch_shared_side", "pouchSharedSide"}.intersection(body):
+            manifest["pouch_shared_side"] = product_preview.get("pouch_shared_side", True)
+        if product_preview and product_preview.get("schemaVersion") == 4:
+            conflict(product_preview.get("designRevision") == manifest["designRevision"])
+            product_preview = dict(product_preview)
+            v4_faces(product_preview, manifest, faces, body.get("proof3d"))
+        checks, foils = {}, set()
+        with measure("validate"), self.connection() as c:
+            def resolve(uid, mime, **kwargs):
+                return self.resolve(c, actor, uid, mime, checks=checks, foils=foils, **kwargs)
+
             if body.get("source") is not None:
-                self.resolve(c, actor, body["source"], "application/octet-stream")
+                resolve(body["source"], "application/octet-stream")
             resources = manifest["resources"]
             if product_preview:
                 manifest["productPreview"] = product_preview
@@ -290,23 +325,44 @@ class StudioArchive(Archive):
                 require(product_rank(manifest) == 2, "pouchFlat 仅适用于泡袋")
                 require(isinstance(flat, str) and re.fullmatch("[0-9a-f]{32}", flat), "pouchFlat 上传 ID 无效")
                 try:
-                    resources["pouch_flat"] = self.resolve(c, actor, flat, storage.PNG)
+                    resources["pouch_flat"] = resolve(flat, storage.PNG)
                 except Rejected as exc:
                     raise Rejected(f"pouchFlat 需要有效的 PNG 上传凭据：{exc}", exc.code, exc.status) from exc
                 manifest["pouchFlat"] = "pouch_flat"
             if body.get("render3d"):
                 manifest["render3d"] = "render3d"
-                resources["render3d"] = self.resolve(c, actor, body["render3d"], "image/png")
+                resources["render3d"] = resolve(body["render3d"], "image/png")
             for face, uid in faces.items():
-                resources["face_"+face] = self.resolve(c, actor, uid, "image/png")
+                resources["face_"+face] = resolve(uid, "image/png")
             if "proof3d" in body:
                 manifest["proof3d"] = proof_layers(body["proof3d"], proof_faces(product_preview, faces), resources,
-                    lambda uid, foil=False: self.resolve(c, actor, uid, "image/png", proof_request=key,
-                                                        session_id=session_id, foil=foil))
+                    lambda uid, foil=False: resolve(uid, "image/png", proof_request=key,
+                                                    session_id=session_id, foil=foil))
             unique = {spec["sha256"]: spec for spec in resources.values()}
             require(sum(spec["bytes"] for spec in unique.values()) <= 256*1024*1024,
                     "版本资源超过 256 MiB", "TOO_LARGE", 413)
-            resource(all(self.valid(spec) for spec in unique.values()))
+            remote = storage.locations(c, unique)
+        local = unique.keys() - remote.keys()
+        with measure("local"):
+            resource(all(self.local_valid(unique[digest_key]) for digest_key in local - foils))
+
+        with self.write(measure) as c:
+            if prior := self.prior_receipt(c, actor, key, digest):
+                return prior
+            current = None
+            if "orderId" in body:
+                current = self.order(c, body["orderId"])
+                conflict(current["customer_id"] == customer["customerId"] and current["status"] == "published"
+                         and current["current_version"] == body.get("baseVersionId"))
+            else:
+                require("baseVersionId" not in body)
+            rows = c.execute("SELECT id,spec,expires FROM studio_upload WHERE actor=? AND id IN ("
+                             + ",".join("?" for _ in checks) + ")", (actor, *checks)).fetchall()
+            require(len(rows) == len(checks) and all(checks[r["id"]] == r["spec"] for r in rows),
+                    "上传凭据无效", "FORBIDDEN", 403)
+            require(all(r["expires"] > time.time() for r in rows), "上传已过期", "RESOURCE_EXPIRED", 410)
+            available = storage.locations(c, unique).keys()
+            resource(foils <= available and unique.keys() <= available | local)
             batch = opaque()
             c.execute("INSERT INTO design_batch VALUES(?,?,?,?,?,?,NULL)", (batch,actor,key,digest,"{}",0))
             return self.append_version(c, actor, designer, current, {"customer": customer["name"]},

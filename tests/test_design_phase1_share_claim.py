@@ -255,7 +255,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setenv("SJAGENT_DESIGN_SHARE_KEY", "test-master-share-secret-key-2026")
     _, _, png = setup(tmp_path)
     store = StudioArchive(tmp_path)
-    monkeypatch.setattr(storage, "upload", lambda data: None)
+    monkeypatch.setattr(storage, "upload", lambda data, digest: None)
     store.put(png, "image/png")
     img = store.stage("a", png, "image/png")["uploadId"]
     src = store.stage("a", b"source-data", "application/octet-stream")["uploadId"]

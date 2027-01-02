@@ -2,8 +2,10 @@
 
 import hashlib
 import io
+import ipaddress
 import re
 from contextlib import ExitStack
+from socket import SOCK_STREAM, getaddrinfo
 from tempfile import SpooledTemporaryFile
 from threading import BoundedSemaphore
 from time import monotonic
@@ -19,6 +21,8 @@ MAX_BYTES = 10 * 1024 * 1024
 MAX_PIXELS = 8192 * 8192
 MAX_RESULT = 272 * 1024 * 1024
 _slots = BoundedSemaphore(1)
+_admission = BoundedSemaphore(3)  # One running inference, at most two waiting.
+QUEUE_SECONDS = 1.5
 _cache = ResultCache(16, 64 * 1024 * 1024)
 _CDNS = (".volcvideo.com", ".volcvod.com", ".volces.com")
 
@@ -55,17 +59,78 @@ def options(width, height, multiple):
     return {**settings, "multiple": multiple}
 
 
-def _download(result, original_size, multiple):
+def result_url(result):
     url = result.get("image_url")
-    parts = urlsplit(url) if isinstance(url, str) else None
-    if (
-        not parts
-        or parts.scheme != "https"
-        or parts.username is not None
-        or parts.port not in (None, 443)
-        or not (parts.hostname or "").endswith(_CDNS)
-    ):
-        raise design_ocr.RecognitionError("放大服务未返回可信的图片地址，未自动重试")
+    try:
+        if (
+            not isinstance(url, str)
+            or not url.startswith("https://")
+            or not re.fullmatch(r"[!-~]+", url)
+            or "\\" in url
+            or "#" in url
+        ):
+            raise ValueError
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if (
+            not host.endswith(_CDNS)
+            or not parts.path
+            or parts.netloc.lower() not in (host, host + ":443")
+            or not all(
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                for label in host.split(".")
+            )
+        ):
+            raise ValueError
+        addresses = getaddrinfo(host, 443, type=SOCK_STREAM)
+        if not addresses:
+            raise ValueError
+        for entry in addresses:
+            address = ipaddress.ip_address(entry[4][0])
+            if (
+                not address.is_global
+                or address.is_multicast
+                or address.is_reserved
+                or (address.version == 6 and address.is_site_local)
+            ):
+                raise ValueError
+    except (ValueError, OSError):
+        raise design_ocr.RecognitionError(
+            "放大服务未返回可信的图片地址，未自动重试"
+        ) from None
+    return url
+
+
+def direct_result(result, url, original_size, multiple):
+    # These fields are vendor hints. The client must verify the downloaded bytes.
+    fmt = result.get("image_format")
+    if fmt is None and urlsplit(url).path.lower().endswith(".png"):
+        fmt = "png"
+    if str(fmt).lower() != "png" or result.get("download_headers"):
+        return None
+    size = result.get("image_size")
+    if size is not None and not (type(size) is int and 0 < size <= MAX_RESULT):
+        return None
+    response = {
+        "mode": "direct-url",
+        "resultUrl": url,
+        "contentType": "image/png",
+        "verified": False,
+        "cached": False,
+    }
+    for name, original in zip(("width", "height"), original_size):
+        value = result.get("image_" + name)
+        if value is not None:
+            if (
+                type(value) is not int
+                or abs(value * 100 - original * round(multiple * 100)) >= 100
+            ):
+                return None
+            response[name] = value
+    return response
+
+
+def _download(url, original_size, multiple):
     # Neither the vendor key nor the user's website session goes to the result CDN.
     deadline = monotonic() + 30
     with ExitStack() as stack:
@@ -99,11 +164,12 @@ def _download(result, original_size, multiple):
             ) from None
 
 
-def enlarge(db, data, user_id, multiple, timing=None):
+def enlarge(db, data, user_id, multiple, timing=None, *, direct=False):
     timing = timing or Timing()
     with timing.measure("decode"):
-        width, height = design_ocr.validate_png(data, MAX_BYTES)
-        params = options(width, height, multiple)
+        with timing.measure("validate"):
+            width, height = design_ocr.validate_png(data, MAX_BYTES)
+            params = options(width, height, multiple)
         cache_key = (
             hashlib.sha256(data).digest(),
             params["multiple"],
@@ -113,22 +179,43 @@ def enlarge(db, data, user_id, multiple, timing=None):
         if cached is not None:
             timing.values["cache_hit"] = 1
             return io.BytesIO(cached)
-        if not _slots.acquire(blocking=False):
-            raise ai_models.Conflict("正在处理另一张高清图片，请稍后再试")
+        if not _admission.acquire(blocking=False):
+            raise ai_models.Conflict("高清图片处理队列已满，请稍后再试")
         try:
-            with design_ocr.media_key(db, user_id) as key:
-                with timing.measure("upload"):
-                    params["image_url"] = design_ocr._upload(key, data)
-                with timing.measure("infer"):
-                    result = design_ocr._post(
-                        ai_models.MEDIA_URLS["upscale"], key, params
-                    )
-                with timing.measure("download"):
-                    image = _download(result, (width, height), params["multiple"])
-                    if image.seek(0, io.SEEK_END) <= _cache.max_bytes:
-                        image.seek(0)
-                        _cache.store(cache_key, image.read())
-                    image.seek(0)
-                    return image
+            with timing.measure("queue"):
+                acquired = _slots.acquire(timeout=QUEUE_SECONDS)
+            if not acquired:
+                raise ai_models.Conflict("正在处理另一张高清图片，请稍后再试")
+            try:
+                with design_ocr.media_key(db, user_id) as key:
+                    with timing.measure("upload"):
+                        params["image_url"] = design_ocr._upload(key, data, timing)
+                    with timing.measure("infer"):
+                        result = design_ocr._post(
+                            ai_models.MEDIA_URLS["upscale"], key, params
+                        )
+            finally:
+                _slots.release()
         finally:
-            _slots.release()
+            _admission.release()
+
+        with timing.measure("validate"):
+            url = result_url(result)
+            if direct:
+                response = direct_result(
+                    result, url, (width, height), params["multiple"]
+                )
+                if response:
+                    return response
+        with timing.measure("download"):
+            try:
+                image = _download(url, (width, height), params["multiple"])
+            except (requests.RequestException, ValueError):
+                raise design_ocr.RecognitionError(
+                    "放大结果下载失败，未自动重试"
+                ) from None
+            if image.seek(0, io.SEEK_END) <= _cache.max_bytes:
+                image.seek(0)
+                _cache.store(cache_key, image.read())
+            image.seek(0)
+            return image

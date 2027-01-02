@@ -7,7 +7,7 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-from flask import current_app, request, send_file, url_for
+from flask import current_app, make_response, request, send_file, url_for
 
 from design_orders.archive import Rejected, require, resource
 from design_orders.studio_archive import CUSTOM_BOX, StudioArchive
@@ -93,7 +93,7 @@ def archive(root):
     return StudioArchive(root)
 
 
-def upload(store, actor, session_id):
+def upload(store, actor, session_id, measure):
     filename = request.args.get("filename", "")
     require(re.fullmatch(r"[^/\\\x00-\x1f]{1,240}", filename), "文件名无效")
     mime = {".png": "image/png", ".sj": "application/octet-stream", ".vectorcraft": "application/octet-stream"}.get(Path(filename).suffix.lower())
@@ -103,12 +103,14 @@ def upload(store, actor, session_id):
     require(purpose in (None, "proof3d") and (not purpose or mime == "image/png"), "上传用途无效")
     if mime == "image/png":
         require(request.content_length <= 20*1024*1024, "PNG 超过 20 MiB", "TOO_LARGE", 413)
+        with measure("read_body"):
+            data = request.get_data(cache=False)
         if purpose:
-            return store.stage(actor, request.get_data(cache=False), mime,
+            return store.stage(actor, data, mime, measure=measure,
                                proof_request=request.args.get("requestId", ""), session_id=session_id,
                                checksum=request.args.get("sha256"))
-        return store.stage(actor, request.get_data(cache=False), mime)
-    return store.discard_source(actor, request.stream)
+        return store.stage(actor, data, mime, measure=measure)
+    return store.discard_source(actor, request.stream, measure)
 
 
 def signature(actor, vid, rid, until):
@@ -267,7 +269,27 @@ def product_preview(db, body):
     return freeze_v4(db, body, product)
 
 
-def dispatch(db, user, route, params, reply, session_id):
+def dispatch(db, user, route, params, reply, session_id, auth_start=None):
+    if route not in ("designs/upload", "designs/prepare", "designs/publish"):
+        return _dispatch(db, user, route, params, reply, session_id)
+    from src.services.business.design_media import Timing
+    from src.engine.exceptions import DBError
+    from pymysql.err import MySQLError
+    from werkzeug.exceptions import HTTPException
+
+    timing = Timing(auth_start, publishing=True)
+    try:
+        response = make_response(_dispatch(db, user, route, params, reply, session_id, timing.measure))
+    except HTTPException as exc:
+        response = exc.get_response()
+    except (DBError, MySQLError, sqlite3.OperationalError):
+        response = make_response(reply(503, "设计服务暂时不可用，请稍后重试"))
+    response.headers["X-SJ-Timing"] = timing.header()
+    current_app.logger.info("Studio %s status=%d %s", route, response.status_code, timing.header())
+    return response
+
+
+def _dispatch(db, user, route, params, reply, session_id, measure=None):
     try:
         if route == "customers":
             if request.method == "POST":
@@ -281,14 +303,17 @@ def dispatch(db, user, route, params, reply, session_id):
             from design_orders.checkout import approve
             return reply(**approve(store, user, request.get_json(silent=True), lambda cid: customer(db, cid)))
         if route == "designs/upload":
-            return reply(**upload(store, actor, session_id))
-        if route == "designs/publish":
+            return reply(**upload(store, actor, session_id, measure))
+        if route in ("designs/prepare", "designs/publish"):
             require(request.content_length and request.is_json)
-            body = request.get_json(silent=True)
+            with measure("read_body"):
+                body = request.get_json(silent=True)
             require(isinstance(body, dict))
-            client = customer(db, body.get("customerId"))
-            return reply(**store.publish_studio(actor, user["name"], body, client, session_id=session_id,
-                                                product_preview=lambda: product_preview(db, body)))
+            if route == "designs/prepare":
+                return reply(**store.prepare(actor, body, session_id, measure))
+            return reply(**store.publish_studio(
+                actor, user["name"], body, lambda: customer(db, body.get("customerId")),
+                session_id=session_id, product_preview=lambda: product_preview(db, body), measure=measure))
         if route == "designs/history":
             cid = number(request.args["customer_id"]) if "customer_id" in request.args else None
             return reply(**store.history(cid, request.args.get("product_code"), *pagination()))

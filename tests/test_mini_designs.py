@@ -45,7 +45,7 @@ def env(monkeypatch, tmp_path):
     store = StudioArchive(tmp_path)
     # Exercise historical signed URLs using the local PNG from legacy.upload.
     from design_orders import storage
-    monkeypatch.setattr(storage, "upload", lambda data: None)
+    monkeypatch.setattr(storage, "upload", lambda data, digest: None)
     image = store.stage("a", png, "image/png")["uploadId"]
     source = store.stage("a", b"private.vectorcraft", "application/octet-stream")["uploadId"]
     data = dict(requestId="1", productCode="P", title="First", templateId="box", designRevision="rev",
