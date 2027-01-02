@@ -14,6 +14,7 @@ from . import pouch_store as store
 
 TTL = 300
 ORDER = "一二三"
+SELECTION = re.compile(r"(?:选|把)?第\s*[一二三123]\s*[个款]?。?")
 CONFIRM = re.compile(r"确认下架\s+([1-9][0-9]{0,18})\s+([0-9]{6})")
 RESTORE = re.compile(r"恢复上架\s+([1-9][0-9]{0,18})")
 
@@ -24,6 +25,13 @@ class Photo:
     expires: float
     pending: tuple[store.Product, str] | None = None
     choosing: bool = False
+
+
+def may_reply_with_card(msg):
+    # A queued follow-up can arrive before the preceding search populates the cache.
+    return not msg.is_group and (
+        bool(msg.photos) or "下架" in msg.content or SELECTION.fullmatch(msg.content) is not None
+    )
 
 
 def link(hit):
@@ -147,10 +155,7 @@ class Photos:
             return "已取消，未下架。"
         if photo.pending and re.fullmatch(r"(好|好的|可以|确认|是的)[。！]?", text):
             raise store.Refused("未下架。请单独发文字，按提示填写 SPU 编号和确认码。")
-        if "下架" in text or (
-            photo.choosing
-            and re.fullmatch(r"(?:选|把)?第\s*[一二三123]\s*[个款]?。?", text)
-        ):
+        if "下架" in text or (photo.choosing and SELECTION.fullmatch(text)):
             photo.pending = None
             if not allowed:
                 raise store.Refused("仅限企微单聊商品管理员下架。")
@@ -166,13 +171,13 @@ class Photos:
             reply = (
                 f"{product.title} SPU {product.spu} {pouch_images.price(hit)} 将下架 {len(product.colors)} 个在架 SKU："
                 f"{'、'.join(product.colors)} {link(hit)}\n请在识图后5分钟内单独文字回复："
-                f"{command_text}"
+                f"\n{command_text}"
             )
             if len(reply) > 1000:
                 raise store.Refused("确认明细过长，请在后台核对。")
             msg.preview = pouch_images.prepare(
                 [hit], "请在识图后 5 分钟内单独发送确认指令",
-                colors=product.colors, content=command_text,
+                colors=product.colors, instruction=command_text,
             )
             if photo.expires <= time.monotonic():
                 msg.preview = None

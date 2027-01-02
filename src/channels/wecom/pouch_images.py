@@ -1,7 +1,5 @@
 """One mobile comparison or confirmation card per private pouch reply."""
 
-import base64
-import hashlib
 import io
 import logging
 import os
@@ -22,8 +20,8 @@ INK, MUTED, GREEN = "#142D40", "#50667A", "#007561"
 
 @dataclass
 class Preview:
-    item: dict = field(repr=False)
-    content: str = field(repr=False)
+    jpeg: bytes | None = field(repr=False)
+    instruction: str = field(repr=False)
 
 
 def price(hit):
@@ -76,12 +74,12 @@ def _photo(url):
 
 def _photos(hits):
     jobs = [_pool.submit(_photo, hit.get("image_url") or "") for hit in hits]
-    done, pending = wait(jobs, timeout=5)
-    for job in pending:
-        job.cancel()
-    return [
-        job.result() if job in done and not job.exception() else None for job in jobs
-    ]
+    _, pending = wait(jobs, timeout=5)
+    if pending:
+        for job in pending:
+            job.cancel()
+        raise TimeoutError("Product image unavailable")
+    return [job.result() for job in jobs]
 
 
 def _lines(hit, colors):
@@ -136,17 +134,12 @@ def render(hits, photos, hint, colors=None):
         draw.rounded_rectangle((28, top, 1052, top + h), 32, fill="white")
         middle = top + h // 2
         draw.rounded_rectangle((52, top + 24, 484, top + h - 24), 20, fill="#F6F8FA")
-        if photo is None:
-            draw.text(
-                (268, middle), "暂无主图", font=_font(34), fill=MUTED, anchor="mm"
-            )
-        else:
-            fitted = ImageOps.contain(
-                photo, (420, min(520, h - 56)), Image.Resampling.LANCZOS
-            )
-            card.paste(
-                fitted, (268 - fitted.width // 2, middle - fitted.height // 2), fitted
-            )
+        fitted = ImageOps.contain(
+            photo, (420, min(520, h - 56)), Image.Resampling.LANCZOS
+        )
+        card.paste(
+            fitted, (268 - fitted.width // 2, middle - fitted.height // 2), fitted
+        )
         if not colors:
             draw.rounded_rectangle((60, top + 32, 148, top + 120), 20, fill=INK)
             draw.text(
@@ -178,16 +171,12 @@ def render(hits, photos, hint, colors=None):
     raise ValueError("card too large")
 
 
-def prepare(hits, hint, *, colors=None, content=""):
+def prepare(hits, hint, *, colors=None, instruction=""):
     try:
         jpeg = render(hits, _photos(hits), hint, colors)
-        image = {
-            "base64": base64.b64encode(jpeg).decode("ascii"),
-            "md5": hashlib.md5(jpeg, usedforsecurity=False).hexdigest(),
-        }
-        return Preview({"msgtype": "image", "image": image}, content)
     except Exception as exc:  # noqa: BLE001 - keep text fallback free of transport details
         logging.getLogger(__name__).warning(
             "WeCom card unavailable (%s)", type(exc).__name__
         )
-        return None
+        jpeg = None
+    return Preview(jpeg, instruction)
