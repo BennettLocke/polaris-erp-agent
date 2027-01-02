@@ -55,7 +55,7 @@ class ResultCache:
 
 
 class Timing:
-    def __init__(self, auth_start=None):
+    def __init__(self, auth_start=None, *, publishing=False):
         self.values = {
             "auth": 0,
             "decode": 0,
@@ -63,7 +63,15 @@ class Timing:
             "infer": 0,
             "download": 0,
             "cache_hit": 0,
+            "read_body": 0,
+            "validate": 0,
+            "req_url": 0,
+            "put": 0,
+            "queue": 0,
         }
+        if publishing:
+            self.values = dict.fromkeys(("auth", "read_body", "validate", "oss", "erp", "local",
+                                         "lock_wait", "lock_hold"), 0)
         if auth_start is not None:
             self.values["auth"] = int((monotonic() - auth_start) * 1000)
 
@@ -73,7 +81,7 @@ class Timing:
         try:
             yield
         finally:
-            self.values[stage] = int((monotonic() - start) * 1000)
+            self.values[stage] += int((monotonic() - start) * 1000)
 
     def header(self):
         return ",".join(f"{k}={v}" for k, v in self.values.items())

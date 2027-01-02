@@ -83,7 +83,7 @@ def test_studio_order_publish_disable_and_replay(mounted, store, admin, upload, 
     monkeypatch.setattr(db, "transaction", store.transaction)
     catalog = model_proof.catalog
     monkeypatch.setattr(model_proof, "catalog", lambda db, **kw: catalog(store, **kw))
-    monkeypatch.setattr(storage, "upload", lambda data: storage.DOMAIN+"/design_archive/"+"a"*32+"/"+sha(data)+".png")
+    monkeypatch.setattr(storage, "upload", lambda data, digest: storage.DOMAIN+"/design_archive/"+"a"*32+"/"+sha(data)+".png")
     response = admin.post(URL, data=form(mounted))
     assert response.status_code == 200, response.json
     row = response.json["data"]

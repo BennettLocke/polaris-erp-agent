@@ -7,6 +7,21 @@ CREATE TABLE IF NOT EXISTS object_storage (
   size INTEGER NOT NULL CHECK(size>0), mime TEXT NOT NULL CHECK(mime='image/png'),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- Only a decoded Studio PNG may create a grant. No implicit grants for old objects.
+CREATE TABLE IF NOT EXISTS studio_verified_png (
+  actor TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  purpose TEXT NOT NULL CHECK(purpose IN ('design','proof3d')),
+  proof_session TEXT NOT NULL,
+  proof_request TEXT NOT NULL,
+  object_key TEXT NOT NULL,
+  size INTEGER NOT NULL CHECK(size>0),
+  width INTEGER NOT NULL CHECK(width>0),
+  height INTEGER NOT NULL CHECK(height>0),
+  mode TEXT NOT NULL,
+  prepared_id TEXT,
+  PRIMARY KEY(actor,sha256,purpose,proof_session,proof_request)
+);
 CREATE TABLE IF NOT EXISTS design_order (
   id TEXT PRIMARY KEY,
   number TEXT NOT NULL UNIQUE,

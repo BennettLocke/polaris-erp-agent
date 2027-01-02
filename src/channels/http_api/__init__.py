@@ -140,7 +140,7 @@ class WorkbenchUploadRequest(Request):
         # Flask 3.0 has no per-request limit setter. Leave other routes unchanged.
         if self.path == "/api/studio/designs/upload":
             return 64 * 1024 * 1024
-        if self.path == "/api/studio/designs/publish":
+        if self.path in ("/api/studio/designs/publish", "/api/studio/designs/prepare"):
             return 256 * 1024
         if self.path == "/api/product/gift-import":
             return 91 * 1024 * 1024

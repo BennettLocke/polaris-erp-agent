@@ -60,6 +60,9 @@ def bridge(monkeypatch):
     post, put = Mock(), Mock(return_value=Mock(status_code=201))
     monkeypatch.setattr(svc._session(), "post", post)
     monkeypatch.setattr(svc, "_cache", svc.ResultCache(128, 8 * 1024 * 1024))
+    monkeypatch.setattr(
+        scale, "getaddrinfo", lambda *_a, **_kw: [(0, 0, 0, "", ("8.8.8.8", 443))]
+    )
     monkeypatch.setattr(scale, "_cache", svc.ResultCache(16, 64 * 1024 * 1024))
     monkeypatch.setattr(svc.requests, "put", put)
     svc._recent.clear()
@@ -423,3 +426,218 @@ def test_upscale_cache_only_verified_results(bridge, monkeypatch):
     assert KEY not in str(get.call_args) + str(put.call_args)
     fake_result(monkeypatch, png(1080, 900))
     assert upscale(c, "3").status_code == 200 and post.call_count == 6
+
+
+def negotiated(c, header="direct-url", upscale=True):
+    from src.services.business.design_media import monotonic
+
+    headers = {"X-SJ-Upscale": "confirm", "X-SJ-Multiple": "2", "X-SJ-OCR": "confirm"}
+    if header:
+        headers["X-SJ-Upscale-Response"] = header
+    with c.application.test_request_context(
+        "/api/studio/design/upscale" if upscale else "/api/studio/design/ocr",
+        method="POST",
+        data=png(360, 300),
+        content_type="image/png",
+        headers=headers,
+    ):
+        return api.studio_tool(upscale, {"id": 3}, monotonic())
+
+
+def test_direct_url_never_downloaded_cached_or_logged(bridge, monkeypatch, caplog):
+    c, post, _ = bridge
+    caplog.set_level("INFO")
+    result = {
+        "image_url": CDN,
+        "image_format": "png",
+        "image_width": 720,
+        "image_height": 600,
+    }
+    post.side_effect = [reply(SLOT), reply(result)] * 2
+    get = fake_result(monkeypatch, png(720, 600))
+    response = negotiated(c)
+    assert response.status_code == 200 and response.cache_control.no_store
+    timing = {
+        k: int(v)
+        for k, v in (p.split("=") for p in response.headers["X-SJ-Timing"].split(","))
+    }
+    assert response.json == {
+        "mode": "direct-url",
+        "resultUrl": CDN,
+        "contentType": "image/png",
+        "width": 720,
+        "height": 600,
+        "verified": False,
+        "cached": False,
+        "timing": timing,
+    }
+    assert timing["cache_hit"] == timing["download"] == 0
+    get.assert_not_called()
+    with negotiated(c, header=None) as old:
+        old.direct_passthrough = False
+        assert old.mimetype == "image/png" and old.get_data() == png(720, 600)
+    with negotiated(c) as cached:
+        assert (
+            cached.mimetype == "image/png"
+            and "cache_hit=1" in cached.headers["X-SJ-Timing"]
+        )
+    assert post.call_count == 4 and get.call_count == 1
+    assert (
+        "secret" not in caplog.text
+        and "signature" not in caplog.text
+        and KEY not in caplog.text
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://x.volcvideo.com/r.png",
+        "https://x.volcvideo.com:8443/r.png",
+        "https://x.volcvideo.com:wrong/r.png",
+        "https://bad.example/r.png",
+        "https://127.0.0.1/x.png",
+        "https://[::1]/x.png",
+        "https://169.254.169.254/v",
+        "https://10.0.0.1/r.png",
+        "https://x.volcvideo.com.evil.test/r.png",
+        "https://user@x.volcvideo.com/r.png",
+        "https://bad.test\\@x.volcvideo.com/r.png",
+        "https://x.volcvideo.com/r.png\n",
+        "https://x.volcvideo.com/r.png#tag",
+    ],
+)
+def test_direct_url_rejects_unsafe_authorities(bridge, monkeypatch, url):
+    c, post, _ = bridge
+    post.side_effect = [reply(SLOT), reply({"image_url": url})]
+    get = fake_result(monkeypatch, b"")
+    response = negotiated(c)
+    assert response.status_code == 502 and url not in response.get_data(as_text=True)
+    get.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "addr", ["10.0.0.1", "127.0.0.1", "169.254.169.254", "fd00::1", "fe80::1", "::1"]
+)
+def test_mixed_dns_fails_closed(bridge, monkeypatch, addr):
+    c, post, _ = bridge
+    monkeypatch.setattr(
+        scale,
+        "getaddrinfo",
+        lambda *_a, **_kw: [(0, 0, 0, "", (ip, 443)) for ip in ("8.8.8.8", addr)],
+    )
+    post.side_effect = [reply(SLOT), reply({"image_url": CDN})]
+    get = fake_result(monkeypatch, b"")
+    assert negotiated(c).status_code == 502
+    get.assert_not_called()
+
+
+def test_fallback_download_outside_slot_and_user_guard(bridge, monkeypatch):
+    c, post, _ = bridge
+    post.side_effect = [
+        reply(SLOT),
+        reply({"image_url": CDN, "download_headers": {"x": "private"}}),
+    ]
+    get = fake_result(monkeypatch, png(720, 600))
+
+    def released(*args, **kwargs):
+        assert not svc._active
+        assert scale._slots.acquire(blocking=False)
+        scale._slots.release()
+        assert "headers" not in kwargs
+        return get.return_value
+
+    get.side_effect = released
+    with negotiated(c) as response:
+        assert response.status_code == 200 and response.mimetype == "image/png"
+    get.assert_called_once()
+
+
+def test_bounded_wait_and_no_provider_call_when_full(bridge, monkeypatch):
+    from threading import BoundedSemaphore, Event, Thread
+
+    c, post, _ = bridge
+    post.side_effect = [reply(SLOT), reply({"image_url": CDN})]
+    busy = BoundedSemaphore(1)
+    monkeypatch.setattr(scale, "_admission", busy)
+    with busy:
+        assert negotiated(c).status_code == 429
+    post.assert_not_called()
+    slots, waiting = BoundedSemaphore(1), Event()
+    slots.acquire()
+    original = slots.acquire
+
+    def acquire(*, timeout):
+        assert 0 < timeout == scale.QUEUE_SECONDS <= 3
+        waiting.set()
+        return original(timeout=timeout)
+
+    def free_slot():
+        if waiting.wait(timeout=3):
+            slots.release()
+
+    monkeypatch.setattr(slots, "acquire", acquire)
+    monkeypatch.setattr(scale, "_slots", slots)
+    thread = Thread(target=free_slot)
+    thread.start()
+    try:
+        assert negotiated(c).status_code == 200
+    finally:
+        thread.join()
+    assert waiting.is_set() and original(blocking=False)
+
+
+@pytest.mark.parametrize("upscale_tool", [True, False])
+def test_split_media_timings(bridge, monkeypatch, upscale_tool):
+    from src.services.business import design_media
+
+    c, post, _ = bridge
+    now = [0]
+    monkeypatch.setattr(design_media, "monotonic", lambda: now[0])
+
+    def send(url, **kwargs):
+        if url == svc.UPLOAD:
+            now[0] += 0.125
+            return reply(SLOT)
+        return reply({"image_url": CDN, "ocr_result": []})
+
+    def put(*args, **kwargs):
+        now[0] += 0.25
+        return Mock(status_code=200)
+
+    post.side_effect = send
+    monkeypatch.setattr(svc.requests, "put", put)
+    response = negotiated(c, upscale=upscale_tool)
+    assert response.status_code == 200
+    fields = dict(kv.split("=") for kv in response.headers["X-SJ-Timing"].split(","))
+    assert (
+        fields["req_url"] == "125"
+        and fields["put"] == "250"
+        and fields["upload"] == "375"
+    )
+    assert {
+        "read_body",
+        "validate",
+        "decode",
+        "queue",
+        "infer",
+        "download",
+    } <= fields.keys()
+
+
+def test_web_ignores_studio_negotiation(bridge, monkeypatch):
+    c, post, _ = bridge
+    post.side_effect = [reply(SLOT), reply({"image_url": CDN})]
+    result = png(720, 600)
+    fake_result(monkeypatch, result)
+    response = c.post(
+        UPSCALE,
+        data=png(360, 300),
+        content_type="image/png",
+        headers={
+            "X-SJ-Upscale": "confirm",
+            "X-SJ-Multiple": "2",
+            "X-SJ-Upscale-Response": "direct-url",
+        },
+    )
+    assert response.mimetype == "image/png" and response.data == result

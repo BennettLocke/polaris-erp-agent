@@ -77,7 +77,7 @@ def opaque():
 
 
 def png(data, spec, *, allow_gray=False):
-    resource(len(data) == spec["bytes"] and sha(data) == spec["sha256"])
+    resource(len(data) == spec["bytes"])
     try:
         with Image.open(BytesIO(data), formats=["PNG"]) as im:
             mode = im.mode
@@ -348,6 +348,7 @@ class Archive:
         conflict(not row["receipt"])
         spec = json.loads(row["payload"])["resources"].get(name)
         resource(spec)
+        resource(sha(data) == spec["sha256"])
         png(data, spec)
         self.put(data, "image/png")
         return {"uploaded":name}
@@ -392,6 +393,7 @@ class Archive:
                 if spec["mime"] == "image/png":
                     url = self.object_url(spec)
                     image = storage.verified_bytes(url, spec) if url else (self.files/spec["sha256"]).read_bytes()
+                    resource(sha(image) == spec["sha256"])
                     png(image, spec)
                     if rid.endswith(("Mask","Art")):
                         resource(image[25] == 6 and image[24] == 8)

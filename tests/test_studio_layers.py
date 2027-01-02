@@ -21,7 +21,7 @@ def image(size=(24, 16), fmt="PNG"):
 def upload(publishing, monkeypatch):
     files = {}
 
-    def save(data):
+    def save(data, digest):
         url = storage.DOMAIN + "/design_archive/" + "b"*32 + "/" + sha(data) + ".png"
         files[url] = data
         return url
@@ -131,7 +131,7 @@ def test_custom_mixed_suite_signed_proofs_and_confirmation(env, monkeypatch):
     customer = dict(customerId=10, name="C")
     flat = env.store.stage(actor, png, "image/png")["uploadId"]
     box = env.store.publish_studio(actor, "D", custom(flat, customerId=10), customer)
-    monkeypatch.setattr(storage, "upload", lambda data: storage.DOMAIN+"/design_archive/"+"b"*32+"/"+sha(data)+".png")
+    monkeypatch.setattr(storage, "upload", lambda data, digest: storage.DOMAIN+"/design_archive/"+"b"*32+"/"+sha(data)+".png")
     monkeypatch.setattr(storage, "verified_bytes", lambda url, spec: png)
     layer = env.store.stage(actor, png, "image/png", proof_request="model", checksum=sha(png))["uploadId"]
     proof = dict(version=1, faces=dict(front=dict(mode="dual", artUploadId=layer, whiteUploadId=layer)))
@@ -241,7 +241,7 @@ def test_foil_share_snapshot(env, mode, monkeypatch):
     db.execute("UPDATE auth_user SET is_admin=1")
     palette = foil_swatches.swatches(db)
     png = mask(size=Image.open(BytesIO(env.png)).size)
-    monkeypatch.setattr(storage, "upload", lambda data: storage.DOMAIN+"/design_archive/"+"c"*32+"/"+sha(data)+".png")
+    monkeypatch.setattr(storage, "upload", lambda data, digest: storage.DOMAIN+"/design_archive/"+"c"*32+"/"+sha(data)+".png")
     monkeypatch.setattr(storage, "verified_bytes", lambda url, spec: png if spec["sha256"] == sha(png) else env.png)
     uid = env.store.stage("a", png, storage.PNG, proof_request="foil", checksum=sha(png))["uploadId"]
     flat = env.store.stage("a", env.png, storage.PNG)["uploadId"]

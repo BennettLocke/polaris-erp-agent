@@ -93,8 +93,9 @@ def _post(url, key, body):
     return result["result"]
 
 
-def _upload(key, data):
-    slot = _post(UPLOAD, key, {})
+def _upload(key, data, timing):
+    with timing.measure("req_url"):
+        slot = _post(UPLOAD, key, {})
     url = slot.get("upload_url")
     ref = slot.get("file_id")
     parsed = urlsplit(url) if isinstance(url, str) else None
@@ -111,13 +112,14 @@ def _upload(key, data):
     ):
         raise RecognitionError("MediaKit 上传授权异常，已停止")
     # The vendor's signed PUT URL does not need the API credential.
-    response = requests.put(
-        url,
-        data=data,
-        headers={"Content-Type": "image/png"},
-        allow_redirects=False,
-        timeout=(5, 25),
-    )
+    with timing.measure("put"):
+        response = requests.put(
+            url,
+            data=data,
+            headers={"Content-Type": "image/png"},
+            allow_redirects=False,
+            timeout=(5, 25),
+        )
     if not 200 <= response.status_code < 300:
         raise RecognitionError("上传选区失败，请检查 MediaKit 服务")
     return ref
@@ -201,7 +203,8 @@ def media_key(db, user_id):
 def recognize(db, data, user_id, timing=None):
     timing = timing or Timing()
     with timing.measure("decode"):
-        width, height = validate_png(data)
+        with timing.measure("validate"):
+            width, height = validate_png(data)
         cache_key = (hashlib.sha256(data).digest(), "max", "spotting")
     with _cache.lookup(cache_key) as cached:
         if cached is not None:
@@ -209,7 +212,7 @@ def recognize(db, data, user_id, timing=None):
             return json.loads(cached)
         with media_key(db, user_id) as key:
             with timing.measure("upload"):
-                ref = _upload(key, data)
+                ref = _upload(key, data, timing)
             with timing.measure("infer"):
                 result = _post(
                     ai_models.MEDIA_URLS["ocr"],

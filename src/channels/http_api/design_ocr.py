@@ -36,7 +36,8 @@ def register_design_ocr(app):
 def studio_tool(upscale, user, auth_start):
     timing = Timing(auth_start)
     try:
-        response = make_response(image_tool(upscale, user, timing))
+        direct = upscale and request.headers.get("X-SJ-Upscale-Response") == "direct-url"
+        response = make_response(image_tool(upscale, user, timing, direct=direct))
     except Exception:
         # Never log provider exceptions, request payloads or credentials.
         response = make_response(reply(500, "设计服务异常，未自动重试"))
@@ -56,7 +57,7 @@ def reply(code, message="", data=None):
     return response, code or 200
 
 
-def image_tool(upscale, user, timing=None):
+def image_tool(upscale, user, timing=None, *, direct=False):
     if (
         request.headers.get("X-SJ-Upscale" if upscale else "X-SJ-OCR") != "confirm"
         or request.mimetype != "image/png"
@@ -67,16 +68,25 @@ def image_tool(upscale, user, timing=None):
     if not request.content_length or request.content_length > limit:
         return reply(413, f"预览图为空或超过 {limit // 1048576} MB")
     user_id = int(user.get("native_user_id") or user["id"])
+    timing = timing or Timing()
     try:
         if upscale:
             factor = design_upscale.parse_multiple(request.headers.get("X-SJ-Multiple"))
+        with timing.measure("read_body"):
+            data = request.get_data(cache=False)
+        if upscale:
             image = design_upscale.enlarge(
                 get_native_db_client(),
-                request.get_data(cache=False),
+                data,
                 user_id,
                 factor,
                 timing=timing,
+                direct=direct,
             )
+            if isinstance(image, dict):
+                response = jsonify(**image, timing=timing.values)
+                response.headers["Cache-Control"] = "private, no-store"
+                return response
             response = send_file(
                 image, mimetype="image/png", conditional=False, etag=False
             )
@@ -85,7 +95,7 @@ def image_tool(upscale, user, timing=None):
             return response
         data = design_ocr.recognize(
             get_native_db_client(),
-            request.get_data(cache=False),
+            data,
             user_id,
             timing=timing,
         )
