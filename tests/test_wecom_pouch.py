@@ -4,6 +4,7 @@ import io
 import json
 import re
 import sqlite3
+import ssl
 from contextlib import contextmanager
 from itertools import count
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -411,6 +412,7 @@ def test_plain_photo(monkeypatch, host, headers):
         COS + ".evil.com",
         "x.cos.ap-guangzhou.myqcloud.com",
         "evilqpic.cn",
+        COS + ":8443",
         "qpic.cn:8443",
         "qpic.cn:bad",
         "qq.com",
@@ -539,6 +541,32 @@ def test_safe_rejection(monkeypatch, caplog, fields, payload, reason):
         assert secret not in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("host", "ip"),
+    [
+        (COS, "169.254.0.23"),
+        (COS, "169.254.169.254"),
+        (COS, "169.254.170.2"),
+        (COS, "169.254.1.1"),
+        (COS, "10.0.0.1"),
+        (COS, "127.0.0.1"),
+        (COS, "172.16.0.1"),
+        (COS, "192.168.0.1"),
+        (COS, "::ffff:169.254.0.47"),
+        ("work.weixin.qq.com", "169.254.0.47"),
+        ("extra.example.com", "169.254.0.47"),
+    ],
+)
+def test_block_private_media_addresses(monkeypatch, host, ip):
+    monkeypatch.setenv("WECOM_MEDIA_EXTRA_HOSTS", "extra.example.com")
+    monkeypatch.setattr(media.socket, "getaddrinfo", Mock(return_value=_dns(ip)))
+    create = Mock()
+    monkeypatch.setattr(media.socket, "create_connection", create)
+    with pytest.raises(media._Rejected, match="non_global_ip"):
+        media._download(f"https://{host}/photo")
+    create.assert_not_called()
+
+
 def test_cos_chunked_encrypted_photo(monkeypatch):
     payload = JPEG.ljust(32, b"x")
     encrypt = Cipher(algorithms.AES(KEY), modes.CBC(KEY[:16])).encryptor()
@@ -548,11 +576,23 @@ def test_cos_chunked_encrypted_photo(monkeypatch):
         b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
         b"20\r\n" + encrypted[:32] + b"\r\n20\r\n" + encrypted[32:] + b"\r\n0\r\n\r\n"
     )
+    create = Mock()
     monkeypatch.setattr(
-        media._PinnedHTTPS, "connect", lambda self: setattr(self, "sock", sock)
+        media.socket, "getaddrinfo", Mock(return_value=_dns("169.254.0.47"))
     )
+    monkeypatch.setattr(media.socket, "create_connection", create)
+
+    def wrap_socket(context, raw, *, server_hostname):
+        assert context.check_hostname
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert server_hostname == COS
+        assert raw is create.return_value
+        return sock
+
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", wrap_socket)
     url = f"https://{COS}/a%20b?q-sign-algorithm=sha1&token=secret#ignored"
     assert media.read_photo({**IMAGE, "url": url}) == payload
+    create.assert_called_once_with(("169.254.0.47", 443), timeout=5)
     assert sock.sendall.call_args.args[0].startswith(
         b"GET /a%20b?q-sign-algorithm=sha1&token=secret HTTP/1.1\r\n"
     )
