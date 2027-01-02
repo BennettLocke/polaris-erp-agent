@@ -645,6 +645,16 @@ register_agent_console(
 )
 
 
+_INTERNAL_PUSH_PATH = "/api/internal/wecom/push-group"
+
+
+@app.post(_INTERNAL_PUSH_PATH)
+def internal_wecom_push():
+    from .wecom_push import push_group
+
+    return push_group()
+
+
 _UV_REMINDER_PATH = "/api/workflow/orders/uv-reminder-summary"
 _BAG_REMINDER_PATH = "/api/workflow/orders/bag-silkscreen-reminder-summary"
 _AGENT_REMINDER_PATHS = {_UV_REMINDER_PATH, _BAG_REMINDER_PATH}
@@ -652,6 +662,8 @@ _AGENT_REMINDER_PATHS = {_UV_REMINDER_PATH, _BAG_REMINDER_PATH}
 
 @app.before_request
 def _admin_auth_guard():
+    if request.path == _INTERNAL_PUSH_PATH:
+        return None
     if request.endpoint == "studio.desktop":
         # This blueprint validates device-bound studio credentials, never an ERP cookie.
         return None
@@ -688,6 +700,8 @@ def _admin_auth_guard():
 
 @app.before_request
 def _api_permission_guard():
+    if request.path == _INTERNAL_PUSH_PATH:
+        return None
     # Public grants are scoped by their own token, independent of any ERP cookie.
     if request.method == "OPTIONS" or request.blueprint == public_preview.name:
         return None
@@ -775,7 +789,7 @@ def _native_operator_context():
         native_user = getattr(request, "native_user", None)
         if isinstance(native_user, dict) and native_user.get("id"):
             user_id = native_user.get("id")
-        elif path != "/api/channel/inbound" and request.headers.get("X-SJ-Client") != "miniapp":
+        elif path not in {"/api/channel/inbound", _INTERNAL_PUSH_PATH} and request.headers.get("X-SJ-Client") != "miniapp":
             web_user = _current_web_user()
             if isinstance(web_user, dict):
                 user_id = web_user.get("native_user_id") or web_user.get("id")
@@ -3911,7 +3925,7 @@ def wecom_admin():
         if request.path.endswith("/test-push"):
             if not groups("check", chat)["authorized"]:
                 return jsonify(code=403, msg="群未授权"), 403
-            if not send_group(chat, "北极星企业微信推送测试"):
+            if not send_group(chat, "北极星企业微信推送测试", msgtype="markdown"):
                 return jsonify(code=502, msg="未收到成功回执"), 502
             data = {"sent": True}
             action = "test-push"

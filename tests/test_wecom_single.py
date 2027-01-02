@@ -240,7 +240,7 @@ def test_isolation_dedup_and_group_push(adapter, monkeypatch):
             frame("3", text="@北极星 后续", chattype="group", chatid="team")
         )
         with pytest.raises(PermissionError):
-            await pusher.push(adapter.client, "boss", "日报", "text")
+            await pusher.push(adapter.client, "boss", "日报", "markdown")
         await pusher.push(adapter.client, "team", "日报", "markdown")
 
     asyncio.run(scenario())

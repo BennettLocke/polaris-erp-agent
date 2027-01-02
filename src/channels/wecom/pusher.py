@@ -31,7 +31,12 @@ class PushResult:
 
 
 def prepare(chat, content, kind):
-    if kind != "markdown" or not valid(chat) or not isinstance(content, str) or not content.strip():
+    if (
+        kind != "markdown"
+        or not valid(chat)
+        or not isinstance(content, str)
+        or not content.strip()
+    ):
         raise ValueError("无效推送")
     raw = content.encode()
     if len(raw) <= LIMIT:
@@ -64,7 +69,9 @@ def send_group(chat_id, content, msgtype="markdown"):
                 data.extend(chunk)
                 if data.endswith(b"\n"):
                     result = PushResult(**json.loads(data))
-                    return PushResult(result.code, truncated or result.truncated, result.errcode)
+                    return PushResult(
+                        result.code, truncated or result.truncated, result.errcode
+                    )
     except TimeoutError:
         return PushResult("ack_timeout" if sent else "wecom_offline", truncated)
     except (OSError, TypeError, ValueError):
@@ -75,20 +82,26 @@ def send_group(chat_id, content, msgtype="markdown"):
 async def push(client, chat, content, kind):
     content, truncated = prepare(chat, content, kind)
     try:
-        access = await asyncio.wait_for(asyncio.to_thread(groups, "check", chat), GROUP_TIMEOUT)
-    except Exception:
+        access = await asyncio.wait_for(
+            asyncio.to_thread(groups, "check", chat), GROUP_TIMEOUT
+        )
+    except Exception:  # noqa: BLE001 - fail closed on group store errors
         return PushResult("group_forbidden", truncated)
-    if not access["authorized"]:
+    if not access["authorized"] or access.get("is_external"):
         raise PermissionError
     try:
-        await asyncio.wait_for(client.command(
-            "aibot_send_msg", {"chatid": chat, "msgtype": kind, kind: {"content": content}}
-        ), ACK_TIMEOUT_SECONDS)
+        await asyncio.wait_for(
+            client.command(
+                "aibot_send_msg",
+                {"chatid": chat, "msgtype": kind, kind: {"content": content}},
+            ),
+            ACK_TIMEOUT_SECONDS,
+        )
     except WeComRejected as exc:
         return PushResult("wecom_rejected", truncated, exc.errcode)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return PushResult("ack_timeout", truncated)
-    except Exception:
+    except Exception:  # noqa: BLE001 - transport failures must not expose upstream details
         return PushResult("wecom_offline", truncated)
     return PushResult("ok", truncated)
 
@@ -101,11 +114,11 @@ async def serve(client):
                 result = await push(client, *args)
             except PermissionError:
                 result = PushResult("group_forbidden")
-            except (ValueError, TypeError, asyncio.TimeoutError):
+            except (TimeoutError, ValueError, TypeError):
                 result = PushResult("invalid_request")
             writer.write(json.dumps(asdict(result)).encode() + b"\n")
             await asyncio.wait_for(writer.drain(), 1)
-        except (OSError, asyncio.TimeoutError):
+        except (TimeoutError, OSError):
             pass
         finally:
             writer.close()
