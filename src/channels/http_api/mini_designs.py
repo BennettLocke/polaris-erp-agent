@@ -1,18 +1,23 @@
 """Native administrator reads and isolated anonymous preview capabilities."""
 import base64
+import hashlib
 import hmac
 import json
 import os
 import re
+import tempfile
 import time
+from contextlib import suppress
 
 from flask import Blueprint, current_app, jsonify, request, send_file, url_for
+from PIL import Image
 
+from design_orders import sharing, storage
+from design_orders.archive import Rejected, require, resource
+from design_orders.studio_archive import CUSTOM_BOX, viewer_manifest
 from src.services.business import get_auth_service, get_settings_service
 from src.services.business.auth import is_internal_user, token_hash
-from design_orders import sharing, storage
-from design_orders.studio_archive import CUSTOM_BOX, viewer_manifest
-from design_orders.archive import Rejected, require, resource
+
 from .studio_publish import archive, number, pagination
 
 designs = Blueprint("mini_designs", __name__, url_prefix="/api/mini/designs")
@@ -39,9 +44,11 @@ def _preview_token_sig(encoded):
     return hmac.digest(_secret_bytes(), message, "sha256").hex()
 
 
-def issue_preview_token(oid, vid, until, *, customer=None):
+def issue_preview_token(oid, vid, until, *, customer=None, batch=None):
     payload = [oid, vid, until]
-    if customer:
+    if batch:
+        payload.append({"batch": batch})
+    elif customer:
         payload.append(customer)
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
@@ -65,7 +72,7 @@ def verify_preview_token(token):
             and 0 < until <= time.time() + PREVIEW_TOKEN_TTL + 1,
             "预览签名无效，请重新打开设计稿", "RESOURCE_INVALID", 403)
     require(until > time.time(), "预览已过期，请返回重新打开", "RESOURCE_EXPIRED", 410)
-    if scope:
+    if scope and not isinstance(scope[0], dict):
         cid, session_id = scope[0]
         _check_customer_session(cid, session_id)
         _customer_order_or_forbid(store(), cid, oid)
@@ -86,16 +93,55 @@ def pouch_thumbnail(manifest):
                                 if url.startswith(storage.DOMAIN + "/design_archive/") else url)
 
 
+def _texture_url(spec, url):
+    # Only signed face URLs are eligible. Originals, proof channels and 2D downloads stay intact.
+    spec["textureUrl"] = url + "&texture=" + spec["sha256"]
+
+
+def _send_resource(archive_store, rid, spec, until):
+    digest = request.args.get("texture")
+    if not digest:
+        return send_file(archive_store.download_target(spec), mimetype=spec["mime"], conditional=False, etag=False)
+    resource(rid.startswith("face_") and spec["mime"] == storage.PNG and digest == spec["sha256"]
+             and re.fullmatch("[0-9a-f]{64}", digest))
+    # Immutable archive data. Authenticate before looking up any derived file, even on a cache hit.
+    path = archive_store.root / "textures-v1" / (digest + ".webp")
+    if not path.is_file():
+        source = archive_store.download_target(spec)
+        temporary = None
+        try:
+            path.parent.mkdir(exist_ok=True)
+            with Image.open(source) as image:
+                image.thumbnail((1280, 1280), Image.Resampling.BICUBIC)
+                with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+                    temporary = output.name
+                    image.save(output, "WEBP", quality=85, method=3)
+            os.replace(temporary, path)
+            temporary = None
+        except (OSError, ValueError, KeyError, Image.DecompressionBombError):
+            current_app.logger.warning("3D WebP unavailable, serving original", exc_info=True)
+            return send_file(archive_store.download_target(spec), mimetype=spec["mime"], conditional=False, etag=False)
+        finally:
+            if temporary:
+                with suppress(FileNotFoundError):
+                    os.unlink(temporary)
+    response = send_file(path, mimetype="image/webp", conditional=False, etag=False)
+    response.headers["Cache-Control"] = f"private, max-age={max(0, int(until - time.time()))}, immutable"
+    return response
+
+
 def sign_preview(manifest, until):
     vid = manifest["versionId"]
     archive_store = store()
     for rid, spec in manifest["resources"].items():
+        sig = preview_file_signature(vid, rid, until)
+        signed = url_for("design_preview.preview_file", vid=vid, rid=rid, until=until, sig=sig)
+        if rid.startswith("face_"):
+            _texture_url(spec, signed)
         if not rid.startswith("proof3d_") and (url := archive_store.object_url(spec)):
             spec.update(url=url)
-            continue
-        sig = preview_file_signature(vid, rid, until)
-        spec.update(expiresAt=until, url=url_for("design_preview.preview_file",
-                                                 vid=vid, rid=rid, until=until, sig=sig))
+        else:
+            spec.update(expiresAt=until, url=signed)
     pouch_thumbnail(manifest)
 
 
@@ -162,19 +208,42 @@ def detail(oid):
     return reply(data)
 
 
+def _preview_batch(archive_store, oid, vid):
+    # Same authoritative membership and ordering as grouped_listing and wholeBatch shares.
+    # Bind the short grant to this exact snapshot, never to future additions to the group.
+    with archive_store.connection() as c:
+        c.execute("BEGIN")
+        order = archive_store.order(c, oid)
+        group, customer = order["publish_group_id"], order["customer_id"]
+        require(group and customer and order["current_version"] == vid and order["status"] == "published",
+                "批次已更新，请刷新后重试", "VERSION_CONFLICT", 409)
+        members = c.execute("""SELECT v.id, v.manifest FROM design_order o
+            JOIN design_version v ON v.id=o.current_version AND v.order_id=o.id
+            WHERE o.customer_id=? AND o.publish_group_id=? AND o.status='published'
+            ORDER BY product_rank(v.manifest),o.updated_at DESC,o.id""", (customer, group)).fetchall()
+    ids = [row["id"] for row in members]
+    digest = hashlib.sha256(json.dumps([customer, group, ids]).encode()).hexdigest()
+    return ids, digest, members
+
+
 @designs.post("/<oid>/preview-token")
 def preview_token(oid):
-    body = payload() if request.content_length else {}
+    body = payload(64 * 1024) if request.content_length else {}
     vid_arg = body.get("versionId")
     if vid_arg is not None:
         require(isinstance(vid_arg, str) and bool(vid_arg), "版本编号无效")
-    data = store().detail(dict(orderId=oid, versionId=vid_arg))
-    raw = data["manifest"]
-    require(raw.get("schema") == "studio-v1" and raw.get("templateId") != CUSTOM_BOX and viewer_manifest(raw).get("faces"),
-            "当前版本不支持 V3 立体预览", "VERSION_UNAVAILABLE", 400)
+    archive_store = store()
+    raw = archive_store.detail({"orderId": oid, "versionId": vid_arg})["manifest"]
     vid = raw["versionId"]
+    batch = None
+    if "versionIds" in body:
+        ids, batch, _ = _preview_batch(archive_store, oid, vid)
+        require(ids == body["versionIds"], "批次已更新，请刷新后重试", "VERSION_CONFLICT", 409)
+    else:
+        require(raw.get("schema") == "studio-v1" and raw.get("templateId") != CUSTOM_BOX and viewer_manifest(raw).get("faces"),
+                "当前版本不支持 V3 立体预览", "VERSION_UNAVAILABLE", 400)
     until = int(time.time()) + PREVIEW_TOKEN_TTL
-    return reply(dict(token=issue_preview_token(oid, vid, until), versionId=vid, expiresAt=until))
+    return reply({"token": issue_preview_token(oid, vid, until, batch=batch), "versionId": vid, "expiresAt": until})
 
 
 @designs.route("/<oid>/shares", methods=["GET", "POST"])
@@ -309,6 +378,8 @@ def sign_customer(manifest: dict, cid: int, oid: str, until: int, session_id=Non
                 sig=sig,
             ),
         )
+        if session_id and rid.startswith("face_"):
+            _texture_url(spec, spec["url"])
     pouch_thumbnail(manifest)
 
 
@@ -488,7 +559,7 @@ def _customer_download(cid, oid, vid, rid, session_id=None):
     manifest = sharing.preview(json.loads(version_row["manifest"]))
     spec = manifest["resources"].get(rid)
     resource(rid != "source" and spec)
-    return send_file(archive_store.download_target(spec), mimetype=spec["mime"], conditional=False, etag=False)
+    return _send_resource(archive_store, rid, spec, until)
 
 
 def _resolve_wechat_openid(body):
@@ -589,17 +660,25 @@ def _resolve_reply(**data):
 def resolve():
     body = payload()
     if "previewToken" in body:
-        oid, vid, until, customer = verify_preview_token(body.get("previewToken"))
-        data = store().detail(dict(orderId=oid, versionId=vid))
+        oid, vid, until, scope = verify_preview_token(body.get("previewToken"))
+        archive_store = store()
+        data = archive_store.detail({"orderId": oid, "versionId": vid})
         raw = data["manifest"]
+        snapshots = [raw]
+        customer = scope if isinstance(scope, list) else None
+        if isinstance(scope, dict):
+            _, digest, rows = _preview_batch(archive_store, oid, vid)
+            require(scope["batch"] == digest, "批次已更新，请刷新后重试", "VERSION_CONFLICT", 409)
+            snapshots = [json.loads(row["manifest"]) for row in rows]
         manifest = sharing.preview(raw)
+
         def sign_item(item):
             if customer:
                 sign_customer(item, customer[0], oid, until, customer[1])
             else:
                 sign_preview(item, until)
         sign_item(manifest)
-        styles = sharing.build_styles([raw], sign_item, get_settings_service().db)
+        styles = sharing.build_styles(snapshots, sign_item, get_settings_service().db)
         customer_name = sharing.clean_customer_name((data.get("order") or {}).get("customer"), raw)
         return _resolve_reply(
             manifest=manifest,
@@ -638,13 +717,15 @@ def sign(manifest, principal, until, public=False):
     vid = manifest["versionId"]
     archive_store = store()
     for rid, spec in manifest["resources"].items():
-        if not rid.startswith("proof3d_") and (url := archive_store.object_url(spec)):
-            spec.update(url=url)
-            continue
         sig = signature(principal, vid, rid, until, public)
         target = "design_preview.file" if public else "mini_designs.admin_file"
-        spec.update(expiresAt=until, url=url_for(target, sid=principal if public else None,
-                                                vid=vid, rid=rid, until=until, sig=sig))
+        signed = url_for(target, sid=principal if public else None, vid=vid, rid=rid, until=until, sig=sig)
+        if public and rid.startswith("face_"):
+            _texture_url(spec, signed)
+        if not rid.startswith("proof3d_") and (url := archive_store.object_url(spec)):
+            spec.update(url=url)
+        else:
+            spec.update(expiresAt=until, url=signed)
     pouch_thumbnail(manifest)
 
 
@@ -670,7 +751,7 @@ def preview_file(vid, rid):
     manifest = sharing.preview(raw)
     spec = manifest["resources"].get(rid)
     resource(rid != "source" and spec)
-    return send_file(archive_store.download_target(spec), mimetype=spec["mime"], conditional=False, etag=False)
+    return _send_resource(archive_store, rid, spec, until)
 
 
 def download(principal, vid, rid, public):
@@ -687,4 +768,4 @@ def download(principal, vid, rid, public):
     require(until > time.time(), "资源已过期，请重新打开设计稿", "RESOURCE_EXPIRED", 410)
     spec = manifest["resources"].get(rid)
     resource(rid != "source" and spec)
-    return send_file(archive_store.download_target(spec), mimetype=spec["mime"], conditional=False, etag=False)
+    return _send_resource(archive_store, rid, spec, until)

@@ -107,9 +107,11 @@ export function createDesignAdmin({ api = defaultApi(), token = getAuthToken } =
         viewerFor: item => client.viewer({ order: orders.get(item.versionId), manifest: item }),
       };
     },
-    async previewToken(orderId, versionId) {
+    async previewToken(orderId, versionId, versionIds) {
       if (versionId !== undefined && versionId !== '' && !validId(versionId)) throw designError('INVALID_INPUT');
-      const data = await request({ path: order(orderId) + '/preview-token', method: 'POST', data: versionId ? { versionId } : {} });
+      const body = versionId ? { versionId } : {};
+      if (versionIds) body.versionIds = versionIds;
+      const data = await request({ path: order(orderId) + '/preview-token', method: 'POST', data: body });
       if (!validPreviewToken(data?.token)) throw designError('RESOURCE_INVALID');
       return data;
     },

@@ -3,7 +3,7 @@ import { motionClips } from '../shared/packaging-v4.js';
 import { applyV4, faceSelector, loadV4Maps, pinnedGlb } from './suite-v4.js';
 import { animationEnvelope, createModelResources } from './src/components/business/products/product-model-preview.helpers.ts';
 import { bagDimensions, measureClosedBox } from './src/components/business/products/carry-bag/paper-bag.js';
-import { withArtwork, printLayers, loadProofLayers, applyLegacyPouch, prepareSuitePouch, contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
+import { batchModels, suiteModels, withArtwork, printLayers, loadProofLayers, applyLegacyPouch, prepareSuitePouch, contactShadow, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from './suite-scene.js';
 import { pouchMaps, printFilm, bagArtwork, createSuiteBoxAnimation, hideGuide, navigateBackToFlatTab, solid, suiteMaterial, suiteTabs } from './suite-art.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -20,7 +20,8 @@ history.replaceState(null, '', location.pathname);
 const comboBtn = $('.toggle-bag');
 const stage = $('.viewport'), status = $('output'), topbar = $('.topbar'), controlsBar = $('.controls'), tabsBar = $('.tabs'), toggleBtn = $('.toggle-box'), toggleLabel = $('.toggle-label');
 const scene = new T.Scene(), camera = new T.PerspectiveCamera(34, 1, 0.01, 100);
-let confirmed = false;
+let confirmed = false, modelsCache;
+const boot = performance.now();
 let renderer, lighting, controls, current, boxAnim = null, animFrame = 0, lastFrameTime = 0, generation = 0;
 
 const TAB_ICONS = {
@@ -188,7 +189,7 @@ function buildControls() {
   }
 }
 
-function buildTabs(style) {
+function buildTabs(style, styleIndex) {
   tabsBar.replaceChildren();
   const tabs = suiteTabs(style);
   for (const tab of tabs) {
@@ -214,36 +215,68 @@ function buildTabs(style) {
   }
 }
 
-function buildTopbar(style, models) {
+function buildTopbar(models, initial) {
   topbar.replaceChildren();
-  if (models.length <= 1) {
-    const title = document.createElement('span');
-    title.className = 'topbar-title';
-    title.textContent = models[0]?.displayTitle || style.displayTitle || models[0]?.productPreview?.title || models[0]?.title || style.name || '3D立体预览';
-    topbar.append(title);
-    show(models[0]);
-    return;
+  const strip = document.createElement('div');
+  strip.className = 'topbar-list';
+  const count = document.createElement('span');
+  count.className = 'topbar-count';
+  count.setAttribute('aria-live', 'polite');
+  let active = -1;
+  function select(i) {
+    if (i === active && current) return;
+    active = i;
+    const { item, style, index } = models[i];
+    if (rawToken !== 'embed') buildTabs(style, index);
+    else window.parent.postMessage({ type: 'suite-style', index }, location.origin);
+    count.textContent = (i + 1) + '/' + models.length;
+    Array.from(strip.children).forEach((pill, j) => {
+      pill.classList.toggle('selected', i === j);
+      pill.setAttribute('aria-pressed', String(i === j));
+    });
+    const pill = strip.children[i];
+    if (pill) strip.scrollLeft += pill.getBoundingClientRect().left - strip.getBoundingClientRect().left
+      - (strip.clientWidth - pill.offsetWidth) / 2;
+    show(item);
   }
-  models.forEach((m, i) => {
+  function step(label, icon, delta) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'topbar-pill';
-    button.textContent = m.displayTitle || m.productPreview?.title || m.title || ('款式 ' + (i + 1));
-    button.onclick = () => {
-      topbar.querySelector('.topbar-pill.selected')?.classList.remove('selected');
-      button.classList.add('selected');
-      show(m);
-    };
-    topbar.append(button);
-  });
-  topbar.firstChild.click();
+    button.className = 'topbar-step';
+    button.setAttribute('aria-label', label);
+    button.textContent = icon;
+    button.onclick = () => select((active + delta + models.length) % models.length);
+    return button;
+  }
+  if (models.length === 1) {
+    const title = document.createElement('span');
+    title.className = 'topbar-title';
+    const { item, style } = models[0];
+    title.textContent = item.displayTitle || style.displayTitle || item.productPreview?.title || item.title || style.name || '3D立体预览';
+    topbar.append(title);
+  } else {
+    models.forEach(({ item: m }, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'topbar-pill';
+      button.title = m.displayTitle || m.productPreview?.title || m.title || ('款式 ' + (i + 1));
+      button.textContent = button.title.length > 18 && m.title ? m.title : button.title;
+      button.onclick = () => select(i);
+      strip.append(button);
+    });
+    topbar.append(step('上一款', '‹', -1), count, strip, step('下一款', '›', 1));
+  }
+  select(Math.max(0, models.findIndex(model => model.index === initial)));
 }
 
 async function textures(item, resources) {
   const maps = {};
   const loader = new T.TextureLoader().setCrossOrigin('anonymous');
+  const lightweight = new Map(Object.values(item.resources || {})
+    .filter(spec => spec?.textureUrl).map(spec => [spec.url, spec.textureUrl]));
   const load = async url => {
-    const map = await loader.loadAsync(url);
+    const texture = lightweight.get(url);
+    const map = await (texture ? loader.loadAsync(texture).catch(() => loader.loadAsync(url)) : loader.loadAsync(url));
     resources.track(map);
     map.flipY = false;
     map.colorSpace = T.SRGBColorSpace;
@@ -305,19 +338,27 @@ async function show(item) {
   release();
   draw();
   status.textContent = '正在加载立体预览…';
-  const resources = createModelResources();
+  const started = performance.now();
+  const timing = {};
+  const resources = createModelResources(undefined, modelsCache.owner);
   let anim;
   try {
     const v4 = item.schemaVersion === 4;
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     const [{ scene: root, animations: allClips, parser }, { maps, artwork, layers = {}, foiled = {} }] = await Promise.all([
-      (v4 ? pinnedGlb(loader, item) : loader.loadAsync(item.glb_url)).then(gltf => {
+      modelsCache.get(item, () => v4 ? pinnedGlb(loader, item) : loader.loadAsync(item.glb_url)).then(gltf => {
+        timing.glbMs = Math.round(performance.now() - started);
+        timing.cached = !!gltf.cached;
         resources.track(gltf.scene);
         return gltf;
       }),
-      textures(item, resources),
+      textures(item, resources).then(result => {
+        timing.texturesMs = Math.round(performance.now() - started);
+        return result;
+      }),
     ]);
     if (id !== generation) return resources.dispose();
+    const ready = performance.now();
     const modelYawRad = parser.json.asset.extras?.frontAxis === '-Z' ? Math.PI : 0;
     if (modelYawRad) root.rotateY(modelYawRad);
     const animations = motionClips(allClips, item);
@@ -444,6 +485,12 @@ async function show(item) {
     lighting.orient(controls);
     status.textContent = '';
     draw();
+    requestAnimationFrame(() => {
+      if (id === generation) console.info('[suite] first frame', {
+        ...timing, sceneMs: Math.round(performance.now() - ready),
+        totalMs: Math.round(performance.now() - started), navigationMs: Math.round(performance.now()),
+      });
+    });
   } catch {
     anim?.dispose();
     resources.dispose();
@@ -477,19 +524,22 @@ async function resolvePreview() {
 async function start() {
   const data = await resolvePreview();
   confirmed = Boolean(data.manifest?.confirmedAt);
-  const style = data.styles[styleIndex];
-  const models = style.items.filter(m => m.has_3d_model);
+  const resolved = performance.now();
+  const models = suiteModels(data.styles);
   if (!models.length) throw new Error('');
   setup();
   buildControls();
-  if (rawToken !== 'embed') buildTabs(style);
-  buildTopbar(style, models);
+  console.info('[suite] startup', { modulesMs: Math.round(boot), resolveMs: Math.round(resolved - boot),
+    setupMs: Math.round(performance.now() - resolved) });
+  modelsCache = batchModels(models, createModelResources());
+  buildTopbar(models, data.styleIndex ?? styleIndex);
   function checkExpiry() {
     if (!data.expiresAt) return;
     const delay = data.expiresAt * 1000 - Date.now();
     if (delay > 0) return setTimeout(checkExpiry, Math.min(86400000, delay));
     generation++;
     release();
+    modelsCache.dispose();
     lighting.dispose();
     topbar.replaceChildren();
     draw();

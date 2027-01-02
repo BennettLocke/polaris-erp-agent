@@ -339,3 +339,27 @@ test("partial parser geometry and nested shader textures are released without a 
   assert.equal(textures, 1);
   assert.equal(bitmaps, 1);
 });
+
+test("suite instances dispose artwork independently from shared GLB geometry and textures", () => {
+  const { createModelResources } = helpers();
+  const closed = [];
+  const geometry = new THREE.BoxGeometry();
+  geometry.addEventListener("dispose", () => closed.push("geometry"));
+  const texture = new THREE.Texture({ close: () => closed.push("base") });
+  const root = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ map: texture }));
+  const owner = createModelResources();
+  owner.track(root);
+  for (let i = 0; i < 3; i++) {
+    const instance = createModelResources(undefined, owner);
+    const copy = root.clone();
+    instance.track(copy);
+    copy.material = copy.material.clone();
+    copy.material.normalMap = texture.clone();
+    copy.material.map = new THREE.Texture({ close: () => closed.push(i) });
+    instance.track(copy);
+    instance.dispose();
+  }
+  assert.deepEqual(closed, [0, 1, 2]);
+  owner.dispose();
+  assert.deepEqual(closed, [0, 1, 2, "geometry", "base"]);
+});

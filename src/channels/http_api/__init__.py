@@ -2841,7 +2841,10 @@ def design_share_page():
 def admin_app(subpath: str = ""):
     """React admin shell."""
     if subpath.startswith("assets/"):
-        return send_from_directory(ADMIN_DIST_DIR / "assets", subpath.removeprefix("assets/"))
+        response = send_from_directory(ADMIN_DIST_DIR / "assets", subpath.removeprefix("assets/"))
+        if re.fullmatch(r"assets/[\w.-]+-[\w-]{8}\.(?:js|css)", subpath):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
     index_file = ADMIN_DIST_DIR / "index.html"
     if not index_file.exists():
         return Response("React 后台还没有构建，请在开发机的 apps/admin 目录执行 npm run build，或安装对应版本的 admin_dist 发布包。", status=503, mimetype="text/plain")

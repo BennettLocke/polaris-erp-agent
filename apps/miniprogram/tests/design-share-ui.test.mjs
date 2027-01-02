@@ -211,6 +211,8 @@ test('admin previewToken validates format and sends Bearer auth without reusing 
   assert.equal(issued.token, validTok);
   assert.equal(calls[0].header.Authorization, 'Bearer mini-session-token');
   assert.deepEqual(calls[0].data, { versionId: 'v1' });
+  await admin.previewToken('o1', 'v1', ['v1','v2','v3']);
+  assert.deepEqual(calls[1].data, { versionId: 'v1', versionIds: ['v1','v2','v3'] });
   await assert.rejects(() => admin.previewToken('o1', '../bad'), { code: 'INVALID_INPUT' });
   admin.close();
 });

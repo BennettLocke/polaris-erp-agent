@@ -103,7 +103,7 @@ export function suiteStyle(style) {
     column('正面', parts.front);
     if (parts.back) column('完整背面', parts.back);
     else column('完整背面', parts.backleft || parts.leftback, parts.backright || parts.rightback);
-    const shared = item.pouch_shared_side ?? (item.schemaVersion !== 2);
+    const shared = item.pouch_shared_side ?? (item.schemaVersion !== 2 && !(parts.back && (parts.right || parts.sideright)));
     column(shared ? '侧面 · 左右相同' : '左侧', parts.side || parts.sideleft || parts.sharedside || parts.left || (shared && (parts.sideright || parts.right)));
     if (!shared) column('右侧', parts.sideright || parts.right);
     const used = columns.flatMap(c => c.images);
@@ -121,11 +121,6 @@ export function suiteStyle(style) {
         displayTitle: pouchTitle,
         columns,
       };
-      const flat = item.pouchFlat === 'pouch_flat' && item.resources?.pouch_flat;
-      if (flat?.url && flat.width > 0 && flat.height > 0) {
-        pouchCard.flat = { id: 'pouch_flat', key: 'pouchFlat', version: item.versionId,
-          url: flat.url, thumbnail: flat.thumbnailUrl, ratio: flat.width / flat.height, src: '' };
-      }
       pouches.push(pouchCard);
       cards.push(pouchCard);
     }

@@ -12,7 +12,7 @@
 | --- | --- |
 | GET /api/mini/designs | 可组合 customer_id、customer（快照姓名精确匹配，适用于旧单）、status（all/published/disabled）、keyword。items 含 orderId、customerId、customer、title、versionId、versionNo、status 等。 |
 | GET /api/mini/designs/{orderId} | 可选 version_id，缺省取当前版。返回 order（当前摘要）、history（版本倒序）、manifest（所选版本，含预览地址，无源文件）、styles（studio-v1 完整面稿返回标准 V3 套装数组，旧单为空数组）。 |
-| POST /api/mini/designs/{orderId}/preview-token | 可选 JSON `{"versionId":"…"}`，为合法管理员签发 600 秒有效的 3D 内部预览短期签名令牌（仅限只读预览，不可用于客户定稿确认）。 |
+| POST /api/mini/designs/{orderId}/preview-token | 单版可传 `{"versionId":"…"}`，整批预览另传含首版在内的有序 `versionIds`。为已鉴权管理员签发 600 秒有效的 3D 内部预览短期签名令牌（仅限只读预览，不可用于客户定稿确认）。 |
 | GET /api/mini/designs/file/{versionId}/{resourceId} | 使用 resources 返回的完整相对 URL 和管理员鉴权头，返回二进制。 |
 | POST /api/mini/designs/{orderId}/shares | JSON 如 `{"versionId":"…","ttlSeconds":604800}`，传 {} 默认当前版及 7 天，有效期 1 至 2592000 秒。返回 shareId、versionId、token、createdAt、expiresAt、status。每次新建，只有此时可取得明文。 |
 | GET /api/mini/designs/{orderId}/shares | 分页返回 shareId、versionId、createdAt、expiresAt、revokedAt、status（active/revoked/expired/disabled）。 |
@@ -24,7 +24,7 @@
 
 - POST /api/mini/design-share/resolve，JSON `{"token":"<创建时的 token>"}`。返回 data.expiresAt 和 data.manifest，无需用户会话，不接受客户端切换版本。
 - POST /api/mini/design-share/confirm 需提交 token 和 versionId。持有效链接者可确认该链接绑定的版本，重复确认返回首次 confirmedAt，管理员在分享列表查看。此记录不能验证持有人的身份。
-- GET /api/mini/design-share/file/{shareId}/{versionId}/{resourceId}。仅对历史相对地址，将主站域名与 manifest.resources[id].url 拼接并保留 until、sig，直接读取二进制。每次下载复核分享及白名单。URL 最长 600 秒且不超过分享有效期，禁止缓存。撤销不能收回已经下载的副本。
+- GET /api/mini/design-share/file/{shareId}/{versionId}/{resourceId}。对相对地址，将主站域名与 manifest.resources[id].url 拼接并保留 until、sig，直接读取二进制。每次下载复核分享及白名单。URL 最长 600 秒且不超过分享有效期，原图禁止缓存。撤销不能收回已经下载的副本。
 - 公开清单包括 title、versionId、versionNo、publishedAt、resources。资源字段为 mime、bytes、sha256、url，签名地址另带 expiresAt，PNG 另有 width、height。
 - schema=studio-v1 时，有 render3d 且 productPreview.hasModel 不为 false 时使用 resources[render3d] 显示效果图，纯平面稿展示 productPreview 的商品主图和尺寸。使用 resources[faces[面名]] 读取各面 PNG，另有 templateId 和 designRevision。PR #6 未归档独立 GLB 或贴图定位几何，缺少匹配模板时展示效果图，不推断模型。
 - schemaVersion=1 时，使用 cover、boards 的 flat 展示平面图，按 model.glb、render.profile、render.environment、layout、faceToBoard、color、finish 和画板 art/mask/multiply 重建场景，携带提袋的版本另有 carryBag。提袋 source 仅包含材质与 UV 几何。
@@ -40,7 +40,9 @@
 
 ## V3 套装
 
-肆界发布时可传 `publish_group_id` 或 `publishGroupId`（最长 128 字符）。不传或只传空白时该单独立展示。管理员列表按同客户、同非空批次合并后分页，命中任意一款会返回整组。`members` 和 `versionIds` 按更新时间降序、单 ID 升序排列。整组分享传 `wholeBatch: true`，以首个版本为 `versionId`，其余版本为 `versionIds`。服务端在事务内核对完整批次，批次变化时返回 409，要求刷新。
+肆界发布时可传 `publish_group_id` 或 `publishGroupId`（最长 128 字符）。不传或只传空白时该单独立展示。管理员列表按同客户、同非空批次合并后分页，命中任意一款会返回整组。`members` 和 `versionIds` 依次按产品类型、更新时间降序、单 ID 升序排列。整组分享传 `wholeBatch: true`，以首个版本为 `versionId`，其余版本为 `versionIds`。服务端在事务内核对完整批次，批次变化时返回 409，要求刷新。
+
+内部整批 3D 预览使用列表中的完整 `versionIds`，服务端核对同客户、同发布批次、已发布状态与顺序。短期令牌绑定这份清单的摘要，`resolve` 提交 `previewToken` 时再次核对。批次变化返回 409。公开链接仅在该链接已授权的各个 `style_group_name` 之间切换，不扩展到新发布的款式。切换 3D 款式后按所属分组返回平面稿。
 
 预览和分享的 Studio 面稿提供 `face_shas`，按面名映射到 PNG 的 SHA-256。平面预览仅合并同版本下摘要相同的小盒，3D 仍按原始面名加载。
 
@@ -54,7 +56,9 @@ Studio 发布支持 style_group_name、product_kind（box、bag、pouch）、bag
 
 ## OSS 预览
 
-管理员、分享和 3D 解析返回的设计图绝对地址限于 `https://img.513sjbz.com/design_archive/<uuid4>/<sha256>.png`。直接匿名读取，网格追加 `?x-oss-process=image/resize,w_800/format,webp`，全屏和 3D 加载原图。撤销分享会阻止再次解析，但已发出的公开 OSS URL 不随分享过期或撤销。不可将地址写入公开日志。
+管理员、分享和 3D 解析返回的设计图绝对地址限于 `https://img.513sjbz.com/design_archive/<uuid4>/<sha256>.png`。直接匿名读取，网格追加 `?x-oss-process=image/resize,w_800/format,webp`，全屏加载原图。撤销分享会阻止再次解析，但已发出的公开 OSS URL 不随分享过期或撤销。不可将地址写入公开日志。
+
+3D 面图优先使用 `resources[id].textureUrl`，保留签名和内容摘要。服务端先校验权限与资源，再按 PNG 的 SHA-256 读取归档根目录下的 `textures-v1` 派生缓存。首次请求生成最长边 1280 像素的 WebP，编码失败或旧端未提供该字段时沿用原图。浏览器私有强缓存不超过签名剩余时间，撤销不能清除本地已缓存的副本。工艺层仍按原始通道加载。
 
 ### 微信卡片与网页链接
 
