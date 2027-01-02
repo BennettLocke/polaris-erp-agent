@@ -96,7 +96,7 @@ def vision(monkeypatch, tmp_path, db):
     obj._snapshot = generation()
     obj._exec_mode = "parallel"
     obj._run_ocr = lambda *_args, **_kwargs: []
-    obj._extract_dual_visual = lambda _img: (vector(1536), vector(768))
+    obj._extract_dual_visual = lambda _img, local=True: (vector(1536), vector(768), np.stack([vector(1536)] * 3) if local else None)
     obj._append_search_log = lambda _entry: None
     monkeypatch.setattr(engine, "extract_lab_color_feature", lambda _img: vector(376))
     monkeypatch.setattr(app, "create_engine", lambda: obj)
@@ -127,7 +127,7 @@ def test_search_contract_and_grouping(vision):
         assert (second["spu_id"], second["rank"]) == (2, 2)
         assert first["is_blank_pouch"] is True and second["is_blank_pouch"] is False
         assert set(data["results"][0]) == {
-            "rank", "score", "score_pct", "text_pct", "pattern_pct", "color_pct", "dino_pct",
+            "rank", "score", "score_pct", "text_pct", "pattern_pct", "color_pct", "dino_pct", "local_pct",
             "siglip_pct", "spu_id", "sku_id", "sku_no", "title", "color", "category_name",
             "retail_price", "is_listed", "image_url", "is_blank_pouch",
         }
@@ -219,6 +219,7 @@ def test_legacy_load_and_atomic_publish(vision, db, tmp_path, monkeypatch):
     (tmp_path / "catalog.json").write_text(json.dumps({"items": old.items, "built_at": "original"}))
     assert Snapshot.load().stats() == old.stats()
     old.publish()
+    assert Snapshot.load().local is None
     db.execute("UPDATE product_sku SET is_listed=0")
     monkeypatch.setattr(engine.requests, "get", lambda *_a, **_kw: nullcontext(
         SimpleNamespace(status_code=200, content=photo())))
@@ -238,7 +239,13 @@ def test_legacy_load_and_atomic_publish(vision, db, tmp_path, monkeypatch):
     monkeypatch.setattr(snapshot.os, "replace", replace)
     assert vision.build_index()["sku_count"] == 6
     assert vision._snapshot is not old
-    assert Snapshot.load().stats() == vision.stats()
+    restored = Snapshot.load()
+    assert restored.stats() == vision.stats()
+    assert restored.local.shape == (len(restored.items), 3, 1536)
+    assert np.all(restored.local[:, :, 0] == 1)
+    assert not restored.local.flags.writeable
+    with np.load(snapshot.INDEX_PATH) as archive:
+        assert archive["local"].dtype == np.float16
     assert vision.stats()["listed_count"] == 0
     assert old.stats()["listed_count"] > 0
     assert not vision._snapshot.dino.flags.writeable
@@ -246,13 +253,15 @@ def test_legacy_load_and_atomic_publish(vision, db, tmp_path, monkeypatch):
 
 def test_ocr_fusion_and_empty_snapshot(vision):
     vision._run_ocr = lambda *_args, **_kwargs: [
-        {"text": "岩茶", "cjk": "岩茶", "box": [20, 30, 60, 110], "score": 1,
+        {"text": "桂气", "cjk": "桂气", "box": [20, 30, 60, 110], "score": 1,
          "area": 3200, "cx": 40, "cy": 70},
     ]
-    vision._snapshot.items[4]["core_name"] = "岩茶"
+    old = vision._snapshot
+    old.items[4]["core_name"] = "桂气"
+    vision._snapshot = Snapshot(old.dino, old.siglip, old.color, old.items, old.built_at)
     result = vision.search(photo(), top_k=1)
-    assert result["ocr_keywords"] == ["岩茶"]
-    assert result["fusion_mode"] == "ocr+dinov2+siglip+lab"
+    assert result["ocr_keywords"] == ["桂气"]
+    assert result["fusion_mode"] == "idf+dinov2+siglip+lab"
     assert result["results"][0]["sku_id"] == 21
     assert result["results"][0]["score"] == pytest.approx(0.4 + 0.42 * 0.6 + 0.18 * 0.6)
     vision._snapshot = Snapshot.load()
@@ -268,3 +277,140 @@ def test_bad_download_keeps_snapshot(vision, monkeypatch):
         vision.build_index()
     assert vision._snapshot is old
     assert Snapshot.load().stats() == old.stats()
+
+
+def ocr_box(text, x, y, w, h):
+    return {"text": text, "cjk": engine._norm_cjk(text), "box": [x, y, x+w, y+h],
+                "cx": x+w/2, "cy": y+h/2, "area": w*h, "score": 0.95}
+
+
+def test_vertical_ocr_columns_and_spacing():
+    glyphs = [ocr_box("桂", 30, 20, 20, 20), ocr_box("气", 35, 45, 20, 20),
+              ocr_box("肉", 60, 20, 20, 20), ocr_box("桂", 60, 45, 20, 20),
+              ocr_box("茶", 35, 68, 10, 10), ocr_box("叶", 35, 110, 20, 20)]
+    assert [b["cjk"] for b in engine._merge_vertical(glyphs)] == ["桂气", "肉桂"]
+    assert not engine._merge_vertical([glyphs[0], ocr_box("气", 40, 45, 20, 20)])
+
+
+@pytest.mark.parametrize("height,angle", [(240, 12), (125, -8), (250, 0)])
+def test_foreground_isolates_similar_neighbors_and_deskews(height, angle):
+    from PIL import ImageDraw
+
+    img = Image.new("RGB", (360, 360), "gray")
+    draw = ImageDraw.Draw(img)
+    for x in (70, 180, 290):
+        draw.rectangle((x-50, 180-height//2, x+50, 180+height//2), fill="red")
+    img = img.rotate(angle, fillcolor="gray")
+    region = engine._foreground_region(img, ocr_box("桂气", 160, 140, 40, 80))
+    crop = engine._crop_region(img, region)
+    assert crop.width == pytest.approx(100, abs=5)
+    assert crop.height == pytest.approx(height, abs=5)
+    assert np.asarray(crop)[:, :, 0].mean() > 245
+
+
+@pytest.mark.parametrize("dynamic,reject,expected", [
+    (True, False, [4]), (False, False, [1]*4), (True, True, [4]+[1]*4),
+])
+def test_local_embeddings_batch_and_fixed(dynamic, reject, expected):
+    obj = object.__new__(engine.PouchVisionEngine)
+    obj._vis_pool = None
+    obj._dino_lock = threading.Lock()
+    obj._batch_dino = dynamic
+    obj._dino_in = "pixels"
+    calls = []
+
+    def run(_, inputs):
+        batch = inputs["pixels"]
+        calls.append(len(batch))
+        assert batch.shape[1:] == (3, 224, 224)
+        if reject and len(batch) > 1:
+            raise ValueError("static reshape")
+        return [np.ones((len(batch), 257, 768), np.float32)]
+
+    obj._dino_sess = SimpleNamespace(run=run)
+    obj._siglip_embed = lambda frame: vector(768)
+    image = Image.new("RGB", (242, 625), "red")
+    assert [v.size for v in engine._local_views(image)] == [(242, 275)]*3
+    _, _, local = obj._extract_dual_visual(image)
+    assert calls == expected
+    assert local.shape == (3, 1536)
+    np.testing.assert_allclose(np.linalg.norm(local, axis=1), 1, atol=1e-6)
+    for size in [(100, 135), (200, 100)]:
+        assert obj._extract_dual_visual(Image.new("RGB", size))[2] is None
+    assert obj._extract_dual_visual(image, local=False)[2] is None
+
+
+def test_local_alignment_penalizes_shift_and_weights_middle():
+    q = np.eye(3, dtype=np.float32)
+    scores = engine._local_scores(np.stack([q, q[[1, 0, 2]], q[[2, 1, 0]], q*[1, 0, 1]]), q)
+    np.testing.assert_allclose(scores, [1, 0.475, 0.5, 0.5])
+
+
+@pytest.mark.parametrize("terms", [
+    ["桂气", "坑洞肉桂", "武夷若茶"], ["桂笔", "刚涮肉桂"],
+    ["肉楼", "武夷岩茶", "核/心/产/区"], [],
+])
+def test_sj1082_search_regression(vision, monkeypatch, terms):
+    # Recorded OCR, synthetic embeddings. Give ordinary products a whole-image lead
+    # on ambiguous reads, with only a small local advantage for the correct lettering.
+    items = []
+    for i, code in enumerate(["SJ9517", "SJ000315", "SJ0902", "SJ1082"]):
+        items.append({"spu_id": 72+i, "sku_id": 246+i, "sku_no": code, "title": "肉桂" if i < 3 else "坑涧肉桂",
+                          "ocr_text": "肉桂 武夷岩茶 核心产区" if i < 3 else
+                          "编号：SJ01082 坑涧肉桂 烫金工艺，尽显格调规格：55MMx150MM 岩茶泡袋 桂纪 桂气 坑润肉桂",
+                          "main_image_url": "test", "is_listed": 1, "color": "金", "retail_price": "16",
+                          "category_name": "泡袋", "is_blank_pouch": False})
+    whole = [0.811, 0.806, 0.80, 0.848 if "桂气" in terms else 0.794]
+    local = [0.80, 0.80, 0.80, 0.85]
+    vision._snapshot = Snapshot(
+        np.stack([vector(1536, v) for v in whole]), np.stack([vector(768, v) for v in whole]),
+        np.stack([vector(376)]*4), items, "test", np.stack([[vector(1536, v)]*3 for v in local]))
+    vision._run_ocr = lambda *a, **kw: [ocr_box(t, 22, 40+i*22, 36, 20) for i, t in enumerate(terms)]
+    monkeypatch.setattr(engine, "verified_hits", lambda rows, order, *_: [(i, rows[i]) for i in order])
+    logs = []
+    vision._append_search_log = logs.append
+    result = vision.search(photo())
+    first, second = result["results"][:2]
+    assert first["sku_no"] == "SJ1082"
+    assert logs[0]["top5"][0]["local_pct"] == 85
+    assert "local3" in logs[0]["fusion_mode"]
+    if "桂气" in terms:
+        assert first["text_pct"] > second["text_pct"] + 35
+    if "桂笔" in terms:
+        assert first["text_pct"] > second["text_pct"]
+
+
+def test_text_index_counts_styles_and_removes_templates():
+    from src.services.pouch_vision.text_match import TextIndex
+
+    rows = [{"spu_id": i, "core_name": "肉桂", "ocr_text": "印刷工艺 尽显格调 岩茶泡袋 15cm"} for i in range(30)]
+    rows[0]["ocr_text"] = "三羊开泰"
+    idx = TextIndex(rows + rows[:1]*50)
+    assert idx.idf["三羊"] > idx.idf["肉桂"]
+    assert not {"印刷", "工艺", "格调", "岩茶", "泡袋"} & idx.idf.keys()
+    assert idx.idf == TextIndex(rows).idf
+
+
+def test_price_tag_does_not_expand_ocr_box(vision):
+    boxes = [ocr_box("新款特价", 20, 5, 260, 45), ocr_box("桂", 130, 165, 40, 40),
+             ocr_box("气", 133, 215, 40, 40), ocr_box("水仙", 210, 180, 40, 80)]
+    selected, crop = vision._select_foreground_ocr(boxes, 300, 420)
+    assert [b["text"] for b in selected] == ["桂气"]
+    assert crop[1] > 50
+
+
+def test_old_snapshot_skips_local_inference_and_still_uses_clean_ocr(vision):
+    old = vision._snapshot
+    old.items[4]["ocr_text"] = "编号：SJ01082 桂气 烫金工艺，尽显格调"
+    old.publish()
+    vision._snapshot = Snapshot.load()
+    vision._run_ocr = lambda *a, **kw: [ocr_box("桂气", 20, 30, 40, 80)]
+
+    def whole_only(_, *, local):
+        assert not local
+        return vector(1536), vector(768), None
+
+    vision._extract_dual_visual = whole_only
+    hit = vision.search(photo())["results"][0]
+    assert hit["sku_id"] == 21
+    assert hit["local_pct"] is None

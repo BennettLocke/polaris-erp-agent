@@ -1,4 +1,4 @@
-"""V2.5 Dual-Core Pouch Visual Search Engine:
+"""Local multi-view pouch visual search:
 Universal Poster Left/Right Pure-Pouch Extractor + RapidOCR + Improved Saliency Crop
 + DINOv2-base INT8 + SigLIP-base INT8 + Smooth Interior CIE Lab Color.
 """
@@ -25,6 +25,7 @@ from PIL import Image, ImageOps
 
 from .catalog import fetch_pouch_rows_readonly, verified_hits
 from .snapshot import Snapshot
+from .text_match import clean_words
 
 logger = logging.getLogger(__name__)
 MODEL_DIR = Path(os.getenv("POUCH_MODEL_DIR", "/opt/pouch-vision/models"))
@@ -63,12 +64,6 @@ def _extract_core_name(title: str) -> str:
     s = CODE_PREFIX_RE.sub("", str(title or "").strip())
     s = SUFFIX_STRIP_RE.sub("", s).strip()
     return _norm_cjk(s)
-
-
-def _bigrams(s: str) -> set[str]:
-    if len(s) < 2:
-        return {s} if s else set()
-    return {s[i : i + 2] for i in range(len(s) - 1)}
 
 
 def _l2_normalize(vec: np.ndarray) -> np.ndarray:
@@ -383,6 +378,88 @@ def extract_lab_color_feature(subject: Image.Image) -> np.ndarray:
     return _l2_normalize(feat)
 
 
+def _merge_vertical(boxes):
+    """Grow each column downwards, checking drift against the first glyph."""
+    merged = [b for b in boxes if len(b["cjk"]) >= 2]
+    singles = sorted((b for b in boxes if len(b["cjk"]) == 1), key=lambda b: b["cy"])
+    while singles:
+        first = singles.pop(0)
+        x, y, right, bottom = first["box"]
+        width, height = right - x, bottom - y
+        group = [first]
+        for b in singles.copy():
+            x0, y0, x1, y1 = b["box"]
+            if (0.70 * width <= x1-x0 <= 1.4 * width and 0.70 * height <= y1-y0 <= 1.4 * height
+                    and -0.18 * height <= y0-bottom <= 0.65 * height
+                    and abs(b["cx"] - group[-1]["cx"]) <= 0.34 * width
+                    and abs(b["cx"] - first["cx"]) <= 0.55 * width):
+                group.append(b)
+                singles.remove(b)
+                x, right, bottom = min(x, x0), max(right, x1), y1
+        if len(group) > 1:
+            word = "".join(b["cjk"] for b in group)
+            merged.append({"text": word, "cjk": word, "score": min(b["score"] for b in group),
+                               "box": [x, y, right, bottom], "area": (right-x)*(bottom-y),
+                               "cx": (right+x)/2, "cy": (bottom+y)/2})
+    return merged
+
+
+def _foreground_region(img, anchor):
+    """Find a solid pouch around the ink. Reject shelf-wide or text-only components."""
+    scale = min(1, 420 / max(img.size))
+    w, h = (max(1, round(v * scale)) for v in img.size)
+    small = np.asarray(img.resize((w, h), Image.BILINEAR))
+    lab = cv2.cvtColor(small, cv2.COLOR_RGB2LAB).astype(np.float32)
+    x, y, right, bottom = (round(v * scale) for v in anchor["box"])
+    if min(right-x, bottom-y) < 3:
+        return None
+    base = np.median(lab[y:bottom, x:right].reshape(-1, 3), axis=0)
+    mask = (np.linalg.norm(lab-base, axis=2) < 38).astype(np.uint8)
+    # Preserve narrow seams between similarly colored pouches.
+    mask[cv2.Canny(small, 60, 130) > 0] = 0
+    k = max(3, round(min(right-x, bottom-y) * 0.10))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    center = (anchor["cx"] * scale, anchor["cy"] * scale)
+    for contour in sorted(contours, key=cv2.contourArea, reverse=True):
+        if cv2.pointPolygonTest(contour, center, False) < 0:
+            continue
+        (cx, cy), (rw, rh), angle = cv2.minAreaRect(contour)
+        if angle > 45:
+            rw, rh, angle = rh, rw, angle - 90
+        if not (abs(angle) <= 18 and 0.85 * rw <= rh <= 4.5 * rw
+                and 0.04 * w*h < rw*rh < 0.90 * w*h
+                and cv2.contourArea(contour) > 0.62 * rw*rh
+                and rw >= 0.95 * (right-x) and rh >= 1.05 * (bottom-y)):
+            continue
+        rect = ((cx/scale, cy/scale), (rw/scale, rh/scale), angle)
+        return cv2.boxPoints(rect)
+    return None
+
+
+def _crop_region(img, region):
+    # OpenCV boxPoints starts at bottom left for upright rectangles.
+    bl, tl, tr, br = region
+    width, height = round(np.linalg.norm(tr-tl)), round(np.linalg.norm(bl-tl))
+    return img.transform((width, height), Image.Transform.QUAD, tuple(np.array([tl, bl, br, tr]).ravel()),
+                         Image.Resampling.BILINEAR, fillcolor="white")
+
+
+def _local_views(subject):
+    w, h = subject.size
+    if h <= w * 1.35:
+        return []
+    return [subject.crop((0, round(start*h), w, round((start+0.44)*h))) for start in (0, 0.28, 0.56)]
+
+
+def _local_scores(catalog, query):
+    # Each query strip can borrow part of a better adjacent match, never the opposite end.
+    sims = catalog @ query.T
+    same = sims.diagonal(axis1=1, axis2=2)
+    adjacent = np.stack((sims[:, 1, 0], np.maximum(sims[:, 0, 1], sims[:, 2, 1]), sims[:, 1, 2]), axis=1)
+    return (same + 0.30 * np.maximum(adjacent - same, 0)) @ np.array([0.25, 0.50, 0.25], np.float32)
+
+
 class PouchVisionEngine:
     def __init__(self) -> None:
         import onnxruntime as ort
@@ -407,7 +484,12 @@ class PouchVisionEngine:
             sess_options=_make_opts(intra),
             providers=["CPUExecutionProvider"],
         )
-        self._dino_in = self._dino_sess.get_inputs()[0].name
+        dino_input = self._dino_sess.get_inputs()[0]
+        self._dino_in = dino_input.name
+        self._batch_dino = not isinstance(dino_input.shape[0], int)
+        # Search and reindex share the session. Avoid two simultaneous four-view runs.
+        self._dino_lock = threading.Lock()
+        logger.info("DINO input %s, batch views enabled=%s", dino_input.shape, self._batch_dino)
 
         self._siglip_sess = ort.InferenceSession(
             str(SIGLIP_MODEL_PATH),
@@ -465,7 +547,7 @@ class PouchVisionEngine:
 
     def _select_foreground_ocr(self, boxes: list[dict[str, Any]], w: int, h: int) -> tuple[list[dict[str, Any]], list[int] | None]:
         """Pick foreground pouch OCR cluster and expand to a pouch-proportioned subject crop box."""
-        cjk_boxes = [b for b in boxes if len(b["cjk"]) >= 2]
+        cjk_boxes = _merge_vertical(boxes)
         if not cjk_boxes:
             return [], None
 
@@ -473,7 +555,9 @@ class PouchVisionEngine:
         diag = max(1.0, float(np.hypot(w, h)))
         for b in cjk_boxes:
             dist = float(np.hypot(b["cx"] - icx, b["cy"] - icy)) / diag
-            center_w = max(0.35, 1.0 - 0.85 * dist)
+            center_w = max(0.12, 1.0 - 2.0 * dist)
+            if b["cy"] < h * 0.15:
+                center_w *= 0.20
             b["prominence"] = (b["area"] ** 0.65) * b["score"] * center_w
 
         cjk_boxes.sort(key=lambda b: b["prominence"], reverse=True)
@@ -487,7 +571,9 @@ class PouchVisionEngine:
         for b in cjk_boxes:
             dx = abs(b["cx"] - anchor["cx"])
             dy = abs(b["cy"] - anchor["cy"])
-            if dx <= max(aw * 1.25, span * 0.90) and dy <= max(ah * 1.80, span * 1.45):
+            if b is not anchor and b["cy"] < h * 0.15 <= anchor["cy"]:
+                continue
+            if dx <= max(aw * 0.85, span * 0.40) and dy <= max(ah * 1.80, span * 1.45):
                 cluster.append(b)
         if not cluster:
             cluster = [anchor]
@@ -515,11 +601,28 @@ class PouchVisionEngine:
         return cluster, [round(x0), round(y0), round(x1), round(y1)]
 
     def _dino_embed(self, chw01: np.ndarray) -> np.ndarray:
-        tensor = prepare_dino_tensor(chw01)
-        out = self._dino_sess.run(None, {self._dino_in: tensor})[0]
-        cls_tok = _l2_normalize(out[0, 0, :])
-        patch_mean = _l2_normalize(out[0, 1:, :].mean(axis=0))
-        return _l2_normalize(np.concatenate([cls_tok, patch_mean]))
+        with self._dino_lock:
+            return self._run_dino_views(chw01)
+
+    def _run_dino_views(self, chw01: np.ndarray) -> np.ndarray:
+        def run(batch):
+            output = self._dino_sess.run(None, {self._dino_in: prepare_dino_tensor(batch)})[0]
+            if output.shape[0] != len(batch):
+                raise ValueError("Unexpected DINO batch size")
+            return np.stack([_l2_normalize(np.concatenate((
+                _l2_normalize(tokens[0]), _l2_normalize(tokens[1:].mean(axis=0))
+            ))) for tokens in output])
+
+        if len(chw01) == 1:
+            return run(chw01)
+        if self._batch_dino:
+            try:
+                return run(chw01)
+            except Exception:
+                # Some exports declare dynamic dimensions but bake in batch-one reshapes.
+                logger.warning("DINO batch rejected, retrying sequentially", exc_info=True)
+                self._batch_dino = False
+        return np.vstack([run(frame[None]) for frame in chw01])
 
     def _siglip_embed(self, chw01: np.ndarray) -> np.ndarray:
         tensor = prepare_siglip_tensor(chw01)
@@ -529,65 +632,16 @@ class PouchVisionEngine:
             return _l2_normalize(vec[0])
         return _l2_normalize(vec[0].mean(axis=0))
 
-    def _extract_dual_visual(self, subject: Image.Image) -> tuple[np.ndarray, np.ndarray]:
-        chw01 = _pad_square_224(subject)
+    def _extract_dual_visual(self, subject: Image.Image, *, local=True):
+        views = [subject] + (_local_views(subject) if local else [])
+        batch = np.concatenate([_pad_square_224(view) for view in views])
         if self._vis_pool is not None:
-            f_dino = self._vis_pool.submit(self._dino_embed, chw01)
-            f_sig = self._vis_pool.submit(self._siglip_embed, chw01)
-            return f_dino.result(), f_sig.result()
-        return self._dino_embed(chw01), self._siglip_embed(chw01)
-
-    def _compute_text_scores(self, entries, fg_boxes: list[dict[str, Any]]) -> np.ndarray:
-        n = len(entries)
-        scores = np.zeros((n,), dtype=np.float32)
-        if not fg_boxes or n == 0:
-            return scores
-
-        terms = [b["cjk"] for b in fg_boxes if len(b["cjk"]) >= 2]
-        if not terms:
-            return scores
-        anchor_term = terms[0]
-        all_query_text = "".join(terms)
-        query_bigrams: set[str] = set()
-        for t in terms:
-            query_bigrams |= _bigrams(t)
-        anchor_bigrams = _bigrams(anchor_term)
-
-        for i, item in enumerate(entries):
-            core = item.get("core_name") or ""
-            ocr_cjk = item.get("ocr_cjk") or ""
-            full_cjk = core + ocr_cjk
-
-            core_score = 0.0
-            if core:
-                if core in all_query_text or any(core in t for t in terms):
-                    core_score = 1.0
-                elif anchor_term and (anchor_term in core):
-                    core_score = min(1.0, len(anchor_term) / max(1, len(core)) + 0.25)
-                else:
-                    c_bi = _bigrams(core)
-                    if c_bi and query_bigrams:
-                        bi_overlap = len(c_bi & query_bigrams) / len(c_bi)
-                        ch_overlap = len(set(core) & set(all_query_text)) / max(1, len(set(core)))
-                        core_score = 0.72 * bi_overlap + 0.28 * ch_overlap
-                    elif set(core):
-                        core_score = 0.5 * (len(set(core) & set(all_query_text)) / len(set(core)))
-
-            ocr_score = 0.0
-            if full_cjk and query_bigrams:
-                full_bi = _bigrams(full_cjk)
-                hit_bi = len(query_bigrams & full_bi)
-                phrase_hits = sum(1 for t in terms if len(t) >= 2 and t in full_cjk)
-                phrase_ratio = phrase_hits / len(terms)
-                bi_ratio = hit_bi / len(query_bigrams)
-                ocr_score = 0.55 * phrase_ratio + 0.45 * bi_ratio
-                if anchor_term and anchor_term in full_cjk:
-                    ocr_score = min(1.0, ocr_score + 0.20)
-                elif anchor_bigrams and full_bi:
-                    ocr_score = min(1.0, ocr_score + 0.15 * (len(anchor_bigrams & full_bi) / len(anchor_bigrams)))
-
-            scores[i] = (0.62 * core_score + 0.38 * ocr_score) if core else ocr_score
-        return scores
+            f_dino = self._vis_pool.submit(self._dino_embed, batch)
+            f_sig = self._vis_pool.submit(self._siglip_embed, batch[:1])
+            dino, siglip = f_dino.result(), f_sig.result()
+        else:
+            dino, siglip = self._dino_embed(batch), self._siglip_embed(batch[:1])
+        return dino[0], siglip, dino[1:] if len(views) > 1 else None
 
     def _append_search_log(self, entry: dict[str, Any]) -> None:
         try:
@@ -612,11 +666,18 @@ class PouchVisionEngine:
         t_ocr0 = time.perf_counter()
         all_boxes = self._run_ocr(img, max_side=768)
         fg_boxes, crop_box = self._select_foreground_ocr(all_boxes, w, h)
-        ocr_ms = round((time.perf_counter() - t_ocr0) * 1000, 1)
 
         crop_method = "ocr"
         if crop_box is not None:
-            subject = img.crop(tuple(crop_box))
+            region = _foreground_region(img, fg_boxes[0])
+            if region is None:
+                subject = img.crop(tuple(crop_box))
+            else:
+                subject = _crop_region(img, region)
+                crop_method = "ocr+lab"
+                crop_box = [max(0, round(region[:, 0].min())), max(0, round(region[:, 1].min())),
+                            min(w, round(region[:, 0].max())), min(h, round(region[:, 1].max()))]
+                fg_boxes = [b for b in fg_boxes if cv2.pointPolygonTest(region, (b["cx"], b["cy"]), False) >= 0]
         else:
             subject, trimmed = trim_white_border(img)
             if trimmed:
@@ -633,17 +694,15 @@ class PouchVisionEngine:
                     subject = img.crop(tuple(crop_box))
                     crop_method = "center_fallback"
 
+        ocr_ms = round((time.perf_counter() - t_ocr0) * 1000, 1)
         # 2. Dual-core vision (DINOv2-base INT8 + SigLIP-base INT8) + smooth interior CIE Lab color
         t_vis0 = time.perf_counter()
-        dino_q, siglip_q = self._extract_dual_visual(subject)
+        snapshot = self._snapshot
+        dino_q, siglip_q, local_q = self._extract_dual_visual(subject, local=snapshot.local is not None)
         color_q = extract_lab_color_feature(subject)
         vis_ms = round((time.perf_counter() - t_vis0) * 1000, 1)
 
         ocr_keywords = [b["text"] for b in fg_boxes[:6]]
-        has_valid_text = any(len(b["cjk"]) >= 2 for b in fg_boxes)
-
-        # A local reference pins this entire generation while the builder can publish the next.
-        snapshot = self._snapshot
         entries = snapshot.items
         n = len(entries)
         if n == 0:
@@ -664,14 +723,21 @@ class PouchVisionEngine:
         siglip_scores = snapshot.siglip @ siglip_q
         visual_scores = 0.56 * dino_scores + 0.44 * siglip_scores
         color_scores = snapshot.color @ color_q
-        text_scores = self._compute_text_scores(entries, fg_boxes) if has_valid_text else np.zeros((n,), dtype=np.float32)
+        local_scores = None
+        valid = np.zeros(n, dtype=bool)
+        fusion_mode = "dinov2+siglip+lab"
+        if local_q is not None and snapshot.local is not None:
+            valid = np.any(snapshot.local[:, 0], axis=1)
+            local_scores = _local_scores(snapshot.local, local_q)
+            visual_scores[valid] = 0.50 * visual_scores[valid] + 0.50 * local_scores[valid]
+            fusion_mode += "+local3"
 
-        if has_valid_text:
-            combined = 0.40 * text_scores + 0.42 * visual_scores + 0.18 * color_scores
-            fusion_mode = "ocr+dinov2+siglip+lab"
-        else:
-            combined = 0.78 * visual_scores + 0.22 * color_scores
-            fusion_mode = "dinov2+siglip+lab"
+        # Score both routes across the entire snapshot before live eligibility checks.
+        text_scores, strength = snapshot.text.score(fg_boxes)
+        if strength:
+            fusion_mode = "idf+" + fusion_mode
+        combined = ((0.78 - 0.36 * strength) * visual_scores
+                    + (0.22 - 0.04 * strength) * color_scores + 0.40 * strength * text_scores)
 
         counts = snapshot.stats()
         total_pool = counts["indexed_count" if include_unlisted else "listed_count"]
@@ -687,6 +753,7 @@ class PouchVisionEngine:
                     "score_pct": round(max(0.0, min(100.0, float(combined[idx]) * 100.0)), 1),
                     "text_pct": round(max(0.0, min(100.0, float(text_scores[idx]) * 100.0)), 1),
                     "pattern_pct": round(max(0.0, min(100.0, float(visual_scores[idx]) * 100.0)), 1),
+                    "local_pct": round(max(0.0, min(100.0, float(local_scores[idx]) * 100)), 1) if valid[idx] else None,
                     "dino_pct": round(max(0.0, min(100.0, float(dino_scores[idx]) * 100.0)), 1),
                     "siglip_pct": round(max(0.0, min(100.0, float(siglip_scores[idx]) * 100.0)), 1),
                     "color_pct": round(max(0.0, min(100.0, float(color_scores[idx]) * 100.0)), 1),
@@ -729,6 +796,7 @@ class PouchVisionEngine:
                     "score_pct": r["score_pct"],
                     "text_pct": r["text_pct"],
                     "pattern_pct": r["pattern_pct"],
+                    "local_pct": r["local_pct"],
                     "dino_pct": r["dino_pct"],
                     "siglip_pct": r["siglip_pct"],
                     "color_pct": r["color_pct"],
@@ -806,6 +874,7 @@ class PouchVisionEngine:
             existing_ocr = {it["digest"]: (it["ocr_text"], it["ocr_cjk"])
                             for it in self._snapshot.items if it.get("digest")}
 
+        local_list = []
         dino_list: list[np.ndarray] = []
         siglip_list: list[np.ndarray] = []
         color_list: list[np.ndarray] = []
@@ -830,17 +899,22 @@ class PouchVisionEngine:
                 img = _open_rgb(blob)
                 # Visual & CIE Lab features strictly on extracted pure single pouch!
                 subject, layout_type, _crop_box = extract_catalog_subject(img)
-                d_vec, s_vec = self._extract_dual_visual(subject)
+                d_vec, s_vec, local_vec = self._extract_dual_visual(subject)
                 c_vec = extract_lab_color_feature(subject)
 
-                # OCR strictly on ORIGINAL full image so big poster titles stay in text index!
+                # Keep the original OCR for reuse and separately index the pouch face.
                 if h_hex in existing_ocr:
                     ocr_text, ocr_cjk = existing_ocr[h_hex]
                 else:
-                    ocr_boxes = self._run_ocr(img, max_side=768)
-                    ocr_text = " ".join(b["text"] for b in ocr_boxes if len(b["cjk"]) >= 2)
-                    ocr_cjk = "".join(b["cjk"] for b in ocr_boxes if len(b["cjk"]) >= 2)
-                if ocr_cjk:
+                    ocr_boxes = _merge_vertical(self._run_ocr(img, max_side=768))
+                    ocr_text = " ".join(b["text"] for b in ocr_boxes)
+                    ocr_cjk = _norm_cjk(ocr_text)
+                words = clean_words(ocr_text)
+                if _crop_box is not None:
+                    face = _merge_vertical(self._run_ocr(subject, max_side=768))
+                    words = clean_words(" ".join(b["text"] for b in face)) or words
+                face_text = " ".join(dict.fromkeys(words))
+                if face_text or ocr_cjk:
                     ocr_nonempty += 1
             except Exception:
                 logger.exception("Cannot index image for SKU %s", sku_id)
@@ -848,6 +922,7 @@ class PouchVisionEngine:
                 continue
 
             layout_counts[layout_type] += 1
+            local_list.append(local_vec if local_vec is not None else np.zeros((3, 1536), np.float32))
             dino_list.append(d_vec)
             siglip_list.append(s_vec)
             color_list.append(c_vec)
@@ -860,6 +935,7 @@ class PouchVisionEngine:
                 "sku_no": str(row.get("sku_no") or ""),
                 "title": title,
                 "core_name": _extract_core_name(title),
+                "face_text": face_text,
                 "ocr_text": ocr_text,
                 "ocr_cjk": ocr_cjk,
                 "layout_type": layout_type,
@@ -883,7 +959,7 @@ class PouchVisionEngine:
         color_mat = np.vstack(color_list).astype(np.float32) if color_list else np.zeros((0, 376), dtype=np.float32)
         built_at = time.strftime("%Y-%m-%d %H:%M:%S")
 
-        snapshot = Snapshot(dino_mat, siglip_mat, color_mat, items, built_at)
+        snapshot = Snapshot(dino_mat, siglip_mat, color_mat, items, built_at, np.stack(local_list) if items else None)
         counts = snapshot.stats()
         snapshot.publish()
         self._snapshot = snapshot
