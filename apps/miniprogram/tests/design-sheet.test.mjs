@@ -19,9 +19,9 @@ const keys = card => [...card.main, ...card.pouches, ...card.extras, ...card.inn
 test('a suite joins the split back and keeps separate product titles and originals', () => {
   const [card, separate] = map(pouch, box);
   assert.deepEqual(card.main.map(f => f.name), ['礼盒正面', '礼盒背面', '手提袋正面']);
-  assert.deepEqual(separate.pouches.map(f => f.name), ['泡袋正面', '泡袋背面']);
+  assert.deepEqual(separate.pouches.map(f => f.name), ['正面', '完整背面', '共用侧']);
   assert.deepEqual(separate.pouches[1].images.map(f => f.url), ['/backLeft', '/backRight']);
-  assert.equal(separate.extras.length, 1);
+  assert.equal(separate.extras.length, 0);
   assert.equal(card.displayTitle, '茶礼');
   assert.equal(separate.displayTitle, '中封');
   const combined = map(item('套装',['front','back','bagFront','pouchFront','pouchBack']));
@@ -31,7 +31,7 @@ test('a suite joins the split back and keeps separate product titles and origina
 test('missing parts, pure pouch and filters leave no empty panes', () => {
   assert.equal(map(box)[0].pouches.length, 0);
   assert.equal(map(pouch)[0].main.length, 0);
-  assert.equal(map(pouch)[0].pouches.length, 2);
+  assert.equal(map(pouch)[0].pouches.length, 3);
   const style = suiteStyle({items:[box, pouch]});
   assert.deepEqual(keys(sheetCards(style, 'box')[0]), ['front','back','bagFront']);
   assert.equal(sheetCards(style, 'pouch')[0].displayTitle, '中封');
@@ -129,7 +129,7 @@ test('shared inner is beside the bag, while a single pouch face stands alone', (
   assert.match(gift.layout, /59fr.*41fr/);
   assert.equal(gift.main.at(-1).name, '小盒（×3 共用）');
   assert.equal(gift.inner.length, 0);
-  assert.deepEqual(single.pouches.map(f => f.name), ['泡袋正面']);
+  assert.deepEqual(single.pouches.map(f => f.name), ['正面']);
 });
 
 test('landscape and square inners stay separate, missing companions never reserve an empty cell', () => {
@@ -159,7 +159,7 @@ test('dock merges standalone bags into gift boxes and disables missing categorie
   assert.deepEqual(suiteStyle({items:[pouch]}).models, []);
 });
 
-test('pouchFlat replaces only the 2D pouch panels and falls back by original URL', () => {
+test('pouchFlat stays archived while the original cut faces remain clickable', () => {
   const flat = { url:'/whole.png', thumbnailUrl:'/thumb.webp', width:1900, height:1000 };
   const merged = { ...pouch, pouchFlat:'pouch_flat', resources:{ ...pouch.resources, pouch_flat:flat },
     face_urls:{ front:'/front', backLeft:'/backLeft', backRight:'/backRight' }, glb_url:'/model', has_3d_model:true };
@@ -167,12 +167,18 @@ test('pouchFlat replaces only the 2D pouch panels and falls back by original URL
   const style = suiteStyle({ items:[merged, box] });
   const [gift, card] = sheetCards(style);
   assert.deepEqual(keys(gift), keys(map(box)[0]));
-  assert.deepEqual(keys(card), ['pouchFlat']);
-  assert.equal(card.pouches[0].name, '泡袋正背设计图');
-  assert.equal(card.pouches[0].ratio, 1.9);
-  assert.deepEqual(card.pouches[0].images.map(f => f.url), ['/whole.png']);
+  assert.deepEqual(keys(card), ['front','backLeft','backRight','left']);
   assert.deepEqual(style.models, [pouch.versionId]);
   assert.deepEqual(merged, before);
-  assert.deepEqual(keys(sheetCards(style, 'pouch', false, [flat.url])[0]), keys(map(pouch)[0]));
-  assert.deepEqual(keys(map({ ...merged, pouchFlat:'face_front' })[0]), keys(map(pouch)[0]));
+});
+
+test('two and four pouch columns share a single row with physical widths', () => {
+  for (const sides of [[], ['right','left']]) {
+    const data = item('泡袋', [...sides,'back','front'], { product_kind:'pouch', pouch_shared_side:false });
+    for (const side of sides) data.resources[side].width = 24;
+    const [card] = map(data);
+    assert.deepEqual(keys(card), sides.length ? ['front','back','left','right'] : ['front','back']);
+    assert.equal(card.pouchLayout, ['minmax(0,500fr)', 'minmax(0,500fr)', ...sides.map(() => 'minmax(0,200fr)')].join(' '));
+    assert.equal(card.extras.length, 0);
+  }
 });

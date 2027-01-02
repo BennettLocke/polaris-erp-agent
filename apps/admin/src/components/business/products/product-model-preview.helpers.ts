@@ -182,12 +182,12 @@ export function validateEmbeddedGlb(buffer: ArrayBuffer) {
   return json;
 }
 
-export function createModelResources(borrowed?: ReadonlySet<Texture>) {
+export function createModelResources(borrowed?: ReadonlySet<Texture>, shared?: { owns(value: object): boolean }) {
   let released = false;
   const known = new WeakSet<object>();
   const pending = new Set<() => void>();
   function own(value: object, dispose: () => void) {
-    if (known.has(value)) return;
+    if (known.has(value) || shared?.owns(value)) return;
     known.add(value);
     if (released) dispose();
     else pending.add(dispose);
@@ -203,8 +203,9 @@ export function createModelResources(borrowed?: ReadonlySet<Texture>) {
   const sharedSources = new Set(Array.from(borrowed ?? [], texture => texture.source));
   function trackTexture(texture: Texture) {
     if (borrowed?.has(texture)) return;
+    known.add(texture.source);
     own(texture, () => {
-      if (!sharedSources.has(texture.source)) closeImages(texture.source?.data);
+      if (!sharedSources.has(texture.source) && !shared?.owns(texture.source)) closeImages(texture.source?.data);
       texture.dispose();
     });
   }
@@ -233,7 +234,7 @@ export function createModelResources(borrowed?: ReadonlySet<Texture>) {
     if ((value as Object3D).isObject3D) {
       (value as Object3D).traverse((node) => {
         const renderable = node as Object3D & { geometry?: BufferGeometry; material?: Material | Material[]; skeleton?: Skeleton };
-        if (renderable.geometry) own(renderable.geometry, () => renderable.geometry!.dispose());
+        if (renderable.geometry) track(renderable.geometry);
         track(renderable.material);
         if (renderable.skeleton) {
           const skeleton = renderable.skeleton;
@@ -245,6 +246,7 @@ export function createModelResources(borrowed?: ReadonlySet<Texture>) {
   }
   return {
     track,
+    owns: (value: object) => known.has(value),
     dispose() {
       if (released) return;
       released = true;

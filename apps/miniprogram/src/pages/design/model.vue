@@ -8,11 +8,10 @@ export default {
   data: () => ({ url: '' }),
   onLoad({ s, p, style }) {
     setDesignMenu(false);
-    if (validShareToken(s) && /^\d+$/.test(style))
-      this.url = buildApiUrl('/api/mini/design-share/3d') + '#' + s + '/' + style;
-    else if (s === undefined && validPreviewToken(p) && /^\d+$/.test(style))
-      this.url = buildApiUrl('/api/mini/design-share/3d') + '#p:' + p + '/' + style;
-    else uni.navigateBack();
+    const index = /^\d+$/.test(style) ? Number(style) : NaN;
+    const credential = validShareToken(s) ? s : s === undefined && validPreviewToken(p) ? 'p:' + p : '';
+    if (!credential || !Number.isSafeInteger(index)) return uni.navigateBack();
+    this.url = buildApiUrl('/api/mini/design-share/3d') + '#' + credential + '/' + index;
   },
   methods: {
     onMessage(event) {

@@ -26,7 +26,7 @@ function panel(images, name, role) {
   return { images, name, role, ratio, fractions: images.map(f => (f.ratio || 1) / ratio) };
 }
 
-function arrange(entry, failed = []) {
+function arrange(entry) {
   const main = [], pouches = [], extras = [], inner = [];
   for (const f of entry.tiles || []) {
     const key = (f.key || '').replace(/[-_]/g, '').toLowerCase();
@@ -43,16 +43,13 @@ function arrange(entry, failed = []) {
   }
   const index = f => Number(f.images[0].key.match(/\d+$/)?.[0]);
   inner.sort((a, b) => index(a) - index(b));
-  const flat = entry.flat;
-  if (flat && !failed.includes(flat.url)) {
-    pouches.push(panel([flat], '泡袋正背设计图', 'pouch-flat'));
-  } else {
-    for (const c of entry.columns || []) {
-      if (c.name === '正面' || c.name === '完整背面') {
-        pouches.push(panel(c.images, c.name === '正面' ? '泡袋正面' : '泡袋背面', 'pouch'));
-      } else extras.push(panel(c.images, '泡袋' + c.name, 'extra'));
-    }
+  for (const c of entry.columns || []) {
+    const label = c.name === '侧面 · 左右相同' ? '共用侧' : c.name;
+    pouches.push(panel(c.images, label, 'pouch'));
   }
+  // Scale all weights equally so even a pair of narrow panels fills the row (sum >= 1fr).
+  const pouchLayout = pouches.map(f => `minmax(0,${f.ratio * 1000}fr)`).join(' ');
+  const pouchWidth = `calc(var(--cap) * ${pouches.reduce((n, f) => n + f.ratio, 0)} + ${(pouches.length - 1) * 8}px)`;
   const sides = main.filter(f => f.role !== 'front');
   const portrait = inner.length === 1 && inner[0].ratio < 1 && sides.length > 0;
   let layout = sides.length > 1 ? 'repeat(2,minmax(0,1fr))' : 'minmax(0,1fr)';
@@ -70,12 +67,12 @@ function arrange(entry, failed = []) {
   return {
     id: entry.id, displayTitle: entry.displayTitle || entry.title, kind: entry.kind,
     innerLayout: inner.length >= 3 && inner.length !== 4 ? 'repeat(3,minmax(0,1fr))' : 'repeat(2,minmax(0,1fr))',
-    main, layout, stacked: portrait && sides.length === 2, pouches, extras, inner,
+    pouchLayout, pouchWidth, main, layout, stacked: portrait && sides.length === 2, pouches, extras, inner,
     innerTitle: sharedInner ? '内小盒共用设计' : '内小盒独立设计',
   };
 }
 
-export function sheetCards(style, filter = 'all', includeEffects = true, failed = []) {
+export function sheetCards(style, filter = 'all', includeEffects = true) {
   const source = style.cards?.length ? style.cards : [
     ...(style.tiles?.length ? [{ id:'box', kind:'box', displayTitle:style.displayTitle, tiles:style.tiles }] : []),
     ...(style.pouches || []).map(p => ({ ...p, kind:'pouch' })),
@@ -84,7 +81,7 @@ export function sheetCards(style, filter = 'all', includeEffects = true, failed 
   const byVersion = new Map();
   for (const entry of source) {
     if (entry.kind === 'pouch' ? !['all','pouch'].includes(filter) : filter === 'pouch') continue;
-    const card = arrange(entry, failed);
+    const card = arrange(entry);
     if (!(card.main.length || card.inner.length || card.pouches.length || card.extras.length)) continue;
     result.push(card);
     if (!byVersion.has(entry.versionId)) byVersion.set(entry.versionId, card);

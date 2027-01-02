@@ -81,7 +81,9 @@ test('admin preview enters V3 DesignSuite, hides customer confirm, and uses shor
 
   // model.vue & suite.js support both share token and short-lived admin preview token.
   assert.match(model, /validPreviewToken\(p\)/);
-  assert.match(model, /#p:/);
+  assert.match(model, /'p:' \+ p/);
+  assert.match(preview, /previewToken\(this.params.orderId, this.versionId, this.members.map/);
+  assert.doesNotMatch(preview, /models\[0\]/);
   assert.match(model, /@message="onMessage"/);
   assert.match(viewer, /rawToken\.startsWith\('p:'\)/);
   assert.match(viewer, /previewToken:\s*token/);

@@ -1,9 +1,58 @@
 import * as T from 'three';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { isPrintedFace } from '../shared/packaging-v4.js';
 import { DEFAULT_VIEW, suiteMaterial } from './suite-art.js';
 import { bagDimensions, createPaperBag, defaultStrap } from './src/components/business/products/carry-bag/paper-bag.js';
 
 export const suiteViews = { perspective: '立体正面', front: '正面平视', back: '背面设计' };
+
+export function suiteModels(styles) {
+  return styles.flatMap((style, index) => style.items
+    .filter(item => item.has_3d_model && item.glb_url)
+    .map(item => ({ item, style, index })));
+}
+
+const modelKey = item => JSON.stringify([item.glb_url, item.schemaVersion === 4 ? item.modelSha256 : null]);
+
+// Cache only repeated assets within this viewer. Each instance gets independent transforms,
+// visibility, skeletons and node associations, while the cache owns immutable GLB resources.
+export function batchModels(models, owner) {
+  const counts = new Map(), pending = new Map();
+  for (const { item } of models) {
+    const key = modelKey(item);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return {
+    owner,
+    async get(item, load) {
+      const key = modelKey(item);
+      if (counts.get(key) < 2) return load();
+      const cached = pending.has(key);
+      if (!cached) {
+        pending.set(key, load().then(gltf => {
+          owner.track(gltf.scene);
+          return gltf;
+        }).catch(error => {
+          pending.delete(key);
+          throw error;
+        }));
+      }
+      const { scene, parser, animations } = await pending.get(key);
+      const instance = clone(scene);
+      const associations = new Map(parser.associations);
+      function pair(source, target) {
+        if (associations.has(source)) associations.set(target, associations.get(source));
+        source.children.forEach((child, i) => pair(child, target.children[i]));
+      }
+      pair(scene, instance);
+      return { scene: instance, animations, parser: { json: parser.json, associations }, cached };
+    },
+    dispose() {
+      pending.clear();
+      owner.dispose();
+    },
+  };
+}
 
 // Keep a tiny +Z component so OrbitControls retains azimuth zero at the pole.
 const top = [0, 1, .00001];
@@ -45,9 +94,12 @@ export async function loadProofLayers(item, load) {
   const sheets = new Map();
   async function read(sheet) {
     if (!sheet || !['dual', 'rgba', 'baked'].includes(sheet.mode)) return;
-    async function channel(id, color) {
+    async function channel(id, color, foilMask = false) {
       const url = id && item.resources?.[id]?.url;
-      if (!url) return;
+      if (!url) {
+        if (foilMask) console.warn('[suite] 烫金遮罩缺少资源', id);
+        return;
+      }
       try {
         const map = await load(url);
         map.colorSpace = color ? T.SRGBColorSpace : T.NoColorSpace;
@@ -56,12 +108,15 @@ export async function loadProofLayers(item, load) {
         map.minFilter = T.LinearMipmapLinearFilter;
         map.magFilter = T.LinearFilter;
         return map;
-      } catch { return undefined; }
+      } catch {
+        if (foilMask) console.warn('[suite] 烫金遮罩加载失败', id);
+        return undefined;
+      }
     }
     const foils = Array.isArray(sheet.foilLayers) ? sheet.foilLayers.slice(0, 8) : [];
     const [art, white, grain, uv, loaded] = await Promise.all([
       channel(sheet.art, true), channel(sheet.white, true), channel(sheet.grain), channel(sheet.uv),
-      Promise.all(foils.map(async foil => ({ ...foil, mask: await channel(foil.mask) }))),
+      Promise.all(foils.map(async foil => ({ ...foil, mask: await channel(foil.mask, false, true) }))),
     ]);
     const foilLayers = loaded.filter(foil => foil.mask);
     if (sheet.mode === 'baked') return foilLayers.length ? { mode: 'baked', foilLayers } : undefined;

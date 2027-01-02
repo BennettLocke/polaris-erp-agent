@@ -5,11 +5,13 @@
         <view class="heading">
           <view class="title">{{ bannerTitle }}</view>
           <view v-if="internal" class="actions">
-            <picker v-if="internal && versions.length > 1" :range="versions" :value="versionIndex" @change="$emit('pick-version', $event)">
-              <view class="pill whitespace-nowrap shrink-0">切换版本 ▾</view>
-            </picker>
             <slot />
           </view>
+        </view>
+        <view v-if="internal && versions.length > 1" class="actions versions">
+          <picker :range="versions" :value="versionIndex" @change="$emit('pick-version', $event)">
+            <view class="pill whitespace-nowrap shrink-0">切换版本 ▾</view>
+          </picker>
         </view>
         <slot name="binding" />
         <button v-if="active.models.length" class="model-entry" @tap="choose('model')">
@@ -19,7 +21,7 @@
         <view v-if="styles.length > 1" class="segments">
           <button v-for="(s,i) in styles" :key="i" :class="{ on: i === index }" @tap="select(i)">{{ s.name || ('款式 ' + (i+1)) }}</button>
         </view>
-        <view v-for="card in visibleCards" :key="card.id" class="product" :class="{ pouch: card.pouch, merged: card.merged }">
+        <view v-for="card in visibleCards" :key="card.id" class="product" :class="{ pouch: card.pouch }">
           <view v-if="card.showTitle" class="head">{{ card.displayTitle }}</view>
           <view v-for="group in card.groups" :key="group.kind">
             <view v-if="group.title" class="head">{{ group.title }}</view>
@@ -28,7 +30,7 @@
                 <view class="picture" :style="{ aspectRatio: face.ratio, maxWidth: card.pouch ? 'calc(var(--cap) * ' + face.ratio + ')' : group.kind === 'extras' ? (420 * face.ratio) + 'px' : '100%' }">
                   <image v-for="(f,k) in face.images" :key="k" class="part" :style="{ flex: face.fractions[k] }"
                     :src="f.src" :mode="face.images.length > 1 ? 'scaleToFill' : 'aspectFit'"
-                    @error="imageError(f)" @tap.stop="zoom(face.images,k)" />
+                    @tap.stop="zoom(face.images,k)" />
                 </view>
                 <view>{{ face.name }}</view>
               </view>
@@ -86,7 +88,7 @@ export default {
     activeTab: { type: String, default: 'all' },
     activeStyle: { type: Number, default: 0 },
   },
-  emits: ['flat-error', 'model', 'confirm', 'retry', 'select', 'render', 'pick-version', 'tab-change'],
+  emits: ['model', 'confirm', 'retry', 'select', 'render', 'pick-version', 'tab-change'],
   data() {
     return {
       index: this.validStyleIndex(this.activeStyle),
@@ -119,11 +121,11 @@ export default {
       const cards = sheetCards(this.active, this.filter, false);
       return cards.map(card => ({
         id: card.id, displayTitle: card.displayTitle,
-        pouch: card.kind === 'pouch', merged: card.pouches[0]?.role === 'pouch-flat',
+        pouch: card.kind === 'pouch',
         showTitle: cards.length > 1 || !this.bannerTitle.includes(card.displayTitle),
         groups: [
           { kind: 'main', faces: card.main, stacked: card.stacked, layout: 'grid-template-columns:' + card.layout },
-          { kind: 'pouches', faces: card.pouches },
+          { kind: 'pouches', faces: card.pouches, layout: 'grid-template-columns:' + card.pouchLayout + ';max-width:' + card.pouchWidth },
           { kind: 'inner', faces: card.inner, title: card.innerTitle, layout: 'grid-template-columns:' + card.innerLayout },
           { kind: 'extras', faces: card.extras },
         ].filter(g => g.faces.length),
@@ -150,15 +152,12 @@ export default {
         this.$emit('tab-change', id);
       }
     },
-    imageError(image) {
-      if (image.src && image.id === 'pouch_flat') this.$emit('flat-error', this.index, image.version);
-    },
     zoom(images, i = 0) {
       const image = images[i];
       if (image?.src) uni.previewImage({
         current: image.original || image.src,
         urls: images.map(f => f.original || f.src).filter(Boolean),
-        fail: () => this.imageError(image),
+        fail: () => uni.showToast({ title: '图片读取失败，请重试', icon: 'none' }),
       });
     }
   }
@@ -171,8 +170,11 @@ export default {
 .body-inner.is-internal{padding-bottom:calc(82px + constant(safe-area-inset-bottom));padding-bottom:calc(82px + env(safe-area-inset-bottom))}
 $gold: mix($sj-warning-soft, $sj-warning, 78%);
 .heading,.actions,.segments,.row{display:flex;align-items:center;gap:6px}
-.heading,.actions,.segments{flex-wrap:wrap}
-.title{font-size:20px;line-height:28px;font-weight:600;word-break:break-all}
+.heading,.actions{flex-wrap:nowrap}
+.actions{flex-shrink:0;white-space:nowrap}
+.versions{margin-top:6px}
+.segments{flex-wrap:wrap}
+.title{flex:1;min-width:0;font-size:20px;line-height:28px;font-weight:600;word-break:break-all}
 .model-entry{display:flex;align-items:center;justify-content:center;gap:5px;margin:12px 0 0;padding:0 4px;line-height:48px;background:$sj-foreground;color:$gold;border-radius:12px;font-size:clamp(12px,3.7vw,15px);font-weight:600;white-space:nowrap;overflow:hidden}
 .model-entry .hint{color:$sj-surface;font-weight:400;font-size:.9em}
 .model-entry::after{border:0}
@@ -201,13 +203,12 @@ $gold: mix($sj-warning-soft, $sj-warning, 78%);
 .stacked .inner{grid-row:span 2}
 .grid.inner .sheet-face:only-child{grid-column:1/-1;width:60%;max-width:240px;justify-self:center}
 .pouch{--cap:240px}
-.pouch .grid{width:70%;max-width:440px;margin-left:auto;margin-right:auto}
+.pouch .grid{width:100%;gap:8px;margin-left:auto;margin-right:auto}
 .pouch .sheet-face,.pouch .picture{width:100%;justify-self:center;margin-left:auto;margin-right:auto;text-align:center}
 .pouch .picture{max-height:var(--cap)}
 @media (min-width:768px){.pouch{--cap:380px}}
 .pouch .sheet-face:only-child{grid-column:1/-1;width:50%}
-.pouch.merged{--cap:560px}
-.pouch.merged .grid.pouches,.pouch.merged .sheet-face:only-child{width:100%;max-width:none}
+.pouches .sheet-face{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .picture{position:relative;display:flex;width:100%;margin-bottom:4px}
 .picture::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 1px $sj-border-strong;pointer-events:none}
 .part{min-width:0;width:0;height:100%}

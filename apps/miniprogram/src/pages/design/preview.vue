@@ -24,7 +24,7 @@
     <DesignSuite v-else-if="flat && styles.length" :styles="styles" :customer-name="customerName" :title="proof.title || '设计稿预览'" :confirmed="confirmed" :note="note"
       :busy="confirming" :error="paperError" :loaded="suiteReady" :internal="mode !== 'share'"
       :versions="mode === 'admin' && history.length > 1 ? versionLabels : []" :version-index="versionIndex"
-      :active-tab="suiteTab" :active-style="suiteStyleIndex" @select="loadStyle" @flat-error="fallbackPouch" @model="openModel"
+      :active-tab="suiteTab" :active-style="suiteStyleIndex" @select="loadStyle" @model="openModel"
       @render="openRender" @confirm="confirmVersion" @retry="resolveRemote" @pick-version="pickVersion"
       @tab-change="suiteTab = $event">
       <template v-if="mode === 'admin' && proof">
@@ -54,15 +54,15 @@
             <button v-else class="banner-btn whitespace-nowrap shrink-0" :disabled="issuing" @tap="issueShare">{{ issuing ? '生成中…' : '生成分享' }}</button>
           </template>
         </view>
-        <view v-if="mode === 'share' && showAuthButton" class="binding">
-          <text v-if="claimAuthStatus === 'authorized'">已绑定客户账号</text>
-          <template v-else>
-            <text>授权绑定微信，随时在小程序查看历史设计稿</text>
-            <button class="banner-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
-              {{ authorizingClaim ? '授权中…' : '一键授权绑定' }}
-            </button>
-          </template>
-        </view>
+      </view>
+      <view v-if="mode === 'share' && showAuthButton" class="binding">
+        <text v-if="claimAuthStatus === 'authorized'">已绑定客户账号</text>
+        <template v-else>
+          <text>授权绑定微信，随时在小程序查看历史设计稿</text>
+          <button class="banner-btn" :disabled="authorizingClaim" @tap="authorizeFirstExternal">
+            {{ authorizingClaim ? '授权中…' : '一键授权绑定' }}
+          </button>
+        </template>
       </view>
       <view class="heading">
         <view>
@@ -343,7 +343,7 @@ export default {
       const tab = normalizeSuiteTab(payload?.tab);
       if (!tab) return;
       this.suiteTab = tab;
-      if (!this.members && Number.isInteger(payload?.style) && payload.style >= 0) this.suiteStyleIndex = payload.style;
+      if (Number.isInteger(payload?.style) && this.styles[payload.style]) this.suiteStyleIndex = payload.style;
     },
     message(e) { return this.mode === 'staff' ? staffMessage(e) : designMessage(e); },
     async prepareCustomerForwardShare(id) {
@@ -413,6 +413,21 @@ export default {
         else uni.showToast({ title: this.message(e), icon: 'none' });
       }
     },
+    modelToken() {
+      // Keep the in-flight request on this page only. Never persist a web-view credential.
+      const cached = this.previewGrant;
+      if (cached && cached.generation === this.generation && cached.until > Date.now()) return cached.promise;
+      const grant = { generation: this.generation, until: Date.now() + 540000 };
+      grant.promise = (this.members
+        ? this.client.previewToken(this.params.orderId, this.versionId, this.members.map(m => m.versionId))
+        : this.client.previewToken(this.params.orderId, this.versionId))
+        .catch(error => {
+          if (this.previewGrant === grant) this.previewGrant = null;
+          throw error;
+        });
+      this.previewGrant = grant;
+      return grant.promise;
+    },
     async openModel(style) {
       if (!this.styles[style]?.models?.length) return;
       if (this.proof.model) return this.switchView(false);
@@ -424,11 +439,9 @@ export default {
         if (this.openingModel) return;
         this.openingModel = true;
         try {
-          const member = this.members?.find(m => m.versionId === this.styles[style].models[0]);
-          const { token } = member
-            ? await this.client.previewToken(member.orderId, member.versionId)
-            : await this.client.previewToken(this.params.orderId, this.versionId);
-          if (member) style = 0;
+          const generation = this.generation;
+          const { token } = await this.modelToken();
+          if (generation !== this.generation || !this.visible) return;
           uni.navigateTo({ url: '/pages/design/model?p=' + encodeURIComponent(token) + '&style=' + style });
         } catch (e) {
           uni.showToast({ title: this.message(e), icon: 'none' });
@@ -439,13 +452,8 @@ export default {
       }
       uni.showToast({ title: '当前测试模式暂不支持 3D 立体预览', icon: 'none' });
     },
-    fallbackPouch(index, version) {
-      const pouch = this.styles[index]?.pouches.find(p => p.versionId === version);
-      if (!pouch?.flat) return;
-      pouch.flat = null;
-      this.loadStyle(index);
-    },
     async loadStyle(index) {
+      this.suiteStyleIndex = index;
       const id = this.generation;
       const style = this.styles[index];
       if (this.members) this.proof = this.suiteFiles.get(style.versionId).proof;
@@ -456,19 +464,8 @@ export default {
           f.src = designThumbnail(f.original);
           if (snapshot.proof.model && f.key === 'front') snapshot.proof.boards[0].src = f.src;
         };
-        await Promise.all([...style.tiles.map(load), ...style.pouches.map(async p => {
-          const flat = p.flat;
-          if (flat) {
-            try {
-              flat.original = await this.suiteFiles.get(flat.version).pouchFlat();
-              flat.src = designThumbnail(flat.original);
-              return;
-            } catch {
-              p.flat = null;
-            }
-          }
-          await Promise.all(p.columns.flatMap(c => c.images).map(load));
-        })]);
+        const panels = style.pouches.flatMap(p => p.columns.flatMap(c => c.images));
+        await Promise.all([...style.tiles, ...panels].map(load));
         if (this.generation !== id) return;
         this.reviewed.add(index);
         this.suiteReady = this.reviewed.size === this.styles.length;
@@ -522,6 +519,9 @@ export default {
           if (this.mode === 'admin' && !this.canForward) this.prefetchAdminShare(id);
           if (this.mode === 'customer') this.prepareCustomerForwardShare(id);
           if (this.mode === 'share') this.checkFirstExternalClaim(id);
+          if (['admin', 'customer'].includes(this.mode) && this.styles.some(s => s.models.length)) {
+            this.modelToken().catch(() => {}); // Retry on tap if background authorization failed.
+          }
           this.loadStyle(this.styles[this.suiteStyleIndex] ? this.suiteStyleIndex : 0);
           this.watchExpiry();
           return;
@@ -705,11 +705,11 @@ export default {
 .banner-btn::after{border:none}
 .banner-btn[disabled]{opacity:.65}
 .binding{display:flex;align-items:center;justify-content:space-between;gap:10px;box-sizing:border-box;width:100%;margin-top:10px;padding:8px 10px 8px 12px;border-radius:12px;background:$sj-surface-subtle;color:$sj-text-secondary;font-size:13px;line-height:19px}
-.binding>text{max-width:13em}
+.binding>text{flex:1;min-width:0;max-width:13em}
 .binding .banner-btn{background:$sj-foreground;color:$sj-surface;border-radius:9px;font-size:13px}
-.legacy-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px}
-.legacy-banner-title{line-height:22px;font-weight:600;font-size:17px}
-.legacy-banner-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
+.legacy-banner{display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px}
+.legacy-banner-title{flex:1;min-width:0;word-break:break-all;line-height:22px;font-weight:600;font-size:17px}
+.legacy-banner-actions{flex-shrink:0;white-space:nowrap;display:flex;align-items:center;gap:6px;margin-left:auto}
 .proof{height:100vh;box-sizing:border-box;display:flex;flex-direction:column;background:$sj-surface;color:$sj-foreground;overflow:hidden;padding-bottom:env(safe-area-inset-bottom)}
 .proof-nav{position:relative;flex:none;box-sizing:border-box;text-align:center;font-size:16px;font-weight:600;line-height:44px;background:$sj-surface;color:$sj-foreground}
 .proof-nav-title{display:inline-block;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:top}

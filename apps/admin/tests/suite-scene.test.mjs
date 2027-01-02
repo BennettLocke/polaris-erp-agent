@@ -6,7 +6,7 @@ import defaults from '../../../src/services/business/model_render_default.json' 
 import adminDefaults from '../src/components/business/products/model-render-default.json' with { type: 'json' };
 import { suiteLighting } from '../suite-lighting.js';
 import { createSuiteBoxAnimation, bagArtwork, DEFAULT_VIEW, suiteMaterial } from '../suite-art.js';
-import { setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from '../suite-scene.js';
+import { batchModels, suiteModels, setSuiteView, suiteViews, toggleSuiteBag, toggleSuiteBox, createSuiteBag, fitSuiteCamera, suiteArtworkMaterial } from '../suite-scene.js';
 
 function boxModel() {
   return {
@@ -14,6 +14,47 @@ function boxModel() {
     pivot: new T.Group(), bag: { visible: false }, liners: [new T.Mesh()],
   };
 }
+
+test('three cross-style previews reuse GLB geometry and keep separate scene state and associations', async () => {
+  const item = { has_3d_model: true, glb_url: '/side.glb' };
+  const models = suiteModels([{ items: [item] }, { items: [{}] }, { items: [{...item}, {...item}] }]);
+  assert.deepEqual(models.map(m => m.index), [0, 2, 2]);
+  const scene = new T.Group();
+  const mesh = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial());
+  scene.add(mesh);
+  const associations = new Map([[mesh, {nodes: 3}], [mesh.material, {materials: 7}]]);
+  let loads = 0, tracked = 0;
+  const cache = batchModels(models, { track(root) { assert.equal(root, scene); tracked++; } });
+  const load = async () => {
+    loads++;
+    return { scene, parser: { json: {}, associations } };
+  };
+  const [a, b] = await Promise.all(models.slice(0, 2).map(m => cache.get(m.item, load)));
+  a.scene.children[0].visible = false;
+  a.scene.children[0].material = new T.MeshStandardMaterial();
+  const c = await cache.get(models[2].item, load);
+  assert.equal(loads, 1);
+  assert.equal(tracked, 1);
+  for (const model of [b, c]) {
+    const part = model.scene.children[0];
+    assert.equal(model.cached, true);
+    assert.equal(part.visible, true);
+    assert.equal(part.geometry, mesh.geometry);
+    assert.equal(model.parser.associations.get(part).nodes, 3);
+    assert.equal(model.parser.associations.get(part.material).materials, 7);
+  }
+});
+
+test('failed GLBs can retry and v4 pins are isolated even at the same URL', async () => {
+  const item = { has_3d_model: true, glb_url: '/same.glb', schemaVersion: 4, modelSha256: 'pin' };
+  const other = { ...item, modelSha256: 'changed' };
+  const cache = batchModels(suiteModels([{items: [item, item, other]}]), { track() {} });
+  const fail = async () => { throw Error('bad model'); };
+  await assert.rejects(cache.get(item, fail), /bad model/);
+  const load = async () => ({ scene: new T.Group(), parser: { associations: new Map() } });
+  await cache.get(item, load);
+  await assert.rejects(cache.get(other, fail), /bad model/);
+});
 
 test('three equal-width presets start with a left-front view of the lid and clasp', () => {
   assert.deepEqual(Object.values(suiteViews), ['立体正面', '正面平视', '背面设计']);
@@ -396,7 +437,8 @@ test('proof sheet mapping shares downloads and an unavailable white plate only d
   assert.deepEqual(await loadProofLayers({}, load), {});
 });
 
-test('gold and holographic foil blend in order in linear space, retaining physical paper outside the masks', async () => {
+test('gold and holographic foil blend in order in linear space, retaining physical paper outside the masks', async t => {
+  const warnings = t.mock.method(console, 'warn', () => {});
   const { loadProofLayers } = await import('../suite-scene.js');
   const gold = { baseHex:'#D4AF5A', metalness:.88, roughness:.34, clearcoat:.15, holoIntensity:0, mask:'gold' };
   const holo = { ...gold, baseHex:'#E2E8F0', holoIntensity:.85, mask:'holo' };
@@ -426,6 +468,7 @@ test('gold and holographic foil blend in order in linear space, retaining physic
   assert.match(pair.fragmentShader,/metalnessFactor = mix.*coverage0[\s\S]*roughnessFactor = mix.*coverage1/);
   assert.match(pair.fragmentShader,/material\.clearcoat = mix.*coverage1/);
   const single = await compile(['gold']);
+  assert.deepEqual(warnings.mock.calls[0].arguments, ['[suite] 烫金遮罩加载失败', 'gold']);
   assert.equal(single.uniforms.foilParams0.value.w,.85);
   assert.notEqual(single.material.customProgramCacheKey(), pair.material.customProgramCacheKey());
   const plain = await compile(['gold','holo']);

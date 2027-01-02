@@ -53,7 +53,10 @@ nav.sheet-actions button { max-width: 100%; overflow: hidden; text-overflow: ell
 .sheet-inner .sheet-face:only-child { grid-column: 1/-1; width: min(60%, 240px); justify-self: center }
 .sheet-spread [data-role=front] { grid-column: 1/-1 }
 .sheet-product[data-kind=pouch] { --cap: 380px }
-.sheet-product[data-kind=pouch] :is(.sheet-pouches, .sheet-extras) { width: 70%; max-width: 440px; justify-self: center }
+.sheet-pouches { width: 100%; column-gap: 8px; justify-self: center }
+.sheet-pouches .sheet-face { grid-template-columns: minmax(0, 1fr) }
+.sheet-pouches .sheet-face > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.sheet-product[data-kind=pouch] .sheet-extras { width: 70%; max-width: 440px; justify-self: center }
 .sheet-product[data-kind=pouch] .sheet-face {
   width: min(100%, calc(var(--cap) * var(--ratio))); justify-self: center; text-align: center;
 }
@@ -61,10 +64,6 @@ nav.sheet-actions button { max-width: 100%; overflow: hidden; text-overflow: ell
 .sheet-product[data-kind=pouch] .sheet-art { max-height: var(--cap); aspect-ratio: var(--ratio) }
 .sheet-product[data-kind=pouch] .sheet-art:not(.sheet-seam) img { height: 100%; object-fit: contain }
 @media (max-width: 767px) { .sheet-product[data-kind=pouch] { --cap: 240px } }
-.sheet-product[data-kind=pouch] .sheet-pouches[data-merged=true] { width: 100%; max-width: none; --cap: 560px }
-.sheet-product[data-kind=pouch] .sheet-pouches[data-merged=true] .sheet-face {
-  width: min(100%, calc(var(--cap) * var(--ratio)));
-}
 .sheet-face {
   display: grid; gap: 5px; align-content: start; background: none; border: 0; padding: 0; width: 100%;
   min-width: 0; cursor: zoom-in; text-align: left; color: var(--sj-text-secondary);
