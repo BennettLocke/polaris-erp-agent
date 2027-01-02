@@ -392,6 +392,37 @@ class Bot(ChannelAdapter):
             self.seen.popitem(last=False)
         return False
 
+    async def _reply_card(self, msg, req, preview, fallback, reply):
+        text = fallback
+        if preview.jpeg:
+            try:
+                media_id = await self.client.upload_media(
+                    preview.jpeg, type="image", filename="pouch.jpg"
+                )
+                if not self.authorized(msg):
+                    return
+                if not preview.instruction:
+                    await self.client.reply_media(req, media_id)
+                    return
+                # Keep the callback free for the code, even when active DM fails.
+                await self.client.send_media(msg.user_id, media_id)
+                text = preview.instruction
+            except Exception as exc:  # noqa: BLE001 - still deliver text after any image failure
+                self.logger.warning(f"WeCom image_fallback={type(exc).__name__}")
+
+        if not self.authorized(msg):
+            return
+        try:
+            await reply(text, True)
+        except Exception as exc:  # noqa: BLE001 - always attempt the independent DM fallback
+            # Use an independent request ID if the passive reply was rejected or timed out.
+            self.logger.warning(f"WeCom card_text_fallback={type(exc).__name__}")
+            if self.authorized(msg):
+                await self.client.command(
+                    "aibot_send_msg",
+                    {"chatid": msg.user_id, "msgtype": "markdown", "markdown": {"content": text}},
+                )
+
     async def on_frame(self, frame):
         try:
             body = frame["body"]
@@ -443,12 +474,8 @@ class Bot(ChannelAdapter):
             started = time.monotonic()
             placeholder_sent = False
 
-            async def reply(text, finish, item=None):
+            async def reply(text, finish):
                 payload = {"id": stream, "finish": finish, "content": text[:MAX_STREAM_CHARS]}
-                if finish and item:
-                    payload["msg_item"] = [item]
-                    if not text:
-                        del payload["content"]
                 return await self.client.command(
                     "aibot_respond_msg", {"msgtype": "stream", "stream": payload}, req,
                 )
@@ -457,13 +484,13 @@ class Bot(ChannelAdapter):
                 await reply(VOICE_HINT if msg.transcript == "" else TEXT_HINT, True)
                 return
 
-            # Photo commands are handled before the general Agent.
-            # Send a placeholder frame only if Agent thinking + tool calling exceeds FAST_QUERY_SECONDS.
+            # Never open a stream on a callback that may need a native image reply.
+            allow_placeholder = not pouches.may_reply_with_card(msg)
             query = asyncio.create_task(self._query(msg))
             try:
-                if FAST_QUERY_SECONDS > 0:
+                if allow_placeholder and FAST_QUERY_SECONDS > 0:
                     await asyncio.wait({query}, timeout=FAST_QUERY_SECONDS)
-                if not query.done():
+                if allow_placeholder and not query.done():
                     try:
                         await reply("正在查询…", False)
                         placeholder_sent = True
@@ -500,27 +527,21 @@ class Bot(ChannelAdapter):
                 else self.authorized(msg)
             )
             if allowed:
-                if msg.transcript and not preview:
+                if preview:
+                    await self._reply_card(msg, req, preview, result, reply)
+                    return
+                if msg.transcript:
                     prefix = echo(msg.transcript)
                     result = prefix + "\n\n" + result.removeprefix(prefix).lstrip()
                 final_text = result[:MAX_STREAM_CHARS]
+                if not final_text.strip():
+                    final_text = result.lstrip()[:MAX_STREAM_CHARS]
                 elapsed_ms = int((time.monotonic() - started) * 1000)
                 self.logger.info(
                     f"WeCom stream={stream} finish=True placeholder={placeholder_sent} "
                     f"chars={len(final_text)} elapsed_ms={elapsed_ms}"
                 )
-                if not preview:
-                    await reply(final_text, True)
-                    return
-                try:
-                    ack = await reply(preview.content, True, preview.item)
-                    if isinstance(ack, dict) and ack.get("errcode", 0) != 0:
-                        raise ConnectionError("image reply rejected")
-                except Exception as exc:  # noqa: BLE001 - retry without media
-                    self.logger.warning(
-                        f"WeCom stream={stream} image_fallback={type(exc).__name__}"
-                    )
-                    await reply(final_text, True)
+                await reply(final_text, True)
             else:
                 self.logger.warning(
                     f"WeCom stream={stream} final_reply_blocked=unauthorized"

@@ -8,7 +8,7 @@ import sqlite3
 import ssl
 from contextlib import contextmanager
 from itertools import count
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -164,7 +164,36 @@ def send(monkeypatch, tmp_path, db):
         vision, "search_pouch_by_image", Mock(return_value={"spu_results": [HIT]})
     )
     monkeypatch.setattr(vision, "notify_pouch_index_changed", Mock())
-    adapter = bot.Bot(Mock(bot_id="robot", command=AsyncMock()), Mock())
+    buf = io.BytesIO()
+    Image.new("RGB", (240, 320), "red").save(buf, "PNG")
+    download = media._download
+    monkeypatch.setattr(
+        media,
+        "_download",
+        lambda url, **kw: (
+            buf.getvalue() if url == HIT["image_url"] else download(url, **kw)
+        ),
+    )
+    client = ws_client.Client("robot", "fixture")
+    client.ready = True
+    frames = []
+
+    async def transmit(raw):
+        frame = json.loads(raw)
+        frames.append(frame)
+        req = frame["headers"]["req_id"]
+        response = {
+            "aibot_upload_media_init": {"upload_id": "private-upload"},
+            "aibot_upload_media_finish": {"media_id": "private-media"},
+        }.get(frame["cmd"], {})
+        ack = dispatch.failures.pop(frame["cmd"], {"errcode": 0, "body": response})
+        if isinstance(ack, Exception):
+            raise ack
+        if ack is not None:
+            client.pending[req].set_result(ack)
+
+    client.ws = Mock(send=transmit)
+    adapter = bot.Bot(client, Mock())
     adapter.agent.run_channel.return_value = Mock(
         reply="普通问答", tools_called=(), blocked_tools=(), denied=False, reason=""
     )
@@ -194,13 +223,16 @@ def send(monkeypatch, tmp_path, db):
             **extra,
         }
         frame = {"cmd": "aibot_msg_callback", "headers": {"req_id": mid}, "body": body}
-        adapter.client.command.reset_mock()
+        frames.clear()
+        dispatch.req = mid
         asyncio.run(adapter.on_frame(frame))
-        if adapter.client.command.await_count:
-            return adapter.client.command.await_args.args[1]["stream"].get(
-                "content", ""
-            )
+        assert not client.pending
+        if frames:
+            last = frames[-1]["body"]
+            return last.get(last.get("msgtype"), {}).get("content", "")
 
+    dispatch.frames = frames
+    dispatch.failures = {}
     dispatch.adapter = adapter
     return dispatch
 
@@ -327,6 +359,7 @@ def test_ambiguous(send):
         assert reply == ""
         _card(send)
         assert token(send("第一款"))
+        _card(send)
 
 
 def test_restore_conflict(send, db):
@@ -624,18 +657,43 @@ def test_rejected_http_status(monkeypatch, caplog, status, reason):
 
 def _streams(send):
     return [
-        call.args[1]["stream"] for call in send.adapter.client.command.await_args_list
+        f["body"]["stream"] for f in send.frames if f["body"].get("msgtype") == "stream"
     ]
 
 
 def _card(send):
-    frames = _streams(send)
-    assert frames[0]["finish"] is False and "msg_item" not in frames[0]
-    assert frames[-1]["finish"] is True and frames[-1]["id"] == frames[0]["id"]
-    (item,) = frames[-1]["msg_item"]
-    assert item["msgtype"] == "image"
-    jpeg = base64.b64decode(item["image"]["base64"], validate=True)
-    assert item["image"]["md5"] == hashlib.md5(jpeg, usedforsecurity=False).hexdigest()
+    init, chunk, finish, card, *rest = send.frames
+    assert [init["cmd"], chunk["cmd"], finish["cmd"]] == [
+        "aibot_upload_media_init",
+        "aibot_upload_media_chunk",
+        "aibot_upload_media_finish",
+    ]
+    assert init["body"]["type"] == "image" and init["body"]["filename"].endswith(".jpg")
+    assert chunk["body"]["chunk_index"] == 0
+    assert finish["body"] == {"upload_id": "private-upload"}
+    image_body = {"msgtype": "image", "image": {"media_id": "private-media"}}
+    if rest:
+        (instruction,) = rest
+        assert card["cmd"] == "aibot_send_msg" and card["body"] == {
+            "chatid": "boss",
+            **image_body,
+        }
+        assert card["headers"]["req_id"] != send.req
+        assert (
+            instruction["cmd"] == "aibot_respond_msg"
+            and instruction["headers"]["req_id"] == send.req
+        )
+        (stream,) = _streams(send)
+        assert stream["finish"] and stream["content"] == token(stream["content"])
+        assert "msg_item" not in stream
+    else:
+        assert card == {
+            "cmd": "aibot_respond_msg",
+            "headers": {"req_id": send.req},
+            "body": image_body,
+        }
+    jpeg = base64.b64decode(chunk["body"]["base64_data"], validate=True)
+    assert init["body"]["md5"] == hashlib.md5(jpeg, usedforsecurity=False).hexdigest()
     assert len(jpeg) < 400_000
     image = Image.open(io.BytesIO(jpeg))
     image.load()
@@ -684,7 +742,7 @@ def test_comparison_card(send, monkeypatch, drawn, count):
     ]
     vision.search_pouch_by_image.return_value["spu_results"] = hits
     assert send(kind="image") == ""
-    assert "content" not in _streams(send)[-1]
+    assert not _streams(send)
     image = _card(send)
     assert [line for line in drawn if line.isdigit()] == list("123"[:count])
     assert drawn.count("¥18.00") == count
@@ -709,9 +767,9 @@ def test_confirm_card_and_missing_photo(send, monkeypatch, drawn):
         dict(HIT, cost_price="PRIVATE", manufacturer="HIDDEN"),
         dict(HIT, spu_id=52, image_url="https://img/52", retail_price=None),
     ]
-    assert send(kind="image") == ""
-    _card(send)
-    assert drawn.count("暂无主图") == 1 and "未设售价" in drawn and "¥18.00" in drawn
+    reply = send(kind="image")
+    assert "未设售价" in reply and "¥18.00" in reply and "https://img/52" in reply
+    assert len(send.frames) == 1 and _streams(send)[0]["finish"]
     drawn.clear()
     prompt = send("把第1个下架", "voice")
     assert prompt == token(prompt)
@@ -726,18 +784,95 @@ def test_confirm_card_and_missing_photo(send, monkeypatch, drawn):
     assert all("msg_item" not in frame for frame in _streams(send))
 
 
-@pytest.mark.parametrize("failure", [{"errcode": 40001}, OSError("PRIVATE")])
+@pytest.mark.parametrize(
+    "kind,extra",
+    [
+        ("image", {}),
+        ("mixed", {}),
+        ("text", {"quote": {"msgtype": "image", "image": IMAGE}}),
+    ],
+)
+def test_photo_variants_without_placeholder(send, kind, extra):
+    assert send(kind=kind, **extra) == ""
+    _card(send)
+
+
+@pytest.mark.parametrize("kind", ["text", "voice"])
+def test_confirmation_without_placeholder(send, kind):
+    send(kind="image")
+    reply = send("把第一个下架", kind)
+    assert reply == token(reply)
+    _card(send)
+
+
+@pytest.mark.parametrize(
+    "stage,failure",
+    [
+        ("init", {"errcode": 0}),
+        ("init", {"errcode": 40001}),
+        ("chunk", {"errcode": 846616, "errmsg": "PRIVATE"}),
+        ("chunk", None),
+        ("finish", {"errcode": 0, "body": {"media_id": " "}}),
+        ("image", {"errcode": 40001}),
+        ("image", OSError("PRIVATE")),
+        ("image", None),
+    ],
+)
 @pytest.mark.parametrize("confirm", [False, True])
-def test_card_retry_text(send, failure, confirm, caplog):
-    send.adapter.client.command.side_effect = [{"errcode": 0}, failure, {"errcode": 0}]
+def test_card_retry_text(send, stage, failure, confirm, monkeypatch):
+    monkeypatch.setattr(ws_client, "ACK_TIMEOUT_SECONDS", 0.02)
+    log = Mock()
+    monkeypatch.setattr(ws_client, "log", log)
+    send.adapter.logger = log
+    cmd = "aibot_send_msg" if confirm else "aibot_respond_msg"
+    if stage != "image":
+        cmd = "aibot_upload_media_" + stage
+    send.failures[cmd] = failure
     reply = send("下架", "mixed") if confirm else send(kind="image")
-    placeholder, card, retry = _streams(send)
-    assert not placeholder["finish"] and card["finish"] and retry["finish"]
-    assert card["id"] == retry["id"] and len(card["msg_item"]) == 1
-    assert "msg_item" not in retry and HIT["image_url"] in reply and "¥18.00" in reply
+    (retry,) = _streams(send)
+    assert retry["finish"] and "msg_item" not in retry
+    assert send.frames[-1]["headers"]["req_id"] == send.req
+    assert all(x in reply for x in (HIT["image_url"], "¥18.00", "岩茶", "51", "金"))
     if confirm:
-        assert token(reply) == card["content"]
-    assert "PRIVATE" not in caplog.text and HIT["image_url"] not in caplog.text
+        assert token(reply) == reply.splitlines()[-1]
+    messages = str(log.mock_calls)
+    assert log.warning.called and "image_fallback" in messages
+    assert "PRIVATE" not in messages and HIT["image_url"] not in messages
+    if stage == "chunk":
+        assert (
+            "step=chunk_0" in messages and "aibot_upload_media_finish" not in messages
+        )
+
+
+def test_failed_image_and_passive_text_retain_link_and_instruction(send):
+    send.failures.update(
+        {
+            "aibot_send_msg": {"errcode": 40001},
+            "aibot_respond_msg": {"errcode": 40002},
+        }
+    )
+    reply = send("下架", "mixed")
+    assert reply.splitlines()[-1] == token(reply) and HIT["image_url"] in reply
+    assert send.frames[-1]["body"] == {
+        "chatid": "boss",
+        "msgtype": "markdown",
+        "markdown": {"content": reply},
+    }
+    assert reply == _streams(send)[0]["content"]
+
+
+@pytest.mark.parametrize("failure", [None, {"errcode": 40001}])
+def test_passive_instruction_failure_uses_active_markdown(send, monkeypatch, failure):
+    monkeypatch.setattr(ws_client, "ACK_TIMEOUT_SECONDS", 0.02)
+    send.failures["aibot_respond_msg"] = failure
+    reply = send("下架", "mixed")
+    assert reply == token(reply) == _streams(send)[0]["content"]
+    assert send.frames[-1]["cmd"] == "aibot_send_msg"
+    assert send.frames[-1]["body"] == {
+        "chatid": "boss",
+        "msgtype": "markdown",
+        "markdown": {"content": reply},
+    }
 
 
 @pytest.mark.parametrize(
@@ -750,7 +885,7 @@ def test_card_retry_text(send, failure, confirm, caplog):
         f"https://{COS}/a",
     ],
 )
-def test_card_ssrf_placeholder(send, monkeypatch, drawn, url):
+def test_card_ssrf_text_fallback(send, monkeypatch, url):
     vision.search_pouch_by_image.return_value["spu_results"] = [
         dict(HIT, image_url=url)
     ]
@@ -758,9 +893,8 @@ def test_card_ssrf_placeholder(send, monkeypatch, drawn, url):
     connect = Mock()
     monkeypatch.setattr(media.socket, "getaddrinfo", dns)
     monkeypatch.setattr(media.socket, "create_connection", connect)
-    assert send(kind="image") == ""
-    _card(send)
-    assert "暂无主图" in drawn and "¥18.00" in drawn
+    assert "¥18.00" in send(kind="image")
+    assert len(send.frames) == 1 and _streams(send)[0]["finish"]
     assert dns.called == (url.startswith("https://img.513sjbz.com") or COS in url)
     connect.assert_not_called()
 
@@ -771,27 +905,13 @@ def test_card_font_failure_text(send, monkeypatch):
     assert all("msg_item" not in frame for frame in _streams(send))
 
 
-def test_large_outbound_card_ack():
-    async def run():
-        client = ws_client.Client("bot", "fixture")
-        client.ready = True
-        payload = {
-            "stream": {
-                "finish": True,
-                "msg_item": [{"image": {"base64": "x" * 530000}}],
-            }
-        }
-
-        async def transmit(raw):
-            assert json.loads(raw)["body"] == payload
-            client.pending["req"].set_result({"errcode": 40001})
-
-        client.ws = Mock(send=transmit)
-        with pytest.raises(ConnectionError):
-            await client.command("aibot_respond_msg", payload, "req")
-        assert not client.pending
-
-    asyncio.run(run())
+def test_confirmation_render_failure_still_has_code(send, monkeypatch, caplog):
+    send(kind="image")
+    monkeypatch.setattr(pouch_images, "render", Mock(side_effect=ValueError("PRIVATE")))
+    reply = send("下架", "voice")
+    assert reply.splitlines()[-1] == token(reply) and HIT["image_url"] in reply
+    assert len(send.frames) == 1 and _streams(send)[0]["finish"]
+    assert "card unavailable" in caplog.text and "PRIVATE" not in caplog.text
 
 
 def test_uncertain_inventory_stays_text(send):
@@ -808,3 +928,12 @@ def test_product_hosts_do_not_extend_inbound_media(monkeypatch):
         assert media._target(url, product=True) == (host, "/a")
         with pytest.raises(ValueError):
             media._target(url)
+
+
+def test_whitespace_before_answer_cannot_leave_placeholder_open(send):
+    send.adapter.agent.run_channel.return_value.reply = (
+        " " * bot.MAX_STREAM_CHARS + "查到了"
+    )
+    assert send("查报价") == "查到了"
+    first, last = _streams(send)
+    assert not first["finish"] and last["finish"] and first["id"] == last["id"]
